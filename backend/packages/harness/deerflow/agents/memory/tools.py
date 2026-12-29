@@ -64,10 +64,12 @@ def _resolve_scope(runtime: Runtime | None = None) -> tuple[str | None, str]:
 
 
 def _by_item(runtime: Runtime | None, manager: MemoryManager) -> bool:
-    """Whether this is a synth's memory in a backend that does one item without reading the others."""
+    """Whether this memory's backend does one item without reading the others: any synth's, and a person's kept as items."""
     from deerflow.agent_instances.conversations import execution_of
 
-    return execution_of(runtime) is not None and type(manager).add_item is not MemoryManager.add_item
+    if execution_of(runtime) is None:
+        return getattr(manager, "shows_items", False) is True
+    return type(manager).add_item is not MemoryManager.add_item
 
 
 def _reply_of(runtime: Runtime | None) -> str | None:

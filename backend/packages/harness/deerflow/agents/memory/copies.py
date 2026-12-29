@@ -6,7 +6,8 @@ host keeps a note of what is in that message, by hashes. At each start of a run
 
 - a synth's memory in rows: each item in the copy by its text, the memory's epoch, and
   whether somebody new writes here. The same for one in a service, by its epoch alone;
-- a person's memory: only whether it was cleared.
+- a person's memory in rows: each item in the copy, and whether the memory was cleared;
+- a person's memory anywhere else: only whether it was cleared.
 
 If it no longer holds, ``read`` gives the text for a new copy. What was learned since is
 no reason to make one. The message itself is the middleware's
@@ -56,7 +57,10 @@ def _writers(messages: Iterable[BaseMessage]) -> dict[str, str]:
 
 @dataclass
 class ConversationCopy:
-    """One conversation's copy at one start of a run. *noted* is the note it has, *held* whether it has a text."""
+    """One conversation's copy at one start of a run. *noted* is the note it has, *held* whether it has a text.
+
+    *in_rows*: a person's memory whose items are in the database.
+    """
 
     execution: AgentExecution | None
     user_id: str
@@ -65,6 +69,7 @@ class ConversationCopy:
     noted: Any
     held: bool
     writers: Mapping[str, str] = field(default_factory=dict)
+    in_rows: bool = False
     #: The note for the conversation, once there is a new one.
     note: dict[str, Any] | None = None
     #: The text in the conversation can stay as it is, although it was read again.
@@ -100,6 +105,20 @@ class ConversationCopy:
 
     # ── A person's memory ────────────────────────────────────────────────
 
+    def _look_at_persons_rows(self, old: Note | None) -> tuple[str, ...]:
+        if self.tool_mode:
+            return out_of_date(old, {}, memories=(), writers=(), cleared={})
+        from deerflow.agents.memory import reach
+
+        name, scope = memory_name(self.agent_name), {"agent_name": self.agent_name, "user_id": self.user_id}
+        manager = reach.for_run_sync(**scope)
+        cleared, rows = manager.look_at_copy([held.id for held in old.items if held.memory == name] if old else [], **scope)
+        reasons = out_of_date(old, {(name, row.id): row.text for row in rows}, memories=(name,), writers=(), cleared={name: cleared})
+        if not reasons:
+            used = {held.id for held in old.items if held.used}
+            manager.note_given({row.id: row.used_at for row in rows if row.id in used}, **scope)
+        return reasons
+
     def _look_at_person(self) -> bool:
         """Read into ``_marks`` what a clearing changes; whether there has been one."""
         state = clearing_for_copy(self.user_id, self.agent_name, named=installation_takes_names())
@@ -122,6 +141,8 @@ class ConversationCopy:
         old = Note.from_json(self.noted)
         if self.execution is not None:
             reasons = self._look_at_synth(old)
+        elif self.in_rows:
+            reasons = self._look_at_persons_rows(old)
         else:
             was_cleared = self._look_at_person()
             if old is None and not was_cleared:
@@ -132,9 +153,12 @@ class ConversationCopy:
         return not reasons and (self.held or not old.items)
 
     def before_reading(self) -> None:
-        """Read first when a person's memory was cleared: a clearing while the text is read is then found by the next look."""
+        """Read first when a person's memory was cleared: a clearing while the text is read is then found by the next look.
+
+        One in rows is read together with that.
+        """
         self.unread = True
-        if self.execution is None:
+        if self.execution is None and not self.in_rows:
             self._look_at_person()
 
     def read(self, manager: MemoryManager, query: str | None) -> str:
@@ -157,6 +181,8 @@ def copy_of_run(messages: Iterable[BaseMessage], config: MemoryConfig, *, user_i
     if execution is None:
         if open_session_factory() is None:
             return None
-        return ConversationCopy(None, user_id, agent_name, False, noted, held)
+        from deerflow.agents.memory.database_storage import storage_hook
+
+        return ConversationCopy(None, user_id, agent_name, config.mode == "tool", noted, held, in_rows=bool(storage_hook(config)))
     agent_name = execution.definition.config["name"].lower()
     return ConversationCopy(execution, execution.requester.subject_id, agent_name, config.mode == "tool", noted, held, _writers(messages))

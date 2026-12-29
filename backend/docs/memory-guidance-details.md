@@ -111,7 +111,8 @@ runs by default.
 ## Choosing items for a run
 
 `deermem/core/choose.py` holds pure functions for memories of thousands of items.
-`DeerMem.context_with_note` calls them for a storage that `keeps_items` (a synth's);
+`DeerMem.context_with_note` calls them for a storage that `keeps_items_of` the caller (a synth's,
+and a person's in the database);
 for a memory in files `get_context` still formats through `core/prompt.py`.
 
 - `choose` gives a small memory completely. Of a larger one it takes, until
@@ -163,7 +164,8 @@ At each start of a run `agents/memory/copies.py` compares the note with the memo
 |---|---|---|
 | a synth's, in rows | the noted items by id with the memory's epoch, in one statement without admission | a text differs, an item is gone or has run out, the epoch differs, somebody new writes, there is no note |
 | a synth's, in a service that takes names | the epoch | it differs, or there is no note |
-| a person's | the record of clearings | the memory was cleared since |
+| a person's, in rows (`storage_hook`) | the noted items by id, and the record of clearings before them | a text differs, an item is gone or has run out, the memory was cleared since, there is no note |
+| a person's, anywhere else | the record of clearings | the memory was cleared since |
 
 - While the copy holds, no state is written and the prompt stays byte for byte the same,
   so the model's prompt cache goes on. What was learned since is never a reason.
@@ -176,7 +178,9 @@ At each start of a run `agents/memory/copies.py` compares the note with the memo
   the thinking behind it and notes `missing`: it may hold what was deleted. As soon
   as reading works again, a run puts the text before its own message, where it changes nothing earlier.
   Where a failed read ends a run, a failed look does too.
-- A clearing of a person's memory is recorded before the memory is empty. For two minutes
+- A person's rows are read on the threads of `database_pool.py`. A clearing and the rows change in
+  one transaction there, so nothing is left to settle.
+- Anywhere else a clearing of a person's memory is recorded before the memory is empty. For two minutes
   after it, and while a change is under way, the note says nothing about clearings, so
   each run looks again.
 - Without a database nothing is compared, and a copy stays as it was made.

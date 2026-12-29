@@ -1,10 +1,12 @@
 """Memory API router for retrieving and managing global memory data."""
 
 import asyncio
+import functools
+import json
 import re
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -15,9 +17,11 @@ from app.gateway.secret_masking import mask_secret_values, normalize_config_key
 from app.gateway.storable_text import storable_text
 from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryManagerError, MemoryReadError, reach
 from deerflow.agents.memory.clearings import clear_recorded, import_recorded
+from deerflow.agents.memory.pages import MemoryPage, PageMark, read_mark, seen_by
 from deerflow.config.agents_config import AGENT_NAME_PATTERN
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import make_safe_user_id
+from deerflow.persistence.memory_item_fields import for_person
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.utils.host_paths import windows_incompatible_segment
 
@@ -127,6 +131,83 @@ class MemoryImportRequest(MemoryResponse):
     """Replacement imports must explicitly supply the facts to restore."""
 
     facts: list[Fact] = Field(description="Facts to restore. An empty list explicitly clears the selected fact bucket.")
+
+
+# A memory can hold thousands of facts. One call that checks or writes them all would keep
+# the interpreter, and the loop that serves everybody with it, so they go one at a time.
+def memory_response(data: dict[str, Any]) -> MemoryResponse:
+    """The whole memory as the routes answer it. Called off the loop."""
+    facts = data.get("facts")
+    return MemoryResponse(**({**data, "facts": [Fact(**fact) for fact in facts]} if isinstance(facts, list) else data))
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def _encoded(value: Any) -> str:
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{_json(key)}:{_encoded(part)}" for key, part in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(map(_json, value)) + "]"
+    return _json(value)
+
+
+def written_json(content: Any, status_code: int = 200) -> Response:
+    """*content* as the JSON of an answer, each entry of its lists written on its own."""
+    return Response(_encoded(content).encode("utf-8"), status_code=status_code, media_type="application/json")
+
+
+def _memory_json(memory: MemoryResponse) -> str:
+    head = memory.model_dump_json(exclude_none=True, exclude={"facts"})
+    return head[:-1] + ',"facts":[' + ",".join(fact.model_dump_json(exclude_none=True) for fact in memory.facts) + "]}"
+
+
+def _written(answer: BaseModel) -> Response:
+    if isinstance(answer, MemoryStatusResponse):
+        body = '{"config":' + answer.config.model_dump_json(exclude_none=True) + ',"data":' + _memory_json(answer.data) + "}"
+    else:
+        body = _memory_json(answer)
+    return Response(body.encode("utf-8"), media_type="application/json")
+
+
+def _written_off_loop(endpoint):
+    """Write the endpoint's answer on a thread; FastAPI would do it on the loop."""
+
+    @functools.wraps(endpoint)
+    async def written(*args, **kwargs):
+        answer = await endpoint(*args, **kwargs)
+        if isinstance(answer, Response):
+            return answer
+        return await asyncio.to_thread(_written, answer)
+
+    return written
+
+
+def _page_mark(before: str | None) -> PageMark | None:
+    try:
+        return read_mark(before) if before else None
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid page cursor.") from None
+
+
+def page_answer(page: MemoryPage, items: list[dict[str, Any]], agent_name: str | None, *, summary: list[str] | None = None) -> Response:
+    """*items* are those of *page*, as their reader may see them."""
+    return written_json(
+        {
+            **({"summary": summary} if summary else {}),
+            "items": [{**item, "agent_name": agent_name} for item in items],
+            "found": page.found,
+            "total": page.total,
+            "limit": page.limit,
+            "full": [{"agent_name": agent_name, "only_by_hand": page.only_by_hand}] if page.full else [],
+            "next": page.next,
+        }
+    )
+
+
+def memory_full(limit: int | None) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": "memory_full", "limit": limit, "message": "This memory is full. Nothing was added."})
 
 
 def _map_memory_fact_value_error(exc: ValueError) -> HTTPException:
@@ -338,6 +419,7 @@ class MemoryStatusResponse(BaseModel):
     summary="Get Memory Data",
     description="Retrieve one selected agent's memory, or the default bucket when agent_name is omitted.",
 )
+@_written_off_loop
 @require_permission("memory", "read")
 async def get_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Get memory data for one agent scope or the default bucket.
@@ -381,7 +463,7 @@ async def get_memory(request: Request, agent_name: str | None = None) -> MemoryR
         "get memory",
         agent_name=selected_agent,
     )
-    return MemoryResponse(**memory_data)
+    return await asyncio.to_thread(memory_response, memory_data)
 
 
 @router.post(
@@ -391,6 +473,7 @@ async def get_memory(request: Request, agent_name: str | None = None) -> MemoryR
     summary="Reload Memory Data",
     description="Reload one selected agent's memory, or the default bucket when agent_name is omitted.",
 )
+@_written_off_loop
 @require_permission("memory", "read")
 async def reload_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Reload memory data from file.
@@ -424,7 +507,7 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
         )
     except (MemoryConflictError, MemoryCorruptionError) as exc:
         raise _map_memory_manager_error(exc) from exc
-    return MemoryResponse(**memory_data)
+    return await asyncio.to_thread(memory_response, memory_data)
 
 
 @router.delete(
@@ -434,6 +517,7 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
     summary="Clear Memory Data",
     description="Delete one selected agent's memory, or all saved memory for the current user when agent_name is omitted.",
 )
+@_written_off_loop
 @require_permission("memory", "write")
 async def clear_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Clear one agent bucket, or all user memory when no scope is selected."""
@@ -461,7 +545,7 @@ async def clear_memory(request: Request, agent_name: str | None = None) -> Memor
     except (OSError, SQLAlchemyError, MemoryManagerError) as exc:
         raise HTTPException(status_code=500, detail="Failed to clear memory data.") from exc
 
-    return MemoryResponse(**memory_data)
+    return await asyncio.to_thread(memory_response, memory_data)
 
 
 @router.post(
@@ -471,16 +555,17 @@ async def clear_memory(request: Request, agent_name: str | None = None) -> Memor
     summary="Create Memory Fact",
     description="Create a single saved memory fact manually.",
 )
+@_written_off_loop
 @require_permission("memory", "write")
-async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
+async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request, agent_name: str | None = None, answer: Literal["item"] | None = None) -> MemoryResponse:
     """Create a single fact manually."""
     user_id = _resolve_memory_user_id(request)
     manager, selected_agent = await memory_of_person(user_id, agent_name, write=True, for_creation=True)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
-        memory_data, fact_id = await run_drained_write(
+        done = await run_drained_write(
             "Create memory fact",
-            manager.create_fact,
+            manager.add_item if answer else manager.create_fact,
             (NotImplementedError, ValueError, MemoryConflictError, MemoryCorruptionError, OSError),
             content=body.content,
             category=body.category,
@@ -497,10 +582,15 @@ async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request,
     except OSError as exc:
         raise HTTPException(status_code=500, detail="Failed to create memory fact.") from exc
 
+    if answer:
+        if done.item is None:
+            raise memory_full(manager.item_limit)
+        return await _item_answer(manager, selected_agent, done)
+    memory_data, fact_id = done
     if fact_id is None:
         # The configured max_facts policy evicted the new fact; it was not stored.
         raise HTTPException(status_code=409, detail="Fact was not stored because the configured memory.max_facts capacity policy evicted it")
-    return MemoryResponse(**memory_data)
+    return await asyncio.to_thread(memory_response, memory_data)
 
 
 @router.delete(
@@ -510,8 +600,9 @@ async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request,
     summary="Delete Memory Fact",
     description="Delete a single saved memory fact by its fact id.",
 )
+@_written_off_loop
 @require_permission("memory", "write")
-async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name: str | None = None) -> MemoryResponse:
+async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name: str | None = None, answer: Literal["item"] | None = None) -> MemoryResponse:
     """Delete a single fact from memory by fact id."""
     user_id = _resolve_memory_user_id(request)
     manager, selected_agent = await memory_of_person(user_id, agent_name, write=True)
@@ -519,7 +610,7 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
     try:
         memory_data = await run_drained_write(
             "Delete memory fact",
-            manager.delete_fact,
+            manager.remove_item if answer else manager.delete_fact,
             (NotImplementedError, KeyError, MemoryConflictError, MemoryCorruptionError, OSError),
             fact_id,
             user_id=user_id,
@@ -534,7 +625,9 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
     except OSError as exc:
         raise HTTPException(status_code=500, detail="Failed to delete memory fact.") from exc
 
-    return MemoryResponse(**memory_data)
+    if answer:
+        return await _item_answer(manager, selected_agent, memory_data)
+    return await asyncio.to_thread(memory_response, memory_data)
 
 
 @router.patch(
@@ -544,8 +637,9 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
     summary="Patch Memory Fact",
     description="Partially update a single saved memory fact by its fact id while preserving omitted fields.",
 )
+@_written_off_loop
 @require_permission("memory", "write")
-async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
+async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, request: Request, agent_name: str | None = None, answer: Literal["item"] | None = None) -> MemoryResponse:
     """Partially update a single fact manually."""
     user_id = _resolve_memory_user_id(request)
     manager, selected_agent = await memory_of_person(user_id, agent_name, write=True)
@@ -553,9 +647,9 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
     try:
         memory_data = await run_drained_write(
             "Update memory fact",
-            manager.update_fact,
+            manager.change_item if answer else manager.update_fact,
             (NotImplementedError, ValueError, KeyError, MemoryConflictError, MemoryCorruptionError, OSError),
-            fact_id=fact_id,
+            **({"item_id": fact_id} if answer else {"fact_id": fact_id}),
             content=body.content,
             category=body.category,
             confidence=body.confidence,
@@ -573,7 +667,63 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
     except OSError as exc:
         raise HTTPException(status_code=500, detail="Failed to update memory fact.") from exc
 
-    return MemoryResponse(**memory_data)
+    if answer:
+        return await _item_answer(manager, selected_agent, memory_data)
+    return await asyncio.to_thread(memory_response, memory_data)
+
+
+def _as_person(manager: MemoryManager, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What a person reads of items of their own memory. A memory that keeps origins has seen to it itself."""
+    return items if manager.shows_items else [seen_by(item, for_person) for item in items]
+
+
+async def _item_answer(manager: MemoryManager, agent_name: str | None, done: Any) -> Response:
+    def write() -> Response:
+        item = None if done.item is None else {**_as_person(manager, [done.item])[0], "agent_name": agent_name}
+        return written_json({"item": item, "total": done.total, "revision": done.revision})
+
+    return await asyncio.to_thread(write)
+
+
+async def _read_of_person(user_id: str, agent_name: str | None, label: str, read):
+    """One read of the items of a person's memory: *read* is given the manager and the names each call takes."""
+    manager, selected_agent = await memory_of_person(user_id, agent_name)
+    try:
+        return await asyncio.to_thread(read, manager, {"user_id": user_id, **_agent_scope_kwargs(selected_agent)})
+    except NotImplementedError:
+        raise _unsupported_501(manager, label) from None
+    except (MemoryConflictError, MemoryCorruptionError) as exc:
+        raise _map_memory_manager_error(exc) from exc
+    except MemoryReadError:
+        raise _unreadable_503() from None
+
+
+@router.get("/memory/items", summary="List Memory Facts", description="A page of the saved facts, the newest first; with `search`, those whose text holds it.")
+@require_permission("memory", "read")
+async def list_memory_items(request: Request, before: str | None = None, limit: int = Query(default=100, ge=1, le=100), search: str | None = None, agent_name: str | None = None) -> Response:
+    """The memories a person's page shows. Today that is one: the main chat's, or the named agent's."""
+    mark = _page_mark(before)
+
+    def read(manager, names):
+        page = manager.page(before=mark, search=search, limit=limit, **names)
+        # The summaries of the person stand once, above the first page of their own memory.
+        summary = page.summary if mark is None and agent_name is None else None
+        return page_answer(page, _as_person(manager, page.items), agent_name, summary=summary)
+
+    return await _read_of_person(_resolve_memory_user_id(request), agent_name, "list facts", read)
+
+
+@router.get("/memory/items/{item_id}", summary="Get Memory Fact", description="One saved fact by its id.")
+@require_permission("memory", "read")
+async def get_memory_item(item_id: str, request: Request, agent_name: str | None = None) -> Response:
+    def read(manager, names):
+        item = manager.read_item(item_id, **names)
+        return None if item is None else written_json({"item": {**_as_person(manager, [item])[0], "agent_name": agent_name}})
+
+    answer = await _read_of_person(_resolve_memory_user_id(request), agent_name, "read fact", read)
+    if answer is None:
+        raise HTTPException(status_code=404, detail=f"Memory fact '{item_id}' not found.")
+    return answer
 
 
 @router.get(
@@ -583,6 +733,7 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
     summary="Export Memory Data",
     description="Export one selected agent's memory as JSON, or the default bucket when agent_name is omitted.",
 )
+@_written_off_loop
 @require_permission("memory", "read")
 async def export_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Export the current memory data."""
@@ -594,7 +745,7 @@ async def export_memory(request: Request, agent_name: str | None = None) -> Memo
         "export memory",
         agent_name=selected_agent,
     )
-    return MemoryResponse(**memory_data)
+    return await asyncio.to_thread(memory_response, memory_data)
 
 
 @router.post(
@@ -607,6 +758,7 @@ async def export_memory(request: Request, agent_name: str | None = None) -> Memo
         "The request requires an explicit `facts` array. Omitting it returns HTTP 422, and an empty array clears the selected fact bucket."
     ),
 )
+@_written_off_loop
 @require_permission("memory", "write")
 async def import_memory(body: MemoryImportRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Import memory data, preserving shared summaries for a selected agent."""
@@ -636,7 +788,7 @@ async def import_memory(body: MemoryImportRequest, request: Request, agent_name:
     except (OSError, SQLAlchemyError) as exc:
         raise HTTPException(status_code=500, detail="Failed to import memory data.") from exc
 
-    return MemoryResponse(**memory_data)
+    return await asyncio.to_thread(memory_response, memory_data)
 
 
 @router.get(
@@ -696,6 +848,7 @@ async def get_memory_config_endpoint(request: Request) -> MemoryConfigResponse:
     summary="Get Memory Status",
     description="Retrieve memory configuration and one selected agent's data, using the default bucket when agent_name is omitted.",
 )
+@_written_off_loop
 @require_permission("memory", "read")
 async def get_memory_status(request: Request, agent_name: str | None = None) -> MemoryStatusResponse:
     """Get the memory system status including configuration and data.
@@ -722,5 +875,5 @@ async def get_memory_status(request: Request, agent_name: str | None = None) -> 
             manager_class=config.manager_class,
             backend_config=config.backend_config,
         ),
-        data=MemoryResponse(**memory_data),
+        data=await asyncio.to_thread(memory_response, memory_data),
     )

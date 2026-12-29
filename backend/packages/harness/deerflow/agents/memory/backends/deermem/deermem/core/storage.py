@@ -621,9 +621,13 @@ def learning_from(messages: list[Any], agent_name: str | None) -> Iterator[None]
 class MemoryStorage(abc.ABC):
     # True for a storage that stores single items, knows for whom it is bound, and gives
     # only what that reader may see. It then has ``shown`` (the whole memory), ``as_shown``
-    # (one item it loaded), ``add_item``, ``change_item``, ``remove_item``, ``read_item``,
+    # (one item it loaded), ``add_item``, ``change_item``, ``remove_item``, ``read_item``, ``page``,
     # ``to_choose`` (what a run's choice is made from) and ``note_given`` (what a run was given).
     keeps_items: bool = False
+
+    def keeps_items_of(self, user_id: str | None) -> bool:
+        """``keeps_items`` for this caller's memory; a storage can keep that of nobody in particular another way."""
+        return self.keeps_items
 
     def before_extraction(self, user_id: str | None = None) -> None:
         """Optional scope admission before any judging or model call."""

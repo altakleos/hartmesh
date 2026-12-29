@@ -19,7 +19,7 @@ from app.gateway.authz import require_permission
 from app.gateway.once_open import OnceOpen
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.features import DescribedOnceOpen
-from app.gateway.routers.memory import MemoryResponse, _unreadable_503
+from app.gateway.routers.memory import MemoryResponse, _page_mark, _unreadable_503, memory_full, page_answer, written_json
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from app.gateway.storable_text import storable_text
 from deerflow.agent_instances import agent_access, jobs
@@ -30,10 +30,12 @@ from deerflow.agent_instances.service import AgentInstances
 from deerflow.agent_instances.sharing import change_many, change_person, people_of
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManagerError, MemoryReadError
+from deerflow.agents.memory.pages import seen_by
 from deerflow.config import synth_start
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.job_catalog import MAX_NEEDS, read_job_text
 from deerflow.config.pack_list import Fault
+from deerflow.persistence.memory_item_fields import for_owner
 from deerflow.spaces.contract import PrincipalRef, SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FilesystemUnavailable
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -846,10 +848,10 @@ async def _present_memory(agents, result):
 
 async def _written_out(content, status_code=200):
     """The answer as text, made on a thread: a synth can remember thousands of facts, and the loop serves everybody."""
-    return await asyncio.to_thread(JSONResponse, content, status_code)
+    return await asyncio.to_thread(written_json, content, status_code)
 
 
-async def _memory_call(request, instance_id, operation, *, write=False, **kwargs):
+async def _instance_call(request, instance_id, operation, *, write=False, **kwargs):
     agents = await _service(request)
     actor = await _actor(request)
     try:
@@ -866,7 +868,44 @@ async def _memory_call(request, instance_id, operation, *, write=False, **kwargs
     except MemoryReadError:
         # The backend logged it; its own message stays out of the answer.
         raise _unreadable_503() from None
+    return manager, result
+
+
+async def _memory_call(request, instance_id, operation, *, write=False, **kwargs):
+    _manager, result = await _instance_call(request, instance_id, operation, write=write, **kwargs)
     return await _present_memory(await _service(request), result)
+
+
+async def _present_items(request, manager, items):
+    """Items as the owner reads them; a memory that keeps origins has left out what is not theirs."""
+    if not manager.shows_items:
+        items = await asyncio.to_thread(lambda: [seen_by(item, for_owner) for item in items])
+    return (await _present_memory(await _service(request), {"facts": items}))["facts"]
+
+
+async def _item_answer(request, manager, done, status_code=200):
+    item = None if done.item is None else {**(await _present_items(request, manager, [done.item]))[0], "agent_name": None}
+    return await _written_out({"item": item, "total": done.total, "revision": done.revision}, status_code)
+
+
+@router.get("/{instance_id}/memory/items")
+@require_permission("agents", "read")
+@require_permission("memory", "read")
+async def list_instance_memory_items(instance_id: str, request: Request, before: str | None = None, limit: int = Query(default=100, ge=1, le=100), search: str | None = None):
+    mark = _page_mark(before)
+    manager, page = await _instance_call(request, instance_id, "page", before=mark, search=search, limit=limit)
+    items = await _present_items(request, manager, page.items)
+    return await asyncio.to_thread(page_answer, page, items, None)
+
+
+@router.get("/{instance_id}/memory/items/{fact_id}")
+@require_permission("agents", "read")
+@require_permission("memory", "read")
+async def get_instance_memory_item(instance_id: str, fact_id: str, request: Request):
+    manager, item = await _instance_call(request, instance_id, "read_item", item_id=fact_id)
+    if item is None:
+        raise HTTPException(404, "Instance memory fact is unavailable")
+    return await _written_out({"item": {**(await _present_items(request, manager, [item]))[0], "agent_name": None}})
 
 
 @router.get("/{instance_id}/memory")
@@ -904,7 +943,12 @@ async def import_instance_memory(instance_id: str, body: ImportMemory, request: 
 @require_permission("agents", "write")
 @require_permission("memory", "write")
 @require_permission("memory", "read")
-async def create_instance_memory_fact(instance_id: str, body: CreateMemoryFact, request: Request):
+async def create_instance_memory_fact(instance_id: str, body: CreateMemoryFact, request: Request, answer: Literal["item"] | None = None):
+    if answer:
+        manager, done = await _instance_call(request, instance_id, "add_item", write=True, **body.model_dump())
+        if done.item is None:
+            raise memory_full(manager.item_limit)
+        return await _item_answer(request, manager, done, 201)
     document, fact_id = await _memory_call(request, instance_id, "create_fact", write=True, **body.model_dump())
     return await _written_out({"memory": document, "fact_id": fact_id}, 201)
 
@@ -913,7 +957,10 @@ async def create_instance_memory_fact(instance_id: str, body: CreateMemoryFact, 
 @require_permission("agents", "write")
 @require_permission("memory", "write")
 @require_permission("memory", "read")
-async def update_instance_memory_fact(instance_id: str, fact_id: str, body: UpdateMemoryFact, request: Request):
+async def update_instance_memory_fact(instance_id: str, fact_id: str, body: UpdateMemoryFact, request: Request, answer: Literal["item"] | None = None):
+    if answer:
+        manager, done = await _instance_call(request, instance_id, "change_item", write=True, item_id=fact_id, **body.model_dump(exclude_unset=True))
+        return await _item_answer(request, manager, done)
     return await _written_out(await _memory_call(request, instance_id, "update_fact", write=True, fact_id=fact_id, **body.model_dump(exclude_unset=True)))
 
 
@@ -921,5 +968,8 @@ async def update_instance_memory_fact(instance_id: str, fact_id: str, body: Upda
 @require_permission("agents", "write")
 @require_permission("memory", "write")
 @require_permission("memory", "read")
-async def delete_instance_memory_fact(instance_id: str, fact_id: str, request: Request):
+async def delete_instance_memory_fact(instance_id: str, fact_id: str, request: Request, answer: Literal["item"] | None = None):
+    if answer:
+        manager, done = await _instance_call(request, instance_id, "remove_item", write=True, item_id=fact_id)
+        return await _item_answer(request, manager, done)
     return await _written_out(await _memory_call(request, instance_id, "delete_fact", write=True, fact_id=fact_id))

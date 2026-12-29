@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.message import add_messages
-from sqlalchemy import event, insert, select, update
+from sqlalchemy import event, func, insert, select, update
 from test_agent_conversations import join
 from test_agent_instances import instances as instances
 from test_person_memory_names import DEFAULT, INVENTED
@@ -25,7 +25,8 @@ from test_synth_memory_names import pottery as pottery
 
 from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.agent_instances.memory import InstanceMemory
-from deerflow.agents.memory import clearings, copies
+from deerflow.agents.memory import clearings, copies, database_storage
+from deerflow.agents.memory.database_pool import MemoryPool, MemoryUnavailable
 from deerflow.agents.memory.manager import MemoryReadError, memory_execution_scope
 from deerflow.agents.middlewares import dynamic_context_middleware as middleware_module
 from deerflow.agents.middlewares.dynamic_context_middleware import DynamicContextMiddleware, _held_copy, _note_holder
@@ -33,7 +34,8 @@ from deerflow.agents.middlewares.system_message_coalescing_middleware import Sys
 from deerflow.config import app_config
 from deerflow.persistence import memory_items, memory_uses
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
-from deerflow.persistence.memory_items import MemoryItemRow, same_text
+from deerflow.persistence.memory_items import MemoryItemRow, PersonMemoryMarkRow, same_text
+from deerflow.persistence.user.model import UserRow
 from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY
 
 pytestmark = pytest.mark.asyncio
@@ -752,6 +754,159 @@ async def test_a_synths_memory_in_a_service_is_renewed_by_a_clearing_alone(potte
     assert KILN not in (chat.copy or "")
     chat.answer()
     assert await chat.start() is None
+
+
+# ── A person's memory in rows ──────────────────────────────────────────────
+
+
+@pytest_asyncio.fixture
+async def people(pottery, monkeypatch):
+    """People's memories in the database, as they are once they have been moved."""
+    async with pottery.database.begin() as connection:
+        await connection.run_sync(PersonMemoryMarkRow.__table__.create, checkfirst=True)
+        url = pottery.database.url.set(drivername="sqlite")
+        if connection.dialect.name == "postgresql":
+            schema = await connection.scalar(select(func.current_schema()))
+            url = url.set(drivername="postgresql+psycopg", query={"options": f"-c search_path={schema}"})
+    pools = []
+
+    def make(config):
+        pools.append(MemoryPool(url.render_as_string(hide_password=False)))
+        return database_storage.DatabaseMemoryStorage(config, pools[-1])
+
+    monkeypatch.setattr(database_storage, "storage_hook", lambda _memory: {"make_storage": make})
+
+    async def use(texts=(KILN, SHELF, APRON), agent_name=None, **settings):
+        await pottery.use(DEFAULT, **settings)
+        ids = [(await person_memory(pottery, "create_fact", text, agent_name=agent_name))[1] for text in texts]
+        return pottery, ids
+
+    yield use
+    async with asyncio.timeout(30):
+        while memory_uses.NOTES._writing:
+            await asyncio.sleep(0.02)
+    for pool in pools:
+        await asyncio.to_thread(pool.close)
+
+
+async def turn_of(shop, text="Good morning", agent_name=None):
+    return await Conversation(shop, synth=False, agent_name=agent_name).turn(text)
+
+
+@pytest.mark.parametrize("agent_name", [None, "helper"])
+@pytest.mark.parametrize("change", ["corrected", "deleted", "cleared", "imported", "all cleared"])
+async def test_a_persons_items_are_followed_as_a_synths(people, change, agent_name):
+    shop, ids = await people(agent_name=agent_name)
+    chat, other = await turn_of(shop, agent_name=agent_name), await turn_of(shop, agent_name="another")
+    assert KILN in chat.copy and SHELF in chat.copy and other.copy is None
+    assert set(chat.note["names"]) == {agent_name or ""} and {id_ for _, id_, *_ in chat.note["items"]} == set(ids)
+    assert not any(text in json.dumps(chat.note) for text in (KILN, SHELF, APRON))
+    await person_memory(shop, "create_fact", "The clay is delivered on Fridays", agent_name=agent_name)
+    assert await chat.start() is None, "learned since"
+    chat.answer()
+    scope = {"agent_name": agent_name}
+    if change == "corrected":
+        await person_memory(shop, "update_fact", ids[0], "The kiln is fired on Thursdays", **scope)
+    elif change == "deleted":
+        await person_memory(shop, "delete_fact", ids[0], **scope)
+    elif change == "imported":
+        await person_memory(shop, "import_memory", {"facts": [{"id": "new", "content": "The kiln is fired on Thursdays", "category": "context", "confidence": 0.5}]}, **scope)
+    else:
+        await clear(shop, agent_name if change == "cleared" else None)
+    # Without a name everything of this person's is cleared.
+    await chat.start()
+    assert KILN not in (chat.copy or "") and ("Thursdays" in (chat.copy or "")) == (change in ("corrected", "imported"))
+    assert (SHELF in (chat.copy or "")) == (change in ("corrected", "deleted")) and not chat.thinking()
+    chat.answer()
+    assert await chat.start() is None, "once"
+
+
+async def test_a_clearing_between_the_two_reads_of_a_persons_memory_is_found_by_the_next_look(people, monkeypatch):
+    shop, _ids = await people()
+    real, done = database_storage.memory_items.to_choose, []
+
+    def with_clearing(memory, **options):
+        if not done:
+            done.append(1)
+            shop.backend().clear_memory(user_id="alice")
+            shop.backend().create_fact("The clay is delivered on Fridays", user_id="alice")
+        return real(memory, **options)
+
+    monkeypatch.setattr(database_storage.memory_items, "to_choose", with_clearing)
+    chat = await turn_of(shop)
+    assert done and KILN not in chat.copy and "Fridays" in chat.copy
+    before = chat.note
+    await chat.start()
+    assert chat.note != before and "Fridays" in chat.copy
+
+
+async def test_what_a_person_is_given_counts_as_used_once_a_day(people, monkeypatch):
+    shop, ids = await people([KILN])
+
+    async def last_used():
+        async with shop.sf() as session:
+            return (await session.scalars(select(MemoryItemRow.used_at).where(MemoryItemRow.id == ids[0]))).one()
+
+    async def is_used():
+        return await last_used() > LONG_AGO
+
+    for again in (False, True):
+        async with shop.sf() as session, session.begin():
+            await session.execute(update(MemoryItemRow).values(used_at=LONG_AGO))
+        if not again:
+            chat = await Conversation(shop, synth=False).turn("When is the kiln fired?")
+        else:
+            assert await chat.start("When is the kiln fired?") is None
+        await until(is_used)
+        chat.answer()
+    monkeypatch.setattr(memory_uses.NOTES, "put", lambda _write: pytest.fail("It was used today"))
+    assert await chat.start("When is the kiln fired?") is None and "missing" not in chat.note
+
+
+async def test_a_persons_rows_that_cannot_be_read_are_left_out_and_come_back(people, monkeypatch):
+    shop, _ids = await people()
+    chat = await turn_of(shop)
+    with monkeypatch.context() as away:
+        away.setattr(MemoryPool, "read", lambda *_args: (_ for _ in ()).throw(MemoryUnavailable("away")))
+        await chat.start()
+        assert chat.copy is None and chat.note["missing"] is True and not chat.thinking()
+        chat.answer()
+    await chat.start()
+    assert KILN in chat.copy and "missing" not in chat.note
+
+
+async def test_a_copy_from_before_a_persons_memory_was_moved_is_made_anew(people, monkeypatch):
+    shop, _ids = await people()
+    with monkeypatch.context() as before:
+        before.setattr(database_storage, "storage_hook", lambda _memory: {})
+        await shop.use(DEFAULT)
+        await person_memory(shop, "create_fact", "Only in the files")
+        chat = await turn_of(shop)
+        assert "Only in the files" in chat.copy
+    await shop.use(DEFAULT)
+    await chat.start()
+    assert KILN in chat.copy and "Only in the files" not in chat.copy
+    chat.answer()
+    assert await chat.start() is None
+
+
+async def test_in_tool_mode_a_person_is_given_no_copy_of_rows(people):
+    shop, _ids = await people()
+    chat = await turn_of(shop)
+    await shop.use(DEFAULT, mode="tool")
+    await chat.start()
+    assert chat.copy is None
+    chat.answer()
+    assert await chat.start() is None
+
+
+async def test_a_deleted_account_gives_no_run_its_rows(people):
+    shop, _ids = await people()
+    chat = await turn_of(shop)
+    async with shop.sf() as session, session.begin():
+        await session.execute(update(UserRow).where(UserRow.id == "alice").values(released_at=datetime.now(UTC)))
+    await chat.start()
+    assert chat.copy is None and (await turn_of(shop)).copy is None
 
 
 # ── What a start costs ─────────────────────────────────────────────────────

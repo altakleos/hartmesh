@@ -1,0 +1,196 @@
+"""What the storages of people's and of synths' memories do alike with the items in the database.
+
+Each of the two says who may (``_admitted``), for whom it is bound (``_typed``,
+``_thread``, ``_see``) and how it reads a whole memory; the rest is here, once.
+The rows themselves are ``persistence/memory_items.py``.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Collection, Mapping, Sequence
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Stored, digest
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
+from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
+from deerflow.persistence import memory_items
+from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_run, known_origin
+from deerflow.persistence.memory_items import Held, MemoryItemRow
+
+# Set while an import runs: its one change replaces the memory, and its answer has the host's fields.
+importing: ContextVar[bool] = ContextVar("memory_import", default=False)
+
+
+class ItemStorage(MemoryStorage):
+    """The calls on single items, for one kind of memory. Its subclass gives the methods that raise here."""
+
+    keeps_items = True
+    _config: Any
+
+    # ── What the subclass says ───────────────────────────────────────────
+    @property
+    def _typed(self) -> bool:
+        """Whether a person acts on a page here, who types what is added; otherwise it is a run."""
+        raise NotImplementedError
+
+    @property
+    def _thread(self) -> str | None:
+        """The conversation of the run."""
+        raise NotImplementedError
+
+    @property
+    def _see(self) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
+        """``for_run``, ``for_owner`` or ``for_person``."""
+        raise NotImplementedError
+
+    def _actor(self, user_id: str | None) -> str:
+        """The account of whoever acts."""
+        raise NotImplementedError
+
+    def _items_scope(self, agent_name: str | None, user_id: str | None) -> dict[str, str | None]:
+        raise NotImplementedError
+
+    def _admitted(self, work: Callable[[Session, Held], Any], agent_name: str | None, user_id: str | None, *, write: bool, accounts: Collection[str] = ()) -> Any:
+        """``work(session, held)`` in one transaction, if this use is allowed. Only a write has the memory's row for sure, and it holds *accounts*."""
+        raise NotImplementedError
+
+    def _read(self, agent_name: str | None, user_id: str | None, *, whole: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """What the memory's own row says, and all items."""
+        raise NotImplementedError
+
+    def _listed(self, agent_name: str | None, user_id: str | None) -> Sequence[Any]:
+        """The ``text_rows`` of every item."""
+        raise NotImplementedError
+
+    # ── For whom it is bound ─────────────────────────────────────────────
+    def as_shown(self, item: Mapping[str, Any]) -> dict[str, Any]:
+        """An item as ``load`` gives it, or with the host's fields, with what this reader may see of it."""
+        see = self._see
+        return see(item if "origin" in item or see is for_run else {**item, "origin": known_origin(item)})
+
+    def shown(self, agent_name: str | None = None, *, user_id: str | None = None) -> dict[str, Any]:
+        """The whole memory as this reader may see it."""
+        document, items = self._read(agent_name, user_id, whole=self._see is not for_run)
+        return {**document, "facts": [self.as_shown(item) for item in items]}
+
+    # ── One item ─────────────────────────────────────────────────────────
+    def _act(self, operation, *args, agent_name, user_id, message=None, **more):
+        """Do one thing with one item now; the outcome, the item as this reader may see it, how many there are and the revision."""
+        typed, actor = self._typed, self._actor(user_id)
+        thread = None if typed else self._thread
+
+        def act(session, held):
+            # Now that it is its turn: of two at once the later one has the later time.
+            at = datetime.now(UTC).isoformat()
+            origin = Origin(HAND, at, by_id=actor) if typed else Origin(REPLY, at, thread=thread, message=message)
+            done = operation(session, held, *args, origin=origin, **more)
+            item = memory_items.read_items(session, held.memory, {done.id}, whole=True) if done.id else []
+            return done.outcome, item, memory_items.count_items(session, held.memory), held.row.revision
+
+        outcome, item, total, revision = self._admitted(act, agent_name, user_id, write=True, accounts=(actor,) if typed else ())
+        return outcome, self.as_shown(item[0]) if item else None, total, revision
+
+    def add_item(self, content, category, confidence, *, message=None, agent_name=None, user_id=None):
+        room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
+        scope = self._items_scope(agent_name, user_id)
+        outcome, *answer = self._act(memory_items.add_item, content, category=category, confidence=confidence, scope=scope, message=message, agent_name=agent_name, user_id=user_id, **room)
+        if outcome == memory_items.THERE and not self._typed:
+            raise ValueError("Duplicate fact")
+        return answer
+
+    def _act_on(self, item_id, operation, *, agent_name, user_id, **more):
+        """``_act`` on an item that is there; ``KeyError`` if it isn't."""
+        return self._act(operation, item_id, agent_name=agent_name, user_id=user_id, **more)[1:]
+
+    def change_item(self, item_id, content, category, confidence, *, revision=None, message=None, agent_name=None, user_id=None):
+        new = {"content": content, "category": category, "confidence": confidence, "scope": self._items_scope(agent_name, user_id)}
+        return self._act_on(item_id, memory_items.change_item, revision=revision, message=message, agent_name=agent_name, user_id=user_id, **new)
+
+    def remove_item(self, item_id, *, revision=None, message=None, agent_name=None, user_id=None):
+        return self._act_on(item_id, memory_items.remove_item, revision=revision, message=message, agent_name=agent_name, user_id=user_id)
+
+    def read_item(self, item_id, *, agent_name=None, user_id=None):
+        found = self._admitted(lambda session, held: memory_items.read_items(session, held.memory, memory_items.findable(item_id), whole=True), agent_name, user_id, write=False)
+        return self.as_shown(found[0]) if found else None
+
+    # ── A page ───────────────────────────────────────────────────────────
+    def page(self, *, before, search, limit, agent_name=None, user_id=None):
+        """A page of the items, the newest first, as this reader may see them."""
+        most, query = self._config.max_facts, searched(search)
+        found, after, counts, rows = 0, None, None, []
+        if query:
+            listed = self._listed(agent_name, user_id)
+            counts = (len(listed), sum(row.expires_at is None for row in listed), sum(row.expires_at is None and row.by_hand for row in listed))
+            page, found, after = cut((Entry(row.made_at, row.n, row.id, row.text) for row in listed), before=before, query=query, limit=limit)
+            if page:
+                numbers = [entry.order for entry in page]
+                rows = self._admitted(lambda session, held: memory_items.rows_numbered(session, held.memory, numbers), agent_name, user_id, write=False)
+        else:
+
+            def read(session, held):
+                return memory_items.page_counts(session, held.memory), memory_items.page_rows(session, held.memory, before=before, limit=limit + 1)
+
+            counts, rows = self._admitted(read, agent_name, user_id, write=False)
+            found, more, rows = counts[0], len(rows) > limit, rows[:limit]
+            after = mark_of(rows[-1].made_at, rows[-1].id) if more else None
+        total, lasting, typed = counts
+        items = [self.as_shown(item) for item in memory_items.items_of(rows, whole=True)]
+        return MemoryPage(items=items, found=found, total=total, limit=most, full=lasting >= most, only_by_hand=lasting >= most and typed == lasting, next=after)
+
+    # ── A file ───────────────────────────────────────────────────────────
+    def _imported(self, user_id: str | None) -> Origin | None:
+        """What the items of the change under way come from, if that is an import."""
+        return Origin(IMPORT, datetime.now(UTC).isoformat(), by_id=self._actor(user_id)) if importing.get() else None
+
+    def replace_from_import(self, memory_data, *, agent_name, user_id, updater):
+        """Put the facts of a file in place of the memory, checked and limited by *updater*.
+
+        An import brings facts and nothing else: no summary of anyone, and no conversation a fact was learned in.
+        The thread ids of an export (or of anybody's document) are not kept; what somebody imports is theirs.
+        """
+        if isinstance(memory_data, dict):
+            facts = memory_data.get("facts")
+            memory_data = {
+                **memory_data,
+                "user": {},
+                "history": {},
+                **({"facts": [{**fact, "source": "import"} if isinstance(fact, dict) else fact for fact in facts]} if isinstance(facts, list) else {}),
+            }
+        token = importing.set(True)
+        try:
+            document = updater.import_memory_data(memory_data, agent_name=agent_name, user_id=user_id, replace_shared_summaries=True)
+        finally:
+            importing.reset(token)
+        return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
+
+    # ── A run's choice ───────────────────────────────────────────────────
+    @staticmethod
+    def _stored(name: str, rows: Sequence[Any], cleared: str, *, earlier: bool) -> Stored:
+        """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing."""
+        items = tuple(Item(name, row.id, row.text, row.category, row.confidence, row.used_at, by_hand=row.by_hand, made_on=row.made_at.date(), expires_at=row.expires_at, words=row.words or None, cutter=row.cutter or None) for row in rows)
+        avoid = {(name, row.id): row.avoid for row in rows if row.avoid and row.avoid.strip()}
+        old = {(name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
+        return Stored(name, items, cleared, avoid, old)
+
+    # ── Use ──────────────────────────────────────────────────────────────
+    def get_fact_usage(self, *, agent_name, user_id=None):
+        """When each fact was last used, as one use: a row keeps the time and no count."""
+
+        def read(session, held):
+            return session.execute(select(MemoryItemRow.id, MemoryItemRow.used_at).where(memory_items.where(held.memory))).all()
+
+        return {id_: {"accessCount": 1, "accessHeat": 1.0, "lastAccessedAt": used_at.isoformat()} for id_, used_at in self._admitted(read, agent_name, user_id, write=False)}
+
+    def record_capacity_eviction(self, decision, *, max_facts, agent_name, user_id=None, occurred_at=None, shadow_decision=None):
+        """Note the ids of what was dropped, as ``memory_items.make_room`` does."""
+        most = min(memory_items.NOTES_OF_DROPPED, self._config.eviction_audit_max_entries)
+        if not decision.evicted or most == 0:
+            return
+        ids = [item.fact_id for item in decision.evicted]
+        self._admitted(lambda _session, held: memory_items.note_dropped(held, ids, max_facts, most=most), agent_name, user_id, write=True)

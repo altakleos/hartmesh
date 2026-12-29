@@ -36,6 +36,7 @@ from typing import Any, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
+from deerflow.agents.memory.pages import MemoryPage, PageMark, page_of, summaries_of
 from deerflow.config.memory_config import get_memory_config
 
 logger = logging.getLogger(__name__)
@@ -161,7 +162,13 @@ class MemoryDuplicateFactIdError(ValueError):
 
 
 class MemoryReadError(MemoryManagerError):
-    """A required memory read failed, so callers must not continue without it."""
+    """A required memory read failed, so callers must not continue without it.
+
+    A subclass with ``run_goes_on`` allows a run to start without its memory; for
+    every other reader the read has failed all the same.
+    """
+
+    run_goes_on = False
 
 
 class MemoryConflictError(MemoryManagerError):
@@ -223,6 +230,19 @@ class MemoryItemAnswer:
     item: dict[str, Any] | None
     total: int
     revision: int
+
+
+@dataclass(frozen=True)
+class MemoryReader:
+    """Who uses a person's memory: the *person* on a page, who types what is added, or a run, in its *thread*."""
+
+    person: bool = False
+    thread: str | None = None
+
+
+def bound_for(manager: MemoryManager, reader: MemoryReader) -> MemoryManager:
+    """*manager* for one reader, if it gives each only what they may see."""
+    return manager.read_by(reader) if getattr(manager, "shows_items", False) is True else manager
 
 
 def _answer(document: dict[str, Any], item_id: str | None) -> MemoryItemAnswer:
@@ -835,6 +855,41 @@ class MemoryManager(BaseModel):
     ) -> dict[str, Any] | None:
         """One item as whoever this is bound for may see it; ``None`` if there is none."""
         return _answer(self.get_memory(agent_name=agent_name, user_id=user_id), item_id).item
+
+    # ── Items a page at a time ──────────────────────────────────────────
+    @property
+    def shows_items(self) -> bool:
+        """Whether :meth:`page`, :meth:`read_item` and the one-item calls give items with only what their reader may see."""
+        return False
+
+    def read_by(self, reader: MemoryReader) -> MemoryManager:
+        """This memory for one reader, where :attr:`shows_items`. Unbound, it shows no more than a run may see."""
+        return self
+
+    @property
+    def item_limit(self) -> int | None:
+        """The most items one memory holds, where the backend has such a number."""
+        return None
+
+    def page(
+        self,
+        *,
+        before: PageMark | None = None,
+        search: str | None = None,
+        limit: int = 100,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> MemoryPage:
+        """Up to *limit* items after *before*, the newest first; with *search*, those whose text holds it.
+
+        Default: cut from the whole memory of :meth:`get_memory`.
+        """
+        document = self.get_memory(agent_name=agent_name, user_id=user_id)
+        found = page_of(document.get("facts") or [], before=before, search=search, limit=limit)
+        found.summary = summaries_of(document)
+        found.limit = self.item_limit
+        found.full = found.limit is not None and found.total >= found.limit
+        return found
 
     def _require_revision(self, item_id: str, revision: int | None, **scope: str | None) -> None:
         if revision is None:
@@ -1573,7 +1628,9 @@ def _get_host_memory_manager() -> MemoryManager:
         # backend-agnostic -- it no longer knows which hooks a backend needs).
         # An explicit value in backend_config still wins (from_config's merge
         # skips keys already present).
-        host_hooks = _collect_host_hooks()
+        from deerflow.agents.memory.database_storage import storage_hook
+
+        host_hooks = _collect_host_hooks() | storage_hook(cfg)
         # ``mode`` mirrors host MemoryConfig.mode so the invariant validator
         # (mode=="tool" requires search) can fire on the factory path too.
         try:

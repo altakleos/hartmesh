@@ -21,7 +21,6 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import asynccontextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -32,15 +31,14 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Stored, digest
-from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage, MemoryStorageCorruption, handed_over_at, normalize_memory_data
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
+from deerflow.agents.memory.item_storage import ItemStorage, importing
 from deerflow.agents.memory.removals import class_takes_names, takes_names
 from deerflow.persistence import memory_items, memory_uses
 from deerflow.persistence.agent_instances import memory_marks
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.memory_clearings import Clearing
-from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_owner, for_run, known_origin
-from deerflow.persistence.memory_items import MemoryItemRow
+from deerflow.persistence.memory_item_fields import for_owner, for_run
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
 from deerflow.utils.file_io import FileWorkerCannotWait, await_drained, refuse_file_worker
@@ -54,7 +52,8 @@ _USE_NOTED_WITHIN = 60
 _AT_ONCE = 200
 # How many facts a read for a run brings to the host's loop at once.
 _READ_AT_ONCE = 500
-_replacement = ContextVar("instance_memory_replacement", default=None)
+# How many texts a search reads with one statement.
+_SEARCHED_AT_ONCE = 1000
 
 # The owner's routes wait here for the host's loop. To answer, the loop can need
 # a file-pool thread (the settings about sign-in) and one of the default pool
@@ -370,9 +369,8 @@ def _bridge(loop, coroutine):
     return asyncio.run_coroutine_threadsafe(coroutine, loop).result()
 
 
-class SqlMemoryStorage(MemoryStorage):
+class SqlMemoryStorage(ItemStorage):
     isolated_summaries = True
-    keeps_items = True
 
     def __init__(self, service, scope):
         self.service, self.scope = service, scope
@@ -389,37 +387,34 @@ class SqlMemoryStorage(MemoryStorage):
     def _call(self, *, write, operation=None, in_session=None, check_epoch=True, accounts=()):
         return self.service.admit(self.scope, write=write, operation=operation, in_session=in_session, check_epoch=check_epoch, accounts=accounts)
 
-    # ── For whom it is bound ─────────────────────────────────────────────
+    # ── What ``ItemStorage`` asks ────────────────────────────────────────
     # A run has an execution. Without one it is the owner, on the page, who types what is added.
-    def as_shown(self, item):
-        """An item as ``load`` gives it, or with the host's fields for the owner, with what this reader may see of it."""
-        return for_run(item) if self.scope.execution is not None else for_owner(item if "origin" in item else {**item, "origin": known_origin(item)})
+    @property
+    def _typed(self):
+        return self.scope.execution is None
 
-    def shown(self, agent_name=None, *, user_id=None):
-        """The whole memory as this reader may see it."""
-        document, items = self._read(agent_name, user_id, whole=self.scope.execution is None)
-        return {**document, "facts": [self.as_shown(item) for item in items]}
+    @property
+    def _thread(self):
+        return self.scope.execution.thread_id
 
-    # ── One item ─────────────────────────────────────────────────────────
-    def _act(self, operation, *args, message=None, **more):
-        """Do one thing with one item now; the outcome, the item as this reader may see it, how many there are and the revision."""
-        execution, actor = self.scope.execution, self.scope.actor.subject_id
-        accounts = (actor,) if execution is None else ()
+    @property
+    def _see(self):
+        return for_owner if self._typed else for_run
 
-        def act(session, held):
-            # Now that it is its turn: of two at once the later one has the later time.
-            at = datetime.now(UTC).isoformat()
-            origin = Origin(HAND, at, by_id=actor) if execution is None else Origin(REPLY, at, thread=execution.thread_id, message=message)
-            done = operation(session, held, *args, origin=origin, **more)
-            item = memory_items.read_items(session, held.memory, {done.id}, whole=True) if done.id else []
-            return done.outcome, item, memory_items.count_items(session, held.memory), held.row.revision
+    def _actor(self, user_id):
+        return self.scope.actor.subject_id
 
-        outcome, item, total, revision = self._call(write=True, operation=act, accounts=accounts)
-        return outcome, self.as_shown(item[0]) if item else None, total, revision
+    def _items_scope(self, agent_name, user_id):
+        return {"instanceId": self.scope.instance.id}
 
-    def _act_on(self, item_id, operation, **more):
+    def _admitted(self, work, agent_name, user_id, *, write, accounts=()):
+        self._scope_args(agent_name, user_id)
+        return self._call(write=write, operation=work, accounts=accounts)
+
+    def _act_on(self, item_id, operation, *, agent_name, user_id, **more):
+        self._scope_args(agent_name, user_id)
         try:
-            return self._act(operation, item_id, **more)[1:]
+            return super()._act_on(item_id, operation, agent_name=agent_name, user_id=user_id, **more)
         except AgentDenied:
             # A paused synth's memory can be read and not changed. Whoever may read it is told
             # that an item is not there; the read refuses anybody else as the change did.
@@ -427,30 +422,20 @@ class SqlMemoryStorage(MemoryStorage):
                 raise KeyError(item_id) from None
             raise
 
-    def add_item(self, content, category, confidence, *, message=None, agent_name=None, user_id=None):
+    def _listed(self, agent_name, user_id):
+        """Read a slice at a time, so the loop serves others between two."""
         self._scope_args(agent_name, user_id)
-        room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
-        outcome, *answer = self._act(memory_items.add_item, content, category=category, confidence=confidence, scope=self._items_scope, message=message, **room)
-        if outcome == memory_items.THERE and self.scope.execution is not None:
-            raise ValueError("Duplicate fact")
-        return answer
 
-    def change_item(self, item_id, content, category, confidence, *, revision=None, message=None, agent_name=None, user_id=None):
-        self._scope_args(agent_name, user_id)
-        return self._act_on(item_id, memory_items.change_item, content=content, category=category, confidence=confidence, revision=revision, scope=self._items_scope, message=message)
+        async def read(session, held):
+            listed, after = [], None
+            while True:
+                part = await session.run_sync(memory_items.text_rows, held.memory, after=after, limit=_SEARCHED_AT_ONCE)
+                listed += part
+                if len(part) < _SEARCHED_AT_ONCE:
+                    return listed
+                after = part[-1]
 
-    def remove_item(self, item_id, *, revision=None, message=None, agent_name=None, user_id=None):
-        self._scope_args(agent_name, user_id)
-        return self._act_on(item_id, memory_items.remove_item, revision=revision, message=message)
-
-    def read_item(self, item_id, *, agent_name=None, user_id=None):
-        self._scope_args(agent_name, user_id)
-        found = self._call(write=False, operation=lambda session, held: memory_items.read_items(session, held.memory, memory_items.findable(item_id), whole=True))
-        return self.as_shown(found[0]) if found else None
-
-    @property
-    def _items_scope(self):
-        return {"instanceId": self.scope.instance.id}
+        return self._call(write=False, in_session=read)
 
     def before_extraction(self, user_id=None):
         self._call(write=True, operation=lambda _session, _memory: None)
@@ -491,7 +476,7 @@ class SqlMemoryStorage(MemoryStorage):
 
     def load(self, agent_name=None, *, user_id=None):
         # An import answers with what it reads at its end, and its owner sees the host's fields too.
-        document, items = self._read(agent_name, user_id, whole=_replacement.get() is self)
+        document, items = self._read(agent_name, user_id, whole=importing.get())
         return {**document, "facts": items}
 
     def to_choose(self, *, agent_name=None, user_id=None, earlier=False):
@@ -503,13 +488,9 @@ class SqlMemoryStorage(MemoryStorage):
             return held.row.epoch, [row async for part in found.partitions() for row in part]
 
         epoch, rows = self._call(write=False, in_session=read)
-        memory = self.scope.instance.id
-        items = tuple(Item(memory, row.id, row.text, row.category, row.confidence, row.used_at, by_hand=row.by_hand, made_on=row.made_at.date(), expires_at=row.expires_at, words=row.words or None, cutter=row.cutter or None) for row in rows)
-        avoid = {(memory, row.id): row.avoid for row in rows if row.avoid and row.avoid.strip()}
-        old = {(memory, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
-        return Stored(memory, items, str(epoch), avoid, old)
+        return self._stored(self.scope.instance.id, rows, str(epoch), earlier=earlier)
 
-    def note_given(self, used):
+    def note_given(self, used, *, agent_name=None, user_id=None):
         self.service.note_given(self.scope, used)
 
     def reload(self, agent_name=None, *, user_id=None):
@@ -520,12 +501,10 @@ class SqlMemoryStorage(MemoryStorage):
         self._scope_args(agent_name, user_id)
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("Invalid fact changes")
-        importing, parts = _replacement.get() is self, _parts(change_set)
-        importer = self.scope.actor.subject_id
-        imported = Origin(IMPORT, datetime.now(UTC).isoformat(), by_id=importer) if importing else None
+        imported, parts = self._imported(user_id), _parts(change_set)
 
         async def apply(session, held):
-            if importing and not self.scope.management_write:
+            if imported and not self.scope.management_write:
                 raise AgentDenied("Memory replacement requires current management admission")
             row, before, stored = held.row, held.row.revision, []
             expected = expected_manifest_revision
@@ -534,24 +513,24 @@ class SqlMemoryStorage(MemoryStorage):
                     memory_items.apply_changes,
                     held,
                     part,
-                    scope=self._items_scope,
+                    scope=self._items_scope(agent_name, user_id),
                     expected_revision=expected,
                     rebase=allow_manifest_rebase,
                     # Only a file says which facts its owner typed. Any other caller sends facts as it read them.
-                    take_by_hand=importing,
+                    take_by_hand=imported is not None,
                     imported=imported,
                 )
                 expected = row.revision
             # One change, however many parts it had.
             row.revision = min(row.revision, before + 1)
-            if importing:
+            if imported:
                 _start_anew(row)
                 if row.revision != before:
                     _forget_what_was_said(row)
             state = memory_items.document_without_items(row)
             return {"complete": False, **{key: state[key] for key in ("version", "revision", "lastUpdated")}, "upsertedFacts": stored, "deletedFactIds": list(change_set.get("deletes") or [])}
 
-        return self._call(write=True, in_session=apply, accounts=(importer,) if importing else ())
+        return self._call(write=True, in_session=apply, accounts=(imported.by_id,) if imported else ())
 
     def save(self, memory_data, agent_name=None, *, user_id=None, expected_revision=None):
         current = self.load(agent_name, user_id=user_id)
@@ -590,50 +569,14 @@ class SqlMemoryStorage(MemoryStorage):
         return document
 
     def replace_from_import(self, memory_data, *, agent_name, user_id, updater):
-        """Validate/cap through the existing updater, then retire older jobs.
-
-        An import brings facts and nothing else: no summary of anyone, and no conversation a fact was learned in.
-        The thread ids of an export (or of anybody's document) are not kept; what the owner imports is the owner's.
-        """
         if len(json.dumps(memory_data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_IMPORT_BYTES:
             raise ValueError("The instance memory import exceeds 4 MiB")
-        if isinstance(memory_data, dict):
-            facts = memory_data.get("facts")
-            memory_data = {
-                **memory_data,
-                "user": {},
-                "history": {},
-                **({"facts": [{**fact, "source": "import"} if isinstance(fact, dict) else fact for fact in facts]} if isinstance(facts, list) else {}),
-            }
-        token = _replacement.set(self)
-        try:
-            document = updater.import_memory_data(memory_data, agent_name=agent_name, user_id=user_id, replace_shared_summaries=True)
-        finally:
-            _replacement.reset(token)
-        return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
-
-    def get_fact_usage(self, *, agent_name, user_id=None):
-        """When each fact was last used, as one use: a row keeps the time and no count."""
-        self._scope_args(agent_name, user_id)
-
-        def read(session, held):
-            return session.execute(select(MemoryItemRow.id, MemoryItemRow.used_at).where(memory_items.where(held.memory))).all()
-
-        return {id_: {"accessCount": 1, "accessHeat": 1.0, "lastAccessedAt": used_at.isoformat()} for id_, used_at in self._call(write=False, operation=read)}
+        return super().replace_from_import(memory_data, agent_name=agent_name, user_id=user_id, updater=updater)
 
     def record_fact_accesses(self, fact_ids, *, agent_name, user_id=None, accessed_at=None):
         """Handed to a thread of its own, so that whoever found the facts does not wait."""
         self._scope_args(agent_name, user_id)
         memory_uses.NOTES.put(partial(self.service.note_use, self.scope, frozenset(fact_ids), accessed_at or datetime.now(UTC)))
-
-    def record_capacity_eviction(self, decision, *, max_facts, agent_name, user_id=None, occurred_at=None, shadow_decision=None):
-        """Note the ids of what was dropped, as ``memory_items.make_room`` does."""
-        self._scope_args(agent_name, user_id)
-        most = min(memory_items.NOTES_OF_DROPPED, self._config.eviction_audit_max_entries)
-        if not decision.evicted or most == 0:
-            return
-        ids = [item.fact_id for item in decision.evicted]
-        self._call(write=True, operation=lambda _session, held: memory_items.note_dropped(held, ids, max_facts, most=most))
 
 
 def instance_memory_service(agents):

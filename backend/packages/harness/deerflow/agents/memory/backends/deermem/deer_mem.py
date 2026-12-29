@@ -136,6 +136,11 @@ class DeerMem(MemoryManager):
     supports_search: ClassVar[bool] = True
     supports_agent_scoped_management: ClassVar[bool] = True
 
+    @property
+    def records_clearings(self) -> bool:
+        """Whether the storage records a clearing in the step that makes it, so that the host need not."""
+        return getattr(self._storage, "records_clearings", False)
+
     def with_storage(self, storage, *, synth: bool = False, brief: str | None = None):
         """Bind an isolated portable port without initializing file storage.
 
@@ -172,7 +177,7 @@ class DeerMem(MemoryManager):
         empty/None) and wires storage / patterns / llm / updater / queue (DI).
         """
         self._config = DeerMemConfig.from_backend_config(self.backend_config)
-        self._storage = create_storage(self._config)
+        self._storage = (self._config.make_storage or create_storage)(self._config)
         # Load signal patterns at construction so a misconfigured patterns_dir
         # surfaces at startup, not on the first update. Compiled patterns are
         # cached by load_patterns.
@@ -228,7 +233,7 @@ class DeerMem(MemoryManager):
         ``model_post_init`` (shared with direct construction).
         """
         config_dict = dict(backend_config or {})
-        for key in ("should_keep_hidden_message", "trace_context_manager", "extraction_callback", "judge", "project_memory", "merge_queue_messages", "may_write", "still_to_learn"):
+        for key in ("should_keep_hidden_message", "trace_context_manager", "extraction_callback", "judge", "project_memory", "merge_queue_messages", "may_write", "still_to_learn", "make_storage"):
             if key not in config_dict and key in host_hooks:
                 config_dict[key] = host_hooks[key]
         if "host_llm" not in config_dict:
@@ -391,7 +396,7 @@ class DeerMem(MemoryManager):
         ``injection_enabled`` gate and the ``<memory>`` wrapping stay at the
         call site (``_get_memory_context``); this returns only the body.
         """
-        if self._storage.keeps_items:
+        if self._storage.keeps_items_of(user_id):
             return self.context_with_note(user_id, agent_name=agent_name, query=query)[0]
         injection_agent = None if self.mode == "tool" else _resolve_agent_name(agent_name)
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=injection_agent, user_id=user_id))
@@ -432,7 +437,7 @@ class DeerMem(MemoryManager):
         A memory in files has no such note. In tool mode a run looks for the items itself, so
         nothing is chosen, and what is given counts as used once a day.
         """
-        if not self._storage.keeps_items:
+        if not self._storage.keeps_items_of(user_id):
             return super().context_with_note(user_id, agent_name=agent_name, query=query, writers=writers, note=note)
         if self.mode == "tool":
             return "", Note(()).to_json()
@@ -444,8 +449,15 @@ class DeerMem(MemoryManager):
         present = readable(stored.items, shares=shares, now=now)
         fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
         choice = choose(present, fitting, shares=shares, room=self._room(stored.avoid, query), now=now, writers=writers, old=old)
-        self._storage.note_given({item.id: item.used_at for item in choice.items if item.key in choice.used})
+        self.note_given({item.id: item.used_at for item in choice.items if item.key in choice.used}, agent_name=agent_name, user_id=user_id)
         return choice.text, note_of(choice, cleared={stored.memory: stored.cleared}).to_json()
+
+    def look_at_copy(self, ids: Sequence[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[Any]]:
+        """For ``memory/copies.py``, of a person's memory in rows: the mark of its last clearing, and those of *ids* that are still there."""
+        return self._items("look_at_copy", ids, agent_name=agent_name, user_id=user_id)
+
+    def note_given(self, used: Mapping[str, datetime], *, agent_name: str | None = None, user_id: str | None = None) -> None:
+        self._items("note_given", used, agent_name=agent_name, user_id=user_id)
 
     def _room(self, avoid: Mapping[tuple[str, str], str], query: str | None) -> Room:
         config = self._config
@@ -513,7 +525,7 @@ class DeerMem(MemoryManager):
                 # Usage is an eviction hint, never canonical memory. A sidecar
                 # write failure must not make memory_search lose its results.
                 logger.warning("Failed to record memory-search access heat (%s)", type(exc).__name__)
-        return [self._storage.as_shown(fact) for fact in results] if self._storage.keeps_items else results
+        return [self._storage.as_shown(fact) for fact in results] if self._storage.keeps_items_of(user_id) else results
 
     def search_memories(
         self,
@@ -671,7 +683,7 @@ class DeerMem(MemoryManager):
         user_id: str | None = None,
         agent_name: str | None = None,
     ) -> dict[str, Any]:
-        if self._storage.keeps_items:
+        if self._storage.keeps_items_of(user_id):
             return _call_backend(lambda: self._storage.shown(_resolve_agent_name(agent_name), user_id=user_id))
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=_resolve_agent_name(agent_name), user_id=user_id))
         return _compat_document(memory_data)
@@ -718,6 +730,8 @@ class DeerMem(MemoryManager):
             return _compat_document(_call_backend(lambda: self._storage.clear_all(user_id=user_id)))
         if agent_name is None:
             memory_data = _call_backend(lambda: self._updater.clear_all_memory_data(user_id=user_id))
+        elif user_id is not None and callable(clear_one := getattr(self._storage, "clear_one", None)):
+            memory_data = _call_backend(lambda: clear_one(agent_name=_resolve_agent_name(agent_name), user_id=user_id))
         else:
             memory_data = _call_backend(lambda: self._updater.clear_memory_data(agent_name=_resolve_agent_name(agent_name), user_id=user_id))
         self.cancel_by_agent(agent_name, user_id=user_id)
@@ -730,9 +744,9 @@ class DeerMem(MemoryManager):
         user_id: str | None = None,
         agent_name: str | None = None,
     ) -> dict[str, Any]:
-        if getattr(self._storage, "isolated_summaries", False):
+        if getattr(self._storage, "isolated_summaries", False) or user_id is not None and callable(getattr(self._storage, "replace_from_import", None)):
             document = _call_backend(lambda: self._storage.replace_from_import(memory_data, agent_name=_resolve_agent_name(agent_name), user_id=user_id, updater=self._updater))
-            return document if self._storage.keeps_items else _compat_document(document)
+            return document if self._storage.keeps_items_of(user_id) else _compat_document(document)
         imported = _call_backend(
             lambda: self._updater.import_memory_data(
                 memory_data,
@@ -812,6 +826,8 @@ class DeerMem(MemoryManager):
         agent_name: str | None = None,
     ) -> dict[str, Any]:
         """Drop the cached memory document and reload from disk."""
+        if self._storage.keeps_items_of(user_id):
+            return self.get_memory(user_id=user_id, agent_name=agent_name)  # Nothing of it is cached.
         memory_data = _call_backend(
             lambda: self._updater.reload_memory_data(
                 agent_name=_resolve_agent_name(agent_name),
@@ -829,7 +845,7 @@ class DeerMem(MemoryManager):
         agent_name: str | None = None,
         user_id: str | None = None,
     ) -> tuple[dict[str, Any], str | None]:
-        if self._storage.keeps_items:
+        if self._storage.keeps_items_of(user_id):
             added = self.add_item(content, category, confidence, agent_name=agent_name, user_id=user_id)
             return self.get_memory(agent_name=agent_name, user_id=user_id), added.item and added.item["id"]
         memory_data, fact_id = _call_backend(
@@ -850,7 +866,7 @@ class DeerMem(MemoryManager):
         agent_name: str | None = None,
         user_id: str | None = None,
     ) -> dict[str, Any]:
-        if self._storage.keeps_items:
+        if self._storage.keeps_items_of(user_id):
             self.remove_item(fact_id, agent_name=agent_name, user_id=user_id)
             return self.get_memory(agent_name=agent_name, user_id=user_id)
         memory_data = _call_backend(
@@ -872,7 +888,7 @@ class DeerMem(MemoryManager):
         agent_name: str | None = None,
         user_id: str | None = None,
     ) -> dict[str, Any]:
-        if self._storage.keeps_items:
+        if self._storage.keeps_items_of(user_id):
             self.change_item(fact_id, content, category, confidence, agent_name=agent_name, user_id=user_id)
             return self.get_memory(agent_name=agent_name, user_id=user_id)
         memory_data = _call_backend(
@@ -887,26 +903,48 @@ class DeerMem(MemoryManager):
         )
         return _compat_document(memory_data)
 
+    # A page. A storage without ``keeps_items`` has it cut from the whole memory.
+    @property
+    def shows_items(self) -> bool:
+        return self._storage.keeps_items
+
+    def read_by(self, reader: Any) -> DeerMem:
+        """The same backend, with its queue and its updater, for one reader, whom only the storage looks at. One bound by ``with_storage`` knows its own."""
+        if not callable(read_by := getattr(self._storage, "read_by", None)):
+            return self
+        instance = self.model_copy()
+        instance._storage = read_by(reader)
+        return instance
+
+    @property
+    def item_limit(self) -> int | None:
+        return self._config.max_facts
+
+    def page(self, *, before=None, search=None, limit=100, agent_name=None, user_id=None):
+        if not self._storage.keeps_items_of(user_id):
+            return super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+        return self._items("page", before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+
     # One item. A storage without ``keeps_items`` has the operations above do it.
     def _items(self, operation: str, *args: Any, agent_name: str | None, user_id: str | None, **more: Any) -> Any:
         return _call_backend(lambda: getattr(self._storage, operation)(*args, agent_name=_resolve_agent_name(agent_name), user_id=user_id, **more))
 
     def add_item(self, content, category="context", confidence=0.5, *, message=None, agent_name=None, user_id=None) -> MemoryItemAnswer:
-        if not self._storage.keeps_items:
+        if not self._storage.keeps_items_of(user_id):
             return super().add_item(content, category, confidence, message=message, agent_name=agent_name, user_id=user_id)
         return MemoryItemAnswer(*self._items("add_item", content, category, confidence, message=message, agent_name=agent_name, user_id=user_id))
 
     def change_item(self, item_id, content=None, category=None, confidence=None, *, revision=None, message=None, agent_name=None, user_id=None) -> MemoryItemAnswer:
-        if not self._storage.keeps_items:
+        if not self._storage.keeps_items_of(user_id):
             return super().change_item(item_id, content, category, confidence, revision=revision, message=message, agent_name=agent_name, user_id=user_id)
         return MemoryItemAnswer(*self._items("change_item", item_id, content, category, confidence, revision=revision, message=message, agent_name=agent_name, user_id=user_id))
 
     def remove_item(self, item_id, *, revision=None, message=None, agent_name=None, user_id=None) -> MemoryItemAnswer:
-        if not self._storage.keeps_items:
+        if not self._storage.keeps_items_of(user_id):
             return super().remove_item(item_id, revision=revision, message=message, agent_name=agent_name, user_id=user_id)
         return MemoryItemAnswer(*self._items("remove_item", item_id, revision=revision, message=message, agent_name=agent_name, user_id=user_id))
 
     def read_item(self, item_id, *, agent_name=None, user_id=None) -> dict[str, Any] | None:
-        if not self._storage.keeps_items:
+        if not self._storage.keeps_items_of(user_id):
             return super().read_item(item_id, agent_name=agent_name, user_id=user_id)
         return self._items("read_item", item_id, agent_name=agent_name, user_id=user_id)
