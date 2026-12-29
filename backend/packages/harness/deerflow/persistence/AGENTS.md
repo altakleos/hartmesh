@@ -43,13 +43,10 @@ order of locks. `count_use` changes no revision and takes no memory's lock.
 `agents/memory/database_storage.py` puts people's memories in those rows behind
 DeerMem's storage port. `kept_in_database` answers "files" until `PEOPLE_MOVED` is set,
 so nothing builds it yet. Its code runs on threads: `database_pool.py` has engines and
-threads of its own (three connections to read, two to write), refuses a call on an
-event loop, and gives up a read after `READ_SECONDS` and a write after `WAIT_SECONDS`;
-then nothing is stored later. Only a commit that has begun gets a second more. It raises
-`MemoryUnavailable`, which never carries a database's words: those can quote a row. Store
-only through `PeoplesMemories.write`, which refuses a deleted account and holds any other;
-`empty` holds it and only takes away. Noting a use takes no account: it touches only rows
-that are there and waits for none on PostgreSQL. A clearing or import sets its time in its own transaction, so
+threads of its own, refuses a call on an event loop and limits each (its docstring says
+to what). It raises `MemoryUnavailable`, never with a database's words: those can quote
+a row. Store only through `PeoplesMemories.write`, which refuses a deleted account and
+holds any other; `empty` holds it and only takes away. A use is noted without. A clearing or import sets its time in its own transaction, so
 `clear_recorded` and `import_recorded` record nothing for it (`records_clearings`).
 
 A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps one
