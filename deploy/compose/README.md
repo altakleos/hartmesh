@@ -2666,7 +2666,7 @@ their Telegram settings, their bots without tokens and what they did from
 Telegram (`telegram.json`).
 
 A correction keeps up to five previous versions of a fact in the database,
-with each version's source, who changed it and when. The archive separates
+with the source of each, the editor and the time of the change. The archive separates
 the main chat, custom agents and personal memories with synths. Deleting a
 fact removes its texts and origins. Only the request and deletion times remain
 for this purpose. The chat keeps the messages and replies. Earlier checkpoints
