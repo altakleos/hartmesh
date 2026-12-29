@@ -379,11 +379,18 @@ async def test_a_telegram_chat_shows_nothing_of_it(usual_place, mode):
     model = Scripted(steps=[step("", call(), call("memory_get", "call-3", fact_id="f1") if mode == "tool" else call(call_id="call-3")), step("", call("jot", "call-2", text="pepper")), ANSWER])
     async with usual_place:
         await usual_place.run(model)
-    frames = [data for event, data in usual_place.bridge.published if event == "messages"]
-    state, lines = SimpleNamespace(tool_chunks={}, activities={}), []
-    for frame in frames:
-        lines += [line for line in object.__new__(RunObserver)._activity(state, tuple(frame)) if line[0] is not None]
-    assert "memory_search" in json.dumps(frames) and lines == [("activity.other", {})], "only the other tool is seen"
+        saved = [message.model_dump() for message in await usual_place.state() if isinstance(message, AIMessage)]
+
+    def lines(frames):
+        state, observer = SimpleNamespace(tool_chunks={}, activities={}), object.__new__(RunObserver)
+        return [line for frame in frames for line in observer._activity(state, tuple(frame)) if line[0] is not None]
+
+    streamed = [data for event, data in usual_place.bridge.published if event == "messages"]
+    assert "memory_search" in json.dumps(streamed) and lines(streamed) == [("activity.other", {})], "only the other tool is seen"
+    # A model that does not stream: each answer comes whole, with what stands for the question.
+    looked, jotted, _ = [(message, {}) for message in saved]
+    assert len(looked[0]["tool_calls"]) == 2 and all(asked["args"] for asked in looked[0]["tool_calls"])
+    assert lines([looked]) == [] and lines([jotted]) == [("activity.other", {})]
 
 
 @pytest.mark.asyncio
