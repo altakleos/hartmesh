@@ -916,6 +916,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             yield
             await drain_runs()
     """
+    from deerflow.agents.memory.memory_files import move_at_start
     from deerflow.persistence.engine import close_engine, get_session_factory, init_engine_from_config
     from deerflow.runtime import make_store, make_stream_bridge
     from deerflow.runtime.checkpoint_mode import freeze_checkpoint_channel_mode, freeze_checkpoint_snapshot_frequency
@@ -1016,6 +1017,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
         app.state.runtime_storage_shutdown_task = None
         stack.push_async_callback(_close_runtime_storage, app)
         await init_engine_from_config(config.database)
+        await run_file_io(move_at_start, getattr(config, "memory", None), config.database)
         await _pin_provider_accounts_to_their_issuer(config)
 
         # Provider keys an administrator set in the product outrank the

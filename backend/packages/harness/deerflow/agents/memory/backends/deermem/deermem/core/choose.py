@@ -57,9 +57,12 @@ OTHERS_TOO = "*"
 Key = tuple[str, str]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class Item:
-    """One item as the choice needs it. ``relevance.rank_items`` reads it too."""
+    """One item as the choice needs it. ``relevance.rank_items`` reads it too.
+
+    Nobody changes one. It isn't frozen, since making thousands would take three times as long.
+    """
 
     memory: str
     id: str
@@ -327,11 +330,17 @@ class _Names:
 
     def in_item(self, item: Item) -> int:
         """How many parts of the names the item has."""
-        found = sum(piece in item.text for piece in self._pieces)
+        found = 0
         if self._words:
-            words = f" {_words(item)} "
-            found += sum(f" {part} " in words for part in self._words)
-        found += sum(pattern.search(item.text) is not None for pattern in self._capitals.values())
+            words = _words(item)
+            for part in self._words:
+                # Nearly every item has none of them, not even within another word.
+                if part in words and f" {part} " in f" {words} ":
+                    found += 1
+        for piece in self._pieces:
+            found += piece in item.text
+        for pattern in self._capitals.values():
+            found += pattern.search(item.text) is not None
         if self._scanned:
             found += len(self._scanned.intersection(fold(run) for _, run in iter_word_runs(item.text)))
         return found

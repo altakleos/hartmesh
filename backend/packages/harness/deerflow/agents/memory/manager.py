@@ -166,6 +166,26 @@ class MemoryDuplicateFactIdError(ValueError):
     """A memory import contains more than one record for the same fact ID."""
 
 
+class MemoryFull(MemoryManagerError):
+    """A change would make an item lasting, but the memory has ``limit`` of them and none may go. Nothing was stored."""
+
+    nothing_stored = True
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        super().__init__(f"The memory is full ({limit} items), and nothing in it may be dropped")
+
+
+class MemoryTooLarge(MemoryManagerError):
+    """An import has more items than one memory holds, which is ``limit``. Nothing of it was stored."""
+
+    nothing_stored = True
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        super().__init__(f"A memory holds {limit} items at most")
+
+
 class MemoryReadError(MemoryManagerError):
     """A required memory read failed, so callers must not continue without it.
 

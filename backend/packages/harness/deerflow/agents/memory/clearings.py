@@ -244,7 +244,9 @@ async def clear_recorded(manager: MemoryManager, user_id: str, agent_name: str |
 
     async def both() -> dict[str, Any]:
         if sf is not None:
-            await MemoryClearings(sf).renew(user_id, agent_name)
+            from deerflow.agents.memory.database_storage import people_in_database
+
+            await MemoryClearings(sf).renew(user_id, agent_name, empty_rows=named and await asyncio.to_thread(people_in_database))
         if not named:
             return await ask_backend()
         await take_out_earlier(manager, user_id, agent_name)

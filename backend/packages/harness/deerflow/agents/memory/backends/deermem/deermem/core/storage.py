@@ -171,6 +171,17 @@ def _normalize_context_section(value: Any) -> dict[str, Any]:
     return section
 
 
+def _copy_of_fact(value: Any) -> Any:
+    """As ``copy.deepcopy``, which takes most of the time of a large import. A fact is JSON and holds no part twice."""
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    if type(value) is dict:
+        return {key: _copy_of_fact(part) for key, part in value.items()}
+    if type(value) is list:
+        return [_copy_of_fact(part) for part in value]
+    return copy.deepcopy(value)
+
+
 def _normalize_legacy_import_fact(value: Any) -> dict[str, Any] | None:
     """Canonicalize recoverable public/legacy fact fields before repository writes."""
     if not isinstance(value, dict):
@@ -179,10 +190,10 @@ def _normalize_legacy_import_fact(value: Any) -> dict[str, Any] | None:
     if not isinstance(content, str) or not content.strip():
         return None
 
-    fact = copy.deepcopy(value)
+    fact = _copy_of_fact(value)
     fact["content"] = content.strip()
     fact_id = fact.get("id")
-    fact["id"] = fact_id.strip() if isinstance(fact_id, str) and fact_id.strip() else f"fact_{uuid.uuid4().hex[:8]}"
+    fact["id"] = fact_id.strip() if isinstance(fact_id, str) and fact_id.strip() else f"fact_{uuid.uuid4().hex}"
     category = fact.get("category")
     fact["category"] = category.strip() if isinstance(category, str) and category.strip() else "context"
 
@@ -356,7 +367,7 @@ def _normalize_fact(
     """
     if not isinstance(fact, dict):
         raise ValueError("fact must be an object")
-    normalized = copy.deepcopy(fact)
+    normalized = _copy_of_fact(fact)
     normalized["id"] = str(normalized.get("id") or f"fact_{uuid.uuid4().hex}")
     # Validate the id through the canonical path builder's public contract.
     if not normalized["id"] or any(character not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-" for character in normalized["id"]):
@@ -376,7 +387,7 @@ def _normalize_fact(
     if status != "active":
         raise ValueError("fact.status must be 'active'; deletion is physical")
     normalized["status"] = "active"
-    normalized["scope"] = copy.deepcopy(scope)
+    normalized["scope"] = _copy_of_fact(scope)
     _require_string_list(normalized, "topics")
     _require_string_list(normalized, "consolidatedFrom")
     last_confirmed_at = normalized.get("lastConfirmedAt")

@@ -398,7 +398,10 @@ def test_a_change_and_the_clearing_of_that_memory_take_turns(filled, db, monkeyp
 # --- how often the database is asked -------------------------------------------------------------------------
 
 
-def test_five_memories_are_read_in_one_statement(filled, db):
+def test_five_memories_are_read_in_one_statement(filled, db, monkeypatch):
+    # The background writer shares the engine. Capture its work separately from the reads.
+    writes = []
+    monkeypatch.setattr(database_storage.memory_uses.NOTES, "put", writes.append)
     for number in range(3):
         put(db, of_person(ANN, f"agent-{number}"), f"Agent {number} wants work")
     # The search checks the account in the same statement as the items.
@@ -410,6 +413,7 @@ def test_five_memories_are_read_in_one_statement(filled, db):
     with statements(filled._storage._people.pool.engine) as said:
         use(tools.memory_get_tool, run(), item_id)
     assert looked(said) == ["users", "memory_items"]
+    assert writes
 
 
 def test_a_found_item_counts_as_used_in_its_own_memory(process, db, monkeypatch):

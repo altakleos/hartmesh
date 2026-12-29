@@ -121,7 +121,7 @@ async def test_a_page_at_a_time_the_newest_first(pottery):
     await pottery.use(DEFAULT)
     await put(pottery, "one", "two", "three", "four", "five")
     page = await listed(pottery, limit=2)
-    assert ([item["content"] for item in page["items"]], page["found"], page["total"], page["limit"], page["full"]) == (["five", "four"], 5, 5, 100, [])
+    assert ([item["content"] for item in page["items"]], page["found"], page["total"], page["limit"], page["full"]) == (["five", "four"], 5, 5, 5000, [])
     assert [item["agent_name"] for item in page["items"]] == [None, None]
     # One added and one removed meanwhile shift nothing.
     await add(pottery, "six")

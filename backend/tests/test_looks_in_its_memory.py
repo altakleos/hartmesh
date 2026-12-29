@@ -147,11 +147,23 @@ def test_an_item_that_is_deleted_is_found_until_then(filled, base, db):  # noqa:
     assert ask(run(), "   ") == ask(run(), "zeppelin") == NOTHING
 
 
-def test_one_search_is_one_statement_and_counts_nothing(filled, db):  # noqa: F811
+def test_one_search_is_one_statement_and_defers_the_use_times(filled, db, monkeypatch):  # noqa: F811
+    writes = []
+    monkeypatch.setattr(database_storage.memory_uses.NOTES, "put", writes.append)
     before = db.rows()
     with statements(filled._storage._people.pool.engine) as said:
-        ask(run())
+        found = texts(ask(run()))
     assert len([text for text, _parameters in said if "memory_items" in text]) == len(said) == 1 and db.rows() == before
+    assert set(found) == {TRAM, RYE, HEDGE}
+    [write] = writes
+    write()
+    after = db.rows()
+    for key, row in before.items():
+        if row["text"] in found:
+            assert after[key]["used_at"] > row["used_at"]
+            assert after[key] == {**row, "used_at": after[key]["used_at"]}
+        else:
+            assert after[key] == row
 
 
 @pytest.mark.parametrize("state", ["empty", "deleted", "without account"])
