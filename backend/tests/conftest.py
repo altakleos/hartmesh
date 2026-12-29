@@ -286,6 +286,21 @@ def _restore_title_config_singleton():
         reset_title_config()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _give_memory_config_back():
+    """Give the next test file the memory settings this one found.
+
+    ``AppConfig.from_file()`` writes them into the process, so a file that starts a Gateway
+    without memory would switch it off for every file after it. By file and not by test: a
+    Gateway that a file starts once for all its tests keeps its settings until the last one.
+    """
+    from deerflow.config import memory_config
+
+    before = memory_config._memory_config
+    yield
+    memory_config.set_memory_config(before)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _formats_of_pytests_handlers():
     """The format pytest gave each of its own log handlers, read before anything can change it."""
