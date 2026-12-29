@@ -124,7 +124,8 @@ async def test_a_telegram_conversation_has_its_person_as_its_only_participant_an
             writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id=str(peer.id)))
         identity = await e.threads.ensure_thread(e.link, inbound(e), origin=await origin(e))
         async with db.sessions() as reader:
-            assert (await reader.get(AgentConversationRow, identity)).kind == "telegram"
+            binding = await reader.get(AgentConversationRow, identity)
+            assert (binding.kind, binding.begun_alone) == ("telegram", True)
             people = list(await reader.scalars(select(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == identity)))
             assert [(row.user_id, row.left_at) for row in people] == [(e.link.owner_user_id, None)]
             if held == "owner":

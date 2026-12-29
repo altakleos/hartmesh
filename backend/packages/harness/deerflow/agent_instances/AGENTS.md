@@ -174,11 +174,18 @@ mandatory Storage Spaces Linux Docker tier owns native filesystem proof.
 Never infer binding from JSON metadata or requester ownership. SQL audience filters
 precede pagination. Everyone in a conversation reads all of it; there is no protected
 context.
+`agent_conversations.begun_alone` is written once, when a conversation is made: true
+for a start by one person with nothing of anybody else's in it, and for a branch of
+such a one that only they were ever in. A new way to make a conversation passes
+`starts_empty` only if nothing is copied in; empty (older rows) counts as not alone.
+True covers the beginning only: whoever relies on it also checks, at that moment,
+that nobody else was ever a participant and that every run is that person's.
 `conversation_people.py` adds, leaves and ends one, locking thread then synth;
 `requester_id`, `runs.user_id` and `threads_meta.user_id` never admit a reader.
 Anyone in a conversation stops a reply in it. Only a message's sender changes or
 repeats it, at run admission too. See [conversations](../../../../docs/SYNTH_CONVERSATIONS.md).
 Worker bookkeeping locks thread then instance, matching repository mutations.
+A branch being made takes nobody and no file (`areas.being_made`, `branching`).
 
 `AgentExecution` is host-only and carries human requester separately from resident,
 adopted revision, Home and thread incarnation. Reject client copies and never persist

@@ -1310,8 +1310,16 @@ UNTOUCHED_TABLES = (
 RESTORED_TABLES = (*UNTOUCHED_TABLES, "user_preferences", "first_page_rows")
 
 
+# Columns an upgrade adds to one of these tables and leaves empty in the rows that were there.
+ADDED_EMPTY = {"agent_conversations": ("begun_alone",)}
+
+
 def row_problems(saved: Mapping, current: Mapping, tables: Sequence[str]) -> list[str]:
-    return [f"the rows of {table} are not the saved ones" for table in tables if current[table] != saved[table]]
+    def as_saved(table):
+        added = [column for column in ADDED_EMPTY.get(table, ()) if saved[table] and column not in saved[table][0]]
+        return [{column: value for column, value in row.items() if column not in added or value is not None} for row in current[table]]
+
+    return [f"the rows of {table} are not the saved ones" for table in tables if as_saved(table) != saved[table]]
 
 
 # What only an upgrade from a release without it shows; what a release has, its API says in phase 1.

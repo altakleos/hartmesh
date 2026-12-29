@@ -14,7 +14,7 @@ from deerflow.agent_instances import agent_access, task_access, upgrade_move
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity, Refusal, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.run.model import RunRow, is_branch_being_made
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
@@ -136,10 +136,25 @@ def not_in_folder(name, path):
     return Refusal(f"Only files in this conversation's folder or in {name}'s library can be used here.", reason="not-in-folder", path=path)
 
 
+async def _holding(session, thread_id):
+    """The reservation on a conversation that a branch can hold, or None."""
+    held = select(RunRow.operation_kind, RunRow.metadata_json).where(RunRow.thread_id == thread_id, RunRow.operation_kind.in_(("branch", "checkpoint_write")), RunRow.status.in_(("pending", "running")))
+    return (await session.execute(held.limit(1))).first()
+
+
+def _making(held) -> bool:
+    return held is not None and is_branch_being_made(held.metadata_json)
+
+
+async def being_made(session, thread_id) -> bool:
+    """Whether this conversation is a branch that is not finished."""
+    return _making(await _holding(session, thread_id))
+
+
 async def branching(session, thread_id) -> bool:
     """Whether a branch of this conversation is being made, or this conversation is one that is."""
-    held = select(RunRow.run_id).where(RunRow.thread_id == thread_id, RunRow.operation_kind == "branch", RunRow.status.in_(("pending", "running")))
-    return await session.scalar(held.limit(1)) is not None
+    held = await _holding(session, thread_id)
+    return held is not None and (held.operation_kind == "branch" or _making(held))
 
 
 @dataclass(frozen=True)

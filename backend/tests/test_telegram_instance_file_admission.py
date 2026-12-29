@@ -97,7 +97,7 @@ async def test_the_first_file_of_a_chat_starts_the_conversation_its_first_messag
     assert started != e.thread_id and started == await access.conversation()
     async with e.db.sessions() as reader:
         binding = await reader.get(AgentConversationRow, started)
-        assert (binding.kind, binding.instance_id) == ("telegram", e.link.agent_ref)
+        assert (binding.kind, binding.instance_id, binding.begun_alone) == ("telegram", e.link.agent_ref, True)
         people = (await reader.scalars(select(AgentConversationParticipantRow.user_id).where(AgentConversationParticipantRow.thread_id == started))).all()
         assert people == [e.link.owner_user_id]
         mapped = await reader.scalar(select(ChannelConversationRow))
@@ -106,6 +106,8 @@ async def test_the_first_file_of_a_chat_starts_the_conversation_its_first_messag
         await writer.execute(delete(ThreadMetaRow).where(ThreadMetaRow.thread_id == started))
     after = await access.conversation()
     assert after not in (started, e.thread_id)
+    async with e.db.sessions() as reader:
+        assert (await reader.get(AgentConversationRow, after)).begun_alone is True
     with io.BytesIO(b"document") as content:
         result = await access.apply(operation_id=uuid4().hex, name="report.pdf", content=content, size=8)
     assert result.path == f"conversations/{after}/uploads/report.pdf"
@@ -115,6 +117,13 @@ async def test_the_first_file_of_a_chat_starts_the_conversation_its_first_messag
 
     with io.BytesIO(b"document") as content, pytest.raises(AgentDenied):
         await access.apply(operation_id=uuid4().hex, name="other.pdf", content=content, size=8, thread=after)
+    # Without its mapping the chat would start its first conversation again, which was deleted.
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(ChannelConversationRow))
+    again = await access.conversation()
+    assert again not in (started, after, e.thread_id)
+    async with e.db.sessions() as reader:
+        assert (await reader.get(AgentConversationRow, again)).begun_alone is True
 
 
 async def test_use_only_put_is_direct_attributed_and_replayable_without_workspace(file_admission):
