@@ -16,7 +16,8 @@ import html
 import json
 import re
 import secrets
-from collections import Counter
+import threading
+from collections import Counter, deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -46,6 +47,13 @@ REVIEWED_AT_ONCE = 20
 RANKED_CHARS = 40_000
 #: A longer old text is shown by its beginning and its end.
 _OLD_TEXT_CHARS = 400
+#: An answer is looked for in so much of the end of what the model wrote, at so many places.
+_ANSWER_CHARS, _ANSWER_TRIES = 500_000, 200
+#: The longest text a storage takes (``persistence/memory_items.py``), and the category and the error
+#: beside it as JSON, so that those of twenty merged items still fit into one.
+_MAX_TEXT_BYTES, _MAX_WORDS_BYTES = 64 * 1024, 3000
+# Two rankings of a large memory at once would keep the host's loop waiting for the interpreter.
+_ONE_RANKING = threading.Lock()
 _TAG_SIGNS = "abcdefghijkmnpqrstuvwxyz23456789"
 
 PERSON, REPLY, UNKNOWN = "person", "reply", "unknown"
@@ -221,8 +229,10 @@ def choose(items: Sequence[StoredItem], messages: Sequence[Any], config: Any, *,
     """
     review = _up_for_review(items, config, now)
     if len(items) > SHOWN_AT_MOST:
-        wanted = set(review)
-        for near in nearest_items([items], _ranked_texts(messages), limit=SHOWN_AT_MOST, also=_old_texts):
+        wanted, texts = set(review), _ranked_texts(messages)
+        with _ONE_RANKING:
+            nearest = nearest_items([items], texts, limit=SHOWN_AT_MOST, also=_old_texts)
+        for near in nearest:
             if len(wanted) == SHOWN_AT_MOST:
                 break
             wanted.add(near.key)
@@ -370,12 +380,22 @@ _ACTS = frozenset({"newFacts", "factsToRemove", "staleFactsToRemove", "staleFact
 _WITHOUT_EFFECT = frozenset({"user", "history", "factsToReinforce"})
 
 
+def _whole_number(digits: str) -> int | float:
+    """Python refuses to read a number of thousands of digits. As a float it is out of every range asked for."""
+    return int(digits) if len(digits) < 20 else float(digits)
+
+
 def _first_answer(content: Any) -> dict[str, Any]:
-    """The first JSON object that is an answer; thoughts, prose or a fence may stand around it. Nothing is repaired."""
-    text, decoder = _extract_text(content).strip(), json.JSONDecoder()
-    for match in re.finditer(r"\{", text):
+    """The first JSON object that is an answer; thoughts, prose or a fence may stand around it. Nothing is repaired.
+
+    Each place where an object begins is tried, but only the last ``_ANSWER_TRIES`` before the
+    last ``"newFacts"``, since a text can hold any number of braces.
+    """
+    text, decoder = _extract_text(content).strip()[-_ANSWER_CHARS:], json.JSONDecoder(parse_int=_whole_number)
+    places = deque((match.start() for match in re.finditer(r'\{\s*"', text[: text.rfind('"newFacts"') + 1])), maxlen=_ANSWER_TRIES)
+    for place in places:
         try:
-            parsed, _end = decoder.raw_decode(text, match.start())
+            parsed, _end = decoder.raw_decode(text, place)
         except (json.JSONDecodeError, RecursionError):
             continue
         if isinstance(parsed, dict) and "newFacts" in parsed:
@@ -388,6 +408,23 @@ def _number(value: Any) -> int | None:
     if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,8}", value.strip()):
         return int(value.strip())
     return value if type(value) is int else None
+
+
+def _fact(entry: Any) -> dict[str, Any] | None:
+    """The model's fields of a fact, or nothing for one that no storage takes: it would refuse the whole answer with it."""
+    fact = _normalize_memory_update_fact(entry)
+    if fact is None:
+        return None
+    for name in ("content", "category", "sourceError"):
+        if name in fact:
+            fact[name] = fact[name].replace("\0", "").strip()
+    fact["category"] = fact["category"] or "context"
+    try:
+        words = json.dumps([fact["category"], fact.get("sourceError")], ensure_ascii=False).encode("utf-8")
+        fits = 0 < len(fact["content"].encode("utf-8")) <= _MAX_TEXT_BYTES and len(words) <= _MAX_WORDS_BYTES
+    except UnicodeEncodeError:
+        return None
+    return fact if fits else None
 
 
 class _Reader:
@@ -431,7 +468,7 @@ class _Reader:
         return tuple(sorted(found))
 
     def new(self, entry: Any) -> New | None:
-        fact = _normalize_memory_update_fact(entry)
+        fact = _fact(entry)
         if fact is None:
             self.left_out["malformed"] += 1
             return None
@@ -477,7 +514,7 @@ class _Reader:
 
     def merged(self, entry: dict[str, Any], mergeable: frozenset[int]) -> Merged | None:
         numbers, consolidated = entry.get("sourceIds"), entry.get("consolidated")
-        fact = _normalize_memory_update_fact({"confidence": 0.9, **consolidated}) if isinstance(consolidated, dict) else None
+        fact = _fact({"confidence": 0.9, **consolidated}) if isinstance(consolidated, dict) else None
         if fact is None or not isinstance(numbers, list):
             self.left_out["malformed"] += 1
             return None
@@ -499,6 +536,26 @@ class _Reader:
         alone = [entry for entry in acts.values() if all(named[item_id] == 1 and item_id not in taken for item_id in _ids(entry))]
         self.left_out["doubled"] += len(acts) - len(alone)
         return alone, set(named)
+
+    def agreeing(self, new: Sequence[New | None], removed: Sequence[Removed]) -> tuple[list[New | None], list[Removed], set[str]]:
+        """Without the entries of which one says of an item what another one denies, and all items these name.
+
+        An item can stay (``repeats``, ``covered``), get another text or go. It gets one also by
+        a removal whose replacement ``restates`` it, which is the same said twice.
+        """
+        said: dict[str, set[Any]] = {}
+        for entry in new:
+            if entry is not None and (item_id := entry.repeats or entry.restates):
+                said.setdefault(item_id, set()).add("stays" if entry.repeats or entry.covered else _fact_content_key(entry.fact["content"]))
+        for entry in removed:
+            by = new[entry.replacement] if entry.replacement is not None else None
+            same = by is not None and by.restates == entry.id and not by.covered
+            said.setdefault(entry.id, set()).add(_fact_content_key(by.fact["content"]) if same else ("goes",))
+        torn = {item_id for item_id, acts in said.items() if len(acts) > 1}
+        agreed = [None if entry is not None and (entry.repeats or entry.restates) in torn else entry for entry in new]
+        left = [entry for entry in removed if entry.id not in torn and (entry.replacement is None or agreed[entry.replacement] is not None)]
+        self.left_out["doubled"] += agreed.count(None) - list(new).count(None) + len(removed) - len(left)
+        return agreed, left, set(said)
 
 
 def _words(value: Any) -> str:
@@ -524,6 +581,8 @@ def read_answer(content: Any, shown: Shown, conversation: Conversation) -> Answe
     new = [reader.new(entry) for entry in listed]
 
     removed, by_conversation = reader.once([reader.removed(entry, new) for entry in reader.entries(parsed.get("factsToRemove"))], set())
+    new, removed, named = reader.agreeing(new, removed)
+    by_conversation |= named
     review = [reader.outdated(entry, shown.review) for entry in reader.entries(parsed.get("staleFactsToRemove"))]
     review += [reader.extended(entry, shown.review) for entry in reader.entries(parsed.get("staleFactsToExtend"))]
     reviewed, by_review = reader.once(review, by_conversation)

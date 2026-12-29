@@ -10,6 +10,8 @@ import asyncio
 import json
 import logging
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -300,6 +302,102 @@ def test_an_answer_is_found_between_other_words_and_none_is_an_error():
     for text in ("", "Nothing new.", '{"user": {}}', '{"newFacts": [{"content": "cut'):
         with pytest.raises(json.JSONDecodeError):
             read(text)
+
+
+UNUSABLE = {
+    "half a sign": {"content": "The lamp \ud800"},
+    "half a sign in the category": {"category": "\udfff"},
+    "half a sign in the error": {"sourceError": "a \ud83d"},
+    "nothing but NUL": {"content": " \0 \0"},
+    "too long a text": {"content": "x" * (64 * 1024 + 1)},
+    "too long a text in bytes": {"content": "é" * (32 * 1024 + 1)},
+    "too long a category": {"category": "x" * 3000},
+    "too long an error": {"sourceError": "\x01" * 1000},
+}
+
+
+@pytest.mark.parametrize("broken", UNUSABLE.values(), ids=UNUSABLE)
+def test_what_cannot_be_stored_is_left_out_alone(broken):
+    settings = {"staleness_review_enabled": False, "consolidation_enabled": True, "consolidation_min_facts": 3}
+    answer = read({"newFacts": [fact("a") | broken, fact("b")], "factsToConsolidate": [{"sourceIds": [1, 2], "consolidated": fact("c") | broken}, {"sourceIds": [3, 4], "consolidated": fact("d")}]}, settings=settings)
+    assert answer.new[0] is None and answer.new[1].fact["content"] == "b"
+    assert [entry.fact["content"] for entry in answer.merged] == ["d"] and answer.left_out == {"malformed": 2}
+
+
+def test_a_text_that_just_fits_and_one_with_a_nul_in_it_are_kept():
+    fits = "é" * (32 * 1024)
+    kept = [entry.fact for entry in read({"newFacts": [fact(fits), fact("a\0b", category="\0", sourceError="\0")]}).new]
+    assert [(new["content"], new["category"]) for new in kept] == [(fits, "context"), ("ab", "context")]
+    assert step._MAX_TEXT_BYTES == memory_items.MAX_TEXT_BYTES and 20 * step._MAX_WORDS_BYTES < memory_items.MAX_REST_BYTES
+
+
+def test_a_number_of_any_length_costs_only_its_entry():
+    long = "9" * 5000
+    text = json.dumps({"newFacts": [fact("a", confidence="LONG"), fact("b", **{"from": ["LONG", 1]}), fact("c", repeats="LONG"), fact("d", expected_valid_days="LONG")], "factsToRemove": [{"id": "LONG"}]}).replace('"LONG"', long)
+    answer = read(text)
+    assert [entry and entry.fact["content"] for entry in answer.new] == [None, "b", None, "d"] and answer.new[1].messages == (1,)
+    assert answer.removed == [] and "expected_valid_days" not in answer.new[3].fact and answer.left_out == {"malformed": 1, "not_shown": 3}
+
+
+@pytest.mark.parametrize("noise", ["{", '{"a":', '{"newFacts":', '{"a": 1} '])
+def test_an_answer_full_of_braces_is_read_in_a_moment(noise):
+    good, began = json.dumps({"newFacts": [fact("a")]}), time.monotonic()
+    assert read(noise * (300_000 // len(noise)) + good).new[0].fact["content"] == "a"
+    assert read(good + '{"a": 1} ' * 1000).new[0].fact["content"] == "a"
+    with pytest.raises(json.JSONDecodeError):
+        read(noise * 2_000_000)
+    with pytest.raises(json.JSONDecodeError):
+        read(good + "x" * step._ANSWER_CHARS)
+    # It was a minute. Room for a machine that is busy.
+    assert time.monotonic() - began < 10
+
+
+def test_an_item_named_by_two_new_facts_or_by_one_and_a_removal_stays_as_it_is():
+    def removal(number, place=None):
+        return {"id": number, "scope": "user", "reason": "r", **({} if place is None else {"replacementFactIndex": place})}
+
+    answer = read(
+        {
+            "newFacts": [
+                fact("one", restates=1),
+                fact("other", restates=1),
+                fact("said again", repeats=2),
+                fact("true again", restates=3),
+                fact("shorter", restates=4, covered=True),
+                fact("again", restates=5),
+                fact("said again", repeats=6),
+                fact("said again, too", repeats=6),
+                fact("elsewhere"),
+            ],
+            # The third is the replacement that says the same as its new fact.
+            "factsToRemove": [removal(2), removal(4), removal(5, 5)],
+        }
+    )
+    assert [entry and entry.fact["content"] for entry in answer.new] == [None, None, None, "true again", None, "again", "said again", "said again, too", "elsewhere"]
+    assert [(entry.id, entry.replacement) for entry in answer.removed] == [("f5", 5)] and answer.left_out == {"doubled": 6}
+    # What was to be replaced by such an entry stays too, and so does an item that is to become what it says already.
+    answer = read({"newFacts": [fact("one", restates=1), fact("other", restates=1), fact("same", repeats=3)], "factsToRemove": [removal(2, 0), removal(3, 2)]})
+    assert answer.new == [None] * 3 and answer.removed == [] and answer.left_out == {"doubled": 5}
+    # And what the conversation says of an item goes before its review.
+    answer = read({"newFacts": [fact("said again", repeats=1)], "staleFactsToRemove": [{"id": 1, "reason": "old"}]}, settings={"staleness_min_candidates": 1})
+    assert answer.new[0].repeats == "f1" and answer.outdated == [] and "f1" not in answer.kept
+
+
+def test_only_one_large_memory_is_ranked_at_a_time(monkeypatch):
+    at_once, most = [0], [0]
+
+    def ranked(*_args, **_kwargs):
+        at_once[0] += 1
+        most[0] = max(most[0], at_once[0])
+        time.sleep(0.05)
+        at_once[0] -= 1
+        return []
+
+    monkeypatch.setattr(step, "nearest_items", ranked)
+    items = [stored(number) for number in range(200)]
+    with ThreadPoolExecutor(4) as pool:
+        assert all(shown.items == {} for shown in pool.map(lambda _: shown_of(items, said("Hello"), staleness_review_enabled=False), range(4)))
+    assert most == [1]
 
 
 def test_what_repeats_an_item_is_not_new_and_only_a_person_makes_an_old_text_true_again():

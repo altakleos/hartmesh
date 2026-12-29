@@ -343,7 +343,9 @@ refers to the original `newFacts` positions.
 A storage with `keeps_items` (a synth's) learns through `core/learn.py` instead: at most
 150 facts, those nearest to the conversation, 20 of them for review. Facts and messages
 have numbers for one call; `read_answer` leaves out and counts what names a number that
-was not shown, names a fact twice or is unknown. Never guess, and never take an origin, a time or
+was not shown, names a fact in two ways, is unknown, or holds a text the storage would
+refuse. A refusal loses the whole answer and repeats the paid call, so whatever a storage
+starts to refuse must be left out there too. Never guess, and never take an origin, a time or
 a person from the answer: the host looks them up by the message's number.
 
 Contradiction removals include `id`, `scope`, `reason`, and optional `replacementFactIndex`.
