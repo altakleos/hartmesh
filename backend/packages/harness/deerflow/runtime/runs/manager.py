@@ -9,7 +9,7 @@ import logging
 import socket
 import sqlite3
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -433,6 +433,32 @@ class _ReservationScope:
     thread_id: str
     owner_worker_id: str
     change_seq: int
+
+
+# How long a cancelled caller waits for its reservation to be released, before a
+# database that does not answer is left to a later admission.
+_CANCELLED_RELEASE_SECONDS = 5.0
+
+
+async def _finish_release(release: Coroutine[Any, Any, None]) -> None:
+    """Await a release through any cancellation, which is delivered afterwards."""
+    task = asyncio.ensure_future(release)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _CANCELLED_RELEASE_SECONDS
+        while not task.done():
+            left = deadline - loop.time()
+            if left <= 0:
+                task.cancel()
+            try:
+                await asyncio.wait({task}, timeout=left if left > 0 else None)
+            except asyncio.CancelledError:
+                continue
+        if not task.cancelled():
+            task.exception()
+        raise
 
 
 class _CheckpointReservationRelease:
@@ -3747,6 +3773,36 @@ class RunManager:
         if not pending:
             self._pending_operation_releases.pop(thread_id, None)
 
+    async def _end_thread_operation(self, thread_id: str, run_id: str, user_id: str | None) -> None:
+        """Release a reservation's row and forget its record.
+
+        Await through ``_finish_release``: a release that a cancellation cuts short
+        leaves the conversation reserved until something else is admitted to it.
+        """
+        try:
+            if self._store is not None:
+                # A release that fails stays here, for a later admission to retry.
+                # The manager's event loop owns the ledger, and each ledger
+                # update is synchronous. The lock in the release path protects
+                # the run registry and its index.
+                self._pending_operation_releases.setdefault(thread_id, {})[run_id] = user_id
+                try:
+                    async with self._admission_locks.hold(thread_id):
+                        await self._release_completed_thread_operations(thread_id)
+                except CaptureIOClosed:
+                    raise
+                except Exception:
+                    logger.warning(
+                        "Failed to release persisted thread operation %s; leaving it for orphan reconciliation or same-thread admission retry",
+                        run_id,
+                        exc_info=True,
+                    )
+        finally:
+            async with self._run_registry_lock(run_id):
+                removed = self._runs.pop(run_id, None)
+                if removed is not None:
+                    self._unindex_run_locked(run_id, removed.thread_id)
+
     @asynccontextmanager
     async def reserve_thread_operation(
         self,
@@ -3807,6 +3863,9 @@ class RunManager:
                 except BaseException:
                     if release is not None:
                         release.uncertain = True
+                    else:
+                        # The row may be written although no record came back.
+                        await _finish_release(self._end_thread_operation(thread_id, run_id, _resolve_record_user_id(user_id)))
                     raise
                 finally:
                     if release is not None:
@@ -3827,15 +3886,11 @@ class RunManager:
                 raise ConflictError(f"Thread {thread_id} reservation lease was lost") from None
             raise
         finally:
-            if record is not None and self._store is not None and release is None:
-                # Register before the first cleanup await so cancellation also
-                # leaves a retryable release owned by this manager.
-                # The manager's event loop owns the ledger, and each ledger
-                # update is synchronous. The lock in the release path protects
-                # the run registry and its index.
-                self._pending_operation_releases.setdefault(thread_id, {})[record.run_id] = record.user_id
-            try:
-                if release is not None:
+            if release is None:
+                if record is not None:
+                    await _finish_release(self._end_thread_operation(thread_id, record.run_id, record.user_id))
+            else:
+                try:
                     try:
                         # No retry or new ticket after retirement: only the
                         # already-confirmed exact release capability remains.
@@ -3846,24 +3901,12 @@ class RunManager:
                         raise
                     else:
                         owner.unregister_resource(release)
-                elif record is not None and self._store is not None:
-                    try:
-                        async with self._admission_locks.hold(thread_id):
-                            await self._release_completed_thread_operations(thread_id)
-                    except CaptureIOClosed:
-                        raise
-                    except Exception:
-                        logger.warning(
-                            "Failed to release persisted thread operation %s; leaving it for orphan reconciliation or same-thread admission retry",
-                            record.run_id,
-                            exc_info=True,
-                        )
-            finally:
-                if record is not None:
-                    async with self._run_registry_lock(record.run_id):
-                        removed = self._runs.pop(record.run_id, None)
-                        if removed is not None:
-                            self._unindex_run_locked(record.run_id, removed.thread_id)
+                finally:
+                    if record is not None:
+                        async with self._run_registry_lock(record.run_id):
+                            removed = self._runs.pop(record.run_id, None)
+                            if removed is not None:
+                                self._unindex_run_locked(record.run_id, removed.thread_id)
 
     async def reconcile_orphaned_inflight_runs(
         self,
