@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -33,7 +34,7 @@ from app.gateway.routers import memory as memory_routes
 from deerflow.agents.memory import clearings
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
-from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMemoryStorage, MemoryLockTimeout, MemoryStorageCorruption
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMemoryStorage, MemoryLockTimeout, MemoryStorage, MemoryStorageCorruption, create_empty_memory
 from deerflow.agents.memory.clearings import change_recorded
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError
 from deerflow.config.paths import Paths
@@ -96,8 +97,9 @@ def on_loop(home, coroutine):
 
 
 async def records(home):
+    """How many clearings are on record, and how many changes are under way. A row without a time only holds a name."""
     async with home.sf() as session:
-        return [await session.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in ("memory_clearings", "memory_clearings_pending")]
+        return [await session.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in ("memory_clearings WHERE cleared_at IS NOT NULL", "memory_clearings_pending")]
 
 
 async def until_under_way(home):
@@ -446,6 +448,33 @@ def test_an_import_that_was_stored_counts_whatever_fails_after_it(at_home, what)
     at_home(body)
 
 
+class WholeDocuments(MemoryStorage):
+    """A storage of its own kind, which only saves a document whole. What it saved it cannot read."""
+
+    saved = False
+
+    def load(self, agent_name=None, *, user_id=None):
+        if self.saved:
+            raise MemoryStorageCorruption("damaged")
+        return create_empty_memory()
+
+    reload = load
+
+    def save(self, memory_data, agent_name=None, *, user_id=None, expected_revision=None):
+        self.saved = True
+        return True
+
+
+def test_an_import_counts_also_if_a_storage_of_another_kind_cannot_read_what_it_saved(at_home):
+    async def body(home):
+        home.memory._storage = home.memory._updater._storage = WholeDocuments()
+        with pytest.raises(HTTPException) as failed:
+            await import_into(home, NEOVIM)
+        assert failed.value.status_code == 500 and home.memory._storage.saved and await records(home) == [1, 0]
+
+    at_home(body)
+
+
 def test_an_import_counts_also_when_the_memory_could_not_be_read_before_it(at_home):
     async def body(home):
         ready(home)
@@ -753,8 +782,19 @@ def test_what_the_old_agent_had_learned_is_gone_for_the_new_one_in_every_process
     at_home(body)
 
 
-def test_a_folder_made_anew_without_any_item_is_not_taken_for_the_old_one(tmp_path):
-    """A write that failed half way leaves such a folder, and the revision as it was."""
+@pytest.mark.parametrize("number", ["any", "the-old-one"])
+def test_a_folder_made_anew_without_any_item_is_not_taken_for_the_old_one(tmp_path, monkeypatch, number):
+    """A write that failed half way leaves such a folder, and the revision as it was. The disk can give it the old number."""
+    if number == "the-old-one":
+        stat = Path.stat
+
+        def numbered(path, **options):
+            found = stat(path, **options)
+            if path.name != "facts":
+                return found
+            return SimpleNamespace(**{name: getattr(found, name) for name in dir(found) if name.startswith("st_")} | {"st_ino": 7})
+
+        monkeypatch.setattr(Path, "stat", numbered)
     memory = with_index(tmp_path / "memory", tmp_path / "index")
     memory.import_memory({"facts": [{"id": "f", "content": TEA}]}, user_id=ANN, agent_name="helper")
     shown, found = shown_and_found(memory)
@@ -962,8 +1002,9 @@ def test_a_change_asks_the_database_two_or_three_times(at_home, agents, change):
         else:
             with pytest.raises(HTTPException):
                 await delete(home, "nobody")
+        # The second insert keeps the main chat's row locked, which a clearing of the whole memory takes first too.
         # The memory's own question whether the person may still write is asked by the import before and with its lock.
-        assert [word for word in asked if word != "SELECT"] == (["INSERT", "DELETE"] if change == "refused" else ["INSERT", "DELETE", "INSERT"])
+        assert [word for word in asked if word != "SELECT"] == (["INSERT", "DELETE"] if change == "refused" else ["INSERT", "DELETE", "INSERT", "INSERT"])
         assert change == "import" or "SELECT" not in asked
 
     at_home(body)

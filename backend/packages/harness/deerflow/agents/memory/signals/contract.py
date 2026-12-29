@@ -13,7 +13,7 @@ Host contract, consumed through the memory-layer judge:
 
 See ``backend/docs/MEMORY_IMPROVEMENTS.md`` for the modes, the separate
 ``hints`` evidence requirement and the pre-``enforce`` gates, and
-``agents/memory/AGENTS.md`` for the invariants.
+``backend/docs/memory-guidance-details.md`` for the invariants.
 """
 
 from __future__ import annotations
