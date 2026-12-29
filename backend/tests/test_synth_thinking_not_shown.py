@@ -34,6 +34,8 @@ from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.agent_instances.thinking_view import LiveThinking
 from deerflow.persistence.thread_meta.memory import THREADS_NS
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
+from deerflow.runtime.runs.output import OUTPUT_CAPTURE_KEY
+from deerflow.runtime.runs.output_capture import OutputCaptureObserver
 from deerflow.runtime.runs.worker import _publish_stream_item
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 
@@ -357,16 +359,16 @@ class Thinker:
             yield AIMessageChunk(content=piece, id="a"), {"langgraph_node": "model"}
 
 
-async def run_and_read(run_agent, manager, record, ctx, graph=Thinker, **options):
+async def run_and_read(run_agent, manager, record, ctx, graph=Thinker, stream_modes=("messages-tuple",), **options):
     from unittest.mock import AsyncMock
 
-    bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock())
-    await run_agent(bridge, manager, record, ctx=ctx, agent_factory=lambda **_: graph(), graph_input={}, config={}, stream_modes=["messages-tuple"], **options)
+    bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock(), supports_cross_process=False)
+    await run_agent(bridge, manager, record, ctx=ctx, agent_factory=lambda **_: graph(), graph_input={}, config={}, stream_modes=list(stream_modes), **options)
     assert record.status == "success", record.error
     return [call.args[2] for call in bridge.publish.await_args_list if call.args[1] == "messages"]
 
 
-async def synths_run(execution, monkeypatch, graph=Thinker):
+async def synths_run(execution, monkeypatch, graph=Thinker, *, stream_modes=("messages-tuple",), events=None, kwargs=None, channel_turn=None):
     from dataclasses import replace
     from unittest.mock import AsyncMock, patch
 
@@ -384,13 +386,17 @@ async def synths_run(execution, monkeypatch, graph=Thinker):
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     active = replace(admitted, work=scope)
     manager = RunManager(store=RunRepository(sf))
-    record = await manager.create_or_reject(active.thread_id, "lead_agent", user_id="alice", idempotency_key="agent-work:" + scope.attempt_id, metadata={"agent_work_id": row["id"], "agent_work_attempt_id": scope.attempt_id})
+    turn = {"channel_turn_id": channel_turn} if channel_turn else {}
+    record = await manager.create_or_reject(
+        active.thread_id, "lead_agent", user_id="alice", idempotency_key="agent-work:" + scope.attempt_id, metadata={"agent_work_id": row["id"], "agent_work_attempt_id": scope.attempt_id, **turn}, kwargs=kwargs
+    )
     with patch("deerflow.community.aio_sandbox.aio_sandbox.AioSandboxClient"):
         sandbox = AioSandbox(id="thinking", base_url="http://localhost:8080")
     provider = InstanceSandboxProvider(active, sandbox, app_config=AppConfig(sandbox={"use": "deerflow.sandbox.local.local_sandbox_provider:LocalSandboxProvider"}), skill_revision="synthetic-test")
     monkeypatch.setattr("deerflow.agent_instances.runtime.prepare_environment", AsyncMock(return_value=provider))
 
-    return await run_and_read(run_agent, manager, record, RunContext(checkpointer=None, event_store=None, agent_execution=active), graph=graph, thread_incarnation=active.thread_incarnation)
+    ctx = RunContext(checkpointer=None, event_store=events(sf) if events else None, agent_execution=active, schedule_stream_cleanup=lambda *args, **kwargs: None)
+    return await run_and_read(run_agent, manager, record, ctx, graph=graph, stream_modes=stream_modes, thread_incarnation=active.thread_incarnation)
 
 
 @pytest.mark.asyncio
@@ -711,9 +717,88 @@ def test_a_flush_of_file_arguments_before_another_frame_is_cleaned(mode):
 async def test_the_last_flush_of_file_arguments_is_cleaned(execution, monkeypatch):
     class Writer:
         async def astream(self, *args, **kwargs):
-            yield file_piece("last"), {"langgraph_node": "model"}
+            # With two stream modes a large file's arguments wait for the flush at the end.
+            yield "messages", (file_piece("last"), {"langgraph_node": "model"})
 
     seen = Seen()
     monkeypatch.setattr("deerflow.runtime.runs.worker.LiveThinking", lambda: seen)
-    await synths_run(execution, monkeypatch, graph=Writer)
+    await synths_run(execution, monkeypatch, graph=Writer, stream_modes=("messages-tuple", "values"))
     assert seen.ids == ["last"]
+
+
+@pytest.mark.asyncio
+async def test_what_a_chat_app_publishes_of_a_synths_run_holds_no_thinking(execution, monkeypatch):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import HumanMessage
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    from deerflow.persistence.models.run_event import RunEventRow
+    from deerflow.runtime.events.store.db import DbRunEventStore
+    from deerflow.runtime.runs.output import canonical_text_digest
+
+    service, _admitted, _row, sf = execution
+    async with sf.kw["bind"].begin() as connection:
+        await connection.run_sync(RunEventRow.metadata.create_all)
+    receipts = []
+    receipt = OutputCaptureObserver.receipt
+    monkeypatch.setattr(OutputCaptureObserver, "receipt", lambda self, **kwargs: receipts.append(receipt(self, **kwargs)) or receipts[-1])
+
+    class Answerer:
+        async def astream(self, graph_input, config=None, **kwargs):
+            model = GenericFakeChatModel(messages=iter([AIMessage(f"<think>{SECRET}</think> Done\n", id="answer")]))
+
+            async def node(state, config):
+                return {"messages": [await model.ainvoke(state["messages"], config)]}
+
+            builder = StateGraph(MessagesState)
+            builder.add_node("model", node)
+            builder.add_edge(START, "model")
+            builder.add_edge("model", END)
+            async for item in builder.compile().astream({"messages": [HumanMessage("Hello", id="human")]}, config=config, **kwargs):
+                yield item
+
+    await synths_run(execution, monkeypatch, graph=Answerer, events=DbRunEventStore, kwargs={OUTPUT_CAPTURE_KEY: {"version": 1}}, channel_turn="turn")
+    assert [item.text_sha256 for item in receipts] == [canonical_text_digest("Done")]
+
+
+# -- the mark the page reads ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        AIMessage(content="Done", id="a", additional_kwargs={"reasoning_content": SECRET}),
+        AIMessage(content=f"<think>{SECRET}</think>Done", id="a"),
+        AIMessage(content=[{"type": "thinking", "thinking": SECRET}], id="a"),
+    ],
+)
+def test_a_complete_message_that_lost_thinking_says_so(message):
+    """The page tells a reply that was stopped while thinking from an empty one by this, also after a reload."""
+    shown = without_hidden_context(message.model_dump())
+    assert shown["additional_kwargs"]["thinking_hidden"] is True
+
+
+def test_a_message_without_thinking_is_not_marked():
+    shown = without_hidden_context(AIMessage(content="Done\n", id="a").model_dump())
+    assert "thinking_hidden" not in shown["additional_kwargs"]
+
+
+def test_a_live_piece_that_lost_inline_thinking_says_so_and_one_that_only_waits_does_not():
+    pieces = [data for data in map(lambda frame_: json.loads(frame_.split("data: ")[1].split("\n")[0])[0], streamed(["Done ", "<think>x</think>"], thinking=LiveThinking()))]
+    assert [piece.get("additional_kwargs", {}).get("thinking_hidden") for piece in pieces] == [None, True]
+
+
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        ["<think>x</think>\n\n", "  ", "Done", " and", " dusted.\n\n"],
+        ["\n\nDone and dusted. ", "<think>x</think>", "\n"],
+        [[{"type": "text", "text": "\nDone "}], [{"type": "text", "text": "and dusted. ", "index": 1}]],
+    ],
+)
+def test_what_a_live_answer_showed_is_how_its_published_text_begins(pieces):
+    shown = ""
+    for content in arrived(streamed(pieces, thinking=LiveThinking())):
+        shown += content if isinstance(content, str) else "".join(block["text"] for block in content)
+        assert "Done and dusted.".startswith(shown)
+    assert shown == "Done and dusted."

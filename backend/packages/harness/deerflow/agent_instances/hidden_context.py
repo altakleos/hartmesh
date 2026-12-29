@@ -15,7 +15,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
-from deerflow.agent_instances.thinking_view import message_without_thinking
+from deerflow.agent_instances.thinking_view import THINKING_CUT_KEY, message_without_thinking
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY as REMINDER_KEY
 from deerflow.subagents.status_contract import SUBAGENT_RESULT_BRIEF_KEY, SUBAGENT_STATUS_KEY
 from deerflow.utils.thinking import without_inline_thinking
@@ -88,6 +88,10 @@ def _without_thinking(value: dict) -> dict:
     # A subagent's answer: in the result of the tool that ran it, beside it, and in what reports its end.
     if kind == "tool" and isinstance(extra := value.get("additional_kwargs"), dict) and SUBAGENT_STATUS_KEY in extra:
         value = {**value, "content": _words(value.get("content"))}
+    # A window of a stored report is JSON that nothing can be taken out of: one read before reports
+    # were cleaned may hold thinking, so none of it is shown.
+    if kind == "tool" and value.get("name") == "read_batch_result" and not (value.get("additional_kwargs") or {}).get(THINKING_CUT_KEY):
+        value = {**value, "content": ""}
     if kind in ("task_completed", "task_failed") and "result" in value:
         value = {**value, "result": _words(value["result"])}
     for key in ("result_brief", SUBAGENT_RESULT_BRIEF_KEY):

@@ -15,7 +15,7 @@ from deerflow.runtime.runs.output import OutputEvidenceError, OutputUnavailableR
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.messages import strip_injected_user_message_id_suffix
 from deerflow.utils.storable_text import without_nul
-from deerflow.utils.thinking import without_inline_thinking
+from deerflow.utils.thinking import answer_text
 
 from .capture_io import CaptureIOClosed, CaptureIOUnsupported, run_capture_io
 
@@ -196,7 +196,7 @@ def audit_output_source_event(event: object, *, receipt: TextOutputReceipt) -> O
         text = facts.text
         if type(text) is str and canonical_text_digest(text) != receipt.text_sha256:
             # A synth's receipt covers the text without its thinking; an older one covers it as written.
-            text = without_inline_thinking(text)
+            text = answer_text(text)
         if (
             event["event_type"] != "llm.ai.response"
             or caller != "lead_agent"

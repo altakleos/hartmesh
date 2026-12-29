@@ -15,10 +15,12 @@ from __future__ import annotations
 from typing import Any
 
 from deerflow.utils.llm_text import reasoning_spans
-from deerflow.utils.thinking import THINKING_GONE_KEY, is_assistant_message, without_thinking
+from deerflow.utils.thinking import THINKING_GONE_KEY, has_unopened_thinking, is_assistant_message, without_thinking
 
 #: Says of a message that thinking was left out of it, so the page can tell it from an empty one.
 THINKING_HIDDEN_KEY = "thinking_hidden"
+#: Set on a tool result whose thinking was left out before it was made, so people may read it.
+THINKING_CUT_KEY = "thinking_cut"
 #: What may still become an opening tag, so it waits for the next piece.
 _OPENINGS = ("<think", "<think/")
 
@@ -39,14 +41,16 @@ def message_without_thinking(message: dict, *, inline: bool = True) -> dict:
 
 
 class LiveThinking:
-    """Each live piece of one run without its inline thinking.
+    """Each live piece of one run without its inline thinking, the run's answer text only.
 
-    Holds one small state per message and block of it. A tag split between pieces is held back
-    until the next piece tells what it is, so nothing of an element is ever let through.
+    Holds one small state per message. A tag split between pieces is held back until the next piece
+    tells what it is, so nothing of an element is ever let through, and white space until a word
+    follows it: a chat app shows these pieces, then publishes :func:`~deerflow.utils.thinking.answer_text`.
     """
 
     def __init__(self) -> None:
-        self._blocks: dict[tuple[Any, Any], _Scan] = {}
+        self._answers: dict[Any, _Scan] = {}
+        self._withdrawn: list[str] = []
 
     def clean(self, payload: Any) -> Any:
         """A serialized ``[piece, metadata]`` frame as it may be published; ``payload`` itself if it may as it is."""
@@ -56,38 +60,47 @@ class LiveThinking:
         if not isinstance(message, dict) or message.get("type") != "AIMessageChunk":
             return payload
         content = message.get("content")
-        identity = message.get("id")
-        if isinstance(content, str):
-            shown: Any = self._feed((identity, None), content)
-        elif isinstance(content, list):
-            shown = [self._block(identity, block) for block in content]
-        else:
+        if not content or not isinstance(content, (str, list)):
             return payload
+        identity = message.get("id")
+        scan = self._answers.get(identity)
+        if scan is None:
+            scan = self._answers[identity] = _Scan()
+        shown = scan.feed(content) if isinstance(content, str) else [self._block(scan, block) for block in content]
+        if not scan.unopened and ">" in str(content) and "</" in scan.raw and has_unopened_thinking(scan.raw):
+            scan.unopened = True
+            if identity:
+                self._withdrawn.append(identity)
         if shown == content:
             return payload
-        kwargs = {**(message.get("additional_kwargs") or {}), THINKING_HIDDEN_KEY: True}
-        return [{**message, "content": shown, "additional_kwargs": kwargs}, metadata]
+        if scan.removed:
+            message = {**message, "additional_kwargs": {**(message.get("additional_kwargs") or {}), THINKING_HIDDEN_KEY: True}}
+        return [{**message, "content": shown}, metadata]
 
-    def _block(self, identity: Any, block: Any) -> Any:
+    def taken_back(self, payload: Any) -> bool:
+        """Whether what a chat app showed of this piece's message turned out to be thinking."""
+        if not isinstance(payload, list) or not payload or not isinstance(payload[0], dict):
+            return False
+        scan = self._answers.get(payload[0].get("id"))
+        return scan is not None and scan.unopened
+
+    def withdrawals(self) -> list[str]:
+        """The messages newly found to have shown thinking, each once."""
+        found, self._withdrawn = self._withdrawn, []
+        return found
+
+    def _block(self, scan: _Scan, block: Any) -> Any:
         if isinstance(block, str):
-            return self._feed((identity, None), block)
+            return scan.feed(block)
         if isinstance(block, dict) and block.get("type") == "text" and isinstance(text := block.get("text"), str):
-            return {**block, "text": self._feed((identity, block.get("index")), text)}
+            return {**block, "text": scan.feed(text)}
         return block
-
-    def _feed(self, key: tuple[Any, Any], piece: str) -> str:
-        if not piece:
-            return piece
-        scan = self._blocks.get(key)
-        if scan is None:
-            scan = self._blocks[key] = _Scan()
-        return scan.feed(piece)
 
 
 class _Scan:
     """``reasoning_spans``, the reading a complete answer gets, over a text that is still growing."""
 
-    __slots__ = ("raw", "sent", "held", "open", "ended", "removed", "spoke")
+    __slots__ = ("raw", "sent", "held", "open", "ended", "removed", "spoke", "space", "unopened")
 
     def __init__(self) -> None:
         self.raw = ""
@@ -101,15 +114,31 @@ class _Scan:
         self.ended = False
         self.removed = False
         self.spoke = False
+        #: White space that no word has followed yet.
+        self.space = ""
+        self.unopened = False
 
     def feed(self, piece: str) -> str:
+        text = self._outside(piece)
+        if not self.spoke:
+            text = text.lstrip()
+        text = self.space + text
+        shown = text.rstrip()
+        self.space = text[len(shown) :]
+        self.spoke = self.spoke or bool(shown)
+        return shown
+
+    def _outside(self, piece: str) -> str:
+        """What ``piece`` adds to the text outside thinking."""
+        if not piece:
+            return piece
         self.raw += piece
         if self.open and ">" not in piece:
             return ""
         if not (self.open or self.held or "<" in piece or (self.ended and piece.startswith("`"))):
             self.ended = False
             self.sent += len(piece)
-            return self._said(piece)
+            return piece
         spans = list(reasoning_spans(self.raw, transcript=True, cut=True))
         parts, start = [], 0
         for left, right in spans:
@@ -128,11 +157,4 @@ class _Scan:
             end, self.held = tag, True
         shown = outside[self.sent : end]
         self.sent = max(self.sent, end)
-        return self._said(shown)
-
-    def _said(self, text: str) -> str:
-        """``text``, without the space that stood between thinking and the first word."""
-        if self.removed and not self.spoke:
-            text = text.lstrip()
-        self.spoke = self.spoke or bool(text.strip())
-        return text
+        return shown

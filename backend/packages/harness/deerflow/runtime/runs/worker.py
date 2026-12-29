@@ -2613,6 +2613,7 @@ async def _run_agent(
                                 if single_mode == "values" and seq_stamper is not None:
                                     single_payload = await seq_stamper.stamp(single_payload)
                                 await bridge.publish(run_id, sse_event, single_payload)
+                                await _withdraw_previews(bridge, run_id, live_thinking)
                                 if single_mode == "messages" and partial_assistant_response is not None:
                                     partial_assistant_response.observe(chunk)
                                 if single_mode == "custom":
@@ -5293,6 +5294,8 @@ def _serialize_preview_chunk(chunk, *, mode, output_capture=None, thinking=None)
         cleaned = thinking.clean(payload) if thinking is not None else payload
         # A chat app's service checks each piece against the stamp, so the stamp covers what is sent.
         sent = {"sent": cleaned[0]} if cleaned is not payload else {}
+        if thinking is not None and thinking.taken_back(cleaned):
+            sent = {"taken_back": True}
         stamp = output_capture.preview_span(chunk, **sent) if output_capture is not None else None
         return attach_preview_span(cleaned, stamp)
     return payload
@@ -5307,6 +5310,12 @@ _WITHHELD_CUSTOM_EVENTS = frozenset({"llm_model_fallback"})
 
 def _withheld(mode: str, chunk: Any) -> bool:
     return mode == "custom" and isinstance(chunk, Mapping) and chunk.get("type") in _WITHHELD_CUSTOM_EVENTS
+
+
+async def _withdraw_previews(bridge: Any, run_id: str, thinking: Any) -> None:
+    """Have chat apps take back what they showed of an answer that turned out to start with thinking."""
+    if thinking is not None and (ids := thinking.withdrawals()):
+        await bridge.publish(run_id, "custom", {"type": "preview.withdrawn", "withdrawn": ids})
 
 
 async def _publish_stream_item(
@@ -5349,5 +5358,6 @@ async def _publish_stream_item(
             # thread's feed ordering (the namespaced branch returned above).
             payload = await seq_stamper.stamp(payload)
         await bridge.publish(run_id, sse_event, payload)
+    await _withdraw_previews(bridge, run_id, thinking)
     if mode == "custom":
         await subagent_events.add(chunk)

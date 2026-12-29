@@ -47,12 +47,13 @@ class LivePresentation:
         self._held_until = 0.0
         self._gone_anchor = None
 
-    def _current(self, *, include_paused=False):
-        return not self.closed and (include_paused or not self.paused) and self.is_current() is True and self.channel._callback_current(self.link)
+    def _current(self, *, include_paused=False, cleanup=False):
+        """``cleanup`` takes back what was shown, which a closed preview still has to do."""
+        return (cleanup or not self.closed and (include_paused or not self.paused)) and self.is_current() is True and self.channel._callback_current(self.link)
 
     async def _call(self, method, *, _cleanup=False, **kwargs):
         def current():
-            return self._current(include_paused=_cleanup)
+            return self._current(cleanup=_cleanup)
 
         if not current():
             return None
@@ -101,7 +102,7 @@ class LivePresentation:
 
         if type(value) is WithdrawnPreview:
             async with self._lock:
-                if self._current(include_paused=True):
+                if self._current(cleanup=True):
                     await self._withdraw(value)
             return
         if type(value) is not ObservedPreview or not self._current():
@@ -115,7 +116,7 @@ class LivePresentation:
         if self._preview and self._preview.span.message_id in value.withdrawn:
             self._preview, self._last_html = None, None
             self._revision += 1
-            if self.mode == "draft":
+            if self.mode == "draft" and not self.closed:  # The answer's own message ends a closed one.
                 await self._call("send_message_draft", _cleanup=True, draft_id=self.draft_id, text="", message_thread_id=self.topic, api_kwargs={"can_stop": True, "keep_on_stop": True})
         replace = False
         for segment in tuple(value.state.shown.values()):

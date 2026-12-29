@@ -120,6 +120,19 @@ def without_inline_thinking(text: str) -> str:
     return text if next(reasoning_spans(text, transcript=True), None) is None else strip_think_blocks(text, transcript=True)
 
 
+def answer_text(text: str) -> str:
+    """A whole answer as a chat app publishes it: without its thinking or white space at either end.
+
+    A live preview is cut to the same ends, so what it showed is how this text begins.
+    """
+    return without_inline_thinking(text).strip()
+
+
+def has_unopened_thinking(text: str) -> bool:
+    """Whether ``text`` closes thinking that no tag opened: what came before the tag was thinking."""
+    return _unopened(text) is not None
+
+
 def _unopened(text: str) -> tuple[int, int] | None:
     """The closing tag of thinking at the start whose opening tag is missing, as some chat templates leave it.
 

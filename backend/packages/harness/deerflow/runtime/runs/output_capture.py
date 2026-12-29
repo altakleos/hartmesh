@@ -21,7 +21,7 @@ from deerflow.runtime.runs.output_source import OutputMessageEvidence, audit_out
 from deerflow.runtime.runs.preview import PreviewSpan, text_digest
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.utils.messages import restore_original_human_message, strip_injected_user_message_id_suffix
-from deerflow.utils.thinking import without_inline_thinking
+from deerflow.utils.thinking import answer_text
 
 
 def _dump(message):
@@ -85,7 +85,7 @@ class OutputCaptureObserver:
         facts = inspect_output_message(message)
         if not self._hide_thinking or facts.role != "assistant" or facts.text is None:
             return facts
-        text = without_inline_thinking(facts.text)
+        text = answer_text(facts.text)
         if text == facts.text:
             return facts
         return replace(facts, text=text or None, unavailable_reason=None if text else "unsupported_output")
@@ -267,10 +267,11 @@ class OutputCaptureObserver:
         except RuntimeError:
             return False
 
-    def preview_span(self, chunk, *, sent: object = None) -> PreviewSpan | None:
+    def preview_span(self, chunk, *, sent: object = None, taken_back: bool = False) -> PreviewSpan | None:
         """Consume one actual root astream object, never copied stream metadata.
 
         ``sent`` is the serialized message of its frame where that says less than the object.
+        ``taken_back`` consumes the object and shows a chat app nothing of it.
         """
         if not self._preview_here() or self._epochs != 1 or self._preview_publication is None or self._preview_uncertain or self.uncertain or not isinstance(chunk, (tuple, list)) or len(chunk) != 2:
             return None
@@ -282,6 +283,8 @@ class OutputCaptureObserver:
             original, facts, rid = saved
             if original is not message or inspect_output_message(_dump(message)) != facts:
                 self._preview_uncertain = True
+                return None
+            if taken_back:
                 return None
             if sent is not None:
                 facts = inspect_output_message(sent)
