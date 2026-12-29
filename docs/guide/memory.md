@@ -199,6 +199,15 @@ typed or corrected are marked (`byHand`) in the owner's view and in a download, 
 an import takes the mark over. Deleting an account takes its name and id out of the
 facts of every synth; the texts stay.
 
+To learn from a conversation with a synth, the model gets at most 150 of the synth's
+facts: those nearest to the conversation, and up to 20 whose review is due. It names
+facts and messages by numbers that hold for one call. The Gateway looks up who said a
+new fact and when; the model cannot set this. If an answer names a fact it was not
+shown, or one fact in two ways, or holds a text that cannot be stored (such as one over
+64 KiB), that part is not stored, and the log counts it under
+`Left out of the memory step's answer`. The Gateway adds its instructions on these
+numbers to your own `memory_update` prompt too. A synth learns no user or history summary.
+
 A full synth's memory makes room for a fact that is added by its owner or a tool, but
 never by dropping one that the owner typed. When only such facts are left, nothing is
 added: the page's answer has `fact_id: null`, and the tool returns an error.

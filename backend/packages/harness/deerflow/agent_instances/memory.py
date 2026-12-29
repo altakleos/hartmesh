@@ -32,7 +32,7 @@ from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
-from deerflow.agents.memory.item_storage import ItemStorage, importing
+from deerflow.agents.memory.item_storage import ItemStorage, accounts_of, importing, origins_now
 from deerflow.agents.memory.removals import class_takes_names, takes_names
 from deerflow.persistence import memory_items, memory_uses
 from deerflow.persistence.agent_instances import memory_marks
@@ -452,8 +452,11 @@ class SqlMemoryStorage(ItemStorage):
     def reload(self, agent_name=None, *, user_id=None):
         return self.load(agent_name, user_id=user_id)
 
-    def apply_changes(self, change_set, *, agent_name=None, user_id=None, expected_manifest_revision=None, allow_manifest_rebase=False):
-        """Store the facts that differ and return what was applied, as the storage in files does. Summaries are not stored."""
+    def apply_changes(self, change_set, *, agent_name=None, user_id=None, expected_manifest_revision=None, allow_manifest_rebase=False, learned=None, reviewed=None):
+        """Store the facts that differ and return what was applied, as the storage in files does. Summaries are not stored.
+
+        *learned* says where new facts come from, by id. *reviewed* sets when facts are up for review again, which is no change of the memory.
+        """
         self._scope_args(agent_name, user_id)
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("Invalid fact changes")
@@ -464,6 +467,7 @@ class SqlMemoryStorage(ItemStorage):
                 raise AgentDenied("Memory replacement requires current management admission")
             row, before, stored = held.row, held.row.revision, []
             expected = expected_manifest_revision
+            origins = origins_now(learned)
             for part in parts:
                 stored += await session.run_sync(
                     memory_items.apply_changes,
@@ -475,10 +479,13 @@ class SqlMemoryStorage(ItemStorage):
                     # Only a file says which facts its owner typed. Any other caller sends facts as it read them.
                     take_by_hand=imported is not None,
                     imported=imported,
+                    learned=origins,
                 )
                 expected = row.revision
             # One change, however many parts it had.
             row.revision = min(row.revision, before + 1)
+            if reviewed:
+                await session.run_sync(memory_items.review_again, held.memory, reviewed)
             if imported:
                 _start_anew(row)
                 if row.revision != before:
@@ -486,7 +493,7 @@ class SqlMemoryStorage(ItemStorage):
             state = memory_items.document_without_items(row)
             return {"complete": False, **{key: state[key] for key in ("version", "revision", "lastUpdated")}, "upsertedFacts": stored, "deletedFactIds": list(change_set.get("deletes") or [])}
 
-        return self._call(write=True, in_session=apply, accounts=(imported.by_id,) if imported else ())
+        return self._call(write=True, in_session=apply, accounts=accounts_of(imported, learned))
 
     def save(self, memory_data, agent_name=None, *, user_id=None, expected_revision=None):
         current = self.load(agent_name, user_id=user_id)
