@@ -27,6 +27,7 @@ from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 from deerflow.agents.memory.removals import takes_names
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.agents_config import validate_agent_name
+from deerflow.persistence.memory_item_fields import for_run
 from deerflow.spaces.contract import InvalidPrincipal, SpaceDenied
 from deerflow.utils.file_io import await_drained, run_file_io
 
@@ -204,5 +205,7 @@ async def _owns(agents, actor, instance_id) -> bool:
 
 
 def _read(base, storage):
+    """What a run may see of each item: neither where it comes from nor what it said before."""
     manager, scope = reach.bound(base, storage)
-    return manager.get_memory(**scope)
+    document = manager.get_memory(**scope)
+    return {**document, "facts": [for_run(fact) for fact in document["facts"]]}

@@ -651,7 +651,7 @@ async def test_of_a_refusal_and_a_failure_in_the_reads_the_same_one_is_told_in_e
     def load(self, *args, **kwargs):
         raise AgentDenied("Changed since the check") if self.scope.instance.id == told_no else MemoryStorageCorruption("Damaged since the check")
 
-    monkeypatch.setattr(SqlMemoryStorage, "load", load)
+    monkeypatch.setattr(SqlMemoryStorage, "shown", load)
     for order in (by_id, by_id[::-1]):
         with pytest.raises(MemorySearchRefused if refused_one == "the first read" else MemoryCorruptionError):
             await host.ask([InstanceMemoryName(instance_id) for instance_id in order])

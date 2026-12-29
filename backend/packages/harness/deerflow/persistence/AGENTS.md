@@ -38,7 +38,9 @@ column that is compared as a time uses `clock.UtcDateTime`.
 what a person has with a synth; so far only synths' memories use it. Name a memory
 with `of_bot`, `of_person` or `of_person_with`, call `lock` before a write, and never
 write a row another way: the revisions decide who is refused. The module gives the
-order of locks. `count_use` changes no revision and takes no memory's lock; hand it
+order of locks. A write that names people holds their accounts (`hold_accounts`) before the
+synth, and a deleted account's name is left out; removing an account takes it out of what
+is stored (`take_out_person`). `count_use` changes no revision and takes no memory's lock; hand it
 to `memory_uses.NOTES`, which writes behind the reader and may lose a note.
 
 A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps one

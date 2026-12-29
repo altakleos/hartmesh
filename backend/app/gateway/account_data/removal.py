@@ -37,6 +37,7 @@ from deerflow.agents.memory.reach import backend_of_people
 from deerflow.agents.memory.removals import remove_from, takes_names
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
+from deerflow.persistence import memory_items
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings, instance_names, instance_names_left
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
@@ -248,6 +249,34 @@ class Removal:
         return waiting
 
     async def _memory(self, mine: Claim) -> dict[str, int]:
+        taken = await self._out_of_synths(mine.account_id)
+        found = await self._own_memory(mine)
+        return {**found, "memory": found.get("memory", 0) + taken}
+
+    async def _out_of_synths(self, account_id: str) -> int:
+        """Take the person out of where synths' items come from; what the items say stays. How many named them.
+
+        One synth at a time, under the locks of whoever changes its memory. A save that is
+        under way holds the account it names, and this comes after the deletion of that.
+        """
+        async with self._sf() as session:
+            synths = await session.run_sync(memory_items.synths_naming, account_id)
+            dialect = session.get_bind().dialect.name
+        changed = 0
+        for synth_id in synths:
+            after: int | None = 0
+            while after is not None:
+                async with self._sf() as session, session.begin():
+                    if dialect == "sqlite":
+                        await session.execute(sa.text("BEGIN IMMEDIATE"))
+                    await session.execute(sa.select(AgentInstanceRow.id).where(AgentInstanceRow.id == synth_id).with_for_update())
+                    after, number = await session.run_sync(_take_out, synth_id, account_id, after)
+                changed += number
+        if changed:
+            logger.info("%d items in the memories of %d synths no longer name account %s", changed, len(synths), account_id)
+        return changed
+
+    async def _own_memory(self, mine: Claim) -> dict[str, int]:
         account_id = mine.account_id
         try:
             # Whatever memory service is in use now. A write that was let in before may still come into it, so every look asks.
@@ -371,6 +400,14 @@ class Removal:
             if stray:
                 await session.execute(forget_marks)
         return len(found)
+
+
+def _take_out(session, synth_id: str, account_id: str, after: int) -> tuple[int | None, int]:
+    try:
+        held = memory_items.lock(session, memory_items.of_bot(synth_id))
+    except LookupError:
+        return None, 0  # The synth went with its memory meanwhile.
+    return memory_items.take_out_person(session, held, account_id, after=after)
 
 
 async def _tables(session) -> set[str]:

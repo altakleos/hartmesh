@@ -360,7 +360,11 @@ without an owner). `InstanceMemory.manager` binds a run's manager as a synth's
 (`get_context`), the step that writes the memory labels each turn with its sender,
 writes no summary and is told the brief of the revision the run was admitted with;
 the owner's routes bind no brief. A fact's source reaches the owner only as
-`conversation`, `assignment` or `manual`, never a thread id. The stamp
+`conversation`, `assignment` or `manual`, never a thread id. The host alone sets where a
+fact comes from, its old texts and since when it is held (`persistence/memory_item_fields.py`);
+`apply_changes` drops them from what it is given. `for_run` and `for_owner` there list the
+fields each may see: a new field is hidden until it is in a list. Change one fact with
+`add_item`, `change_item` or `remove_item`, which read no other. The stamp
 (`sender_id`, `sender_name`) is the only source of who sent a message; `middleware.py`
 gives it to the model as data in the call's own copy, which keeps the person's text as
 its original so that neither the checkpoint nor the journal holds the line

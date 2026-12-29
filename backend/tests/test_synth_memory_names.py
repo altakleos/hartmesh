@@ -571,7 +571,9 @@ async def test_a_clearing_that_could_not_be_recorded_loses_nothing(pottery, monk
     await pottery.use(INVENTED)
     await pottery.tell(GLAZE)
     monkeypatch.setattr(SqlMemoryStorage, "clear_all", lambda _self, **_scope: (_ for _ in ()).throw(OSError("the database is away")))
+    asked = pottery.service.calls
     assert (await pottery.ask("DELETE")).status_code >= 400
+    assert pottery.service.calls == asked, "the service keeps what the host still counts as there"
     assert await pottery.epoch() == 1 and await pottery.seen() == {GLAZE}
 
 
