@@ -148,15 +148,19 @@ def _agents_in(manifest: Path) -> list[str]:
     return [agent for agent in found if _files_of(manifest, agent)]
 
 
+def _remove_path(path: Path) -> None:
+    if not path.is_symlink() and path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
 def _remove(manifest: Path, agent: str) -> None:
     folder = agent_facts_directory(manifest, agent).parent
     if _linked_person(manifest):
         return
     for path in _files_of(manifest, agent):
-        if not path.is_symlink() and path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink(missing_ok=True)
+        _remove_path(path)
     if folder.parent.is_symlink() or folder.is_symlink():
         return
     for empty in (folder, folder.parent):
@@ -171,6 +175,9 @@ def remove(config: Any, user_id: str, agent_name: str | None = None) -> None:
     manifest = memory_file_path(config, user_id=user_id)
     for agent in _agents_in(manifest) if agent_name is None else [agent_name.lower()]:
         _remove(manifest, agent)
+    if agent_name is None and not _linked_person(manifest):
+        # A save copies facts and the manifest here before its journal names the agent.
+        _remove_path(manifest.parent / ".recovery")
 
 
 # --- reading ---------------------------------------------------------------------------------

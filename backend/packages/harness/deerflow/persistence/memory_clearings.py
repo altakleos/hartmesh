@@ -333,12 +333,14 @@ async def finish_deletion_in(session: AsyncSession, user_id: str, agent_name: st
     await session.execute(update(row).where(row.user_id == make_safe_user_id(user_id), row.agent_name == name, row.one_cleared_at > now).values(one_cleared_at=now))
 
 
-async def deletion_made_in(session: AsyncSession, user_id: str, agent_name: str) -> None:
+async def deletion_made_in(session: AsyncSession, user_id: str, agent_name: str) -> bool:
     """A custom agent was deleted, but a reader had answered for that already and may have found it still there. Its items go now, unless there is a new one of that name."""
     name = memory_name(agent_name)
     if not await _owned(user_id, {name}) and not await _account_gone(session, user_id):
         await _renew(session, user_id, name)
         await _forget_items(session, user_id, name)
+        return True
+    return False
 
 
 async def withdraw_in(session: AsyncSession, token: str) -> None:
@@ -474,9 +476,9 @@ class MemoryClearings:
         async with self._sf() as session, session.begin():
             return await confirm_in(session, token)
 
-    async def deletion_made(self, user_id: str, agent_name: str) -> None:
+    async def deletion_made(self, user_id: str, agent_name: str) -> bool:
         async with self._sf() as session, session.begin():
-            await deletion_made_in(session, user_id, agent_name)
+            return await deletion_made_in(session, user_id, agent_name)
 
     async def finish_deletion(self, user_id: str, agent_name: str, since: datetime | None, thread_id: str | None = None) -> None:
         async with self._sf() as session, session.begin():

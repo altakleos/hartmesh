@@ -827,7 +827,8 @@ async def delete_agent(name: str, request: Request) -> None:
             outcome = await change_recorded(user_id, name, delete, is_gone, renews=True, afterwards=lambda: agent_deleted(user_id, name))
         elif (outcome := await delete()) == "deleted":
             # It was made since the question. Otherwise it is nobody's or shared, and what a shared one remembers stays.
-            await deletion_made(user_id, name)
+            if await deletion_made(user_id, name):
+                await agent_deleted(user_id, name)
     except Exception as e:
         logger.error(f"Failed to delete agent '{name}': {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to delete agent")
