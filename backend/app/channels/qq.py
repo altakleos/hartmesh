@@ -376,21 +376,21 @@ class QQChannel(Channel):
                     self._ready.set()
                 elif kind in ("C2C_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE"):
                     try:
-                        self._events.put_nowait(frame)
+                        self._events.put_nowait((frame, time.time()))
                     except asyncio.QueueFull:
                         logger.warning("[qq] inbound buffer full; dropping message")
 
     async def _consume_events(self) -> None:
         while True:
-            frame = await self._events.get()
+            frame, taken_in = await self._events.get()
             try:
-                await self._handle_inbound(frame)
+                await self._handle_inbound(frame, taken_in)
             except Exception:
                 logger.warning("[qq] inbound message handling failed")
             finally:
                 self._events.task_done()
 
-    async def _handle_inbound(self, frame: dict) -> None:
+    async def _handle_inbound(self, frame: dict, taken_in: float | None = None) -> None:
         kind = frame.get("t")
         if kind not in ("C2C_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE"):
             return
@@ -488,6 +488,7 @@ class QQChannel(Channel):
             thread_ts=message_id,
             metadata={"message_id": message_id},
             sent=timestamp,
+            taken_in=taken_in,
         )
         inbound.topic_id = f"{self._app_id}:{sender}"
         inbound.workspace_id = workspace

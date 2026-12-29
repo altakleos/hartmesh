@@ -144,7 +144,7 @@ async def test_the_gateway_says_who_sent_a_message_and_nobody_else_can(case, kin
     assert (await send(case, BOB, chat, body)).status_code == 200
     [given] = case.inputs
     sent, hidden = given["messages"]
-    assert sent.additional_kwargs == {"files": ["kept"], **stamp(BOB)}
+    assert sent.additional_kwargs == {"files": ["kept"], "accepted_at": sent.additional_kwargs["accepted_at"], **stamp(BOB)}
     # Hidden context a participant sends is theirs as well, and says so.
     assert {key: hidden.additional_kwargs.get(key) for key in ("hide_from_ui", "sender_id", "sender_name")} == {"hide_from_ui": True, **stamp(BOB)}
     record = (await case.app.state.run_store.list_by_thread(chat, user_id=None))[0]

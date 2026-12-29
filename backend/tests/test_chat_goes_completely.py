@@ -246,6 +246,8 @@ def _all_gone(before, after, chat):
     assert left <= keeps, f"Left behind: {left - keeps}"
     assert ("agent_conversation_participants", chat, "ann") not in rows_after
     decided = {table.name for table in TABLES if table.decision is GOES and CHAT in table.found.values()}
+    if chat == "t-ann":
+        decided.discard("agent_instance_memory_marks")  # No synth learns from an ordinary chat.
     assert {key[0] for key, row in rows.items() if _names(key, row, chat)} >= {name for name in decided if name in {key[0] for key in rows}}, "The company has no row to look at."
     gone = {key: rows[key] for key in rows if key not in rows_after}
     keys = {part for key in gone for part in key[1:]}
@@ -347,7 +349,8 @@ def _table_fails_once(made, table):
 
 def _tables_of(chat) -> list[str]:
     tables = [table.name for table in TABLES if table.decision is GOES and (CHAT in table.found.values() or table.name in PARTS_OF_A_CHAT)]
-    return tables if chat == "t-ann" else [*tables, "agent_conversation_participants"]
+    # An ordinary chat has no synth, so nobody in it and no synth's mark of it.
+    return [name for name in tables if name != "agent_instance_memory_marks"] if chat == "t-ann" else [*tables, "agent_conversation_participants"]
 
 
 PARTS_OF_A_CHAT = {"completed_run_snapshots", "run_model_answers", "share_artifacts", "subagent_batch_items", "subagent_batch_dependencies"}

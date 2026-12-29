@@ -6,7 +6,7 @@ post-hoc observer and its contributions are fail-open, which is the wrong shape
 for a switch that can affect writes (design §2.6).
 
 See ``backend/docs/MEMORY_IMPROVEMENTS.md`` for the modes and the gates that
-must pass before ``enforce``, and ``agents/memory/AGENTS.md`` for the invariants.
+must pass before ``enforce``, and ``backend/docs/memory-guidance-details.md`` for the invariants.
 """
 
 from deerflow.agents.memory.prescreen.contract import (

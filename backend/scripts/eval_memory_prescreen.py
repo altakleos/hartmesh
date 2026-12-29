@@ -2,7 +2,7 @@
 
 This is the pre-``enforce`` evidence for ``TypeSafeMemoryPrescreen``: the gates
 documented in ``backend/docs/MEMORY_IMPROVEMENTS.md`` ("Before ``enforce``") and in
-``agents/memory/AGENTS.md``. It is an operator run over **shadow records**, not a CI
+``backend/docs/memory-guidance-details.md``. It is an operator run over **shadow records**, not a CI
 test: in ``mode: shadow`` the extraction call always runs, so every pre-screen
 verdict comes with free ground truth — that same batch's extraction outcome. The
 script makes no network call, reads no credential and prints none; its input is a

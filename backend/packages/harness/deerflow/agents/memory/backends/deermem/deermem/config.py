@@ -340,10 +340,12 @@ class DeerMemConfig(BaseModel):
         description=(
             "Soft cap on the in-memory conversation-watermark cache (one entry "
             "per distinct thread/user/agent) and on each agent's persisted "
-            "watermarks.json sidecar (one entry per thread). Over capacity the "
-            "cache drops its least-recently-used entry and the sidecar its "
-            "least-recently-advanced thread; a thread missing from both "
-            "re-extracts one batch on its next turn. 0 = unbounded."
+            "watermarks.json sidecar (one entry per thread), and on the places a "
+            "synth keeps in the host's database (one per conversation). Over "
+            "capacity the cache drops its least-recently-used entry, the sidecar "
+            "its least-recently-advanced thread and a synth the place of its "
+            "oldest hand-over; a thread without any re-extracts one batch on its "
+            "next turn. 0 = unbounded."
         ),
     )
     # ── Message processing (externalized patterns / prompts) ──

@@ -22,7 +22,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from deerflow_extension_api import PROVENANCE_KEYS
 from fastapi import HTTPException, Request
@@ -47,6 +47,7 @@ from app.gateway.internal_auth import (
     get_trusted_internal_owner_user_id,
 )
 from app.gateway.knowledge_scope_admission import admit_message_knowledge_scope
+from app.gateway.message_times import acceptance_time, keep_accepted, stamp_accepted, stored_time, without_accepted_times
 from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
@@ -139,6 +140,7 @@ from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.goal_objective import normalize_goal_objective
 from deerflow.utils.messages import (
+    ACCEPTED_AT_KEY,
     FOLLOWS_IMPORTED_HISTORY_KEY,
     IMPORTED_HISTORY_CHANNEL,
     IMPORTED_HISTORY_KEY,
@@ -232,6 +234,8 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             # Who sent a message of a synth's conversation: the Gateway says.
             SENDER_ID_KEY,
             SENDER_NAME_KEY,
+            # When a message was accepted: the Gateway says that as well.
+            ACCEPTED_AT_KEY,
             "imported_files",
             PRESENTED_FILES_KEY,
             PRESENTED_BY_KEY,
@@ -2562,6 +2566,13 @@ async def _checkpoint_rule_query(messages: list, reply: HumanInputResponse | Non
     return []
 
 
+class RepeatedMessage(NamedTuple):
+    """What a run that repeats an earlier message, or goes on from it, takes from the stored one."""
+
+    knowledge_scope: object | None = None
+    accepted_at: str | None = None
+
+
 async def _recover_run_knowledge_scope(
     request: Request,
     *,
@@ -2569,8 +2580,8 @@ async def _recover_run_knowledge_scope(
     target_message_id: str | None,
     checkpoint_id: str | None = None,
     checkpoint_ns: str = "",
-) -> object | None:
-    """Recover the source turn's scope from the selected checkpoint or head."""
+) -> RepeatedMessage:
+    """Recover the source turn's scope, and its time, from the selected checkpoint or head."""
     checkpoint_kwargs: dict[str, Any] = {}
     if checkpoint_id is not None:
         checkpoint_kwargs["checkpoint_id"] = checkpoint_id
@@ -2620,12 +2631,12 @@ async def _recover_run_knowledge_scope(
             None,
         )
     if source is None:
-        return None
+        return RepeatedMessage()
     additional_kwargs = _message_additional_kwargs(source)
-    return additional_kwargs.get(KNOWLEDGE_SCOPE_KEY)
+    return RepeatedMessage(additional_kwargs.get(KNOWLEDGE_SCOPE_KEY), stored_time(additional_kwargs))
 
 
-async def _resend_scope(request: Request, thread_id: str, message: HumanMessage) -> object | None:
+async def _resend_scope(request: Request, thread_id: str, message: HumanMessage) -> RepeatedMessage:
     """Match the saved input again at admission, including the absence of a scope."""
     from app.gateway.routers.thread_runs import ResendRequest, prepare_resend
 
@@ -2636,7 +2647,7 @@ async def _resend_scope(request: Request, thread_id: str, message: HumanMessage)
     source = await prepare_resend(thread_id, ResendRequest(message_id=notice), request)
     if message_to_text(message) != source.text or data.get("files", []) != source.files or data.get(KNOWLEDGE_SCOPE_KEY) != source.knowledge_scope:
         raise HTTPException(409, "The input no longer matches")
-    return source.knowledge_scope
+    return RepeatedMessage(source.knowledge_scope, source.accepted_at)
 
 
 def _current_human_message(graph_input: object) -> HumanMessage | None:
@@ -3013,6 +3024,7 @@ async def _start_run(
         Trusted Python entry-point provenance, never copied from request data.
         Internal launches without an explicit origin remain unknown.
     """
+    accepted_at = acceptance_time(request)
     # v1's validation, persisted receipt and actual worker must use one private
     # snapshot even if an internal caller mutates nested message/config values
     # while owner or SQL checks yield. Keep cold copying off the event loop and
@@ -3221,6 +3233,7 @@ async def _start_run(
         given_message_ids = {message.id for message in graph_input.get("messages") or [] if isinstance(message, BaseMessage) and message.id} if isinstance(graph_input, dict) else set()
         if isinstance(graph_input, dict):
             graph_input = _assign_missing_run_input_message_ids(graph_input, thread_id=thread_id, idempotency_key=idempotency_key)
+            graph_input = stamp_accepted(graph_input, accepted_at)
             if instance_execution is not None:
                 from app.gateway.message_senders import stamp_senders
 
@@ -3364,7 +3377,7 @@ async def _start_run(
         if graph_input is None:
             configurable = config.get("configurable") or {}
             recovery_checkpoint = {key: configurable[key] for key in ("checkpoint_id", "checkpoint_ns") if configurable.get(key)}
-        recovery_scope = (
+        repeated = (
             await _recover_run_knowledge_scope(
                 request,
                 thread_id=thread_id,
@@ -3372,19 +3385,22 @@ async def _start_run(
                 **recovery_checkpoint,
             )
             if is_scope_recovery
-            else None
+            else RepeatedMessage()
         )
         resending = "resend_of" in reply_kwargs and not target_message_id
         if resending:
             if raw_reply is not None or len(scope_graph_input["messages"]) != 1 or given_message_ids or config["configurable"].get("checkpoint_id"):
                 raise HTTPException(422, "Expected one fresh message")
-            recovery_scope = await _resend_scope(request, thread_id, current_human_message)
+            repeated = await _resend_scope(request, thread_id, current_human_message)
             is_scope_recovery = True
             # Another worker can finish a copy after this read but before
             # admission. Reserve the notice in the run store's unique index
             # even when two browser tabs use different request keys.
             identity = json.dumps([thread_id, reply_kwargs["resend_of"]]).encode()
             idempotency_key = "chat-resend:" + hashlib.sha256(identity).hexdigest()
+        if resending or (isinstance(target_message_id, str) and target_message_id and replay_kind != "edit"):
+            # The same message once more, so it keeps its time. An edited one is new.
+            keep_accepted(graph_input, repeated.accepted_at)
         # Match lead-agent assembly: runtime context overrides configurable.
         # Older API/channel callers may name an agent through context while
         # retaining lead_agent as their routing assistant ID.
@@ -3452,7 +3468,7 @@ async def _start_run(
             assistant_id=scope_assistant_id,
             app_config=run_ctx.app_config or get_app_config(),
             agent_config=agent_config,
-            recovery_scope=recovery_scope,
+            recovery_scope=repeated.knowledge_scope,
             recovery=is_scope_recovery,
             extensions=getattr(request.app.state, "extensions", None),
         )
@@ -4084,7 +4100,13 @@ async def _start_run(
                         # thread. Reconcile retries against the original request.
                         matches_queued_input = queued_attachments is not None and knowledge_default_request_hash is not None and stored.get("queued_input_request_hash") == knowledge_default_request_hash
                         matches_input = (
-                            matches_package_request or matches_queued_input or matches_default_request or matches_legacy_default_request or stored_input == body.input or stored_input == request_input or stored_input == run_record_input
+                            matches_package_request
+                            or matches_queued_input
+                            or matches_default_request
+                            or matches_legacy_default_request
+                            or stored_input == body.input
+                            or stored_input == request_input
+                            or without_accepted_times(stored_input) == without_accepted_times(run_record_input)
                         )
                     if not matches_idempotency_request or not matches_input or record.assistant_id != body.assistant_id or stored.get("conversation_references", []) != conversation_references:
                         raise HTTPException(

@@ -18,6 +18,8 @@ from app.channels.manager import ChannelManager, _human_input_message
 from app.channels.message_bus import InboundMessage, InboundMessageType, MessageBus
 from app.channels.run_policy import CHANNEL_RUN_POLICY, ChannelRunPolicy
 from app.channels.store import JsonChannelStore
+from app.gateway.internal_auth import ACCEPTED_AT_HEADER_NAME
+from app.gateway.message_times import accepted_at_headers
 
 
 @pytest.mark.asyncio
@@ -109,7 +111,7 @@ async def test_valid_host_context_uses_original_thread_and_typed_creating_path(s
     assert invocation.args == (e.context.thread_id, e.context.assistant_id)
     assert invocation.kwargs["channel_execution"] == {"version": 1, "publication_id": e.context.publication_id}
     assert invocation.kwargs["metadata"] == {"channel_turn_id": e.context.publication_id}
-    assert invocation.kwargs["headers"] == {"Idempotency-Key": e.context.publication_id}
+    assert invocation.kwargs["headers"] == {"Idempotency-Key": e.context.publication_id, **accepted_at_headers(e.message.created_at)}
     assert invocation.kwargs["on_disconnect"] == "continue" and invocation.kwargs["on_completion"] is None
     (human,) = invocation.kwargs["input"]["messages"]
     assert human["additional_kwargs"]["channel_turn_id"] == e.context.publication_id
@@ -664,7 +666,7 @@ async def test_false_none_keeps_the_ordinary_client_and_ignores_metadata_capabil
     await e.manager._handle_chat(e.message)
     assert e.client.runs.wait.call_args.args[0] == "ordinary-thread"
     assert "channel_execution" not in e.client.runs.wait.call_args.kwargs
-    assert e.client.runs.wait.call_args.kwargs["headers"] == {"X-Legacy": "retained"}
+    assert e.client.runs.wait.call_args.kwargs["headers"] == {"X-Legacy": "retained", **accepted_at_headers(e.message.created_at)}
 
 
 @pytest.mark.asyncio
@@ -703,6 +705,7 @@ async def test_actual_facade_and_one_http_owner_receive_the_managers_canonical_c
         assert human["additional_kwargs"]["forwarded"] == [{"from": "sender"}]
         assert human["additional_kwargs"]["original_user_content"] == "retained original"
         assert request.headers["Idempotency-Key"] == scope.publication_id
+        assert {ACCEPTED_AT_HEADER_NAME: request.headers[ACCEPTED_AT_HEADER_NAME]} == accepted_at_headers(e.message.created_at)
         assert "execution_context" not in request.content.decode() and "execution_required" not in request.content.decode()
     finally:
         await owner.stop()

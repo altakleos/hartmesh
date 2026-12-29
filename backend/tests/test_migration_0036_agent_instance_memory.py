@@ -19,6 +19,9 @@ from test_migration_0035_agent_conversations import frozen_synth
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.bootstrap import _get_alembic_config
 
+# What later revisions add to the memory table.
+_ADDED_LATER = {"cleared_at"}
+
 
 @pytest.mark.asyncio
 async def test_fresh_upgrade_keeps_previous_tables_and_matches_model(tmp_path):
@@ -35,7 +38,7 @@ async def test_fresh_upgrade_keeps_previous_tables_and_matches_model(tmp_path):
             module = ScriptDirectory.from_config(config).get_revision("0036_agent_instance_memory").module
             for table in (AgentMemoryRow.__table__, module._context):
                 columns = await connection.run_sync(lambda c: [(r["name"], str(r["type"]), r["nullable"]) for r in sa.inspect(c).get_columns(table.name)])
-                assert columns == [(c.name, str(c.type), c.nullable) for c in table.columns]
+                assert columns == [(c.name, str(c.type), c.nullable) for c in table.columns if c.name not in _ADDED_LATER]
         await asyncio.to_thread(command.downgrade, config, "0035_agent_conversations")
     finally:
         await engine.dispose()
@@ -50,6 +53,9 @@ async def test_existing_shape_and_used_memory_cannot_be_downgraded(instances):
 
     def check(connection):
         with Operations.context(MigrationContext.configure(connection)):
+            # The table as this revision knows it: the models' one is newer.
+            for column in _ADDED_LATER:
+                Operations(MigrationContext.configure(connection)).drop_column(AgentMemoryRow.__tablename__, column)
             revision.upgrade()
             with pytest.raises(RuntimeError, match="Refusing to erase"):
                 revision.downgrade()

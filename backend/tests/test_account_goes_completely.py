@@ -294,6 +294,8 @@ def _may_go(key, row, rows) -> bool:
         return row["user_id"] == '"ann"' and row["thread_id"] in ('"t-old"', '"t-ann"', '"t-own"', '"t-last"')
     if key[0] == "hm_message_search_words" and row["thread_id"] == '"t-old"':
         return True  # It follows the event it was made from.
+    if key[0] == "agent_instance_memory_marks" and row["thread_id"] == '"t-old"':
+        return True  # It names nobody and goes with her conversation.
     for column, whose in entry.found.items():
         if row.get(column) in ('"s-ann"', '"p-ann"', '"u-ann"'):
             return True

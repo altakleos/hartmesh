@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..config import DeerMemConfig
+from .storage import handed_over_at
 
 if TYPE_CHECKING:
     from .updater import MemoryUpdater
@@ -327,6 +328,7 @@ class MemoryUpdateQueue:
                         continue  # Its conversation was deleted meanwhile.
                     self._taken = [waiting for waiting in self._taken if waiting is not context]
                     self._writing = context
+                handed = handed_over_at.set(context.timestamp)
                 try:
                     logger.info("Updating memory for thread %s (trace_id=%s)", context.thread_id, context.trace_id)
                     success = self._updater.update_memory(
@@ -352,6 +354,8 @@ class MemoryUpdateQueue:
                 except Exception as e:
                     failed += 1
                     logger.error("Error updating memory for thread %s (trace_id=%s): %s", context.thread_id, context.trace_id, e)
+                finally:
+                    handed_over_at.reset(handed)
 
                 # Small delay between updates to avoid rate limiting.
                 # Skipped on the shutdown-drain path, which races a bounded

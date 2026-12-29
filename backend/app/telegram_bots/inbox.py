@@ -24,6 +24,7 @@ from uuid import uuid4
 from sqlalchemy import String, and_, cast, literal, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.telegram_bots.arrivals import ARRIVED_AT_KEY, arrival_of, arrived_at, kept_arrival
 from app.telegram_bots.token_pattern import TOKEN_IN_TEXT
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.telegram_bots.model import TelegramAccountRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow, TelegramPendingFileRow
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
 
 _TOKEN = re.compile(TOKEN_IN_TEXT)
 SERVER_BOOKKEEPING_KEYS = frozenset(
-    {"publications", "current_publication_id", "thread_preparation", "publication_recovery", "callback_choice", "prepublication_group", "human_input_ui", "pending_files", "voice_note", "work_voice_selection"}
+    {"publications", "current_publication_id", "thread_preparation", "publication_recovery", "callback_choice", "prepublication_group", "human_input_ui", "pending_files", "voice_note", "work_voice_selection", ARRIVED_AT_KEY}
 )
 _INPUT_KEYS = {"text", "caption", "files", "voice", "command", "type", "reply_to_message_id", "prompt_id", "media_group_id"}
 _UNSAFE_KEYS = {"raw_update", "update", "token", "bot_token", "access_token", "download_url", "file_path", "audio_bytes", "bytes", "_content", "content_bytes"}
@@ -192,7 +193,7 @@ def _canonical(value: dict) -> str:
 def _publication_basis(row: InboxRow | TelegramInboundMarkRow) -> dict:
     # Each joined input retains its own preparation receipt. Publications are
     # shared by the group and must still compare their complete identities.
-    return _chat_group_basis(row, {key: value for key, value in row.route_basis.items() if key not in {"thread_preparation", "human_input_ui", "pending_files"}})
+    return _chat_group_basis(row, {key: value for key, value in row.route_basis.items() if key not in {"thread_preparation", "human_input_ui", "pending_files", ARRIVED_AT_KEY}})
 
 
 def _scope(row: TelegramInboundMarkRow) -> tuple:
@@ -547,7 +548,7 @@ def _callback_owner(payload, callback_id: str) -> tuple[dict, CallbackInputStage
         owner = _owner_json(payload[CALLBACK_PUBLICATION_KEY])
         version = owner.get("version") if type(owner) is dict else None
         keys = _CALLBACK_OWNER_KEYS | ({"submission"} if type(version) is int and version == 2 else set())
-        if type(owner) is not dict or set(owner) - {"recovery", "pressed_at"} != keys or type(owner["version"]) is not int or owner["version"] not in (1, 2) or type(owner["update_id"]) is not int or owner["update_id"] < 0:
+        if type(owner) is not dict or set(owner) - {"recovery", "pressed_at", ARRIVED_AT_KEY} != keys or type(owner["version"]) is not int or owner["version"] not in (1, 2) or type(owner["update_id"]) is not int or owner["update_id"] < 0:
             raise ValueError
         if type(callback_id) is not str or not _PUBLICATION_HEX.fullmatch(callback_id) or owner["turn_id"] != callback_id:
             raise ValueError
@@ -583,8 +584,9 @@ def _callback_owner(payload, callback_id: str) -> tuple[dict, CallbackInputStage
         if owner["state"] == "done" and (owner["route_complete"] is not True or owner["closed_at"] is None):
             raise ValueError
         # Absent on presses saved by earlier versions.
-        if "pressed_at" in owner and (type(owner["pressed_at"]) is not str or datetime.fromisoformat(owner["pressed_at"]).tzinfo is None):
-            raise ValueError
+        for key in {"pressed_at", ARRIVED_AT_KEY}.intersection(owner):
+            if type(owner[key]) is not str or datetime.fromisoformat(owner[key]).tzinfo is None:
+                raise ValueError
         record = None
         source = owner["source_publication"]
         thread_id = None
@@ -1250,6 +1252,7 @@ class InboxRepository:
                     "state": "accepted",
                     "closed_at": None,
                     "pressed_at": _now().isoformat(),
+                    **arrival_of(link.id, update_id),
                 }
                 row = await writer.get(TelegramCallbackRow, callback_id)
                 if any("work_action_id" in item.payload or CALLBACK_PUBLICATION_KEY in item.payload and item.id != callback_id for item in group.rows):
@@ -1309,6 +1312,7 @@ class InboxRepository:
                 "state": "accepted",
                 "closed_at": None,
                 "pressed_at": _now().isoformat(),
+                **arrival_of(link.id, update_id),
             }
             if any("work_action_id" in item.payload or CALLBACK_PUBLICATION_KEY in item.payload for item in group.rows):
                 raise ValueError("submission-conflict")
@@ -1452,7 +1456,7 @@ class InboxRepository:
                 if mark.route_kind not in (None, "turn") or mark.route_target_id not in (None, link.agent_ref):
                     raise ValueError("submission-conflict") from None
                 mark.route_kind, mark.route_target_id = "turn", link.agent_ref
-                mark.route_basis = {"input_profile": {"version": 1, "kind": "plain_text", "forwarded": False}, "submission": document}
+                mark.route_basis = {"input_profile": {"version": 1, "kind": "plain_text", "forwarded": False}, "submission": document, **kept_arrival(mark.route_basis)}
                 prompt.consumed_at, prompt.closed_reason = _now(), "answered"
                 result = self.typed_submission_stage(_snapshot(mark))
             else:
@@ -1480,6 +1484,7 @@ class InboxRepository:
                     "state": "accepted",
                     "closed_at": None,
                     "pressed_at": _now().isoformat(),
+                    **arrival_of(link.id, update_id),
                 }
                 row.payload = {**deepcopy(row.payload), CALLBACK_PUBLICATION_KEY: owner}
                 _data, saved = _callback_owner(row.payload, callback_id)
@@ -2326,8 +2331,27 @@ class InboxRepository:
         validate_publication_inputs(fresh, result)
         return result
 
+    async def _said_at(self, press: TelegramCallbackRow, origins, session: AsyncSession) -> datetime:
+        """When the person said what this press starts.
+
+        An answer or a choice counts from its press, although its owner keeps the
+        older messages it refers to. "Try again" and "Send again" say nothing new:
+        they lead back to the press they repeat, or else to the messages.
+        """
+        seen = set()
+        while press is not None and press.kind in {"retry_message", "file_retry"} and press.id not in seen:
+            seen.add(press.id)
+            parent = await session.get(TelegramOutboxRow, press.payload[CALLBACK_PUBLICATION_KEY]["source_outbox_id"])
+            payload = parent.payload if parent is not None else {}
+            basis = payload.get("reply_basis") or payload.get("turn_outcome_basis") or payload.get("inbound_file_basis") or {}
+            earlier = payload.get("input_owner_callback_id") or basis.get("publication", {}).get("owner_callback_id")
+            press = await session.get(TelegramCallbackRow, earlier) if earlier else None
+        owner = press.payload[CALLBACK_PUBLICATION_KEY] if press is not None else {}
+        pressed_at = owner.get(ARRIVED_AT_KEY) or owner.get("pressed_at")
+        return datetime.fromisoformat(pressed_at) if pressed_at else min(arrived_at(row) for row in origins)
+
     async def read_publication_message(self, record: PublicationRecord, *, guard: PublicationGuard):
-        """Reconstruct model text/response/files from its actual input owner."""
+        """Reconstruct model text/response/files, and when they were said, from its actual input owner."""
         from app.telegram_bots.links import prepare_publication_guard
         from deerflow.utils.file_io import await_drained
 
@@ -2339,11 +2363,13 @@ class InboxRepository:
                 await guard.check(reader)
                 fresh, rows = await self._locked_publication(record, reader)
                 if fresh.owner_callback_id is not None:
-                    _row, data = await self._callback_state(fresh, reader)
+                    press, data = await self._callback_state(fresh, reader)
+                    said_at = await self._said_at(press, rows, reader)
                     document = data.get("submission")
                     if document is None:
                         document = _retained_submission(rows)
                 else:
+                    said_at = min(arrived_at(row) for row in rows)
                     document = _retained_submission(rows)
                 if document is None:
                     value = publication_message_parts(sorted(rows, key=lambda row: (_time(row.accepted_at), row.update_id, row.message_id)))
@@ -2354,7 +2380,7 @@ class InboxRepository:
                         raise ValueError("submission-conflict") from None
                     value = publication_message_parts(rows, submission=document)
                 await guard.check(reader)
-                return value
+                return *value, said_at
 
         return await await_drained(perform())
 
@@ -2875,6 +2901,7 @@ class InboxRepository:
                 binding_generation=current.binding_generation,
                 accepted_at=_now(),
                 sanitized_input=payload,
+                route_basis=arrival_of(link.id, update.update_id),
                 state="accepted",
             )
             session.add(mark)
@@ -3114,7 +3141,7 @@ class InboxRepository:
         mark.sanitized_input = _input({"type": "text", "text": text, **quoted})
         mark.route_kind, mark.route_target_id = "turn", link.agent_ref
         work_voice = {key: deepcopy(mark.route_basis[key]) for key in ("work_voice", "work_voice_selection") if key in mark.route_basis}
-        mark.route_basis = {"input_profile": profile, "voice_note": {"version": 1, "original": original}, **work_voice}
+        mark.route_basis = {"input_profile": profile, "voice_note": {"version": 1, "original": original}, **work_voice, **kept_arrival(mark.route_basis)}
         await session.flush()
         await guard.check(session)
         return _snapshot(mark)
@@ -3139,7 +3166,7 @@ class InboxRepository:
             if mark.route_complete:
                 raise ValueError("inbox-route-complete")
             # Host facts written before route selection remain server-owned.
-            saved_host = {key: deepcopy(value) for key, value in mark.route_basis.items() if key in {"human_input_ui", "pending_files", "voice_note", "work_voice", "work_voice_selection"}}
+            saved_host = {key: deepcopy(value) for key, value in mark.route_basis.items() if key in {"human_input_ui", "pending_files", "voice_note", "work_voice", "work_voice_selection", ARRIVED_AT_KEY}}
             routed_basis = {**basis, **saved_host}
             mark.route_kind, mark.route_target_id, mark.route_basis, mark.operation_ids = kind, target_id, routed_basis, deepcopy(operation_ids)
             await session.flush()

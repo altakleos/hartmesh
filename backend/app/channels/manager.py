@@ -17,7 +17,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -63,6 +63,7 @@ from app.gateway.cut_waits import GATEWAY_STOPPING
 # ChannelManager construction sees the same policy map as gateway bootstrap.
 from app.gateway.github import run_policy as _github_run_policy  # noqa: F401
 from app.gateway.internal_auth import create_internal_auth_headers
+from app.gateway.message_times import accepted_at_headers
 from app.gateway.path_utils import resolve_outputs_confined_path
 from deerflow.agents.human_input import read_human_input_response
 from deerflow.config import where_text_goes
@@ -645,12 +646,13 @@ class _FollowupEntry:
     ``ChannelManager._drain_followups_for_thread`` — not from a per-entry
     message, since every buffered entry for one thread_id shares that
     identity already (thread_id is itself derived deterministically from
-    (repo, number, agent_name) for GitHub). Only the text needs to survive
-    per entry.
+    (repo, number, agent_name) for GitHub). Only the text and the time at which
+    the connection took the message in need to survive per entry.
     """
 
     dedupe_key: str
     text: str
+    created_at: float = field(default_factory=time.time)
 
 
 def _is_thread_busy_error(exc: BaseException | None) -> bool:
@@ -1576,11 +1578,11 @@ def _owner_headers(msg: InboundMessage) -> dict[str, str] | None:
     return create_internal_auth_headers(owner_user_id=owner_user_id)
 
 
-def _run_request_headers(msg: InboundMessage, idempotency_key: str | None) -> dict[str, str] | None:
-    headers = dict(_owner_headers(msg) or {})
+def _run_request_headers(msg: InboundMessage, idempotency_key: str | None) -> dict[str, str]:
+    headers = {**(_owner_headers(msg) or {}), **accepted_at_headers(msg.created_at)}
     if idempotency_key:
         headers[IDEMPOTENCY_KEY_HEADER] = idempotency_key
-    return headers or None
+    return headers
 
 
 def _safe_user_id_for_run(raw_user_id: str) -> str:
@@ -2240,7 +2242,7 @@ class ChannelManager:
             )
             return
 
-        buffer[key] = _FollowupEntry(dedupe_key=key, text=msg.text)
+        buffer[key] = _FollowupEntry(dedupe_key=key, text=msg.text, created_at=msg.created_at)
         self._enforce_followup_cap(thread_id, buffer)
         logger.info(
             "[Manager] buffered follow-up for busy thread_id=%s (dedupe_key=%s, buffered=%d)",
@@ -2435,8 +2437,8 @@ class ChannelManager:
                 "multitask_strategy": "reject",
             }
             _apply_run_origin(run_kwargs, carrier_msg)
-            if owner_headers := _owner_headers(carrier_msg):
-                run_kwargs["headers"] = owner_headers
+            # They become one message, which is as old as the oldest of them.
+            run_kwargs["headers"] = {**(_owner_headers(carrier_msg) or {}), **accepted_at_headers(min(entry.created_at for entry in entries))}
 
             result = await client.runs.create(thread_id, assistant_id, **run_kwargs)
         except Exception as exc:
@@ -3797,7 +3799,7 @@ class ChannelManager:
                 channel_execution={"version": 1, "publication_id": execution.publication_id},
                 on_disconnect="continue",
                 on_completion=None,
-                headers={"Idempotency-Key": execution.publication_id},
+                headers={"Idempotency-Key": execution.publication_id, **accepted_at_headers(msg.created_at)},
             )
             await self._start_execution_run(execution, kwargs)
         except (ChannelExecutionBusyError, ChannelExecutionNoModelError) as error:
@@ -3915,8 +3917,7 @@ class ChannelManager:
             "multitask_strategy": "reject",
         }
         _apply_run_origin(run_kwargs, msg)
-        if request_headers := _run_request_headers(msg, idempotency_key):
-            run_kwargs["headers"] = request_headers
+        run_kwargs["headers"] = _run_request_headers(msg, idempotency_key)
 
         if policy is not None and policy.fire_and_forget:
             # Fire-and-forget path: the channel does its own outbound
@@ -4145,8 +4146,7 @@ class ChannelManager:
         receipt = {}
         if "on_run_created" in inspect.signature(client.runs.stream).parameters:
             stream_kwargs["on_run_created"] = receipt.update
-        if request_headers := _run_request_headers(msg, idempotency_key):
-            stream_kwargs["headers"] = request_headers
+        stream_kwargs["headers"] = _run_request_headers(msg, idempotency_key)
 
         _note_run_requested()
         try:

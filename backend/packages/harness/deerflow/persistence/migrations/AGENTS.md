@@ -1,5 +1,8 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0100_memory_clearings`, after 0098: records of cleared memories and synths' memory marks.
+Anything recorded blocks downgrade; a `memory_clearings` row without a time records nothing.
+
 `0098_first_page_marks`, after 0099: marks accounts that had an answer; downgrade removes only the marks.
 
 `0099_sign_in_synth`: two empty columns for a sign-in under way.

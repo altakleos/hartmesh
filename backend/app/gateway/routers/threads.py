@@ -1074,6 +1074,16 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
         logger.warning("Could not delete service questions for thread %s", sanitize_log_param(thread_id))
 
     if instance_conversation:
+        try:
+            from deerflow.persistence.agent_instances.memory_marks import forget_marks_of_thread
+            from deerflow.persistence.engine import get_session_factory
+
+            if (sessions := get_session_factory()) is not None:
+                async with sessions() as session, session.begin():
+                    await forget_marks_of_thread(session, thread_id)
+        except Exception:
+            logger.warning("Could not delete the memory marks of thread %s", sanitize_log_param(thread_id))
+
         # Its working folder goes too, still under this delete's reservation; if this
         # fails, the maintenance pass removes it.
         agents = getattr(request.app.state, "agent_instances", None)

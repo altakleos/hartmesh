@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from sqlalchemy.exc import SQLAlchemyError
 from telegram.error import Conflict, Forbidden, InvalidToken, NetworkError, RetryAfter, TelegramError, TimedOut
 
+from app.telegram_bots.arrivals import handling
 from deerflow.utils.file_io import await_drained
 
 if TYPE_CHECKING:
@@ -80,6 +81,7 @@ class PollTask:
         is_current: Callable[[], bool] | None = None,
         backlog: ResumeBacklog | None = None,
         on_drained: Callable[[], Awaitable[None]] | None = None,
+        arrivals: dict[int, datetime] | None = None,
         clock: Callable[[], datetime] = _now,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
@@ -96,6 +98,8 @@ class PollTask:
         self._pending: list[Update] = []
         self._batch_last: int | None = None
         self._held: list[Update] = []
+        # When each update of the last answer first came: one that was not confirmed comes again.
+        self._arrivals = {} if arrivals is None else arrivals
         self._retired = False
         self._backoff = BACKOFF_FIRST_SECONDS
         self._retry_after: float | None = None
@@ -450,6 +454,11 @@ class PollTask:
                 self._result()
             await self._network(error)
             return "network"
+        # Before any await: what follows can wait for the store, or lose the answer to it.
+        now = self._clock()
+        first = {update.update_id: self._arrivals.get(update.update_id, now) for update in updates}
+        self._arrivals.clear()
+        self._arrivals.update(first)
         if mode == "drop_confirm":
             self._drop_confirmed = True
             if await self._current() is None:
@@ -509,7 +518,9 @@ class PollTask:
                             self.channel.answer_unheard_press(self._pending[0])
                         admitted = True
                     else:
-                        admitted = await self.channel.handle_update(self._pending[0])
+                        identity = self._pending[0].update_id
+                        with handling(self._link_id, identity, self._arrivals.get(identity)):
+                            admitted = await self.channel.handle_update(self._pending[0])
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:

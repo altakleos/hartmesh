@@ -171,6 +171,16 @@ the graph; keyed retries keep those IDs stable, while the pre-stamp input
 remains the idempotency identity. The record and checkpoint share IDs so
 frontend reconnect can deduplicate the user's message.
 
+It also stamps every human message, hidden ones too, with `accepted_at`
+(`app/gateway/message_times.py`), whatever a caller sent. Regenerate and resend
+keep the stored message's time (`null` if it has none), from the read that
+admission makes anyway; an edit is new. Queued and steered input count from
+when they were sent, chat-app messages from intake: the internal-only
+`X-DeerFlow-Accepted-At` header names that. A channel takes that time
+(`_make_inbound(taken_in=…)`) before any download, lookup or queue. A Telegram
+press counts from the press; "Try again" keeps it. What the host adds beside a
+run's input, and a client's state write, carry no key.
+
 ## Development Workflow
 
 ### Test-Driven Development (TDD) — MANDATORY

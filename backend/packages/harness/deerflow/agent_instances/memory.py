@@ -19,6 +19,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import partial
 
 from sqlalchemy import select
@@ -33,9 +34,11 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     MemoryStorageCorruption,
     _normalize_fact,
     create_empty_memory,
+    handed_over_at,
     normalize_memory_data,
     utc_now_iso_z,
 )
+from deerflow.persistence.agent_instances import memory_marks
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
@@ -44,6 +47,7 @@ from deerflow.utils.file_io import FileWorkerCannotWait, await_drained, refuse_f
 MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 MAX_FACT_BYTES = 64 * 1024
 MAX_FACTS = 10000
+MAX_MARK_CHARS = 1024  # a message's id, which its sender can choose
 _replacement = ContextVar("instance_memory_replacement", default=None)
 
 # The owner's routes wait here for the host's loop. To answer, the loop can need
@@ -303,7 +307,8 @@ class SqlMemoryStorage(MemoryStorage):
         if user_id not in (None, self.scope.actor.subject_id) or agent_name not in (None, self.scope.agent_name):
             raise AgentDenied("Memory arguments cannot change the admitted instance scope")
 
-    def _call(self, *, write, operation):
+    def _call(self, *, write, operation=None, in_session=None):
+        """Run ``operation`` on the memory's row, or await ``in_session``, in one admitted transaction."""
         if self.scope.execution is not None:
             from deerflow.config.memory_config import get_memory_config
 
@@ -311,7 +316,9 @@ class SqlMemoryStorage(MemoryStorage):
                 raise AgentDenied("Instance memory is disabled")
 
         async def run():
-            async with self.service._admitted(self.scope, write=write) as (_session, row):
+            async with self.service._admitted(self.scope, write=write) as (session, row):
+                if in_session is not None:
+                    return await in_session(session)
                 result = operation(row)
                 if write:
                     _document(row.document, self.scope.instance.id)
@@ -324,6 +331,30 @@ class SqlMemoryStorage(MemoryStorage):
 
     def before_extraction(self, user_id=None):
         self._call(write=True, operation=lambda _row: None)
+
+    def _learns_from(self, thread_id):
+        # Only the admission of a run holds its conversation, so that no place is kept of a deleted one.
+        return self.scope.execution is not None and thread_id == self.scope.execution.thread_id
+
+    def get_extraction_watermark(self, thread_id, *, agent_name, user_id=None):
+        self._scope_args(agent_name, user_id)
+        if not self._learns_from(thread_id):
+            return None
+        return self._call(write=False, in_session=lambda session: memory_marks.read_mark(session, self.scope.instance.id, thread_id))
+
+    def set_extraction_watermark(self, thread_id, watermark, *, agent_name, user_id=None):
+        """Keep the place learned up to, unless a later hand-over has set one. Clearing leaves it."""
+        self._scope_args(agent_name, user_id)
+        if watermark is None or not self._learns_from(thread_id) or sum(map(len, watermark)) > MAX_MARK_CHARS:
+            return
+        mark, handed_at = list(watermark), handed_over_at.get() or datetime.now(UTC)
+
+        async def keep(session):
+            await memory_marks.keep_mark(session, self.scope.instance.id, thread_id, mark, handed_at)
+            if self._config.watermark_max_keys > 0:
+                await memory_marks.drop_oldest_marks(session, self.scope.instance.id, self._config.watermark_max_keys)
+
+        self._call(write=True, in_session=keep)
 
     def load(self, agent_name=None, *, user_id=None):
         self._scope_args(agent_name, user_id)
@@ -458,8 +489,6 @@ class SqlMemoryStorage(MemoryStorage):
         return self._call(write=False, operation=lambda row: row.document.get("_meta", {}).get("usage", {}))
 
     def record_fact_accesses(self, fact_ids, *, agent_name, user_id=None, accessed_at=None):
-        from datetime import UTC, datetime
-
         self._scope_args(agent_name, user_id)
 
         def record(row):

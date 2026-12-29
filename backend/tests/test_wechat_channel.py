@@ -1868,7 +1868,7 @@ def test_poll_loop_updates_server_timeout(monkeypatch):
         channel = WechatChannel(bus=MessageBus(), config={"bot_token": "bot-token"})
         channel._running = True
 
-        async def _fake_handle_update(_raw):
+        async def _fake_handle_update(_raw, _taken_in):
             channel._running = False
             return None
 
@@ -1984,7 +1984,7 @@ def test_poll_loop_ignores_invalid_server_timeout(monkeypatch, invalid_timeout):
         channel = WechatChannel(bus=MessageBus(), config={"bot_token": "bot-token"})
         channel._running = True
 
-        async def _fake_handle_update(raw):
+        async def _fake_handle_update(raw, _taken_in):
             handled.append(raw)
             if raw["message_id"] == "stop":
                 channel._running = False

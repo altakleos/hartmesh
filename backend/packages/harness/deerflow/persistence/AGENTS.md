@@ -26,6 +26,11 @@ timeouts; these modes must not change journal settings. Dispose a partially
 initialized engine on failure or cancellation. A multi-query status snapshot
 still needs a real SQLite transaction or PostgreSQL REPEATABLE READ READ ONLY.
 
+`memory_clearings.py` keeps when a person's memory was cleared and
+`agent_instances/memory_marks.py` how far a synth learned a conversation. Their
+times only go up, decided in the upsert. A
+column that is compared as a time uses `clock.UtcDateTime`.
+
 A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps one
 in JSON but then refuses each query that reads a field of it. Either left a run
 unended and its conversation busy. Use `SpokenText` for a new text column that is

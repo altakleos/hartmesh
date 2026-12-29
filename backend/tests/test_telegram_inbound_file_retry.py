@@ -66,6 +66,7 @@ async def test_file_failure_auxiliary_retry_retains_original_thread_group_and_ne
     sent = e.bus.get_inbound_nowait()
     e.bus.inbound_task_done()
     assert sent.text == "Read the actual file" and sent.files == [file] and sent.execution_context.thread_id == e.thread_id
+    assert sent.created_at == e.original_message.created_at == stage.origins[0].accepted_at.timestamp()
     assert (await callbacks.get(callback_id)).consumed_at is not None
     async with e.db.sessions() as reader:
         cleanup = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["kind"].as_string() == "keyboard_cleanup"))
