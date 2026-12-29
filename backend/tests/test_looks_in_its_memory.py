@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -491,6 +492,31 @@ def in_rows(place, db, monkeypatch):
     yield place
     for pool in pools:
         pool.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["tool", "middleware"])
+async def test_a_lookup_in_the_database_leaves_neither_question_nor_result(in_rows, db, mode):
+    in_rows.configure(memory={"enabled": True, "mode": mode})
+    initial = "The shop opens at noon."
+    await asyncio.to_thread(put, db, of_person(SOMEBODY), initial)
+    leaks = []
+
+    async def inspect_run(number, moment):
+        if (number, moment) == (0, "asked"):
+            # A person's initial prompt can contain facts in either mode. Only a lookup can find this newer one.
+            await asyncio.to_thread(put, db, of_person(SOMEBODY), f"The pepper comes from {FOUND}.")
+        leaks.extend(in_rows.leaks())
+
+    model = Scripted(steps=[LOOK, USE, ANSWER], at=inspect_run)
+    async with in_rows:
+        record = await in_rows.run(model)
+        leaks.extend(in_rows.leaks())
+        written = await in_rows.checkpoints() + await in_rows.stored()
+    assert record.status == RunStatus.success, record.error
+    assert initial in repr(model.sent[0]) and FOUND not in repr(model.sent[0])
+    assert ASKED in given(model.sent[1]) and FOUND in given(model.sent[1])
+    assert ASKED not in written and FOUND not in written and not leaks
 
 
 @pytest.mark.asyncio

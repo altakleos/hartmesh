@@ -351,10 +351,11 @@ def deletion_ended_sync(user_id: str, agent_name: str, runtime: Any) -> None:
     run_on_engine_loop(lambda: deletion_ended(user_id, agent_name, since, (runtime.context or {}).get("thread_id")), timeout=_READ_SECONDS)
 
 
-async def deletion_made(user_id: str, agent_name: str) -> None:
-    """A custom agent was deleted and no record was begun of it."""
+async def deletion_made(user_id: str, agent_name: str) -> bool:
+    """Whether the memory was cleared for a deletion of which no record was begun."""
     if (sf := open_session_factory()) is not None:
-        await MemoryClearings(sf).deletion_made(user_id, agent_name)
+        return await MemoryClearings(sf).deletion_made(user_id, agent_name)
+    return False
 
 
 async def import_recorded(manager: MemoryManager, user_id: str, agent_name: str | None, ask_backend: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:

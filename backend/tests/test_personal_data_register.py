@@ -866,6 +866,7 @@ def _use_the_rest(person, thread) -> None:
     from app.channels.store import JsonChannelStore, _rename_migrated
     from app.gateway import run_input_files
     from app.gateway.auth.credential_file import write_initial_credentials
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
     from deerflow.community.aio_sandbox.quarantine import SandboxQuarantine
     from deerflow.community.aio_sandbox.sandbox_info import SandboxInfo
     from deerflow.config.credentials_key import load_credentials_cipher
@@ -878,6 +879,9 @@ def _use_the_rest(person, thread) -> None:
     from deerflow.tools.builtins.invoke_acp_agent_tool import _get_work_dir
 
     paths = get_paths()
+    # The Gateway writes facts into the database. An earlier installation can still have files.
+    files = DeerMem.from_config({"storage_path": str(paths.base_dir), "host_llm": object()})
+    files.create_fact("Likes tea.", user_id=person)
     asyncio.run(JsonChannelStore().set_thread_id("slack", "chat", thread, user_id=person))
     store = paths.base_dir / "channels/store.json"
     kept = store.read_bytes()
