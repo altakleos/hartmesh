@@ -161,29 +161,37 @@ def test_once_moved_the_settings_alone_say_where_they_are(monkeypatch, tmp_path,
 # --- the same as with files --------------------------------------------------------------------
 
 
-def _without_times(document):
-    """What two storages must agree on: no ids, times or order, which goes by the random ids in files."""
-    facts = [{key: value for key, value in fact.items() if key not in ("id", "createdAt", "updatedAt", "scope")} for fact in document["facts"]]
+def _without(facts, *names):
+    """No ids, times or order, which goes by the random ids in files."""
+    facts = [{key: value for key, value in fact.items() if key not in ("id", "createdAt", "updatedAt", "scope", *names)} for fact in facts]
     return sorted(facts, key=lambda fact: fact["content"])
 
 
-def test_every_call_answers_as_it_does_with_files(process, tmp_path):
+def test_every_call_does_to_the_memory_what_it_does_with_files(process, tmp_path):
     def story(memory):
         found = []
+
+        def after(answer, agent=DEFAULT_AGENT_BUCKET, *names):
+            """What is kept now, and the answer, in which rows and files don't tell the same beside this."""
+            kept = memory._storage.load(agent, user_id=ANN)["facts"]
+            # In files a corrected item keeps the title of its first text.
+            found.append((_without(kept, "title", *names), sorted((fact["content"], fact["category"], fact["confidence"]) for fact in answer["facts"])))
+
         first = add(memory, "The shop has two doors")
         second = memory.create_fact("It opens at nine", category="context", confidence=0.9, user_id=ANN)[1]
-        found.append(_without_times(memory.get_memory(user_id=ANN)))
-        found.append(_without_times(memory.update_fact(first, content="The shop has three doors", user_id=ANN)))
+        after(memory.get_memory(user_id=ANN))
+        after(memory.update_fact(first, content="The shop has three doors", user_id=ANN))
         with pytest.raises(KeyError):
             memory.delete_fact("nothing", user_id=ANN)
-        found.append(_without_times(memory.delete_fact(second, user_id=ANN)))
-        found.append(_without_times(memory.import_memory({"facts": [fact(1), fact(2)]}, user_id=ANN, agent_name="helper")))
+        after(memory.delete_fact(second, user_id=ANN))
+        # In rows what a file brings comes from the file.
+        after(memory.import_memory({"facts": [fact(1), fact(2)]}, user_id=ANN, agent_name="helper"), "helper", "source")
         found.append(memory.get_context(ANN, agent_name="helper"))
         found.append(memory.get_context(ANN))
-        found.append(_without_times(memory.clear_memory(user_id=ANN, agent_name="helper")))
-        found.append(_without_times(memory.get_memory(user_id=ANN)))
-        found.append(_without_times(memory.clear_memory(user_id=ANN)))
-        found.append(_without_times(memory.get_memory(user_id=ANN)))
+        after(memory.clear_memory(user_id=ANN, agent_name="helper"), "helper")
+        after(memory.get_memory(user_id=ANN))
+        after(memory.clear_memory(user_id=ANN))
+        after(memory.get_memory(user_id=ANN))
         return found
 
     files = DeerMem.from_config({"storage_path": str(tmp_path / "beside"), "retrieval_adapter": "", "host_llm": object()})
@@ -324,7 +332,7 @@ def test_the_deletion_of_an_account_waits_for_a_save_that_has_begun_and_then_rem
         return apply(*args, **options)
 
     with ThreadPoolExecutor(2) as threads, patch.object(database_storage.memory_items, "apply_changes", slow):
-        save = threads.submit(add, saving)
+        save = threads.submit(saving._storage.apply_changes, {"upserts": [fact(1)]}, **MAIN)
         assert entered.wait(WAIT)
         deleting = threads.submit(release, db)
         time.sleep(0.2)
@@ -563,19 +571,19 @@ def test_a_use_is_noted_at_the_item_and_changes_no_revision(memory, db):
     revision, at = memory._storage.load(**MAIN)["revision"], datetime.now(UTC) + timedelta(days=2)
     with patch.object(database_storage, "_USE_SECONDS", WAIT):
         memory._storage.record_fact_accesses([kept, "nothing"], accessed_at=at, **MAIN)
-    [row] = db.rows().values()
-    assert row["used_at"] == at and memory._storage.load(**MAIN)["revision"] == revision
+        until(lambda: [row["used_at"] for row in db.rows().values()] == [at])
+    assert memory._storage.load(**MAIN)["revision"] == revision
 
 
-def test_whoever_notes_a_use_waits_only_a_moment_for_somebody_who_writes(memory, db):
+def test_a_use_is_noted_behind_the_reader_and_lost_only_where_the_one_writer_is_busy(memory, db, caplog):
     kept = add(memory)
     with held(db):
-        started = time.monotonic()
-        # PostgreSQL passes the row over; a busy machine gets its time for that.
-        note = pytest.raises(MemoryUnavailable) if db.dialect == "sqlite" else patch.object(database_storage, "_USE_SECONDS", WAIT)
-        with note:
-            memory._storage.record_fact_accesses([kept], **MAIN)
-        assert time.monotonic() - started < 3
+        memory._storage.record_fact_accesses([kept], accessed_at=datetime.now(UTC) + timedelta(days=2), **MAIN)
+        if db.dialect == "sqlite":
+            until(lambda: "A use of a memory was not noted (MemoryUnavailable)" in caplog.text)
+        else:
+            until(lambda: [row["used_at"] > datetime.now(UTC) for row in db.rows().values()] == [True])
+    assert [row["used_at"] > datetime.now(UTC) for row in db.rows().values()] == [db.dialect == "postgresql"] and SECRET not in caplog.text
 
 
 # --- waiting -----------------------------------------------------------------------------------------
@@ -732,7 +740,7 @@ def away(request, db, tmp_path, monkeypatch):
     def make(config):
         if request.param == "not built":
             with patch.object(database_storage, "pool_of", side_effect=sa.exc.OperationalError(SECRET, {}, Exception(SECRET))):
-                return database_storage._storage_at("sqlite://", config)
+                return database_storage._storage_at(DatabaseConfig(backend="sqlite", sqlite_dir=str(tmp_path)), config)
         url = db.engine.url
         if request.param == "not reachable":
             url = url.set(database=str(tmp_path / "gone" / "m.db")) if db.dialect == "sqlite" else url.set(host="127.0.0.1", port=1, query={})
@@ -783,10 +791,21 @@ def test_a_run_that_must_have_its_memory_ends_while_the_database_is_away(away, c
     assert SECRET not in "".join(traceback.format_exception(failed.value))
 
 
-def test_an_address_or_a_driver_that_cannot_be_used_is_said_without_the_address(caplog):
+@pytest.mark.parametrize(("address", "said"), [("nosuchthing://ann:%s@host/db", "NoSuchModuleError"), (None, "ValueError")], ids=["driver", "address"])
+def test_an_address_or_a_driver_that_cannot_be_used_is_said_without_the_address(caplog, monkeypatch, address, said):
+    class Database:
+        @property
+        def app_sync_sqlalchemy_url(self):
+            if address is None:
+                raise ValueError(ANN * 5)
+            return address % (ANN * 5)
+
+    monkeypatch.setattr(database_storage, "PEOPLE_MOVED", True)
+    monkeypatch.setattr(database_storage, "kept_in_database", lambda *_: True)
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(database=Database()))
     with pytest.raises(MemoryManagerError) as failed:
-        database_storage._storage_at(f"nosuchthing://ann:{ANN * 5}@host/db", None)
-    assert ANN * 5 not in caplog.text + "".join(traceback.format_exception(failed.value)) and "NoSuchModuleError" in caplog.text
+        storage_hook(MemoryConfig())["make_storage"](None)
+    assert ANN * 5 not in caplog.text + "".join(traceback.format_exception(failed.value)) and said in caplog.text
 
 
 def test_the_page_answers_503_while_the_database_is_away(away, caplog):
@@ -863,7 +882,7 @@ def test_it_holds_no_more_connections_than_it_has_threads(memory):
 
 def test_a_conflict_is_still_a_conflict_for_the_page(memory):
     kept = add(memory)
-    with patch.object(database_storage.memory_items, "apply_changes", side_effect=MemoryRevisionConflict("changed")), pytest.raises(MemoryConflictError):
+    with patch.object(database_storage.memory_items, "change_item", side_effect=MemoryRevisionConflict("changed")), pytest.raises(MemoryConflictError):
         memory.update_fact(kept, content="Other", user_id=ANN)
     assert texts(memory) == [SECRET]
 

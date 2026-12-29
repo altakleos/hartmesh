@@ -232,6 +232,19 @@ class MemoryItemAnswer:
     revision: int
 
 
+@dataclass(frozen=True)
+class MemoryReader:
+    """Who uses a person's memory: the *person* on a page, who types what is added, or a run, in its *thread*."""
+
+    person: bool = False
+    thread: str | None = None
+
+
+def bound_for(manager: MemoryManager, reader: MemoryReader) -> MemoryManager:
+    """*manager* for one reader, if it gives each only what they may see."""
+    return manager.read_by(reader) if getattr(manager, "shows_items", False) is True else manager
+
+
 def _answer(document: dict[str, Any], item_id: str | None) -> MemoryItemAnswer:
     facts = document.get("facts") or []
     item = None if item_id is None else next((fact for fact in facts if fact.get("id") == item_id), None)
@@ -830,6 +843,10 @@ class MemoryManager(BaseModel):
     def shows_items(self) -> bool:
         """Whether :meth:`page`, :meth:`read_item` and the one-item calls give items with only what their reader may see."""
         return False
+
+    def read_by(self, reader: MemoryReader) -> MemoryManager:
+        """This memory for one reader, where :attr:`shows_items`. Unbound, it shows no more than a run may see."""
+        return self
 
     @property
     def item_limit(self) -> int | None:

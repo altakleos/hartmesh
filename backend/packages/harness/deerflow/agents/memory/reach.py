@@ -28,7 +28,7 @@ from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
 from deerflow.agents.memory.clearings import installation_takes_names, messages_to_learn, names_are_taken, read_clearing, read_clearing_sync, take_out_earlier, unreadable
-from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReadError, PersonMemoryName
+from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReader, MemoryReadError, PersonMemoryName, bound_for
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.memory_clearings import Clearing, MemoryState, instance_names
@@ -96,13 +96,15 @@ def _named(manager: MemoryManager, state: Clearing | MemoryState | None, *, writ
 
 
 def _of_run(runtime: Any) -> MemoryManager:
-    """The memory of an instance's run, and for a person's the backend itself."""
+    """The memory of an instance's run, and for a person's the backend, bound for this run."""
     execution = execution_of(runtime)
     if execution is not None:
         from deerflow.agent_instances.memory import get_instance_memory_manager
 
         return get_instance_memory_manager(execution, installation)
-    return memory.get_memory_manager()
+    context = getattr(runtime, "context", None)
+    thread = context.get("thread_id") if isinstance(context, dict) else None
+    return bound_for(memory.get_memory_manager(), MemoryReader(thread=thread if isinstance(thread, str) else None))
 
 
 def for_run_sync(runtime: Any = None, *, user_id: str, agent_name: str | None = None, write: bool = False) -> MemoryManager:
@@ -228,7 +230,7 @@ async def of_person(user_id: str, agent_name: str | None = None, *, write: bool 
     """
     manager = await _for_a_request(asyncio.to_thread(backend_of_people))
     if not takes_names(manager):
-        return manager
+        return bound_for(manager, MemoryReader(person=True))
     return _named(manager, await read_clearing(user_id, agent_name, named=True, write=write), write=write)
 
 
