@@ -190,6 +190,7 @@ class TimedTasks:
                     timezone=body.timezone,
                     next_run_at=next_run_at,
                     details=given,
+                    words_from=body.words_from,
                     session=session,
                 )
                 await session.flush()

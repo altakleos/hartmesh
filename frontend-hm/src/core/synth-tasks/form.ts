@@ -50,6 +50,41 @@ export interface TaskDraft {
   name?: string;
   /** Only for work that has a due date, which can be taken away here. */
   due?: string | null;
+  /** Where the words of a new task were taken from. */
+  from?: WordsFrom;
+}
+
+/** A task, an assignment, a suggestion or a conversation, and its texts. */
+export interface WordsFrom {
+  source:
+    | { task_id: string }
+    | { work_id: string; suggestion?: true }
+    | { thread_id: string };
+  words: string;
+  done: string;
+}
+
+/** The words of a synth's suggestion on the assignment ``work``. */
+export function fromSuggestion(work: string, statement: string): WordsFrom {
+  return {
+    source: { work_id: work, suggestion: true },
+    words: statement,
+    done: "",
+  };
+}
+
+/**
+ * The server keeps the age of a text that is the source's, which it compares
+ * itself. A text said to be unaltered that it cannot show to be so (the source
+ * changed or is gone) counts as old, as do a conversation's words.
+ */
+function wordsFrom({ from }: TaskDraft, words: string, done: string) {
+  if (!from) return {};
+  const unaltered = [
+    ...(words && words === from.words.trim() ? ["words"] : []),
+    ...(done && done === from.done.trim() ? ["done"] : []),
+  ];
+  return { words_from: { ...from.source, unaltered } };
 }
 
 /** What the form changes, as it was when the form opened. */
@@ -126,6 +161,14 @@ export function copyOf(basis: Basis): TaskDraft {
   delete draft.open;
   delete draft.name;
   delete draft.due;
+  draft.from = {
+    source:
+      basis.kind === "work"
+        ? { work_id: basis.record.id }
+        : { task_id: basis.task.id },
+    words: draft.words,
+    done: draft.done,
+  };
   const files = draft.who ? draft.beside[draft.who]?.files : undefined;
   return files
     ? {
@@ -349,6 +392,7 @@ export function requestOf(
         context_mode: draft.same ? "reuse_thread" : "fresh_thread_per_run",
         thread_id: draft.same ? draft.conversation : null,
         ...draft.schedule,
+        ...wordsFrom(draft, words, done),
       },
     };
   const beside = draft.beside[doer.id];
@@ -358,6 +402,7 @@ export function requestOf(
     policy.responsibilities?.some(({ key }) => key === beside?.responsibility);
   const body = {
     objective: words,
+    ...wordsFrom(draft, words, done),
     responsibility:
       duty && beside?.responsibility ? beside.responsibility : null,
     sources: sourcesOf(beside?.files),

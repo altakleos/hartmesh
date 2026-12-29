@@ -1,6 +1,7 @@
 """Exact attempt output and current conversation authority at SDK delivery."""
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 from _telegram_repository_test_support import db as db
@@ -207,7 +208,6 @@ async def test_final_snapshot_never_sends_an_excerpt_after_source_loss(work_deli
 
 @pytest.mark.asyncio
 async def test_protected_excerpt_requires_show_of_the_acknowledged_teaser(work_delivery):
-    from datetime import UTC, datetime
 
     from _telegram_bot_test_support import ManualClock
     from test_telegram_work_callback_dispatch import install_dispatch, press_work
@@ -224,7 +224,7 @@ async def test_protected_excerpt_requires_show_of_the_acknowledged_teaser(work_d
         writer.add(TelegramInstancePolicyRow(instance_id=e.link.agent_ref, policy="protected", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
     await prepare(e, item=item)
     message(e.channel.bot.request, identity=2910)
-    clock.advance(2)
+    clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     async with e.db.sessions() as reader:
@@ -233,7 +233,7 @@ async def test_protected_excerpt_requires_show_of_the_acknowledged_teaser(work_d
     install_dispatch(e, WorkOutcomePlans(e.plans, admissions(e).acts))
     await press_work(e, show, message_id=2910)
     message(e.channel.bot.request, "editMessageText", identity=2910)
-    clock.advance(2)
+    clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
@@ -282,12 +282,12 @@ async def test_unchanged_receipt_can_refresh_after_source_retention(work_deliver
     await prepare(e, item=item)
     async with e.db.sessions.begin() as writer:
         await writer.delete(await writer.scalar(select(RunEventRow).where(RunEventRow.run_id == e.ended_run.run_id)))
-    clock.advance(2)
+    clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     message(e.channel.bot.request, identity=2912)
-    clock.advance(2)
+    clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]

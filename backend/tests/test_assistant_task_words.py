@@ -192,7 +192,7 @@ async def in_chat(page, monkeypatch, *tasks):
         _original_user_text="",
         _task_repo=page.stores.tasks,
         _task_run_repo=page.stores.times,
-        _thread_store=None,
+        _thread_store=SimpleNamespace(take_beginning=AsyncMock()),
         _service=None,
     )
 

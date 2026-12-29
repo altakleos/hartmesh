@@ -133,6 +133,8 @@ export type ScheduledTaskPayload = {
   schedule_type: ScheduledTask["schedule_type"];
   schedule_spec: Record<string, unknown>;
   timezone: string;
+  /** Where a new task's words were copied from. */
+  words_from?: { task_id: string; unaltered: "words"[] };
 };
 
 export async function previewSchedule(
