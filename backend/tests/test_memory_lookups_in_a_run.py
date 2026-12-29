@@ -26,6 +26,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.tools import tool
+from langgraph.types import Command
 from pydantic import Field
 
 from deerflow.agents.memory.lookups import LOOKUPS_KEY, RunLookups, quiet_old_lookups
@@ -155,7 +156,7 @@ class Place:
         await self._saver.__aexit__(None, None, None)
         await close_engine()
 
-    async def run(self, model: Scripted, text="How is the pepper?", *, tools=(jot,), shown=False, modes=("values", "messages-tuple", "custom"), thread=THREAD):
+    async def run(self, model: Scripted, text: Any = "How is the pepper?", *, tools=(jot,), shown=False, modes=("values", "messages-tuple", "custom"), thread=THREAD):
         from deerflow.agents.lead_agent import agent as lead_agent_module
         from deerflow.config.app_config import get_app_config
 
@@ -172,7 +173,7 @@ class Place:
                 record,
                 ctx=worker.RunContext(checkpointer=self.saver, event_store=self.events, app_config=get_app_config()),
                 agent_factory=lambda config: lead_agent_module._make_lead_agent(config, app_config=get_app_config()),
-                graph_input={"messages": [HumanMessage(text)]},
+                graph_input={"messages": [HumanMessage(text)]} if isinstance(text, str) else text,
                 config={"configurable": {"thread_id": thread, "model_name": "scripted"}},
                 stream_modes=list(modes),
                 stream_subgraphs=False,
@@ -480,6 +481,37 @@ async def test_a_run_that_continues_a_killed_one_is_not_given_its_question(place
     assert record.status == RunStatus.success
     assert not [message for message in later.sent[0] if isinstance(message, ToolMessage)]
     assert not [message for message in later.sent[0] if isinstance(message, AIMessage) and message.tool_calls]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("goes_on", [None, Command(resume="x")], ids=["without input", "resumed"])
+async def test_a_run_that_goes_on_at_the_tools_searches_for_nothing(place, monkeypatch, goes_on):
+    """Stopped between the call and the tool: what the saved call has in it is no question."""
+    from deerflow.agents.memory import tools
+    from deerflow.agents.memory.tools import memory_search_tool
+
+    async with place:
+
+        def stopped(*_):
+            raise asyncio.CancelledError
+
+        with monkeypatch.context() as patched:
+            patched.setattr(RunLookups, "question", stopped)
+            await place.run(Scripted(steps=[LOOK, ANSWER]), tools=(jot, memory_search_tool))
+        assert [type(message).__name__ for message in await place.state()][-1] == "AIMessage"
+
+        searched = []
+        monkeypatch.setattr(tools, "_search", lambda runtime, **asked: searched.append(asked) or json.dumps({"results": [{"content": FOUND}], "count": 1}))
+        later = Scripted(steps=[step("I cannot tell.")], sent=[[]])  # Its answer is no second "answer-0".
+        record = await place.run(later, goes_on, tools=(jot, memory_search_tool))
+        messages = await place.state()
+        left = place.leaks()
+
+    assert record.status == RunStatus.success, record.error
+    result = next(message for message in messages if isinstance(message, ToolMessage))
+    assert searched == [] and left == []
+    assert (result.content, result.additional_kwargs[LOOKUPS_KEY]) == ("", ["call-1"])
+    assert "memory_search" not in given(later.sent[-1]) and messages[-1].content == "I cannot tell."
 
 
 @pytest.mark.asyncio

@@ -186,10 +186,13 @@ class RunLookups:
         """*message* with an id of its own for each lookup, and those lookups."""
         assert message.id is not None
         identity = message.id
+        # An id that another tool's call has too is not enough to tell the two apart.
+        others = [call.get("id") or "" for call in [*message.tool_calls, *message.invalid_tool_calls] if not self._is_lookup(call.get("name"))]
+        read = [call.get("id") or "" for call in message.tool_calls if self._is_lookup(call.get("name"))]
 
         def start(place: str) -> Callable[[Any], Any]:
             # A call that cannot be read stands in a list of its own, after those that can.
-            seen = Counter(call["id"] or "" for call in message.tool_calls if self._is_lookup(call["name"])) if place == "invalid" else Counter()
+            seen = Counter([*others, *read] if place == "invalid" else others)
 
             def change(part: Any) -> Any:
                 if not isinstance(part, dict) or not self._is_lookup(_name(part)):
@@ -240,6 +243,15 @@ class RunLookups:
         return quiet
 
     # ── In the run ───────────────────────────────────────────────────────
+
+    def keeps(self, call_id: Any, state: Any) -> bool:
+        """Whether this call's question and answer stay in here.
+
+        A run can go on at the tools with a call of one that was stopped: no model was asked
+        yet, and only the mark in the saved *state* says that the arguments are no question.
+        """
+        messages = state.get("messages") if isinstance(state, Mapping) else None
+        return self.offered or any(call_id in _ids(message.additional_kwargs.get(LOOKUPS_KEY)) for message in messages or () if isinstance(message, AIMessage))
 
     def question(self, call_id: Any) -> dict[str, Any] | None:
         """What the model asked by this call; ``None`` if this run did not ask it."""

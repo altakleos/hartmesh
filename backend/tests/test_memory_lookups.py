@@ -714,7 +714,7 @@ def ask(own, args, answer, *, lookups=None, given=None):
     lookups = lookups or fresh()
     saved = lookups.take(AIMessage("", id="run-1", tool_calls=[{"name": own.name, "args": args, "id": "c1", "type": "tool_call"}]))
     manager = Manager(answer)
-    runtime = SimpleNamespace(context={RUN_LOOKUPS_CONTEXT_KEY: lookups}, tool_call_id="c1")
+    runtime = SimpleNamespace(context={RUN_LOOKUPS_CONTEXT_KEY: lookups}, tool_call_id="c1", state={"messages": [saved]})
     with patch.object(tools.reach, "for_run_sync", return_value=manager), patch.object(tools.reach, "manages_one_agent", return_value=True):
         result = own.func(runtime, **(given or saved.tool_calls[0]["args"]))
     return result, lookups.restore([saved, result])[1].content, manager
@@ -733,9 +733,38 @@ def test_the_tool_searches_for_the_question_and_saves_nothing() -> None:
 
 def test_a_question_of_a_run_that_is_gone_is_not_searched_for() -> None:
     lookups = fresh()
-    runtime = SimpleNamespace(context={RUN_LOOKUPS_CONTEXT_KEY: lookups}, tool_call_id="from before")
+    runtime = SimpleNamespace(context={RUN_LOOKUPS_CONTEXT_KEY: lookups}, tool_call_id="from before", state={"messages": []})
     with patch.object(tools.reach, "for_run_sync", side_effect=AssertionError):
         assert memory_search_tool.func(runtime, query="1a2b3c4d").content == ""
+
+
+def test_a_run_that_starts_at_the_tools_knows_a_question_that_is_gone_by_its_mark() -> None:
+    """No model was asked yet, so nothing has told this run which tools are the host's."""
+    state = {"messages": [HumanMessage("Hi"), looked(call_id="c1")]}
+    for own in (memory_search_tool, memory_get_tool):
+        runtime = SimpleNamespace(context={RUN_LOOKUPS_CONTEXT_KEY: RunLookups()}, tool_call_id="c1", state=state)
+        with patch.object(tools.reach, "for_run_sync", side_effect=AssertionError):
+            result = own.func(runtime, "1a2b3c4d")
+        assert (result.content, result.additional_kwargs) == ("", {LOOKUPS_KEY: ["c1"]})
+
+
+def test_another_call_with_the_id_of_a_lookup_keeps_its_arguments() -> None:
+    lookups = fresh()
+    said = [("timetable", {"line": "12"}), ("memory_search", {"query": ASKED}), ("timetable", {"line": "14"})]
+    message = AIMessage(
+        "",
+        id="run-1",
+        tool_calls=[{"name": name, "args": args, "id": "0", "type": "tool_call"} for name, args in said],
+        additional_kwargs={"tool_calls": [{"id": "0", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}} for name, args in said]},
+    )
+    saved = lookups.take(message)
+    ids = [call["id"] for call in saved.tool_calls]
+    assert ids[0] == ids[2] == "0" != ids[1] and saved.additional_kwargs[LOOKUPS_KEY] == [ids[1]]
+    assert [call["id"] for call in saved.additional_kwargs["tool_calls"]] == ids
+    assert [saved.tool_calls[place]["args"] for place in (0, 2)] == [{"line": "12"}, {"line": "14"}] and ASKED not in repr(saved)
+    (back,) = lookups.restore([saved])
+    assert [call["args"] for call in back.tool_calls] == [args for _, args in said]
+    assert [json.loads(call["function"]["arguments"]) for call in back.additional_kwargs["tool_calls"]] == [args for _, args in said]
 
 
 def test_the_model_is_told_what_was_wrong_with_its_call() -> None:
@@ -772,7 +801,7 @@ def test_without_a_run_that_keeps_them_a_tool_answers_as_before() -> None:
     with patch.object(tools.reach, "for_run_sync", return_value=manager):
         # The last: a run whose agent does not have the middleware.
         for context in ({}, None, {RUN_LOOKUPS_CONTEXT_KEY: RunLookups()}):
-            assert json.loads(memory_search_tool.func(SimpleNamespace(context=context), query="x")) == {"results": [], "count": 0}
+            assert json.loads(memory_search_tool.func(SimpleNamespace(context=context, tool_call_id="c1", state={"messages": [AIMessage("")]}), query="x")) == {"results": [], "count": 0}
     assert run_lookups(None) is None
 
 
