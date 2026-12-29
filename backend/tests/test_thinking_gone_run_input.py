@@ -27,13 +27,13 @@ def _app_config():
     reset_app_config()
 
 
-async def _run_input(monkeypatch, messages, stored=STORED) -> tuple[list, AsyncMock]:
+async def _run_input(monkeypatch, messages, stored=None) -> tuple[list, AsyncMock]:
     from test_gateway_services import _make_start_run_request
 
     from app.gateway import services
     from app.gateway.run_models import RunCreateRequest
 
-    read = AsyncMock(return_value=SimpleNamespace(values={"messages": [HumanMessage(content="question", id="h1"), stored]}))
+    read = AsyncMock(return_value=SimpleNamespace(values={"messages": [HumanMessage(content="question", id="h1"), stored or STORED]}))
 
     async def accessor(_request, **_kwargs):
         return SimpleNamespace(aget=read), {}
@@ -56,6 +56,16 @@ async def test_a_run_cannot_bring_removed_thinking_back(monkeypatch) -> None:
     kept = given[0].additional_kwargs
     assert (kept.get(THINKING_GONE_KEY), kept.get(SHOWN_THINKING_KEY), "reasoning_content" in kept) == (True, "wombat", False)
     assert given[1].content == "And?"
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_in_memory_stays_marked(monkeypatch) -> None:
+    from deerflow.agents.memory.lookups import LOOKUPS_KEY
+
+    call = {"name": "memory_search", "args": {"query": "0"}, "id": "c1", "type": "tool_call"}
+    monkeypatch.setitem(globals(), "STORED", AIMessage(content="", id="a1", tool_calls=[call], additional_kwargs={LOOKUPS_KEY: ["c1"]}))
+    given, _ = await _run_input(monkeypatch, [{"type": "ai", "id": "a1", "content": "", "tool_calls": [call], "additional_kwargs": {LOOKUPS_KEY: ["c9"]}}, {"type": "human", "content": "And?"}])
+    assert given[0].additional_kwargs[LOOKUPS_KEY] == ["c1"]
 
 
 @pytest.mark.asyncio

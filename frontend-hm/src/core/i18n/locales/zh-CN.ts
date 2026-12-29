@@ -2592,6 +2592,7 @@ export function createZhCN(product: string): Translations {
       showWebPage: "提供页面链接",
       proposeAssignment: "提议任务",
       needYourHelp: "需要你的协助",
+      lookedInMemory: "查看了它的记忆",
       useTool: (toolName: string) => `使用 “${toolName}” 工具`,
       searchFor: (query: string) => `搜索 “${query}”`,
       searchForRelatedInfo: "搜索相关信息",

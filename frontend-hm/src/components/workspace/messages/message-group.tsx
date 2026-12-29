@@ -1,6 +1,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import {
   BookOpenTextIcon,
+  BrainIcon,
   TriangleAlertIcon,
   ChevronUp,
   FolderOpenIcon,
@@ -43,6 +44,7 @@ import {
   getToolCalls,
   hasUnclearResult,
   isDecodedToolCall,
+  isMemoryLookup,
   repeatedToolCallIds,
 } from "@/core/messages/tool-calls";
 import { isErrorToolMessage } from "@/core/messages/tool-error";
@@ -250,8 +252,10 @@ function MessageGroupComponent({
     return renderToolCall(step);
   };
 
+  // The list holds the tool steps only, so lookups can meet here that had
+  // text or reasoning between them.
   const toolSteps = replySteps
-    ? steps.filter((step) => step.type === "toolCall")
+    ? withoutRepeatedLookups(steps.filter((step) => step.type === "toolCall"))
     : [];
   const readCount = toolSteps.filter(
     (step) => step.name === "read_file" && !step.unconfirmed,
@@ -296,30 +300,40 @@ function MessageGroupComponent({
           <ul hidden={!showAbove} className="space-y-1 pb-2 pl-4">
             {toolSteps.map((step, index) => (
               <li key={step.id ?? index}>
-                <details>
-                  <summary className="hover:bg-muted focus-visible:ring-ring min-h-11 cursor-pointer rounded-md px-2 py-3 text-sm focus-visible:ring-2">
-                    {step.failed ? (
-                      <span className="inline-flex min-w-0 items-start gap-2">
-                        <TriangleAlertIcon
-                          className="text-warn mt-0.5 size-4 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="wrap-anywhere">
-                          {copy.stepDidNotFinish(
-                            toolStepHeading(step, t.toolCalls),
-                          )}
-                        </span>
-                      </span>
-                    ) : (
-                      toolStepHeading(step, t.toolCalls)
-                    )}
-                  </summary>
-                  <div className="pl-4">
-                    {renderToolCall(step, {
-                      isLast: step === lastToolCallStep,
-                    })}
+                {step.lookup ? (
+                  <div className="flex items-start gap-2 px-2 py-3 text-sm">
+                    <BrainIcon
+                      className="mt-0.5 size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{toolStepHeading(step, t.toolCalls)}</span>
                   </div>
-                </details>
+                ) : (
+                  <details>
+                    <summary className="hover:bg-muted focus-visible:ring-ring min-h-11 cursor-pointer rounded-md px-2 py-3 text-sm focus-visible:ring-2">
+                      {step.failed ? (
+                        <span className="inline-flex min-w-0 items-start gap-2">
+                          <TriangleAlertIcon
+                            className="text-warn mt-0.5 size-4 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="wrap-anywhere">
+                            {copy.stepDidNotFinish(
+                              toolStepHeading(step, t.toolCalls),
+                            )}
+                          </span>
+                        </span>
+                      ) : (
+                        toolStepHeading(step, t.toolCalls)
+                      )}
+                    </summary>
+                    <div className="pl-4">
+                      {renderToolCall(step, {
+                        isLast: step === lastToolCallStep,
+                      })}
+                    </div>
+                  </details>
+                )}
               </li>
             ))}
           </ul>
@@ -509,6 +523,7 @@ function ToolCall({
   args: rawArgs,
   result,
   answered,
+  lookup,
   isLast = false,
   isLoading = false,
   deferBrowserPreview = false,
@@ -524,6 +539,7 @@ function ToolCall({
   args: Record<string, unknown>;
   result?: string | Record<string, unknown>;
   answered?: boolean;
+  lookup?: boolean;
   isLast?: boolean;
   isLoading?: boolean;
   deferBrowserPreview?: boolean;
@@ -577,6 +593,11 @@ function ToolCall({
     return () => window.clearTimeout(timeout);
   }, [autoOpenArtifactUrl, select, selectedArtifact, setOpen]);
 
+  if (lookup) {
+    return (
+      <ChainOfThoughtStep label={t.toolCalls.lookedInMemory} icon={BrainIcon} />
+    );
+  }
   if (name === "suggest_connection" && suggestedName) {
     return (
       <ChainOfThoughtStep
@@ -974,6 +995,7 @@ interface CoTToolCallStep extends GenericCoTStep<"toolCall"> {
   browserView?: BrowserViewMeta;
   /** Where the synth's own save to the library put the file. */
   libraryPath?: string;
+  lookup?: boolean;
 }
 
 interface CoTAssistantTextStep extends GenericCoTStep<"assistantText"> {
@@ -1088,6 +1110,18 @@ function convertToSteps(
         if (tool_call.name === "task") {
           continue;
         }
+        if (isMemoryLookup(message, tool_call.id)) {
+          // Neither the arguments nor the result goes any further.
+          steps.push({
+            id: tool_call.id,
+            messageId: message.id,
+            type: "toolCall",
+            name: tool_call.name,
+            args: {},
+            lookup: true,
+          });
+          continue;
+        }
         const step: CoTToolCallStep = {
           id: tool_call.id,
           messageId: message.id,
@@ -1121,5 +1155,14 @@ function convertToSteps(
       }
     }
   }
-  return steps;
+  return withoutRepeatedLookups(steps);
+}
+
+/** Lookups that follow each other directly read as one. */
+function withoutRepeatedLookups<T extends CoTStep>(steps: T[]): T[] {
+  const isLookup = (step?: CoTStep) =>
+    step?.type === "toolCall" && step.lookup === true;
+  return steps.filter(
+    (step, index) => !(isLookup(step) && isLookup(steps[index - 1])),
+  );
 }

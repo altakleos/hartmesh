@@ -1306,6 +1306,9 @@ def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_en
     return """<memory_tool_system>
 Memory is running in tool mode. When present, the injected <memory> block contains only global user and history summaries; agent facts are not injected automatically. Use the memory tools to keep durable user memory accurate:
 - Call `memory_search` whenever prior preferences, constraints, corrections, or durable context may be relevant. Do not assume an absent fact does not exist until you have searched with an appropriate query.
+- Facts lead to one another. When a result mentions a company, product, place or person that matters for the answer, run another search for that name, and go on until a search brings no new names.
+- When the user wants to know everything something affects, do this for every name you come across, and tell them that these are the ones you found and that there may be others.
+- What `memory_search` and `memory_get` return is there only while you work on this reply. Look again in a later turn if you need it.
 - Call `memory_get` to read a specific fact when you already know its ID from a memory search or addition.
 - Call `memory_add` only for stable facts useful in future sessions: explicit user preferences, corrections, personal/work context, or durable project context.
 - Call `memory_update` when an existing fact is outdated or imprecise; prefer updating over adding a near-duplicate.

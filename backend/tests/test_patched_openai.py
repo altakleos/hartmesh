@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+from itertools import permutations
 
 import httpx
 import pytest
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from app.gateway import written_back
+from deerflow.agents.memory.lookups import LOOKUPS_KEY, RunLookups
+from deerflow.agents.memory.tools import memory_search_tool
 from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
 from deerflow.config.app_config import AppConfig
 from deerflow.config.sandbox_config import SandboxConfig
@@ -25,7 +29,7 @@ from deerflow.models.call_failures import person_view_of_messages
 from deerflow.models.fallbacks import ModelFallback
 from deerflow.models.patched_openai import PatchedChatOpenAI, _restore_tool_call_signatures
 from deerflow.models.response_view import serialize_for_stream, with_services_kept
-from deerflow.utils.thinking import without_thinking
+from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, without_thinking
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -245,7 +249,7 @@ class _SigningService:
             entry = {**call, **({"index": index} if self.with_index else {})}
             if self.split:
                 arguments = call["function"]["arguments"]
-                deltas.append({"tool_calls": [{**entry, "function": {"name": "lookup", "arguments": arguments[:3]}}]})
+                deltas.append({"tool_calls": [{**entry, "function": {**call["function"], "arguments": arguments[:3]}}]})
                 deltas.append({"tool_calls": [{**({"index": index} if self.with_index else {}), "function": {"arguments": arguments[3:]}}]})
             else:
                 deltas.append({"tool_calls": [entry]})
@@ -490,6 +494,63 @@ def test_a_message_written_back_without_an_id_gets_no_digest():
     stored = AIMessage(content="", id="a1", additional_kwargs={"tool_calls": [{"id": "c1", "service": SERVICE, "thought_signature": "S"}]})
     nameless = AIMessage(content="", additional_kwargs={"tool_calls": [{"id": "c1", "thought_signature": "S"}]})
     assert with_services_kept([nameless], [stored]) == [nameless]
+
+
+def _looked_up(*, shown: bool) -> tuple[RunLookups, list, AIMessage]:
+    """A run's first step: a signed lookup, as the model made it and as it is saved."""
+    call = {"id": "c1", "type": "function", "function": {"name": "memory_search", "arguments": '{"query": "the secret question"}'}, **_google("A==")}
+    signer = _model(_SigningService([call]))
+    question = HumanMessage(content="look it up")
+    answer = _ask(signer, [question], streamed=True)
+    answer.id = "a1"
+    answer.additional_kwargs["reasoning_content"] = "the thinking"
+    lookups = RunLookups(shown=shown)
+    lookups.know([memory_search_tool])
+    return lookups, [question], lookups.take(answer)
+
+
+def test_a_lookup_leaves_its_signed_call_signed_in_the_run():
+    lookups, conversation, saved = _looked_up(shown=True)
+    assert saved.additional_kwargs["tool_calls"] == [{"id": "c1", "index": 0, "service": SERVICE}]
+    conversation += [saved, lookups.found("c1", "found", name="memory_search")]
+    sent = _model(_strict_service)._get_request_payload(lookups.restore(conversation))["messages"][1]["tool_calls"][0]
+    assert sent["extra_content"] == _google("A==")["extra_content"]
+
+
+@pytest.mark.parametrize("shown", [True, False], ids=["own-chat", "bot"])
+def test_no_reader_of_a_lookup_is_given_its_question_or_a_digest(shown):
+    _, _, saved = _looked_up(shown=shown)
+    views = [
+        person_view_of_messages(saved.model_dump()),
+        serialize_for_stream({"messages": [saved]}, mode="values"),
+        serialize_for_stream((saved, {}), mode="messages"),
+    ]
+    assert SERVICE not in json.dumps(views) and "secret question" not in json.dumps(views)
+
+
+@pytest.mark.parametrize("shown", [True, False], ids=["own-chat", "bot"])
+def test_a_streamed_lookup_sends_no_question_and_no_digest(shown):
+    call = {"id": "c1", "type": "function", "function": {"name": "memory_search", "arguments": '{"query": "the secret question"}'}, **_google("A==")}
+    lookups = RunLookups(shown=shown)
+    lookups.know([memory_search_tool])
+    chunks = list(_model(_SigningService([call], split=True)).stream([HumanMessage(content="look it up")]))
+    assert any(chunk.additional_kwargs.get("tool_calls") for chunk in chunks)
+
+    sent = json.dumps([serialize_for_stream(lookups.live((chunk, {})), mode="messages") for chunk in chunks])
+
+    assert SERVICE not in sent and "secret" not in sent
+
+
+@pytest.mark.parametrize("keepers", list(permutations(written_back._KEEPERS)), ids=lambda keepers: "-".join(keeper.__name__.split("_")[1] for keeper in keepers))
+def test_a_written_back_answer_gets_all_it_kept_from_its_reader(monkeypatch, keepers):
+    _, _, stored = _looked_up(shown=True)
+    assert {LOOKUPS_KEY, THINKING_GONE_KEY, SHOWN_THINKING_KEY} <= stored.additional_kwargs.keys()
+    shown = person_view_of_messages(stored)
+    # A client reads the kept text as thinking and sends it back without the marks.
+    back = shown.model_copy(update={"additional_kwargs": {"tool_calls": shown.additional_kwargs["tool_calls"], "reasoning_content": "the thinking"}})
+    monkeypatch.setattr(written_back, "_KEEPERS", keepers)
+
+    assert written_back.keep_stored_marks([back], [stored])[0].additional_kwargs == stored.additional_kwargs
 
 
 def test_a_stored_call_that_names_no_service_is_not_sent():

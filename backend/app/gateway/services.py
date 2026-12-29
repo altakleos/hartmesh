@@ -64,6 +64,7 @@ from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.interaction_policy import RunInteractionMode, resolve_run_interaction_policy
 from deerflow.agents.language import ui_locale
+from deerflow.agents.memory.lookups import LOOKUPS_KEY
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY, _REMINDER_DATE_KEY
 from deerflow.agents.middlewares.input_sanitization_middleware import frame_untrusted_text
 from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY
@@ -284,6 +285,8 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             # Only the host says that a message lost its thinking, and what a reader was shown of it.
             THINKING_GONE_KEY,
             SHOWN_THINKING_KEY,
+            # Nor that it looked something up in memory.
+            LOOKUPS_KEY,
             "run_input_id",
             "run_input_source",
             "origin_task_id",

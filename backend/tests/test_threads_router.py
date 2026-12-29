@@ -4192,6 +4192,26 @@ def test_a_written_back_call_keeps_the_address_digest_its_reader_was_not_given(m
     assert stored[1].additional_kwargs["tool_calls"] == [signed]
 
 
+def test_a_written_back_answer_keeps_the_mark_of_its_lookup_in_memory(monkeypatch) -> None:
+    from deerflow.agents.memory.lookups import LOOKUPS_KEY
+
+    app, _store, checkpointer = _build_thread_app()
+    custom_factory = _wire_extension_agent(monkeypatch, app, checkpointer, "full")
+    call = {"name": "memory_search", "args": {"query": "0"}, "id": "c1", "type": "tool_call"}
+    answer = AIMessage(id="a1", content="", tool_calls=[call], additional_kwargs={LOOKUPS_KEY: ["c1"]})
+    with TestClient(app) as client:
+        assert client.post("/api/threads", json={"thread_id": "marked", "metadata": {}, "assistant_id": "extension-agent"}).status_code == 200
+        accessor = CheckpointStateAccessor.bind(custom_factory(), checkpointer, mode="full")
+        config = {"configurable": {"thread_id": "marked", "checkpoint_ns": ""}}
+        asyncio.run(accessor.aupdate(config, {"messages": [HumanMessage(id="h1", content="question"), answer]}, as_node="model"))
+        messages = client.get("/api/threads/marked/state").json()["values"]["messages"]
+        messages[1]["additional_kwargs"] = {}
+        written = client.post("/api/threads/marked/state", json={"values": {"messages": messages}})
+        assert written.status_code == 200, written.text
+        stored = asyncio.run(accessor.aget(config)).values["messages"]
+    assert stored[1].additional_kwargs[LOOKUPS_KEY] == ["c1"]
+
+
 def test_branch_history_seed_failure_keeps_branch_usable(monkeypatch) -> None:
     """A seeding failure must degrade, not fail the branch (best-effort)."""
 
