@@ -274,6 +274,52 @@ async def test_one_statement_reads_everybody_and_each_is_judged_by_their_own_fac
 
 
 @pytest.mark.asyncio
+async def test_a_fact_under_an_accounts_own_id_counts_under_the_issuer_it_names(look):
+    """The id finds what was turned off here; a company sign-in is found by its subject, also where that is the account's id."""
+    await look.person("kept-here", **_company("kept"))
+    await look.turned_off("kept-here-id", LOCAL_ACCOUNT_ISSUER)
+    await look.person("same", **_company("same-id"))
+    await look.turned_off("same-id", ISSUER)
+    # A subject without a provider is no sign-in: only what was turned off here counts.
+    await look.person("half", oauth_id="half")
+    await look.turned_off("half-id", LOCAL_ACCOUNT_ISSUER)
+    await look()
+    assert look.ended() == {"same", "half"}
+
+
+@pytest.mark.asyncio
+async def test_what_is_held_under_an_accounts_id_is_read_by_the_key(installation, look):
+    """SQLite has no way by the subject alone: without the issuer it reads every row held, for each account."""
+    if installation.engine.dialect.name != "sqlite":
+        return
+    await look.person("pat")
+    reads = []
+
+    def note(_connection, _cursor, statement, parameters, *_rest):
+        if "FROM users" in statement:
+            reads.append((statement, parameters))
+
+    event.listen(installation.engine.sync_engine, "before_cursor_execute", note)
+    try:
+        await look.here.look(set())
+    finally:
+        event.remove(installation.engine.sync_engine, "before_cursor_execute", note)
+    async with installation.engine.connect() as connection:
+        steps = [row[-1] for statement, parameters in reads for row in await connection.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters)]
+    assert any("disabled_identities_1 " in step and "(issuer=? AND subject=?)" in step for step in steps), steps
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("people", [1, 20, 50])
+async def test_more_people_with_open_streams_ask_no_more_statements(look, people):
+    for number in range(people):
+        await look.person(f"person-{number}", **_company(f"subject-{number}"))
+    seen = await look()
+    # The accounts with what is held against them, and what is being stopped.
+    assert look.ended() == set() and len(seen) == 2, seen
+
+
+@pytest.mark.asyncio
 async def test_many_people_are_read_in_parts(look, monkeypatch):
     monkeypatch.setattr(account_ends, "ACCOUNTS_PER_STATEMENT", 2)
     for number in range(5):

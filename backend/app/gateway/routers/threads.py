@@ -66,7 +66,9 @@ from app.gateway.services import (
 )
 from app.gateway.storable_text import holds_unstorable, is_unstorable, refuse_unstorable, storable_text
 from app.gateway.utils import sanitize_log_param
+from app.gateway.written_back import keep_stored_marks
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import extract_unanswered_human_input_request
 from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig
@@ -74,7 +76,6 @@ from deerflow.config.paths import Paths, get_paths
 from deerflow.config.summarization_config import ContextSize
 from deerflow.models import offered_or_default
 from deerflow.models.call_failures import log_failed_call
-from deerflow.models.response_view import with_services_kept
 from deerflow.persistence.thread_meta import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError
 from deerflow.persistence.thread_model_choices import BRANCH
 from deerflow.runtime import ThreadOperationKind, serialize_channel_values_for_api
@@ -116,7 +117,7 @@ from deerflow.runtime.secret_context import redact_metadata_secrets
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.uploads.companions import register_companion, resolve_companion
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.thinking import with_removals_kept, without_shown_thinking
+from deerflow.utils.thinking import without_shown_thinking
 from deerflow.utils.thread_id import ThreadId, resolve_thread_id, validate_thread_id
 from deerflow.utils.time import coerce_iso, now_iso
 
@@ -2382,10 +2383,13 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
                     raise HTTPException(409, "The conversation changed before it could be renamed")
             if isinstance(values.get("messages"), list):
                 # One read for what stays with a stored message, its sender and
-                # removed thinking, and for the metadata the write keeps.
+                # what its reader was not given, and for the metadata the write keeps.
                 before = await accessor.aget(read_config)
                 stored = (before.values or {}).get("messages") or []
-                kept = keep_stored_sender_kinds(with_services_kept(with_removals_kept(values["messages"], stored), stored), stored)
+                given = keep_stored_marks(values["messages"], stored)
+                if getattr(request.state, "agent_conversation_thread_id", None) == thread_id:
+                    given = keep_stored_answers(given, stored)
+                kept = keep_stored_sender_kinds(given, stored)
                 updates["messages"] = Overwrite(kept) if "messages" in reducer_fields else kept
                 source_metadata = before.metadata
             else:

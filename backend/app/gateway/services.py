@@ -57,8 +57,10 @@ from app.gateway.sender_kinds import keep_given_sender_kinds, keep_sender_kind, 
 from app.gateway.storable_text import make_storable, refuse_unstorable
 from app.gateway.utils import sanitize_log_param
 from app.gateway.who_can_see_here import bind_for_the_ai
+from app.gateway.written_back import keep_stored_marks
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.interaction_policy import RunInteractionMode, resolve_run_interaction_policy
 from deerflow.agents.language import ui_locale
@@ -80,7 +82,6 @@ from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
     is_valid_thread_incarnation,
 )
-from deerflow.models.response_view import with_services_kept
 from deerflow.projects.context import PROJECT_CONTEXT_MESSAGE_MARKER, resolve_project_context
 from deerflow.runtime import (
     END_SENTINEL,
@@ -162,7 +163,7 @@ from deerflow.utils.messages import (
     message_to_text,
     strip_injected_user_message_id_suffix,
 )
-from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, with_removals_kept
+from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY
 from deerflow.utils.thread_id import validate_thread_id
 
 if TYPE_CHECKING:
@@ -3420,10 +3421,13 @@ async def _start_run(
                 reads[key] = await _stored_messages(request, thread_id, **checkpoint)
             return reads[key]
 
-        # A message with a saved answer's id replaces it: thinking that was removed stays removed.
-        if given_message_ids and any(isinstance(message, AIMessage) and message.id in given_message_ids for message in graph_input["messages"]):
-            stored = await stored_at(run_checkpoint)
-            graph_input = {**graph_input, "messages": with_services_kept(with_removals_kept(graph_input["messages"], stored), stored)}
+        # A synth's stored answer is not replaced: its reader was given it without the thinking.
+        synths = getattr(request.state, "agent_conversation_thread_id", None) == thread_id
+        if synths and given_message_ids and any(not isinstance(message, HumanMessage) and message.id in given_message_ids for message in graph_input["messages"]):
+            graph_input = {**graph_input, "messages": keep_stored_answers(graph_input["messages"], await stored_at(run_checkpoint))}
+        # A message with a saved answer's id replaces it: what its reader was not given stays as stored.
+        elif given_message_ids and any(isinstance(message, AIMessage) and message.id in given_message_ids for message in graph_input["messages"]):
+            graph_input = {**graph_input, "messages": keep_stored_marks(graph_input["messages"], await stored_at(run_checkpoint))}
         replay_kind = run_metadata.get("replay_kind")
         target_message_id = run_metadata.get("regenerate_from_message_id")
         scope_graph_input = graph_input if isinstance(graph_input, dict) else {"messages": []}
