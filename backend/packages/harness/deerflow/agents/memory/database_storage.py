@@ -257,6 +257,23 @@ def _memory(user_id: str, agent_name: str | None) -> Memory:
     return of_person(user_id, agent_name)
 
 
+def clear_rows(session: Session, user_id: str, agent_name: str | None) -> None:
+    """After holding the account, give the cleared memories new names and remove their items together."""
+    if agent_name is None:
+        for row in memory_items.clear_person(session, user_id):
+            row.number += 1
+            _now(row, "cleared_at")
+            if row.agent_name == WHOLE:
+                row.files = memory_files.CLEARED_ALL
+        return
+    held = memory_items.lock(session, _memory(user_id, agent_name))
+    held.row.number += 1
+    _note_cleared(session, held)
+    if held.row.files != memory_files.CLEARED_ALL:
+        held.row.files = memory_files.MOVED
+    memory_items.clear(session, held)
+
+
 def other_memory(item_id: str) -> str | None:
     """The agent whose memory an item is in that a run found in another one than its own, ``DEFAULT_AGENT_BUCKET`` for the main chat's; ``None``: in its own."""
     return item_id.rpartition(_IN)[2] if _IN in item_id else None
@@ -606,12 +623,7 @@ class DatabaseMemoryStorage(ItemStorage):
         memory = _memory(user_id, agent_name)
 
         def clear(session: Session) -> dict[str, Any]:
-            held = memory_items.lock(session, memory)
-            held.row.number += 1
-            _note_cleared(session, held)
-            if held.row.files != memory_files.CLEARED_ALL:
-                held.row.files = memory_files.MOVED
-            memory_items.clear(session, held)
+            clear_rows(session, user_id, agent_name)
             return memory_items.read_document(session, memory)
 
         return self._cleared(user_id, clear, agent_name)
@@ -621,12 +633,7 @@ class DatabaseMemoryStorage(ItemStorage):
         """Forget everything of this person's, what they have with a synth included."""
 
         def clear(session: Session) -> dict[str, Any]:
-            for row in memory_items.clear_person(session, user_id):
-                row.number += 1
-                _now(row, "cleared_at")
-                # The main row covers even agents whose files have never been seen.
-                if row.agent_name == WHOLE:
-                    row.files = memory_files.CLEARED_ALL
+            clear_rows(session, user_id, None)
             return memory_items.read_document(session, of_person(user_id))
 
         return self._cleared(user_id, clear)

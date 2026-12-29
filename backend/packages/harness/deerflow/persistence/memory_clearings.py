@@ -249,9 +249,10 @@ async def confirm_in(session: AsyncSession, token: str) -> bool:
 
 
 async def _forget_items(session: AsyncSession, user_id: str, agent_name: str, deleted_at: datetime | None = None) -> None:
+    from deerflow.agents.memory.database_storage import people_in_database
     from deerflow.persistence.memory_items import forget_agent
 
-    await session.run_sync(forget_agent, user_id, agent_name, deleted_at)
+    await session.run_sync(forget_agent, user_id, agent_name, deleted_at, discard_files=await asyncio.to_thread(people_in_database))
 
 
 async def _still_there(session: AsyncSession, user_id: str, agent_names: Collection[str]) -> set[str]:
@@ -456,9 +457,14 @@ class MemoryClearings:
         async with self._sf() as session, session.begin():
             await record_in(session, user_id, agent_name)
 
-    async def renew(self, user_id: str, agent_name: str | None = None) -> None:
+    async def renew(self, user_id: str, agent_name: str | None = None, *, empty_rows: bool = False) -> None:
         async with self._sf() as session, session.begin():
-            await renew_in(session, user_id, agent_name)
+            if not empty_rows:
+                await renew_in(session, user_id, agent_name)
+            elif not await _account_gone(session, user_id):
+                from deerflow.agents.memory.database_storage import clear_rows
+
+                await session.run_sync(clear_rows, user_id, agent_name)
 
     async def begin(self, user_id: str, agent_name: str | None = None, *, renews: bool = False) -> str:
         async with self._sf() as session, session.begin():

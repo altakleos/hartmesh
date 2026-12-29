@@ -327,10 +327,15 @@ async def person_names(user_id: str, agent_names: Sequence[str | None]) -> list[
 
 async def agent_deleted(user_id: str, agent_name: str) -> None:
     """Take out what is kept of a deleted custom agent's memory, once it has a new name. Never raises: the agent is gone."""
+    from deerflow.agents.memory.database_storage import people_in_database
+    from deerflow.agents.memory.removals import empty_default_copy
+
     try:
         manager = await asyncio.to_thread(installation)
         if takes_names(manager):
             await take_out_earlier(manager, user_id, agent_name)
+        elif await asyncio.to_thread(people_in_database):
+            await empty_default_copy(user_id, agent_name)
     except Exception as error:  # noqa: BLE001 -- nobody reads it any more
         logger.warning("Something is left of the memory of a deleted custom agent (%s)", type(error).__name__)
 

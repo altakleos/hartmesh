@@ -1194,15 +1194,17 @@ def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:
 
 
 def agents_with_items(session: Session, user_id: str, agent_names: Collection[str]) -> list[str]:
-    row = MemoryItemRow
-    return list(session.scalars(select(row.agent_name).where(row.user_id == make_safe_user_id(user_id), row.instance_id == "", row.agent_name.in_(agent_names)).distinct().order_by(row.agent_name)))
+    row, clearing, user = MemoryItemRow, MemoryClearingRow, make_safe_user_id(user_id)
+    items = select(row.agent_name).where(row.user_id == user, row.instance_id == "", row.agent_name.in_(agent_names))
+    kept = select(clearing.agent_name).where(clearing.user_id == user, clearing.agent_name.in_(agent_names), clearing.files == "kept")
+    return list(session.scalars(items.union(kept).order_by("agent_name")))
 
 
 # How many of a person's runs a deletion looks at.
 _LAST_RUNS = 100
 
 
-def forget_agent(session: Session, user_id: str, agent_name: str, deleted_at: datetime | None = None) -> None:
+def forget_agent(session: Session, user_id: str, agent_name: str, deleted_at: datetime | None = None, *, discard_files: bool = False) -> None:
     """A custom agent was deleted, now or at *deleted_at*: its items go. What was said before may not bring them back into another memory of the person's.
 
     For ``memory_clearings``, which holds the main chat's row and has set the time and the number of this one.
@@ -1217,7 +1219,10 @@ def forget_agent(session: Session, user_id: str, agent_name: str, deleted_at: da
         latest = session.scalar(select(type_coerce(func.max(last.c.created_at), UtcDateTime)))
         at = max(at, latest or at)
     later = or_(row.one_cleared_at.is_(None), row.one_cleared_at < at)
-    session.execute(update(row).where(row.user_id == memory.user_id, row.agent_name == memory.agent_name, later).values(one_cleared_at=at))
+    change = update(row).where(row.user_id == memory.user_id, row.agent_name == memory.agent_name)
+    if discard_files:
+        change = change.values(files="moved")
+    session.execute(change.values(one_cleared_at=case((later, at), else_=row.one_cleared_at)))
     if forget_before(session, user_id, agent_name, deleted_at):
         main = session.get_one(row, (memory.user_id, WHOLE))
         main.one_cleared_at = max(main.one_cleared_at or at, at)

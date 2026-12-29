@@ -280,7 +280,7 @@ class Removal:
         account_id = mine.account_id
         try:
             # Whatever memory service is in use now. A write that was let in before may still come into it, so every look asks.
-            found = await run_file_io(_forget_in_index, account_id)
+            found = await run_file_io(_forget_files, account_id)
         except Exception as error:  # noqa: BLE001 - whatever refuses, the work stays open and says so
             logger.warning("The index of memories keeps what it holds of account %s (%s)", account_id, type(error).__name__)
             return {"memory": 1, f"memory{BECAUSE}{_REFUSED}": 1}
@@ -499,8 +499,13 @@ def _forget_memory(account_id: str) -> str | None:
     return None
 
 
-def _forget_in_index(account_id: str) -> int:
-    config = get_memory_config().backend_config or {}
+def _forget_files(account_id: str) -> int:
+    from deerflow.agents.memory import database_storage, memory_files
+
+    memory = get_memory_config()
+    if database_storage.people_in_database():
+        memory_files.remove(memory_files.file_settings(memory), account_id)
+    config = memory.backend_config or {}
     folders = {retrieval_index_directory(root, path) for root, path in ((resolve_deermem_storage_path(config), config.get("retrieval_index_path")), (str(get_paths().base_dir), None))}
     return sum(forget_user(folder, account_id) for folder in folders if folder is not None)
 
