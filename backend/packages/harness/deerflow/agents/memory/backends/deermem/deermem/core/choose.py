@@ -7,6 +7,10 @@ Pure functions: nothing here reads a store, a clock or a setting.
   one that holds on to what was in the first;
 - ``note_of`` says what a copy holds, ``Note.to_json`` and ``Note.from_json`` keep that
   with the conversation, and ``out_of_date`` says why a copy has to be replaced.
+
+The guaranteed categories have their whole budget first. Where ``Room.max_tokens`` is no
+larger than ``Room.guaranteed_tokens`` (800 by default) and they are full, no room is left
+for an item that answers the question.
 """
 
 from __future__ import annotations
@@ -139,8 +143,6 @@ class Note:
     writers: Mapping[str, str] = field(default_factory=dict)
     #: For each memory a mark that changes when it is cleared.
     cleared: Mapping[str, str] = field(default_factory=dict)
-    #: When the first of the items runs out.
-    until: datetime | None = None
     #: Reading failed, so the conversation has no copy now.
     missing: bool = False
 
@@ -152,8 +154,6 @@ class Note:
             "writers": dict(self.writers),
             "cleared": dict(self.cleared),
         }
-        if self.until:
-            value["until"] = self.until.isoformat()
         if self.missing:
             value["missing"] = True
         return value
@@ -165,13 +165,12 @@ class Note:
             memories = tuple(value["names"])
             items = tuple(Held(dict(enumerate(memories))[place], id, digest, bool(used)) for place, id, digest, used in value["items"])
             writers, cleared = dict(value["writers"]), dict(value["cleared"])
-            until = datetime.fromisoformat(value["until"]) if "until" in value else None
         except (AttributeError, KeyError, TypeError, ValueError):
             return None
         texts = [*memories, *writers, *writers.values(), *cleared, *cleared.values(), *(text for held in items for text in (held.id, held.digest))]
-        if not all(isinstance(text, str) for text in texts) or (until and until.tzinfo is None):
+        if not all(isinstance(text, str) for text in texts):
             return None
-        return cls(memories, items, writers, cleared, until, value.get("missing") is True)
+        return cls(memories, items, writers, cleared, value.get("missing") is True)
 
 
 def digest(text: str) -> str:
@@ -185,7 +184,6 @@ def note_of(choice: Choice, *, cleared: Mapping[str, str]) -> Note:
         items=tuple(Held(item.memory, item.id, digest(item.text), item.key in choice.used) for item in choice.items),
         writers=dict(choice.writers),
         cleared=dict(cleared),
-        until=min((item.expires_at for item in choice.items if item.expires_at), default=None),
     )
 
 
@@ -196,11 +194,12 @@ def out_of_date(
     memories: Iterable[str],
     writers: Iterable[str],
     cleared: Mapping[str, str],
-    now: datetime,
 ) -> tuple[str, ...]:
     """Why a copy has to be replaced; empty if it still holds.
 
-    ``texts`` has the present texts of the noted items that are still there. Only
+    ``texts`` has the present texts of the noted items that are still there. Leave out
+    one that has run out by now: it counts as gone, and one that has since become a
+    lasting item does not. Only
     texts are compared: another category, certainty or origin is no reason, and
     neither is an item that was learned since, which nobody has to look for.
     ``writers`` are the ids of those who are known to have written now.
@@ -213,7 +212,6 @@ def out_of_date(
         "cleared": dict(note.cleared) != dict(cleared),
         "gone": any(held.key not in texts for held in note.items),
         "changed": any(held.key in texts and digest(texts[held.key]) != held.digest for held in note.items),
-        "expired": note.until is not None and note.until <= now,
         "writer": not note.writers.keys() >= set(writers),
     }
     return tuple(reason for reason, holds in found.items() if holds)
@@ -316,7 +314,7 @@ class _Copy:
         return self.used - before
 
     def take_all(self, first: Sequence[Item], rest: Sequence[Item]) -> bool:
-        """Take everything if everything fits, else nothing."""
+        """Take everything and say whether it fits. If not, this copy is of no further use."""
         items = (*first, *rest)
         left = self.left - sum(self._room.count(f"\n{heading}\n") for heading in {self._shares[self.share_of(item)].heading for item in items})
         for item in items:
@@ -327,7 +325,8 @@ class _Copy:
             self._take(item, False)
         for item in rest:
             self._take(item, True)
-        return True
+        # A counter that rounds can give the whole more than its lines. Which items go is then for the ranking to say.
+        return self._room.count(self._text(self._blocks())) <= self._room.max_tokens
 
     def _blocks(self) -> list[tuple[str, list[Item]]]:
         blocks = []
@@ -339,11 +338,14 @@ class _Copy:
                 blocks.append((heading, first + rest))
         return blocks
 
+    def _text(self, blocks: list[tuple[str, list[Item]]]) -> str:
+        return "\n\n".join("\n".join([heading, *map(self._room.line, items)]) for heading, items in blocks)
+
     def finish(self) -> tuple[str, tuple[Item, ...]]:
         """The text and its items. The text is counted as a whole, so the limit holds whatever counts."""
         while True:
             blocks = self._blocks()
-            text = "\n\n".join("\n".join([heading, *map(self._room.line, items)]) for heading, items in blocks)
+            text = self._text(blocks)
             if not blocks or self._room.count(text) <= self._room.max_tokens:
                 return text, tuple(item for _, items in blocks for item in items)
             self._taken.popitem()
@@ -447,7 +449,7 @@ def choose(
     """
     memories = tuple(memory for share in shares for memory in share.memories)
     present = readable(items, shares=shares, now=now)
-    present.sort(key=lambda item: item.used_at.timestamp(), reverse=True)
+    present.sort(key=lambda item: (-item.used_at.timestamp(), item.key))
     before = dict(old.writers) if old else {}
     everybody = {**before, **(writers or {})}
     parts = _name_parts(everybody.values())
@@ -463,6 +465,7 @@ def choose(
     copy = _Copy(room, shares)
     first = [item for group in guaranteed.values() for item in group]
     if not copy.take_all(first, [item for item in present if not _is_guaranteed(item, room)]):
+        copy = _Copy(room, shares)
         by_key = {item.key: item for item in present} if old else {}
         kept = [by_key[key] for key in held if key in by_key]
         copy.fill((item for item in kept if digest(item.text) != held[item.key].digest), copy.left)

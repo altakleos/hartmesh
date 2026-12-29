@@ -120,7 +120,9 @@ Nothing calls them yet: `get_context` still formats through `core/prompt.py`.
   ranking will do; `rank_by_words` is `rank_items` without common words. With
   `relevance_weight` set, the blend with certainty and the diversity penalty of
   relevance-aware retrieval order the shares, never the guaranteed categories.
-- The guaranteed budget is divided evenly and lies within `max_tokens`. What one
+- The guaranteed budget is divided evenly and lies within `max_tokens`: with a limit
+  of about 800 tokens or less, full guaranteed categories leave no room for the item
+  that answers the question. What one
   category or share leaves goes to the others. `Share.kept` is a share's own part
   before earlier shares fill up; a share with another `heading` gets its own block.
 - A text longer than the remaining space is skipped. The search ends below 12 tokens or after
@@ -137,7 +139,7 @@ Nothing calls them yet: `get_context` still formats through `core/prompt.py`.
   it would look needed for ever.
 - A `Note` holds memory, id and a short hash of each text, never a text.
   `out_of_date` compares texts, so a category, certainty or newly learned item never
-  replaces a copy. After a failed read keep the old note with `missing=True`, so that
+  replaces a copy. Leave items that have run out by now out of its `texts`. After a failed read keep the old note with `missing=True`, so that
   the next copy still knows what to keep.
 
 ## Extraction cost gate and model hints

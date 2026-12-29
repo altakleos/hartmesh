@@ -197,6 +197,20 @@ def test_in_a_small_limit_each_guaranteed_category_still_has_its_part():
     assert kinds.count("preference") >= 5 and kinds.count("correction") >= 5
 
 
+def test_a_name_comes_first_also_among_the_ones_typed_by_hand():
+    typed = [item(f"typed{n}", f"typed{n} " + "pad " * 18, "preference", days=n, by_hand=True) for n in range(50)]
+    hers = item("hers", "Lena likes tea", "preference", days=900, by_hand=True)
+    learned = item("learned", "Lena likes cake", "preference", days=0)
+    given = ids(pick([*filler(3000), *typed, hers, learned], writers={"u": "Lena"}))
+    assert given[:2] == ["hers", "typed0"]
+
+
+def test_blanks_around_a_category_do_not_matter():
+    odd = item("odd", "Write in plain words", " preference ", days=900)
+    choice = pick([*filler(3000), odd])
+    assert ids(choice)[0] == "odd" and choice.used == {(MINE, "odd")}
+
+
 def test_other_categories_can_be_guaranteed_or_none():
     goals = filler(200, days=900, category="goal", start="goal")
     items = [*filler(3000), *goals, *filler(20, days=900, category="preference", start="wish")]
@@ -342,6 +356,49 @@ def test_the_limit_holds_when_a_whole_costs_more_than_its_lines():
         return words(text) + text.count("\n") ** 2 // 10
 
     assert pick(filler(300), room=replace(ROOM, max_tokens=300, count=count)).items
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_a_memory_that_only_almost_fits_keeps_the_item_that_answers(later):
+    # This counter rounds each line down, so the lines together can seem to fit where the text does not.
+    def count(text: str) -> int:
+        return _count_tokens(text, use_tiktoken=False)
+
+    items = [*(item(f"f{n}", f"shelf{n:02d} holds jars, brushes and a box of old rags", days=1) for n in range(90)), item("answer", "The kiln is fired on Thursday", days=900)]
+    room = Room(max_tokens=8000, count=count)
+    whole = count(pick(items, "kiln", room=room).text)
+    old = note_of(pick(items[:3], room=room), cleared={}) if later else None
+    for less in range(12):
+        choice = pick(items, "When is the kiln fired?", room=replace(room, max_tokens=whole - less), old=old)
+        assert "answer" in ids(choice)
+        assert len(choice.items) >= (91 if less == 0 else 85)
+
+
+def test_a_whole_memory_pays_for_its_headings():
+    shares = (Share((MINE,)), Share((OTHER,), heading="Elsewhere:"))
+    items = [item("a", "word " * 20), item("b", "word " * 20, memory=OTHER)]
+    # Two lines of 21 and two headings of 3.
+    assert len(pick(items, shares=shares, room=replace(ROOM, max_tokens=48)).items) == 2
+    calls = []
+
+    def count(text: str) -> int:
+        calls.append(text)
+        return words(text)
+
+    assert len(pick(items, shares=shares, room=replace(ROOM, max_tokens=47, count=count)).items) == 1
+    # The lines alone would fit; with the headings no whole text has to be put together to see that they do not.
+    assert not any("Facts:" in text and "Elsewhere:" in text for text in calls)
+
+
+def test_a_whole_memory_has_the_guaranteed_ones_first_and_then_its_shares():
+    items = [item("theirs", "one", days=1, memory=OTHER), item("own", "two", days=2), item("rule", "three", "correction", days=3, memory=OTHER)]
+    assert ids(pick(items, shares=own_first(MINE, [OTHER], 2000))) == ["rule", "own", "theirs"]
+
+
+def test_equal_times_give_the_same_choice_in_any_order():
+    same = [replace(one, used_at=NOW) for one in [*filler(300), *filler(300, category="preference", start="wish")]]
+    shuffled = random.Random(1).sample(same, len(same))
+    assert ids(pick(same)) == ids(pick(same[::-1])) == ids(pick(shuffled))
 
 
 def test_an_empty_memory_gives_nothing():
@@ -531,6 +588,30 @@ def test_in_a_new_copy_the_share_of_the_others_counts_what_they_had():
     assert tokens_of(pick(items, old=old, shares=shares), OTHER) == 500
 
 
+def test_the_kept_share_comes_on_top_of_guaranteed_items_of_that_memory():
+    rules = filler(100, category="correction", memory=OTHER, start="rule")
+    choice = pick([*filler(1000), *filler(1000, memory=OTHER), *rules], shares=own_first(MINE, [OTHER], 2000))
+    others = [one for one in choice.items if one.memory == OTHER and one.category == "context"]
+    assert 485 <= sum(words(one.text + "\n") for one in others) <= 515
+
+
+def test_a_share_that_has_more_than_its_part_takes_nothing_from_the_next():
+    shares = (Share((MINE,)), Share((OTHER,), kept=100), Share(("third",), kept=300))
+    theirs = filler(200, memory=OTHER, length=19)
+    old = note_of(Choice("", tuple(theirs[:85]), frozenset(), (MINE, OTHER, "third"), {}), cleared={})
+    choice = pick([*filler(500, length=19), *theirs, *filler(500, length=19, memory="third")], shares=shares, old=old)
+    assert tokens_of(choice, OTHER) == 1700
+    assert 120 <= tokens_of(choice, MINE) and 120 <= tokens_of(choice, "third")
+
+
+def test_a_writer_with_a_new_name_is_known_by_it():
+    items = [item("before", "Lena likes tea", "preference", days=800), item("now", "Nora likes tea", "preference", days=900), *filler(100, category="preference", start="wish"), *filler(3000)]
+    old = Note((MINE,), writers={"u1": "Lena"})
+    choice = pick(items, writers={"u1": "Nora"}, old=old)
+    assert ids(choice)[0] == "now" and "before" not in ids(choice)
+    assert choice.writers == {"u1": "Nora"}
+
+
 def test_a_new_copy_leaves_out_what_the_run_may_no_longer_read():
     items = [item("a", "one"), item("gone", "two"), item("over", "three", expires_at=NOW + timedelta(hours=1)), item("b", "four", memory=OTHER)]
     old = note_of(pick(items, shares=own_first(MINE, [OTHER], 2000)), cleared={})
@@ -558,8 +639,9 @@ def noted() -> Note:
 
 
 def look(note: Note | None, items: Iterable[Item] = HELD, **other) -> tuple[str, ...]:
-    now: dict = {"memories": [OTHER, MINE], "writers": ["u1"], "cleared": {MINE: "2026-01-01 1", OTHER: ""}, "now": NOW}
-    return out_of_date(note, {one.key: one.text for one in items}, **{**now, **other})
+    now: dict = {"memories": [OTHER, MINE], "writers": ["u1"], "cleared": {MINE: "2026-01-01 1", OTHER: ""}}
+    present = readable(items, shares=own_first(MINE, [OTHER], 2000), now=other.pop("now", NOW))
+    return out_of_date(note, {one.key: one.text for one in present}, **{**now, **other})
 
 
 def test_a_copy_whose_items_are_as_they_were_still_holds():
@@ -577,7 +659,7 @@ def test_new_items_other_categories_and_other_certainty_are_no_reason():
         ("changed", {"items": [replace(HELD[0], text="One"), *HELD[1:]]}),
         ("gone", {"items": HELD[1:]}),
         ("gone", {"items": [replace(HELD[0], memory=OTHER), *HELD[1:]]}),
-        ("expired", {"now": NOW + timedelta(days=1)}),
+        ("gone", {"now": NOW + timedelta(days=1)}),
         ("memories", {"memories": [MINE]}),
         ("memories", {"memories": [MINE, OTHER, "third"]}),
         ("cleared", {"cleared": {MINE: "2026-01-02 2", OTHER: ""}}),
@@ -586,6 +668,11 @@ def test_new_items_other_categories_and_other_certainty_are_no_reason():
 )
 def test_a_copy_is_replaced(reason, other):
     assert look(noted(), **other) == (reason,)
+
+
+def test_a_short_lived_item_that_became_a_lasting_one_is_no_reason():
+    lasting = [replace(one, expires_at=None) for one in HELD]
+    assert look(noted(), lasting, now=NOW + timedelta(days=9)) == ()
 
 
 def test_somebody_whose_message_is_no_longer_there_is_no_reason():
@@ -602,7 +689,6 @@ def test_a_note_is_kept_with_the_conversation_and_holds_no_text():
         kept = json.dumps(note.to_json())
         assert Note.from_json(json.loads(kept)) == note
     assert "three" not in json.dumps(noted().to_json())
-    assert noted().until == NOW + timedelta(days=1)
 
 
 BROKEN: list[Mapping | None | str] = [
@@ -613,8 +699,6 @@ BROKEN: list[Mapping | None | str] = [
     {**noted().to_json(), "items": [[0, "a"]]},
     {**noted().to_json(), "items": [[0, 5, "0", 1]]},
     {**noted().to_json(), "writers": {"u": None}},
-    {**noted().to_json(), "until": "soon"},
-    {**noted().to_json(), "until": "2026-01-01T00:00:00"},
 ]
 
 
