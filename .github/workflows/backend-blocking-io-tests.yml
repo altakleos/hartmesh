@@ -41,6 +41,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 30
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -138,6 +142,10 @@ jobs:
       - name: Require every strict IO shard
         run: test "${{ needs.blocking-io-shard.result }}" = success
       - uses: actions/checkout@v4
+        timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 30
       - uses: actions/download-artifact@v4
         with:
           pattern: strict-io-shard-*

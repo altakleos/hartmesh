@@ -243,6 +243,10 @@ jobs:
           echo 'Ready-for-review revisions require successful scope selection and all selected checks.'
           exit 1
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 30
         with:
           fetch-depth: 0
           persist-credentials: false
