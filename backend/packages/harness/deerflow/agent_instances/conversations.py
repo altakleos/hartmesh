@@ -15,7 +15,7 @@ from deerflow.agent_instances import agent_access, task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, InstanceIdentity, LeftConversation
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.readers import reader_session
-from deerflow.persistence.thread_meta.beginning import beginning_of
+from deerflow.persistence.thread_meta.beginning import beginning_of, conversation_began, shared_source
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, PrincipalRef
 from deerflow.utils.file_io import refuse_file_worker
@@ -390,13 +390,14 @@ class AgentConversations:
         creation_id = sha256(("synth-assignment-conversation-v1:" + work_id).encode()).hexdigest()[:32]
         return await self.create(actor=actor, instance_id=instance_id, kind="assignment", work_id=work_id, creation_id=creation_id)
 
-    async def create(self, *, actor, instance_id, kind="conversation", thread_id=None, creation_id=None, metadata=None, display_name=None, source_thread_id=None, work_id=None, starts_empty=False):
+    async def create(self, *, actor, instance_id, kind="conversation", thread_id=None, creation_id=None, metadata=None, display_name=None, source_thread_id=None, work_id=None, starts_empty=False, from_publication=None):
         """Start a conversation of one ``kind``; whoever starts it is its first participant.
 
         ``starts_empty`` says that nothing anybody else wrote will be put into it. A
         caller that does not say so, or that copies history from elsewhere, leaves the
         conversation recorded as not begun alone. A branch takes its record from
-        ``source_thread_id`` instead.
+        ``source_thread_id`` instead. ``from_publication`` names the shared copy
+        that is about to be taken over: the conversation begins where its source did.
         """
         from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
@@ -440,6 +441,8 @@ class AgentConversations:
             if source_thread_id is not None:
                 # The branch holds what its source held. Under the source's row lock.
                 row.began_as, row.began_at = "branch", beginning_of(source_thread.began_at, source_thread.created_at)
+            if from_publication is not None:
+                row.began_as, row.began_at = "branch", await conversation_began(session, shared_source(from_publication))
             if work_id is not None:
                 made = await self._words_of(session, instance_id, work_id)
                 if made is None or not await task_access.may_read(session, work_id, actor.subject_id):

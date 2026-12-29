@@ -78,6 +78,9 @@ class ThreadMetaStore(abc.ABC):
         ``beginning`` is passed for a conversation that holds something older
         than itself, and recorded in the same transaction."""
 
+    async def take_beginning(self, thread_id: str, beginning: Beginning) -> None:
+        """Record ``beginning`` for a conversation that already has its row; a store that keeps none does nothing."""
+
     async def take_beginning_of(self, thread_id: str, source_thread_id: str) -> bool:
         """Record that ``thread_id`` holds text of ``source_thread_id``: it began no later than that one.
 

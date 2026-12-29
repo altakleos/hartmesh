@@ -1165,7 +1165,7 @@ async def create_thread(body: ThreadCreateRequest, request: Request) -> ThreadRe
         return _existing_thread_response(thread_id, record)
 
 
-async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thread_id: str, *, exact_owner: str | None = None, reservation=None) -> dict:
+async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thread_id: str, *, exact_owner: str | None = None, reservation=None, beginning: Beginning | None = None) -> dict:
     """Keep the idempotency read and initial writes in one lifecycle lock."""
     from app.gateway.deps import get_thread_store
 
@@ -1184,7 +1184,7 @@ async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thr
         persons = [exact_owner] if exact_owner is not None else persons_of(request, request.state.auth.user)
         if not await may_use(request, thread_store, thread_id, persons, require_existing=False):
             raise HTTPException(404, "Thread not found")
-    record = await _get_or_create_thread_record(body, request, thread_store, thread_id, thread_owner_kwargs, exact_owner=exact_owner)
+    record = await _get_or_create_thread_record(body, request, thread_store, thread_id, thread_owner_kwargs, exact_owner=exact_owner, beginning=beginning)
     config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
     try:
         # A retry of a complete thread is read-only, even during a run.
@@ -1241,6 +1241,7 @@ async def _get_or_create_thread_record(
     thread_owner_kwargs: dict[str, str],
     *,
     exact_owner: str | None = None,
+    beginning: Beginning | None = None,
 ) -> dict:
     thread_owner_user_id = thread_owner_kwargs.get("user_id")
     # ``body.metadata`` is already stripped of server-reserved keys by
@@ -1267,10 +1268,10 @@ async def _get_or_create_thread_record(
 
     # A side chat holds what its source held. The store finds out, in the same
     # transaction, whether this person may use the one the client names.
-    side_chat = {}
+    older = {} if beginning is None else {"beginning": beginning}
     if metadata.get(_SIDECAR_METADATA_KEY) is True:
         parent = metadata.get("parent_thread_id")
-        side_chat["beginning"] = Beginning("side_chat", source=parent if isinstance(parent, str) else None)
+        older["beginning"] = Beginning("side_chat", source=parent if isinstance(parent, str) else None)
 
     try:
         return await thread_store.create(
@@ -1279,7 +1280,7 @@ async def _get_or_create_thread_record(
             **thread_owner_kwargs,
             metadata=metadata,
             project_id=body.project_id,
-            **side_chat,
+            **older,
         )
     except ProjectNotAssignableError:
         # Fail closed: missing, foreign, or archived projects are

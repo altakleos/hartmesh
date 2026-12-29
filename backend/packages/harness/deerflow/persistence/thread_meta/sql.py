@@ -15,7 +15,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from deerflow.persistence.json_compat import json_match
 from deerflow.persistence.thread_meta.base import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, InvalidMetadataFilterError, ThreadMetaStore, _ProjectFilterUnset
-from deerflow.persistence.thread_meta.beginning import OLD, Beginning, conversation_began
+from deerflow.persistence.thread_meta.beginning import OLD, Beginning, conversation_began, shared_source
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.terminal import TerminalRoot, terminal_roots
 from deerflow.runtime.user_context import AUTO, DEFAULT_USER_ID, _AutoSentinel, resolve_user_id
@@ -162,6 +162,8 @@ class ThreadMetaRepository(ThreadMetaStore):
     async def _began(self, session, beginning: Beginning, user_id: str | None) -> datetime:
         if beginning.at is not None:
             return datetime.fromisoformat(beginning.at) if isinstance(beginning.at, str) else beginning.at
+        if beginning.publication is not None:
+            return await conversation_began(session, shared_source(beginning.publication))
         if beginning.source is None:
             return OLD
         usable = []
@@ -175,6 +177,19 @@ class ThreadMetaRepository(ThreadMetaStore):
         if self.instance_authority is not None:
             return self.instance_authority.usable_by(user_id)
         return ThreadMetaRow.user_id == user_id
+
+    async def take_beginning(self, thread_id: str, beginning: Beginning) -> None:
+        """Record ``beginning`` for a conversation that already has its row; it never moves it forward."""
+        mine = func.coalesce(ThreadMetaRow.began_at, ThreadMetaRow.created_at)
+        async with self._sf() as session:
+            began = await self._began(session, beginning, None)
+            await session.execute(
+                update(ThreadMetaRow)
+                .where(ThreadMetaRow.thread_id == thread_id)
+                .values(began_as=beginning.kind, began_at=case((mine > began, began), else_=ThreadMetaRow.began_at), updated_at=ThreadMetaRow.__table__.c.updated_at)
+                .execution_options(synchronize_session=False)
+            )
+            await session.commit()
 
     async def take_beginning_of(self, thread_id: str, source_thread_id: str) -> bool:
         source = aliased(ThreadMetaRow)

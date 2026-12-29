@@ -36,6 +36,7 @@ from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeq
 from deerflow.persistence.projects import ProjectRepository
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunProducerPolicyRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
+from deerflow.persistence.shared_publications.model import SharedPublicationRow
 from deerflow.persistence.thread_meta import ThreadMetaRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime import ConflictError, RunManager, RunStatus
@@ -53,7 +54,17 @@ async def history_gateway(monkeypatch, tmp_path):
     schema = "history_seed_" + uuid4().hex
     engine = create_async_engine(asyncpg_test_url(uri), connect_args={"server_settings": {"search_path": schema}})
     sf = async_sessionmaker(engine, expire_on_commit=False)
-    tables = [RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__, CompletedRunSnapshotRow.__table__, RunProducerPolicyRow.__table__, ThreadMetaRow.__table__]
+    tables = [
+        RunRow.metadata.tables["users"],
+        RunRow.__table__,
+        RunChangeClockRow.__table__,
+        RunEventRow.__table__,
+        RunEventThreadSeqRow.__table__,
+        CompletedRunSnapshotRow.__table__,
+        RunProducerPolicyRow.__table__,
+        ThreadMetaRow.__table__,
+        SharedPublicationRow.__table__,
+    ]
     manager = None
     try:
         async with engine.begin() as conn:

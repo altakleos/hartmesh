@@ -25,10 +25,13 @@ from langgraph.store.memory import InMemoryStore
 from sqlalchemy import event, update
 from test_gateway_services import _make_start_run_persistence_context, _stub_app_config  # noqa: F401
 from test_scheduled_task_router_behavior import OWNER, http  # noqa: F401
+from test_threads_router import _RawStateAccessor
 
 from app.gateway.auth.models import User
 from app.gateway.authz import AuthContext
-from app.gateway.routers import scheduled_tasks, threads
+from app.gateway.conversation_snapshots import AssistantAnswerer
+from app.gateway.deps import get_config
+from app.gateway.routers import continued_conversations, scheduled_tasks, threads
 from deerflow.config.app_config import AppConfig
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.persistence.engine import close_engine, get_engine, get_session_factory, init_engine_from_config
@@ -36,6 +39,7 @@ from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+from deerflow.persistence.shared_publications.sql import SharedPublicationRepository
 from deerflow.persistence.thread_meta import ThreadMetaRepository
 from deerflow.persistence.thread_meta.beginning import OLD, Beginning, conversation_began
 from deerflow.persistence.thread_meta.memory import MemoryThreadMetaStore
@@ -345,6 +349,96 @@ async def test_without_a_database_of_conversations_there_is_nothing_to_record():
 async def give(tasks, task_id, *, next_run_at=None):
     fields = {"thread_id": None, "context_mode": "fresh_thread_per_run", "assistant_id": None, "title": "Weekly", "prompt": "Summarize the week"}
     await tasks.create(task_id=task_id, user_id=ANN, schedule_type="interval", schedule_spec={"every_seconds": 3600}, timezone="UTC", next_run_at=next_run_at, **fields)
+
+
+# ── A conversation continued from a shared one ────────────────────────────
+
+
+@pytest.fixture
+def continuing(store, monkeypatch):
+    """The continue route over the real stores, with the shared copy's words stood in for."""
+    user = User(id=UUID(ANN), email="ann@example.com", password_hash="unused", system_role="user")
+    app = make_authed_test_app(user_factory=lambda: user, bind_current_user=True, signed_in=True)
+    app.include_router(continued_conversations.router)
+    app.state.thread_store = store
+    app.state.checkpointer = InMemorySaver()
+    app.state.run_event_store = MemoryRunEventStore()
+    app.state.run_manager = RunManager(store=RunRepository(get_session_factory()), event_store=app.state.run_event_store)
+    app.dependency_overrides[get_config] = lambda: SimpleNamespace()
+    snapshot = SimpleNamespace(answerer=AssistantAnswerer(), title="Picnic list", messages=[SimpleNamespace(type="human", content="Bring cups")], files=[])
+    monkeypatch.setattr(continued_conversations, "read_snapshot", AsyncMock(return_value=snapshot))
+    monkeypatch.setattr(
+        continued_conversations, "build_checkpoint_state_mutation_accessor", lambda request, *, thread_id, as_node: (_RawStateAccessor(app.state.checkpointer), {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+    )
+    return app
+
+
+async def shared(source_id, *, removed=False):
+    publications = SharedPublicationRepository(get_session_factory())
+    made = await publications.record_publication(path=f"Conversations/{uuid4()}", size=1, sha256="0" * 64, published_by=BEN, from_thread_id=source_id, from_path="conversation")
+    if removed:
+        await publications.record_removal(publication_id=made["publication_id"], removed_by=BEN)
+    return made["publication_id"]
+
+
+async def continued(app, publication_id, request_id=None):
+    body = {"request_id": request_id or str(uuid4()), "answerer": {"kind": "assistant"}}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        answer = await client.post(f"/api/shared-conversations/{publication_id}/continue", json=body)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_stub_app_config")
+async def test_a_continued_conversation_begins_with_what_it_took_over_and_answers_the_same_either_way(continuing, store):
+    await made(store, "theirs", BEN, long_ago=True)
+    await made(store, "withdrawn", BEN, long_ago=True)
+    answers = []
+    for publication, began in [(await shared("theirs"), LONG_AGO), (await shared("deleted-since"), OLD), (await shared("withdrawn", removed=True), OLD), (await shared(None), OLD)]:
+        answer = await continued(continuing, publication)
+        found = await row(answer.pop("thread_id"))
+        assert (found.began_at, found.began_as) == (began, "branch"), publication
+        answers.append(answer)
+    assert all(answer == answers[0] for answer in answers), answers
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_stub_app_config")
+async def test_a_continued_conversation_begins_there_from_the_moment_it_exists(continuing, store, monkeypatch):
+    await made(store, "theirs", BEN, long_ago=True)
+    publication, request_id = await shared("theirs"), str(uuid4())
+    monkeypatch.setattr(store, "take_beginning", AsyncMock(side_effect=OSError("stopped right after it was made")))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=continuing), base_url="http://test") as client:
+        answer = await client.post(f"/api/shared-conversations/{publication}/continue", json={"request_id": request_id, "answerer": {"kind": "assistant"}})
+    assert answer.status_code == 503, answer.text
+
+    found = await row(continued_conversations._stable_id("continue-shared-conversation", ANN, publication, request_id))
+    assert (found.began_at, found.began_as) == (LONG_AGO, "branch")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_stub_app_config")
+async def test_a_conversation_made_beforehand_under_the_same_name_still_begins_with_what_it_takes_over(continuing, store):
+    """The new conversation's name follows from the request, so a client can make it first."""
+    await made(store, "theirs", BEN, long_ago=True)
+    publication, request_id = await shared("theirs"), str(uuid4())
+    thread_id = continued_conversations._stable_id("continue-shared-conversation", ANN, publication, request_id)
+    await store.create(thread_id, user_id=ANN)
+
+    assert (await continued(continuing, publication, request_id))["thread_id"] == thread_id
+
+    found = await row(thread_id)
+    assert (found.began_at, found.began_as) == (LONG_AGO, "branch")
+
+
+@pytest.mark.asyncio
+async def test_taking_over_a_later_conversation_never_moves_the_beginning_forward(store):
+    await made(store, "older", ANN, long_ago=True)
+    await made(store, "newer", BEN)
+    await store.take_beginning("older", Beginning("branch", publication=await shared("newer")))
+    found = await row("older")
+    assert (found.began_at, found.created_at) == (None, LONG_AGO)
 
 
 # ── A launch that makes its own conversation ─────────────────────────────────

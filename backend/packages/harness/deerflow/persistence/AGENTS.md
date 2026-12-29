@@ -124,6 +124,9 @@ into a conversation records it in the same transaction, or before the text is gi
 
 - branch: the source's; side chat (`deerflow_sidecar`): the source's if the person may
   use it, else 1970, with nothing in the answer telling which;
+- continued from a shared copy: `branch`, with the beginning of the conversation the
+  copy was taken from while the copy is shared, else 1970 (`take_beginning` again
+  before the words are written, for a row a client made under that name);
 - `read_conversation`: the earlier of the two (`take_beginning_of`); unwritten, no text;
 - a launch that makes its conversation, and a synth's timed assignment:
   `scheduled_tasks.prompt_changed_at`, set when `prompt` differs; any other

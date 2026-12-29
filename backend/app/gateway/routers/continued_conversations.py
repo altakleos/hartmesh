@@ -24,6 +24,7 @@ from app.gateway.services import build_checkpoint_state_mutation_accessor
 from deerflow.agent_instances import upgrade_move
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable, Refusal, ResidentFilesBusy, ResidentUnavailable
 from deerflow.config.app_config import AppConfig
+from deerflow.persistence.thread_meta.beginning import Beginning
 from deerflow.runtime.goal import goal_thread_lock
 from deerflow.runtime.journal import build_shared_history_seed_events
 from deerflow.runtime.runs.manager import ConflictError
@@ -194,13 +195,13 @@ async def _check_choice(request, requested, current, thread_id):
         raise HTTPException(409, detail={"code": "answerer_changed", "answerer": current.model_dump(exclude_none=True)})
 
 
-async def _agent_destination(request, body, snapshot, answerer, thread_id):
+async def _agent_destination(request, body, snapshot, answerer, thread_id, publication_id):
     actor = await _actor(request)
     authority = request.app.state.agent_conversations
     try:
         instance = await authority.instances.get(actor=actor, instance_id=answerer.id)
         await upgrade_move.require_moved(authority.instances.files, instance)
-        record = await authority.create(actor=actor, instance_id=answerer.id, thread_id=thread_id, creation_id=UUID(thread_id).hex, display_name=snapshot.title)
+        record = await authority.create(actor=actor, instance_id=answerer.id, thread_id=thread_id, creation_id=UUID(thread_id).hex, display_name=snapshot.title, from_publication=publication_id)
     except (AgentDenied, AgentConflict):
         await _check_choice(request, body.answerer, await snapshot_answerer(request, snapshot.with_agent), thread_id)
         raise HTTPException(409, detail={"code": "conversation_changed"}) from None
@@ -224,18 +225,22 @@ async def continue_conversation(request: Request, publication_id: str, body: Con
         thread_id = _stable_id("continue-agent-conversation", owner, publication_id, str(body.request_id), body.answerer.id)
     execution = None
     try:
+        # It begins where the conversation that was shared did, as a branch does.
+        taken = Beginning("branch", publication=publication_id)
         async with goal_thread_lock(thread_id):
             async with reserve_history_seed(request, thread_id) as reservation:
                 snapshot = await read_snapshot(request, publication_id)
                 answerer = snapshot.answerer
                 await _check_choice(request, body.answerer, answerer, thread_id)
                 if isinstance(answerer, AgentAnswerer):
-                    record, execution = await _agent_destination(request, body, snapshot, answerer, thread_id)
+                    record, execution = await _agent_destination(request, body, snapshot, answerer, thread_id, publication_id)
                 else:
-                    record = await _create_thread_locked(ThreadCreateRequest(thread_id=thread_id), request, thread_id, exact_owner=owner, reservation=reservation.record if reservation is not None else None)
+                    record = await _create_thread_locked(ThreadCreateRequest(thread_id=thread_id), request, thread_id, exact_owner=owner, reservation=reservation.record if reservation is not None else None, beginning=taken)
                 scope = await conversation_scope(request, thread_id)
                 if scope[0] != ("agent" if execution else "ordinary"):
                     raise HTTPException(404, "Thread not found")
+                # Also for a conversation a client made under this name beforehand.
+                await get_thread_store(request).take_beginning(thread_id, taken)
                 await _seed(request, thread_id, publication_id, snapshot, record, reservation, execution=execution)
     except _CHECKPOINT_MODE_ERRORS as exc:
         raise _checkpoint_mode_http_error(exc, thread_id) from exc

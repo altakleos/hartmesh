@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from deerflow.persistence.shared_publications.model import SharedPublicationRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 # What is said of a conversation whose beginning can't be told: it counts as old.
@@ -25,13 +26,25 @@ OLD = datetime(1970, 1, 1, tzinfo=UTC)
 class Beginning:
     """What a new conversation is started as: ``branch``, ``side_chat`` or ``launch``.
 
-    It begins at ``at``, or where ``source`` began. Where the source of a branch or of a side chat
+    It begins at ``at``, or where ``source`` began, or, for a conversation
+    continued from a shared copy, where the one ``publication`` was taken from did. the source of a branch or of a side chat
     can't be found, the new conversation is old.
     """
 
     kind: str
     source: str | None = None
     at: datetime | str | None = None
+    publication: str | None = None
+
+
+def shared_source(publication_id: str):
+    """The conversation a shared copy was taken from, as a query: empty once the copy is removed.
+
+    The copy being shared is what lets another person take it over, so nothing
+    is asked about the conversation itself.
+    """
+    found = select(SharedPublicationRow.from_thread_id).where(SharedPublicationRow.publication_id == publication_id, SharedPublicationRow.removed_at.is_(None))
+    return found.scalar_subquery()
 
 
 def beginning_of(began_at: datetime | None, created_at: datetime) -> datetime:
