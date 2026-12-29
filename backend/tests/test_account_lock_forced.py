@@ -178,8 +178,13 @@ async def world(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
 
     async def forget():
         """A clearing of everything the person's memories hold."""
+
+        def clear(session):
+            person, pool = actor.subject_id, SimpleNamespace(write=lambda work: work(session))
+            PeoplesMemories(pool).empty(person, lambda sync: memory_items.clear_person(sync, person), of_deleted=lambda sync: memory_items.forget_person(sync, person))
+
         async with sf.begin() as session:
-            await session.run_sync(lambda sync: PeoplesMemories(SimpleNamespace(write=lambda work: work(sync))).empty(actor.subject_id, lambda sync: memory_items.clear_person(sync, actor.subject_id)))
+            await session.run_sync(clear)
 
     begin = account_work.begin
 

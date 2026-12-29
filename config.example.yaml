@@ -2656,7 +2656,9 @@ summarization:
 #                                    (default: 3650, range: 90-36500)
 memory:
   enabled: true
-  injection_enabled: true # Whether to inject memory into system prompt
+  # Whether to inject memory into the system prompt. In the middleware mode this also
+  # gives the model memory_search, to look for what the injected part leaves out.
+  injection_enabled: true
   # Hard budget (seconds) to drain pending memory updates on Gateway graceful
   # shutdown. Each pending item does one LLM call, so large IM batches may need
   # more. Must fit inside the pod's K8s terminationGracePeriodSeconds (channel
@@ -2668,13 +2670,15 @@ memory:
   # or a dotted import path to a MemoryManager subclass.
   manager_class: deermem
   # Memory operation mode:
-  #   middleware (default) - passive background extraction after each turn.
+  #   middleware (default) - passive background extraction after each turn. The model can
+  #     search the memory with memory_search and nothing else, if the backend searches
+  #     several memories (deermem, mem0).
   #   tool - experimental opt-in; the model calls memory_search/memory_get/memory_add/
   #     memory_update/memory_delete directly. This gives the model agency over
   #     memory writes, but effectiveness depends on model tool-use behavior.
-  #     A search and its result are kept out of the saved chat, its events and logs.
-  #     If you turn tracing on (LangSmith, Langfuse), it still records every request
-  #     to a model in full, and with it what was searched for and found.
+  # In both modes a search and its result are kept out of the saved chat, its events and
+  # logs. If you turn tracing on (LangSmith, Langfuse), it still records every request
+  # to a model in full, and with it what was searched for and found.
   # Normally only one mode runs at a time. A backend that needs conversation-
   # level extraction may retain passive writes in tool mode while still
   # exposing query-aware search (mem0 does this). Tool calls go through the

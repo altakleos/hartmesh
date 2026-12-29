@@ -227,6 +227,7 @@ def ends_now(session):
 @pytest.mark.parametrize("corrected", [False, True], ids=["said again", "corrected"])
 def test_one_that_runs_out_after_it_was_shown_is_still_there_for_the_round(base, db, model, monkeypatch, when, corrected):
     learned(base, db, temporary())
+    original_id = rows(db)[BUSY].id
     text = "The fair is in June" if corrected else BUSY
 
     def run_out_here(session=None):
@@ -254,6 +255,8 @@ def test_one_that_runs_out_after_it_was_shown_is_still_there_for_the_round(base,
     talk(base, db, [person("It is in June", 6)], answer, thread="second")
     [row] = rows(db).values()
     assert row.text == text and row.expires_at is None
+    assert row.id == original_id
+    assert [old["text"] for old in row.earlier or []] == ([BUSY] if corrected else [])
 
 
 def test_what_a_tool_is_asked_to_remember_stays(base, page, db, model):

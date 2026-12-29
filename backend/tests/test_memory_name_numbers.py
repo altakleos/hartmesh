@@ -278,7 +278,7 @@ def test_two_readers_of_two_deletions_left_unanswered_do_not_deadlock(url, clock
             await made.clearings.names("ann", agent)
             await made.clearings.begin("ann", agent, renews=True)
         clock.value = T3
-        renew, others = memory_clearings.renew_in, []
+        renew, others = memory_clearings._renew, []
 
         async def holding(session, user_id, agent_name=None, **kwargs):
             await renew(session, user_id, agent_name, **kwargs)
@@ -287,10 +287,34 @@ def test_two_readers_of_two_deletions_left_unanswered_do_not_deadlock(url, clock
                 others.append(asyncio.create_task(made.clearings.names("ann", other)))
                 await _until_one_waits(made)
 
-        monkeypatch.setattr(memory_clearings, "renew_in", holding)
+        monkeypatch.setattr(memory_clearings, "_renew", holding)
         first = await asyncio.wait_for(made.clearings.names("ann"), 20)
         await asyncio.wait_for(others[0], 20)
         assert first.read == (name(), name("clerk", 1), name("helper", 1))
+        assert await made.count("memory_clearings_pending") == 0
+
+    run(url, work)
+
+
+def test_a_new_agent_does_not_deadlock_with_the_end_of_one_of_two_deletions(url, clock, monkeypatch):
+    """The end of the later one holds its row and comes for the main chat's while both are being finished."""
+    if url[1] != "postgresql":
+        pytest.skip("SQLite lets one connection write at a time")
+
+    async def work(made):
+        await made.clearings.names("ann", "helper")
+        tokens = sorted([await made.clearings.begin("ann", "helper", renews=True) for _ in range(2)])
+        renew, finishing = memory_clearings._renew, []
+
+        async def holding(session, *args, **kwargs):
+            if not finishing:
+                finishing.append(asyncio.create_task(made.clearings.finish_deletion("ann", "helper", None)))
+                await _until_one_waits(made)
+            await renew(session, *args, **kwargs)
+
+        monkeypatch.setattr(memory_clearings, "_renew", holding)
+        await asyncio.wait_for(made.clearings.confirm(tokens[1]), 20)
+        await asyncio.wait_for(finishing[0], 20)
         assert await made.count("memory_clearings_pending") == 0
 
     run(url, work)
@@ -334,7 +358,7 @@ def test_the_removal_of_an_account_does_not_deadlock_with(url, clock, other):
             if other == "a clearing of everything":
                 await memory_clearings.renew_in(session, "ann")
             else:
-                await memory_clearings._confirm_abandoned(session, ["b", "a"])
+                await memory_clearings._confirm_abandoned(session, "ann", {"b": "helper", "a": "helper"})
         await asyncio.wait_for(removals[0], 20)
         assert [await made.count(table) for table in sorted(tables)] == [0, 0]
 
@@ -467,8 +491,8 @@ def test_an_account_deleted_around_a_confirmation_is_answered_with_nothing(url, 
         gone = sa.update(UserRow).where(UserRow.id == "ann").values(released_at=T1)
         confirm = memory_clearings._confirm_abandoned
 
-        async def deleted_after(session, tokens):
-            await confirm(session, tokens)
+        async def deleted_after(session, *left):
+            await confirm(session, *left)
             await session.execute(gone)
 
         if when == "between the two reads":

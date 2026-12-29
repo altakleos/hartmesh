@@ -536,6 +536,30 @@ async def test_replies_do_not_push_out_what_a_person_corrected(memory):
     assert await memory.items() == before
 
 
+def old_text(text, at, **more):
+    return {"text": text, "same": memory_items.same_text(text), "origin": {"kind": "person", "at": minute(-9)}, "changed": {"kind": "hand", "at": minute(at)}, **more}
+
+
+@pytest.mark.asyncio
+async def test_an_old_text_that_both_items_have_takes_no_place_from_another(memory):
+    """A reply makes one item of two, and the one that stays has one free place."""
+    stay, go = [await memory.add(text, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True) for text in (NEW_PIER, "The ferry is at 9")]
+    shared = [old_text(OLD_PIER, -8), *(old_text(f"Sign {number}", -7) for number in range(3))]
+    async with memory.pottery.sf() as session, session.begin():
+        for item_id, earlier in ((stay, shared), (go, [old_text(OLD_PIER, -6), old_text("Sign 9", -5)])):
+            await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == item_id).values(earlier=earlier))
+    await memory.talk([person("Which pier?"), reply(NEW_PIER)], lambda shown: instead(NEW_PIER, 2)(shown.facts["The ferry is at 9"]))
+    [item] = await memory.items()
+    assert item["id"] == stay and texts_of([item]) == {NEW_PIER: [OLD_PIER, "Sign 0", "Sign 1", "Sign 2", "Sign 9"]}
+
+
+def test_a_text_that_a_person_corrected_stays_a_persons_when_a_reply_corrected_it_too():
+    others = [old_text(f"Sign {number}", number, free=True) for number in range(5)]
+    for twice in ([old_text(OLD_PIER, -8), old_text(OLD_PIER, -7, free=True)], [old_text(OLD_PIER, -8, free=True), old_text(OLD_PIER, -7)]):
+        kept = memory_items._old_texts(*twice, *others, without="")
+        assert [old["text"] for old in kept] == [OLD_PIER, "Sign 1", "Sign 2", "Sign 3", "Sign 4"]
+
+
 @pytest.mark.asyncio
 async def test_a_reply_pushes_out_only_what_replies_corrected(memory):
     """An item that nobody holds: its first old text is a person's, so it stays."""

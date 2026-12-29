@@ -23,6 +23,7 @@ import logging
 import os
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 from deerflow_extension_api import (
     AgentAssemblyDescriptor,
@@ -197,25 +198,40 @@ def _provider_identity(value: object) -> dict[str, object]:
     return identity
 
 
+#: By a tool's class of arguments, which is the same one in every run for a tool of ours.
+_SCHEMAS: WeakKeyDictionary[type, dict[str, object] | None] = WeakKeyDictionary()
+
+
+def _schema_of(model: object) -> dict[str, object] | None:
+    """The JSON schema of *model*, or ``None`` if it has none.
+
+    A tool that takes the ``runtime`` has none, and finding that out takes many milliseconds.
+    So the answer is kept, whichever it is: do not change it.
+    """
+    if isinstance(model, type) and model in _SCHEMAS:
+        return _SCHEMAS[model]
+    try:
+        schema = model.model_json_schema()
+    except Exception:
+        schema = None
+    schema = schema if isinstance(schema, dict) else None
+    if isinstance(model, type):
+        _SCHEMAS[model] = schema
+    return schema
+
+
 def _tool_schema(tool: object) -> dict[str, object]:
     get_input_schema = getattr(tool, "get_input_schema", None)
     if callable(get_input_schema):
         try:
-            schema_model = get_input_schema()
-            schema = schema_model.model_json_schema()
-            if isinstance(schema, dict):
+            schema = _schema_of(get_input_schema())
+            if schema is not None:
                 return schema
         except Exception:
             pass
     args_schema = getattr(tool, "args_schema", None)
-    model_json_schema = getattr(args_schema, "model_json_schema", None)
-    if callable(model_json_schema):
-        try:
-            schema = model_json_schema()
-            if isinstance(schema, dict):
-                return schema
-        except Exception:
-            pass
+    if callable(getattr(args_schema, "model_json_schema", None)):
+        return _schema_of(args_schema) or {}
     return {}
 
 

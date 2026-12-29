@@ -7,7 +7,7 @@ import re
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.authz import require_permission
@@ -80,6 +80,12 @@ class HistoryContext(BaseModel):
     longTermBackground: ContextSection = Field(default_factory=ContextSection)
 
 
+def _is_kept(name: str, value: Any) -> bool:
+    if value is None or name == "byHand":
+        return value is None or isinstance(value, bool)
+    return isinstance(value, list) and all(isinstance(old, dict) for old in value)
+
+
 class Fact(BaseModel):
     """Model for a memory fact."""
 
@@ -100,6 +106,14 @@ class Fact(BaseModel):
     consolidatedAt: str | None = None
     consolidatedFrom: list[str] | None = None
     expiresAt: str | None = Field(default=None, description="When a short-lived fact ends; absent in a lasting one")
+    byHand: bool | None = Field(default=None, description="A person typed this text on a page. An import protects such a fact again.")
+    earlier: list[dict[str, Any]] | None = Field(default=None, description="What the fact said before, for memories kept in the database.")
+
+    @field_validator("byHand", "earlier", mode="before")
+    @classmethod
+    def _as_the_database_keeps_it(cls, value: Any, info: ValidationInfo) -> Any:
+        """People can edit the files, so what is there may be neither. It is not shown then."""
+        return value if _is_kept(info.field_name, value) else None
 
     @field_validator("source", mode="before")
     @classmethod
@@ -131,10 +145,27 @@ class MemoryResponse(BaseModel):
     facts: list[Fact] = Field(default_factory=list)
 
 
+class ImportedFact(Fact):
+    @field_validator("byHand", "earlier", mode="before")
+    @classmethod
+    def _as_the_database_keeps_it(cls, value: Any, info: ValidationInfo) -> Any:
+        if not _is_kept(info.field_name, value):
+            raise ValueError("byHand must be true or false" if info.field_name == "byHand" else "earlier must be a list of objects")
+        return value
+
+
 class MemoryImportRequest(MemoryResponse):
     """Replacement imports must explicitly supply the facts to restore."""
 
-    facts: list[Fact] = Field(description="Facts to restore. An empty list explicitly clears the selected fact bucket.")
+    facts: list[ImportedFact] = Field(description="Facts to restore. An empty list explicitly clears the selected fact bucket.")
+
+
+def imported_document(manager: MemoryManager, body: MemoryImportRequest) -> dict[str, Any]:
+    """The document to import. Files have no place for what the database keeps of a fact beside its text."""
+    exclude = None if manager.shows_items else {"byHand", "earlier"}
+    document = body.model_copy(update={"facts": []}).model_dump(exclude_none=True)
+    document["facts"] = [fact.model_dump(exclude_none=True, exclude=exclude) for fact in body.facts]
+    return document
 
 
 # A memory can hold thousands of facts. One call that checks or writes them all would keep
@@ -765,16 +796,11 @@ def _import_checked(sent: Any) -> MemoryImportRequest:
     """The body of an import, its facts checked one at a time."""
     if not isinstance(sent, dict) or not isinstance(facts := sent.get("facts"), list):
         return checked(MemoryImportRequest, sent)
-    return checked(MemoryImportRequest, {**sent, "facts": []}).model_copy(update={"facts": [checked(Fact, fact, "facts", place) for place, fact in enumerate(facts)]})
+    return checked(MemoryImportRequest, {**sent, "facts": []}).model_copy(update={"facts": [checked(ImportedFact, fact, "facts", place) for place, fact in enumerate(facts)]})
 
 
 async def _sent_import(request: Request) -> MemoryImportRequest:
     return await large_json(request, _import_checked, *FREE_TEXT)
-
-
-def _import_document(body: MemoryImportRequest) -> dict[str, Any]:
-    """As ``model_dump`` gives it, one fact at a time."""
-    return {**body.model_copy(update={"facts": []}).model_dump(exclude_none=True), "facts": [fact.model_dump(exclude_none=True) for fact in body.facts]}
 
 
 @router.post(
@@ -795,7 +821,7 @@ async def import_memory(body: Annotated[MemoryImportRequest, Depends(_sent_impor
     user_id = _resolve_memory_user_id(request)
     manager, selected_agent = await memory_of_person(user_id, agent_name, write=True, for_creation=True)
 
-    document = await asyncio.to_thread(_import_document, body)
+    document = await asyncio.to_thread(imported_document, manager, body)
 
     async def ask_backend():
         return await run_drained_write(

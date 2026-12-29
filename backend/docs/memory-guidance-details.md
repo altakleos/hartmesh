@@ -71,6 +71,9 @@ The deterministic lexical strategy behind issue #4495 lives in
 greedy MMR diversity). It never touches the persisted memory format and never
 runs by default.
 
+- A memory in the database has no index. A search ranks its items by their words
+  (`rank_items` over `ItemStorage.to_rank`), without those that have run out, and looks for the
+  question as a piece of a text only if no word fits.
 - `retrieval_relevance_enabled: true` opts in. `memory_search` then ranks every
   fact in scope (not only literal substring matches) and prompt injection ranks
   facts against the current query before the token-budget selection.
@@ -359,6 +362,13 @@ The start of a conversation chooses from `own` in one share and `others` in a se
 (`choose.own_first`). Its note has `OTHERS_TOO` beside the names, so a run that may read only
 its own takes a copy with more out, whoever's run made it. A further memory is no reason for
 a new copy. Of the others only the items are compared: a cleared memory has none left.
+
+A custom agent's items go in the transaction that records its deletion (`forget_agent`), which
+also sets `one_cleared_at`, so that no earlier reply brings them into another memory. A deletion
+that nobody ended is finished by the next reader after ten minutes, if the agent is gone; an
+agent that is still there keeps its items. Whoever makes an agent calls `deletion_ended` first:
+nothing of an earlier one of that name is the new one's. Of a deleted account nothing is read,
+and no clearing makes a row for it again.
 
 The learning step works later than the run. It is bound to `others` only if the run read
 them: `reach` marks what it hands over (`OWN_MEMORY_ONLY_KEY`) if not. It reads all items in one statement and shows the

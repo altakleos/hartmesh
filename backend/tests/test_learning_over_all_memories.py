@@ -10,8 +10,8 @@ from datetime import datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
-from langchain_core.messages import HumanMessage
-from test_learning_keeps_what_was_said import CASES, LONG_BEFORE, REMOVAL, new, pier
+from langchain_core.messages import AIMessage, HumanMessage
+from test_learning_keeps_what_was_said import CASES, LONG_BEFORE, REMOVAL, merge, new, pier
 from test_learning_step_sees_numbers import NEW_PIER, NOW, OLD_PIER, Step, minute, reply, said
 from test_memory_item_rows import statements
 from test_people_memory_in_rows import ANN, BEN, WAIT, clearing
@@ -21,6 +21,7 @@ from test_people_memory_in_rows import template as template
 from test_people_memory_items import base as base
 from test_people_memory_items import browser as browser
 from test_person_reads_all_memories import BAKER, GARDENER, HEDGE, RYE, SPARE, TRAM, everything, there
+from test_what_a_deletion_leaves_of_a_memory import delete_agent
 
 from deerflow.agents.memory.backends.deermem.deermem.core import learn
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
@@ -321,6 +322,55 @@ def test_of_a_cleared_memory_the_others_take_only_what_a_person_said(filled, db,
     assert STEAM in there(db, of_person(ANN))
 
 
+@pytest.mark.parametrize(("deleted", "own_words", "learned"), [(True, False, False), (True, True, True), (False, False, True)], ids=["a reply", "their own words", "only an import"])
+def test_while_an_agent_is_deleted_no_reply_of_another_chat_brings_its_item_back(filled, db, model, deleted, own_words, learned):
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=NOW, renews=deleted))
+    talk(filled, db, [person(RYE if own_words else "What was it?"), reply(RYE)], lambda _shown: {"newFacts": [new(RYE, 1 if own_words else 2)]}, thread="old", began=NOW - timedelta(days=1))
+    assert (RYE in there(db, of_person(ANN))) is learned
+    # A conversation that began later cannot have heard it.
+    talk(filled, db, [person("And now?"), reply(HEDGE)], lambda _shown: {"newFacts": [new(STEAM, 2)]}, thread="new", began=NOW + timedelta(seconds=1))
+    assert STEAM in there(db, of_person(ANN))
+
+
+@pytest.mark.parametrize(("own_words", "learned"), [(False, False), (True, True)], ids=["a reply", "their own words"])
+@pytest.mark.parametrize("began_as", [None, "launch"], ids=["begun meanwhile", "a timed task"])
+def test_a_reply_that_repeats_an_item_of_an_agent_that_is_being_deleted_is_not_stored(filled, db, model, began_as, own_words, learned):
+    """Its conversation may have begun later, or go on after a clearing: the item itself is still there to compare with."""
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=NOW, renews=True))
+    began = NOW + timedelta(seconds=1) if began_as is None else NOW - timedelta(days=1)
+    messages = [person(RYE if own_words else "What was it?"), AIMessage(content=RYE, id="r", additional_kwargs={"accepted_at": minute(5)})]
+    number = 1 if own_words else 2
+    talk(filled, db, messages, lambda _shown: {"newFacts": [new(RYE, number), new(STEAM, number)]}, began=began, began_as=began_as)
+    assert (RYE in there(db, of_person(ANN))) is learned and STEAM in there(db, of_person(ANN))
+
+
+@pytest.mark.parametrize("source", [None, 2, 1], ids=["no message", "a reply", "their own words"])
+def test_only_a_person_can_merge_items_into_the_text_of_an_agent_being_deleted(filled, db, model, source):
+    filled._config.consolidation_enabled, filled._config.consolidation_min_facts = True, 2
+    main = of_person(ANN)
+    put(db, main, STEAM)
+    before = whole(db, main)
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=NOW, renews=True))
+    messages = [person(RYE if source == 1 else "What was it?"), reply(RYE)]
+    answer = merge(RYE, TRAM, STEAM, **({"from": [source]} if source else {}))
+    talk(filled, db, messages, answer, began=NOW + timedelta(seconds=1))
+    if source == 1:
+        assert there(db, main) == [RYE]
+    else:
+        assert whole(db, main) == before
+
+
+def test_only_the_items_of_the_agent_that_is_being_deleted_hold_a_reply_back(filled, db, model):
+    """A conversation that is not shown the other memories stores what one of them says already."""
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=NOW, renews=True))
+    talk(filled, db, [person("And now?", kind=SENDER_KIND_UNKNOWN), reply(HEDGE)], lambda _shown: {"newFacts": [new(HEDGE, 2)]}, began=NOW + timedelta(seconds=1))
+    assert there(db, of_person(ANN)) == [TRAM, HEDGE]
+
+
 @pytest.mark.parametrize(
     ("agent", "of", "refused"),
     [(None, DEFAULT_AGENT_BUCKET, 1), (BAKER, BAKER, 1), (None, None, 1), (BAKER, None, 1), ("newcomer", None, 1), (BAKER, GARDENER, 0), (None, BAKER, 0), (BAKER, DEFAULT_AGENT_BUCKET, 0)],
@@ -370,11 +420,17 @@ def rests_on(relation, text, old):
 
 
 @pytest.mark.parametrize("relation", ["repeats", "restates", "replaces"])
-@pytest.mark.parametrize(("goes", "learns", "held_by", "old"), [("cleared", None, BAKER, RYE), ("cleared", BAKER, DEFAULT_AGENT_BUCKET, TRAM), ("being deleted", None, BAKER, RYE)], ids=["an agent's", "the main chat's", "being deleted"])
+@pytest.mark.parametrize(
+    ("goes", "learns", "held_by", "old"),
+    [("cleared", None, BAKER, RYE), ("cleared", BAKER, DEFAULT_AGENT_BUCKET, TRAM), ("being deleted", None, BAKER, RYE), ("deleted", None, BAKER, RYE)],
+    ids=["an agent's", "the main chat's", "being deleted", "deleted"],
+)
 def test_what_rests_on_a_cleared_item_is_not_stored(filled, db, model, relation, goes, learns, held_by, old):
     def answer(shown):
         if goes == "cleared":
             filled.clear_memory(user_id=ANN, agent_name=held_by)
+        elif goes == "deleted":
+            delete_agent(db)
         else:
             with db.sf.begin() as session:
                 session.add(MemoryClearingPendingRow(token="t1", user_id=ANN, agent_name=held_by, started_at=datetime.now(NOW.tzinfo), renews=True))
