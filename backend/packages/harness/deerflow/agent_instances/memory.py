@@ -381,6 +381,17 @@ class SqlMemoryStorage(ItemStorage):
         self._scope_args(agent_name, user_id)
         return self._call(write=write, operation=work, accounts=accounts)
 
+    def _act_on(self, item_id, operation, *, agent_name, user_id, **more):
+        self._scope_args(agent_name, user_id)
+        try:
+            return super()._act_on(item_id, operation, agent_name=agent_name, user_id=user_id, **more)
+        except AgentDenied:
+            # A paused synth's memory can be read and not changed. Whoever may read it is told
+            # that an item is not there; the read refuses anybody else as the change did.
+            if self.read_item(item_id) is None:
+                raise KeyError(item_id) from None
+            raise
+
     def _listed(self, agent_name, user_id):
         """Read a slice at a time, so the loop serves others between two."""
         self._scope_args(agent_name, user_id)

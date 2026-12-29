@@ -102,12 +102,16 @@ class ItemStorage(MemoryStorage):
             raise ValueError("Duplicate fact")
         return answer
 
+    def _act_on(self, item_id, operation, *, agent_name, user_id, **more):
+        """``_act`` on an item that is there; ``KeyError`` if it isn't."""
+        return self._act(operation, item_id, agent_name=agent_name, user_id=user_id, **more)[1:]
+
     def change_item(self, item_id, content, category, confidence, *, revision=None, message=None, agent_name=None, user_id=None):
         new = {"content": content, "category": category, "confidence": confidence, "scope": self._items_scope(agent_name, user_id)}
-        return self._act(memory_items.change_item, item_id, revision=revision, message=message, agent_name=agent_name, user_id=user_id, **new)[1:]
+        return self._act_on(item_id, memory_items.change_item, revision=revision, message=message, agent_name=agent_name, user_id=user_id, **new)
 
     def remove_item(self, item_id, *, revision=None, message=None, agent_name=None, user_id=None):
-        return self._act(memory_items.remove_item, item_id, revision=revision, message=message, agent_name=agent_name, user_id=user_id)[1:]
+        return self._act_on(item_id, memory_items.remove_item, revision=revision, message=message, agent_name=agent_name, user_id=user_id)
 
     def read_item(self, item_id, *, agent_name=None, user_id=None):
         found = self._admitted(lambda session, held: memory_items.read_items(session, held.memory, memory_items.findable(item_id), whole=True), agent_name, user_id, write=False)
