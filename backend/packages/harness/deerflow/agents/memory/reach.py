@@ -53,6 +53,27 @@ def manages_one_agent(manager: MemoryManager) -> bool:
     return getattr(manager, "supports_agent_scoped_management", False) is True or takes_names(manager)
 
 
+def unbuilt(error: Exception) -> bool:
+    """Whether *error* comes of a backend that could not be built, which the log then says.
+
+    Of the error only its class is logged: its message is the service's.
+    """
+    if host.built_manager_class() is not None:
+        return False
+    logger.warning("The memory backend could not be built, so no memory is used now (%s)", type(error).__name__)
+    return True
+
+
+async def _for_a_request(backend: Awaitable[Any]) -> Any:
+    """What *backend* gives, or ``MemoryReadError`` if it cannot be built."""
+    try:
+        return await backend
+    except Exception as error:
+        if not unbuilt(error):
+            raise
+        raise MemoryReadError("The memory could not be read.") from None
+
+
 # ── By name ───────────────────────────────────────────────────────────────
 # A backend that takes names is bound for each use, and nobody keeps what is bound: every read
 # finds the number the memory has now. Without a database of the host there are no numbers, and
@@ -138,6 +159,10 @@ def _memory_of_run(runtime: Any) -> tuple[MemoryManager | None, Clearing | None]
             raise
         unreadable(error)
         return None, None
+    except Exception as error:  # noqa: BLE001 -- the reply is given: only what would be learned of it is lost
+        if not unbuilt(error):
+            raise
+        return None, None
     return manager, synth_clearing(manager)
 
 
@@ -198,9 +223,10 @@ async def of_person(user_id: str, agent_name: str | None = None, *, write: bool 
 
     The caller has checked that it acts for this person and that *agent_name* can be one, and
     passes both to each call as well: a backend without names keeps all memories behind one
-    manager and chooses by those. Raises ``MemoryReadError`` if the name cannot be found out.
+    manager and chooses by those. Raises ``MemoryReadError`` if the backend cannot be built or
+    the name cannot be found out.
     """
-    manager = await asyncio.to_thread(backend_of_people)
+    manager = await _for_a_request(asyncio.to_thread(backend_of_people))
     if not takes_names(manager):
         return manager
     return _named(manager, await read_clearing(user_id, agent_name, named=True, write=write), write=write)
@@ -279,7 +305,7 @@ def bound(base: MemoryManager, storage: SqlMemoryStorage) -> tuple[MemoryManager
 
 async def _of_owner(agents, actor, instance_id: str, *, write: bool) -> tuple[MemoryManager, SqlMemoryStorage]:
     await _require_owner(agents, actor, instance_id)
-    base = await run_file_io(instance_backend)
+    base = await _for_a_request(run_file_io(instance_backend))
     if base is None:
         raise NotImplementedError("The configured memory backend has no qualified instance scope")
     from deerflow.agent_instances.memory import instance_memory_service  # Loaded off the loop by now.
@@ -290,7 +316,8 @@ async def _of_owner(agents, actor, instance_id: str, *, write: bool) -> tuple[Me
 async def of_instance(agents, actor, instance_id: str, *, write: bool = False) -> tuple[MemoryManager, dict[str, str]]:
     """An instance's memory for its owner, and the names each call takes; make the calls through ``ask_instance``.
 
-    Raises ``NotImplementedError`` if instances have no memory under the configured backend.
+    Raises ``NotImplementedError`` if instances have no memory under the configured backend,
+    and ``MemoryReadError`` if that cannot be built.
     """
     return bound(*await _of_owner(agents, actor, instance_id, write=write))
 

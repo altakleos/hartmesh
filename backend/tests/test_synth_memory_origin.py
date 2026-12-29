@@ -24,7 +24,9 @@ from deerflow.agent_instances import memory as instance_memory
 from deerflow.agent_instances import memory_search
 from deerflow.agent_instances.memory import instance_memory_service
 from deerflow.agents.memory import reach, tools
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, PersonMemoryName
+from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+from deerflow.agents.memory.lookups import LOOKUPS_KEY, RUN_LOOKUPS_CONTEXT_KEY, RunLookups
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryReadError, PersonMemoryName
 from deerflow.persistence import memory_items
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.memory_item_fields import PERSON, Origin
@@ -264,6 +266,34 @@ async def test_a_tool_says_in_which_reply_it_wrote_and_is_told_nothing_of_where_
     assert await pottery.tool(runtime, tools.memory_delete_tool, fact_id) == {"fact_id": fact_id, "status": "deleted"}
     for call in ((tools.memory_get_tool, fact_id), (tools.memory_update_tool, fact_id, OPEN), (tools.memory_delete_tool, fact_id)):
         assert await pottery.tool(runtime, *call) == {"error": f"Fact not found: {fact_id}"}
+
+
+async def test_what_a_run_looks_up_stays_in_the_run_and_says_only_what_a_run_may_read(pottery, monkeypatch):
+    await pottery.use(DEFAULT)
+    fact_id = await learn(pottery, OPEN)
+    await pottery.ask("PATCH", f"/facts/{fact_id}", json={"content": SHUT})
+    runtime = await pottery.run(BOB)
+    lookups = RunLookups(shown=False)
+    lookups.know([tools.memory_search_tool, tools.memory_get_tool])
+
+    async def look(tool, call_id, **asked):
+        reply = AIMessage(content="", id=f"reply-{call_id}", tool_calls=[{"id": call_id, "name": tool.name, "args": asked}])
+        saved = lookups.take(reply)
+        given = SimpleNamespace(context={**runtime.context, RUN_LOOKUPS_CONTEXT_KEY: lookups}, state={"messages": [saved]}, tool_call_id=call_id)
+        result = await asyncio.to_thread(tool.func, given, **saved.tool_calls[0]["args"])
+        assert result.content == "" and result.additional_kwargs == {LOOKUPS_KEY: [call_id]} and saved.additional_kwargs[LOOKUPS_KEY] == [call_id]
+        assert not [said for said in (fact_id, "kiln", *asked.values()) if said in repr((saved, result))]
+        return json.loads(lookups.restore([saved, result])[1].content)
+
+    got, found = await look(tools.memory_get_tool, "c1", fact_id=fact_id), await look(tools.memory_search_tool, "c2", query="kiln")
+    assert got["fact"] == found["results"][0] and got["fact"].keys() == {"id", "content", "category", "confidence", "createdAt"} and got["fact"]["content"] == SHUT
+    assert (await look(tools.memory_get_tool, "c3", fact_id="gone-1"))["error"] == "Fact not found: gone-1"
+
+    def away(*_args, **_kwargs):
+        raise MemoryReadError("db.example is away")
+
+    monkeypatch.setattr(DeerMem, "read_item", away)
+    assert await look(tools.memory_get_tool, "c4", fact_id=fact_id) == {"error": "The memory could not be read."}
 
 
 async def test_a_correction_takes_what_was_wrong_out_of_the_prompt(pottery):

@@ -40,6 +40,7 @@ from deerflow.agents.middlewares.clarification_middleware import ClarificationMi
 from deerflow.agents.middlewares.configured_extensions import load_configured_extension_middlewares
 from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
 from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY, LoopDetectionMiddleware
+from deerflow.agents.middlewares.memory_lookup_middleware import MemoryLookupMiddleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware
 from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
@@ -810,6 +811,10 @@ def build_middlewares(
     if token_budget_config.enabled and resolved_app_config.token_usage.enabled:
         middlewares.append(CompletedSubagentUsageMiddleware())
 
+    # What the run looked up in its memory goes into its requests here and not into its
+    # state: outer of the two below, which work on what is really sent.
+    middlewares.append(MemoryLookupMiddleware())
+
     # Downgrade persisted URL-sourced file/image blocks (pre-fix MCP
     # ResourceLink results) that the Chat Completions serializer rejects, so
     # threads bricked before the conversion-layer fix heal at read time.
@@ -1172,6 +1177,8 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
         LLMErrorHandlingMiddleware,
         LoopDetectionMiddleware,
         McpRoutingMiddleware,
+        # Takes what was looked up in memory out of an answer, never its text, and adds nothing to it.
+        MemoryLookupMiddleware,
         MemoryMiddleware,
         ModelContentCompatibilityMiddleware,
         ModelLengthFinishReasonMiddleware,

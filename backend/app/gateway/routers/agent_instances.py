@@ -856,6 +856,8 @@ async def _memory_call(request, instance_id, operation, *, write=False, **kwargs
         manager, scope = await reach.of_instance(agents, actor, instance_id, write=write)
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc)) from None
+    except MemoryReadError:
+        raise _unreadable_503() from None
     try:
         work = reach.ask_instance(run_memory_call, manager, operation, write=write, **scope, **kwargs)
         result = await await_drained(work) if write else await work
