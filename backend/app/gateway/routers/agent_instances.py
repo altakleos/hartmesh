@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
@@ -16,10 +17,11 @@ from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
 from app.gateway.auth.people import UserIdentifier
 from app.gateway.authz import require_permission
+from app.gateway.large_json import checked, described, large_json
 from app.gateway.once_open import OnceOpen
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.features import DescribedOnceOpen
-from app.gateway.routers.memory import MemoryResponse, _page_mark, _unreadable_503, memory_full, page_answer, written_json
+from app.gateway.routers.memory import FREE_TEXT, MemoryResponse, _page_mark, _unreadable_503, memory_full, memory_too_large, page_answer, written_json
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from app.gateway.storable_text import storable_text
 from deerflow.agent_instances import agent_access, jobs
@@ -29,7 +31,7 @@ from deerflow.agent_instances.memory import run_memory_call
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agent_instances.sharing import change_many, change_person, people_of
 from deerflow.agents.memory import reach
-from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManagerError, MemoryReadError
+from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryFull, MemoryManagerError, MemoryReadError, MemoryTooLarge
 from deerflow.agents.memory.pages import seen_by
 from deerflow.config import synth_start
 from deerflow.config.agents_api_config import get_agents_api_config
@@ -62,6 +64,10 @@ class InstanceRoute(APIRoute):
                 raise HTTPException(409, "Instance memory changed; reload before retrying") from None
             except MemoryCorruptionError:
                 raise HTTPException(500, "Instance memory data is invalid") from None
+            except MemoryFull as exc:
+                raise memory_full(exc.limit) from None
+            except MemoryTooLarge as exc:
+                raise memory_too_large(exc.limit) from None
             except FileNotFoundError:
                 raise HTTPException(404, "Agent definition is unavailable") from None
             except NotImplementedError as exc:
@@ -72,7 +78,8 @@ class InstanceRoute(APIRoute):
         return admitted
 
 
-router = APIRouter(prefix="/api/agent-instances", tags=["agent-instances"], route_class=InstanceRoute, dependencies=[Depends(storable_text("content", "summary", "category", "categoryExtension", "topics", "sourceError", "description"))])
+_FREE_TEXT = (*FREE_TEXT, "description")
+router = APIRouter(prefix="/api/agent-instances", tags=["agent-instances"], route_class=InstanceRoute, dependencies=[Depends(storable_text(*_FREE_TEXT))])
 logger = logging.getLogger(__name__)
 
 
@@ -833,16 +840,24 @@ async def _present_memory(agents, result):
         return result
     for field, empty in MemoryResponse().model_dump(exclude_none=True).items():
         document.setdefault(field, empty)  # A backend can keep facts and nothing else.
-    # What a fact said earlier has a source of its own.
-    sourced = [part for fact in facts if isinstance(fact, dict) for part in (fact, *(old for old in fact.get("earlier") or () if isinstance(old, dict)))]
-    threads = {part["source"] for part in sourced if isinstance(part.get("source"), str) and part["source"] not in _MANUAL_SOURCES}
+
+    def sources():
+        # What a fact said earlier has a source of its own.
+        sourced = [part for fact in facts if isinstance(fact, dict) for part in (fact, *(old for old in fact.get("earlier") or () if isinstance(old, dict)))]
+        return sourced, {part["source"] for part in sourced if isinstance(part.get("source"), str) and part["source"] not in _MANUAL_SOURCES}
+
+    def name_sources():
+        for part in sourced:
+            source = part.get("source")
+            part["source"] = "manual" if source in _MANUAL_SOURCES else "assignment" if source in assignments else "conversation"
+
+    # Off the loop, since there can be thousands.
+    sourced, threads = await asyncio.to_thread(sources)
     assignments = set()
     if threads:
         async with agents._sf() as session:
             assignments = set(await session.scalars(select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id.in_(threads), AgentConversationRow.kind == "assignment")))
-    for part in sourced:
-        source = part.get("source")
-        part["source"] = "manual" if source in _MANUAL_SOURCES else "assignment" if source in assignments else "conversation"
+    await asyncio.to_thread(name_sources)
     return result
 
 
@@ -931,11 +946,12 @@ async def clear_instance_memory(instance_id: str, request: Request):
     return await _present_memory(await _service(request), result)
 
 
-@router.post("/{instance_id}/memory/import")
+@router.post("/{instance_id}/memory/import", openapi_extra=described(ImportMemory))
 @require_permission("agents", "write")
 @require_permission("memory", "write")
 @require_permission("memory", "read")
-async def import_instance_memory(instance_id: str, body: ImportMemory, request: Request):
+async def import_instance_memory(instance_id: str, request: Request):
+    body = await large_json(request, partial(checked, ImportMemory), *_FREE_TEXT)
     return await _written_out(await _memory_call(request, instance_id, "import_memory", write=True, memory_data=body.document))
 
 

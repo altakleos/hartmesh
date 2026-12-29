@@ -68,7 +68,6 @@ from deerflow.persistence.memory_items import (
     lock,
     make_room,
     note_deletion,
-    note_dropped,
     remove_item,
     review_again,
     takes_short_lived,
@@ -173,7 +172,13 @@ class _Save:
         #: Which items say or said each text, by its hash, this memory's first. Read once, since a search for one old text reads every item.
         self.says: dict[str, list[_Place]] = {}
         self.said: dict[str, list[_Place]] = {}
-        row, keys = MemoryItemRow, {same_text(entry.content) for entry in (*lesson.new, *lesson.merged)}
+        row = MemoryItemRow
+        #: The items that have an end, which this save can make lasting.
+        self.ends: dict[_Place, datetime] = {}
+        if takes_short_lived(held.memory):
+            ending = select(row.instance_id, row.user_id, row.agent_name, row.id, row.expires_at).where(all_of(held.memory) if held.among_all else where(held.memory), row.expires_at.is_not(None))
+            self.ends = {_Place(_of(found), found.id): found.expires_at for found in session.execute(ending)}
+        keys = {same_text(entry.content) for entry in (*lesson.new, *lesson.merged)}
         #: What only a person may say again, whenever the conversation began.
         self.leaving = _said_by_leaving(session, held.memory, keys) if keys and under_way is not None else set()
         if keys:
@@ -265,8 +270,9 @@ class _Save:
         self.done[outcome] += 1
         return outcome in (STORED, MERGED)
 
-    def change(self, place: _Place, origin: Origin, **changes: Any) -> bool:
-        held, scope = self._hold(place.memory), self.scope_of(self.there(place))
+    def change(self, item: MemoryItemRow, origin: Origin, **changes: Any) -> bool:
+        place = _place(item)
+        held, scope = self.holder(item), self.scope_of(item)
         done = change_item(self.session, held, place.id, origin=origin, scope=scope, learned=True, **changes)
         # It can have gone into an item of another memory.
         row = self.there(_Place(getattr(done, "memory", place.memory), done.id))
@@ -278,7 +284,7 @@ class _Save:
         content = self.there(to).text
         for place in targets:
             if place != to:
-                self.change(place, origin, content=content)
+                self.change(self.there(place), origin, content=content)
 
     def take(self, place: int, new: Any) -> None:
         """One new text, and the items it is to replace."""
@@ -309,9 +315,11 @@ class _Save:
                 targets.append(self.placed(new.repeats))
         if there is not None:
             to = _place(there)
+            if there.expires_at is not None:
+                self.ends.setdefault(to, there.expires_at)
             if to in targets and origin.kind == PERSON and self.may_store(origin) and new.content != there.text:
                 # A person corrects how it is written, and says how long it holds.
-                if self.change(to, origin, content=new.content, lasting=not ends, **words) and ends:
+                if self.change(there, origin, content=new.content, lasting=not ends, **words) and ends:
                     row = self.there(to)
                     if row.expires_at is not None:
                         row.expires_at = max(row.expires_at, datetime.fromisoformat(ends[EXPIRES_AT]))
@@ -331,12 +339,14 @@ class _Save:
         if corrected is not None:
             to = _place(corrected)
             # Only of the text it was shown can the model say that it covers this one.
-            if not (new.covered and self.as_shown(corrected)) and self.change(to, origin, content=new.content, restates=True, **as_it_lasts(corrected), **words):
+            if not (new.covered and self.as_shown(corrected)) and self.change(corrected, origin, content=new.content, restates=True, **as_it_lasts(corrected), **words):
                 self.join(targets, to, origin)
             return
         if targets:
-            for target in targets:
-                self.change(target, origin, content=new.content, **as_it_lasts(self.there(target)), **words)
+            for index, target in enumerate(targets):
+                # A preceding change can merge items. Only the first target is still known.
+                item = next(row for row in about.values() if row is not None and _place(row) == target) if not index else self.there(target)
+                self.change(item, origin, content=new.content, **as_it_lasts(item), **words)
             return
         if about and (origin.kind != PERSON or any(row is not None or self.cleared_since(self.placed(item_id), origin) for item_id, row in about.items())):
             # An answer to another text, held against this one, or about what was cleared.
@@ -441,25 +451,25 @@ class _Save:
         self.note(MERGED)
 
     def give_way(self, limit: int, notes: int) -> int:
-        """Hold the limit, first in the order the installation's policy gave; how many of the new items went again.
+        """Hold the limit by the rules of ``make_room``; how many of the new items there was no room for.
 
-        Nothing goes that somebody typed or that was changed since it was read.
+        One that had an end and is lasting now needs room as a new one does, and without any has its end again.
         """
-        row, memory = MemoryItemRow, self.held.memory
-        over = self.session.scalar(select(func.count()).select_from(row).where(where(memory), row.expires_at.is_(None))) - limit
-        if over <= 0:
-            return 0
+        lasting = [place for place in self.ends if place.memory in self.held_by and (row := self.there(place)) is not None and row.expires_at is None]
         # The short-lived take no part in the limit.
-        new = set(self.added.values()) - self.short
-        order = [self.added.get(key) if isinstance(key, int) else key for key in self.lesson.gives_way]
-        free = self._unchanged([key for key in order if key is not None]) | new
-        going = [key for key in order if key in free][:over]
-        if going:
-            self._delete(going)
-            note_dropped(self.held, going, limit, most=notes)
-        left = [key for key in self.added.values() if key in new and key not in going]
-        # What has changed meanwhile can leave too little in that order.
-        without = make_room(self.session, self.held, limit, new=left, notes=notes).without
-        if without:
-            self._delete(left[-without:])
-        return len(new) - len(left) + without
+        added = [item_id for item_id in self.added.values() if item_id not in self.short]
+        own = [place.id for place in lasting if place.memory == self.held.memory]
+        without = make_room(self.session, self.held, limit, new=[*own, *added], notes=notes).without
+        taken_back = [*own, *added][len(own) + len(added) - without :]
+        # In another memory nothing is dropped for what is learned here.
+        for memory in {place.memory for place in lasting} - {self.held.memory}:
+            there = [place for place in lasting if place.memory == memory]
+            over = self.session.scalar(select(func.count(MemoryItemRow.n)).where(where(memory), MemoryItemRow.expires_at.is_(None))) - limit
+            for place in there[: max(over, 0)]:
+                self.there(place).expires_at = self.ends[place]
+        for place in lasting:
+            if place.memory == self.held.memory and place.id in taken_back:
+                self.there(place).expires_at = self.ends[place]
+        if gone := [item_id for item_id in added if item_id in taken_back]:
+            self._delete(gone)
+        return len(gone)

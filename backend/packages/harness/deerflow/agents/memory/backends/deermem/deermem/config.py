@@ -22,9 +22,14 @@ import math
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 logger = logging.getLogger(__name__)
+
+# A memory in files is read and written whole, so it holds no more than this whatever ``max_facts`` says.
+MOST_FACTS_IN_FILES = 500
+# What ``in_rows`` puts in place of the defaults, which are those of files.
+_DEFAULTS_IN_ROWS: dict[str, Any] = {"max_facts": 5000, "guaranteed_categories": ("correction", "preference"), "guaranteed_token_budget": 800}
 
 
 class DeerMemModelConfig(BaseModel):
@@ -158,10 +163,18 @@ class DeerMemConfig(BaseModel):
         description=("Backpressure cap on pending items. 0 = unlimited. When the cap is reached, new non-signal updates are rejected (QueueFull); signal updates are always admitted so important memories are never shed."),
     )
     # ── Facts ────────────────────────────────────────────────────────────
-    max_facts: int = Field(default=100, ge=10, le=500, description="Maximum number of facts to store.")
+    max_facts: int = Field(
+        default=100,
+        ge=10,
+        le=10_000,
+        description="Maximum number of facts to store. Not set, 5000 where a memory is kept in the database and 100 in files. Files hold 500 at most.",
+    )
+    _max_facts_named: int = PrivateAttr(default=0)
     fact_eviction_policy: Literal["confidence", "hybrid-v1"] = Field(
         default="confidence",
-        description=("Capacity-eviction policy. 'confidence' preserves the historical behavior; 'hybrid-v1' combines confidence, explicit-confirmation freshness, and query-driven access heat with bounded correction slots."),
+        description=(
+            "Capacity-eviction policy, only for memories in files. 'confidence' keeps the historical behavior; 'hybrid-v1' combines confidence, explicit-confirmation freshness, and query-driven access heat with bounded correction slots."
+        ),
     )
     fact_eviction_shadow_enabled: bool = Field(
         default=False,
@@ -207,13 +220,13 @@ class DeerMemConfig(BaseModel):
     )
     guaranteed_categories: list[str] = Field(
         default_factory=lambda: ["correction"],
-        description="Fact categories always injected regardless of the regular token budget.",
+        description="Fact categories always injected regardless of the regular token budget. Not set, 'preference' is one too where a memory is kept in the database.",
     )
     guaranteed_token_budget: int = Field(
         default=500,
         ge=50,
         le=2000,
-        description="Token ceiling for guaranteed-category facts.",
+        description="Token ceiling for guaranteed-category facts. Not set, 800 where a memory is kept in the database.",
     )
     # ── Staleness review ─────────────────────────────────────────────────
     staleness_review_enabled: bool = Field(
@@ -437,6 +450,21 @@ class DeerMemConfig(BaseModel):
         if not math.isclose(weight_sum, 1.0, rel_tol=0.0, abs_tol=1e-9):
             raise ValueError("DeerMem eviction weights must sum to 1.0")
         return self
+
+    @model_validator(mode="after")
+    def _hold_what_files_can(self) -> DeerMemConfig:
+        """These are the settings of a memory in files; ``in_rows`` gives those of one in the database."""
+        self._max_facts_named = self.max_facts
+        # Not by assignment, which would count as naming it.
+        self.__dict__["max_facts"] = min(self.max_facts, MOST_FACTS_IN_FILES)
+        return self
+
+    def in_rows(self) -> DeerMemConfig:
+        """The settings of a memory whose facts are rows of the host's database: what somebody named, or else its own defaults."""
+        settings = {name: list(value) if isinstance(value, tuple) else value for name, value in _DEFAULTS_IN_ROWS.items() if name not in self.model_fields_set}
+        if "max_facts" in self.model_fields_set and self.max_facts == MOST_FACTS_IN_FILES:
+            settings["max_facts"] = max(self._max_facts_named, MOST_FACTS_IN_FILES)
+        return self.model_copy(update=settings)
 
     @classmethod
     def from_backend_config(cls, backend_config: dict[str, Any] | None) -> DeerMemConfig:

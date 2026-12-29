@@ -263,7 +263,7 @@ def test_the_routes_give_a_page_at_a_time_and_search_it(browser, page, db):
     with db.sf.begin() as session:
         session.execute(sa.update(MemoryItemRow).values(made_at=datetime(2026, 1, 1, tzinfo=UTC)))
     shown = browser.get("/api/memory/items?limit=2").json()
-    assert ([item["content"] for item in shown["items"]], shown["found"], shown["total"], shown["limit"], shown["full"]) == (["窑炉周一点火", "Café on Friday"], 3, 3, 100, [])
+    assert ([item["content"] for item in shown["items"]], shown["found"], shown["total"], shown["limit"], shown["full"]) == (["窑炉周一点火", "Café on Friday"], 3, 3, 5000, [])
     rest = browser.get(f"/api/memory/items?limit=2&before={shown['next']}").json()
     assert ([item["content"] for item in rest["items"]], rest["next"]) == (["Tea at four"], None)
     for search, text in (("cafe", "Café on Friday"), ("周一", "窑炉周一点火")):

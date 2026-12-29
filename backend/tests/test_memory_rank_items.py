@@ -83,7 +83,13 @@ _ENGLISH_WORDS = (
 _CHINESE_WORDS = "花园 浇水 梯子 树苗 什么 时候 的 了 部署 数据库 重试 任务 船 潮汐 我们 客户".split()
 
 
+#: Short words that stand in longer ones, and words that differ by accents or capitals alone.
+_ALIKE = "tax syntax taxi taxis Öl Völker öl oliv sup supper supp support supporter Müller MULLER mull Mühle ПЕЧЬ печь печник CAFÉ cafe Ёлка елка An Anna plan ki kiln kilns x1 x12 烤箱 大烤箱 箱".split()
+
+
 def _sentence(rng, language, length):
+    if language == "alike":
+        return " ".join(rng.choice(_ALIKE) for _ in range(length)) + rng.choice(["", "?"])
     if language == "en":
         return rng.choice(["", " "]) + " ".join(rng.choice(_ENGLISH_WORDS) for _ in range(length)) + rng.choice(["", ".", "?"])
     if language == "zh":
@@ -104,7 +110,7 @@ def _question(rng, language, texts):
     return _sentence(rng, language, rng.randint(1, 8))
 
 
-@pytest.mark.parametrize("language", ["en", "zh", "mixed"])
+@pytest.mark.parametrize("language", ["en", "zh", "mixed", "alike"])
 def test_order_and_scores_are_those_of_rank_matching_facts(segmenter, language):
     rng = random.Random(f"rank-{language}")
     for _ in range(150):
@@ -121,13 +127,19 @@ def test_order_and_scores_are_those_of_rank_matching_facts(segmenter, language):
                 item.words, item.cutter = "stale words", "other"
             items.append(item)
         question = _question(rng, language, texts)
+        if rng.random() < 0.1:
+            # More words than are looked for one after the other.
+            question += " " + " ".join(f"word{number} {chr(97 + number)}{number}ly" for number in range(20))
         size = rng.randint(1, 9)
         ranked = rank_items((items[start : start + size] for start in range(0, len(items), size)), question)
 
-        facts = [(item.key, {"key": item.key, "content": item.text, "confidence": item.confidence}) for item in items]
+        # Here accents make no difference, there they do.
+        read = fold if language == "alike" else str
+        question = read(question)
+        facts = [(item.key, {"key": item.key, "content": read(item.text), "confidence": item.confidence}) for item in items]
         expected = [fact["key"] for fact in rank_matching_facts(facts, question)]
-        idf = build_idf([tokenize(item.text) for item in items])
-        by_key = {item.key: item.text for item in items}
+        idf = build_idf([tokenize(read(item.text)) for item in items])
+        by_key = {item.key: read(item.text) for item in items}
         assert _keys(ranked) == expected, question
         assert [score for score, _ in ranked] == [lexical_relevance(question, by_key[key], idf=idf) for key in expected], question
         assert _keys(rank_items([items], question, limit=3)) == expected[:3]

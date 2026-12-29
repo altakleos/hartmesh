@@ -171,7 +171,7 @@ class DeerMem(MemoryManager):
             raise TypeError("An explicit MemoryStorage port is required")
         instance = self.model_copy()
         instance._synth = synth
-        instance._config = self._config.model_copy(update={"project_memory": None})
+        instance._config = (self._config.in_rows() if storage.keeps_items else self._config).model_copy(update={"project_memory": None})
         configure = getattr(storage, "configure", None)
         if callable(configure):
             configure(instance._config)
@@ -192,6 +192,8 @@ class DeerMem(MemoryManager):
         """
         self._config = DeerMemConfig.from_backend_config(self.backend_config)
         self._storage = (self._config.make_storage or create_storage)(self._config)
+        if self._config.fact_eviction_policy != "confidence" or self._config.fact_eviction_shadow_enabled:
+            logger.info("The fact_eviction_* and eviction_* settings are for memories in files. A full memory in the database drops what was not used for the longest time.")
         # Load signal patterns at construction so a misconfigured patterns_dir
         # surfaces at startup, not on the first update. Compiled patterns are
         # cached by load_patterns.
@@ -475,7 +477,7 @@ class DeerMem(MemoryManager):
         self._items("note_given", used, agent_name=agent_name, user_id=user_id)
 
     def _room(self, query: str | None) -> Room:
-        config = self._config
+        config = self._config.in_rows()
         relevance = config.retrieval_relevance_enabled and bool(query and query.strip())
 
         return Room(
@@ -517,7 +519,8 @@ class DeerMem(MemoryManager):
         if not query or not query.strip() or top_k <= 0:
             return []
         resolved_agent_name = _resolve_agent_name(agent_name)
-        if self._storage.keeps_items_of(user_id):
+        in_rows = self._storage.keeps_items_of(user_id)
+        if in_rows:
             results = _call_backend(lambda: self._search_rows(query, top_k=top_k, user_id=user_id, agent_name=resolved_agent_name, category=category, only_matching=only_matching))
         elif self._config.retrieval_relevance_enabled:
             results = self._relevance_search(
@@ -537,7 +540,7 @@ class DeerMem(MemoryManager):
                 agent_name=resolved_agent_name,
                 category=category,
             )
-        if results and (self._config.fact_eviction_policy == EVICTION_POLICY_HYBRID_V1 or self._config.fact_eviction_shadow_enabled):
+        if results and (in_rows or self._config.fact_eviction_policy == EVICTION_POLICY_HYBRID_V1 or self._config.fact_eviction_shadow_enabled):
             try:
                 self._storage.record_fact_accesses(
                     [str(fact["id"]) for fact in results if fact.get("id")],
@@ -970,7 +973,7 @@ class DeerMem(MemoryManager):
 
     @property
     def item_limit(self) -> int | None:
-        return self._config.max_facts
+        return (self._config.in_rows() if self._storage.keeps_items else self._config).max_facts
 
     def agent_memories(self, user_id: str) -> list[str]:
         """Agent names with personal items, including agents without a definition."""
@@ -979,7 +982,10 @@ class DeerMem(MemoryManager):
 
     def page(self, *, before=None, search=None, limit=100, agent_name=None, user_id=None):
         if not self._storage.keeps_items_of(user_id):
-            return super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+            found = super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+            # Beside a database, what belongs to no account is still in files.
+            found.limit, found.full = self._config.max_facts, found.total >= self._config.max_facts
+            return found
         return self._items("page", before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
 
     # One item. A storage without ``keeps_items`` has the operations above do it.

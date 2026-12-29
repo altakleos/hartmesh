@@ -31,7 +31,7 @@ from pydantic import ValidationError
 
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.lookups import run_lookups
-from deerflow.agents.memory.manager import OTHERS, QUESTION_CHARS, MemoryManager, MemoryManagerError, MemoryReadError, backend_can_look_up, memory_read_failures_are_fatal
+from deerflow.agents.memory.manager import OTHERS, QUESTION_CHARS, MemoryFull, MemoryManager, MemoryManagerError, MemoryReadError, backend_can_look_up, memory_read_failures_are_fatal
 from deerflow.config.memory_config import MemoryConfig, get_memory_config
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
@@ -442,7 +442,7 @@ def memory_update_tool(
         return json.dumps({"fact_id": fact_id, "status": "updated"})
     except KeyError:
         return json.dumps({"error": f"Fact not found: {fact_id}"})
-    except ValueError as exc:
+    except (ValueError, MemoryFull) as exc:
         return json.dumps({"error": str(exc)})
     except MemoryReadError:
         return json.dumps({"error": _UNREADABLE})
