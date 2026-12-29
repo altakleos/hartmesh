@@ -205,6 +205,14 @@ agents. On the next run after an existing agent opts out, Dynamic Context emits
 retaining date reminders and real user messages. Omission defaults to the
 existing enabled behavior.
 
+#### A page of a memory
+
+`page()` lists items newest first from a cursor of (made at, id); `pages.py` holds the one
+cut, its search (a piece of the text, folded) and `seen_by`, which passes items of a memory
+without origins through `for_owner` or `for_person`. Rows are read a page at a time, or for
+a search their texts in slices; other backends cut their whole `get_memory`.
+`shows_items` says that a manager's items already hold only what their reader may see.
+
 #### DeerMem storage contract
 
 `memory.backend_config.storage_class: markdown` opts into tolerant summary
@@ -340,7 +348,7 @@ keep its watermark unchanged, and repeat the paid call. Reject batches with
 `factsToRemove` if any new fact is dropped because `replacementFactIndex`
 refers to the original `newFacts` positions.
 
-A storage with `keeps_items` (a synth's) learns through `core/learn.py` instead: at most
+A storage with `keeps_items` (a synth's, and a person's in the database) learns through `core/learn.py` instead: at most
 150 facts, those nearest to the conversation, 20 of them for review. Facts and messages
 have numbers for one call; `read_answer` leaves out and counts what names a number that
 was not shown, names a fact in two ways, is unknown, or holds a text the storage would

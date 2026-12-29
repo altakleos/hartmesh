@@ -23,6 +23,8 @@ RECORDED = {
     "lifecycle": "gone gone gone gone gone not-owner not-owner 200 200 200 not-owner ownerless gone gone 200 not-owner",
     "memory": "gone gone gone gone gone not-owner not-owner 200 200 200 not-owner ownerless gone gone 200 not-owner",
     "memory-export": "gone gone gone gone gone not-owner not-owner 200 200 200 not-owner ownerless gone gone 200 not-owner",
+    "memory-items": "gone gone gone gone gone not-owner not-owner 200 200 200 not-owner ownerless gone gone 200 not-owner",
+    "memory-item": "gone gone gone gone gone not-owner not-owner no-fact no-fact no-fact not-owner ownerless gone gone no-fact not-owner",
     "works": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "work": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "work-history": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",

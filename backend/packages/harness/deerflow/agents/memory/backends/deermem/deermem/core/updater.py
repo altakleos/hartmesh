@@ -2325,7 +2325,7 @@ class MemoryUpdater:
             # signals authorize an automatic confirmation of a stored fact.
             hints = frozenset(feed_signals) | (model_hints if isinstance(model_hints, frozenset) else frozenset())
             # One that keeps single items is shown a part of them, with numbers in place of ids.
-            by_items = self._storage.keeps_items is True
+            by_items = self._storage.keeps_items_of(user_id) is True
             if by_items:
                 prepared = self._learn_from_items(messages, feed_messages, thread_id=thread_id, agent_name=agent_name, user_id=user_id, signals=hints)
             else:

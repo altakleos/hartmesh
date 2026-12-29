@@ -1646,29 +1646,30 @@ class DeerFlowClient:
             raise NotImplementedError(f"agent-scoped memory management not supported by memory backend {type(manager).__name__}")
         return {"agent_name": self._agent_name}
 
+    def _own_memory(self):
+        """The memory for whoever uses this client, as on a page: they see all of it, and type what they add."""
+        from deerflow.agents.memory import get_memory_manager
+        from deerflow.agents.memory.manager import MemoryReader, bound_for
+
+        return bound_for(get_memory_manager(), MemoryReader(person=True))
+
     def get_memory(self) -> dict:
         """Get current memory data.
 
         Returns:
             Memory data dict (see src/agents/memory/updater.py for structure).
         """
-        from deerflow.agents.memory import get_memory_manager
-
-        manager = get_memory_manager()
+        manager = self._own_memory()
         return manager.get_memory(user_id=get_effective_user_id(), **self._memory_scope_kwargs(manager))
 
     def export_memory(self) -> dict:
         """Export current memory data for backup or transfer."""
-        from deerflow.agents.memory import get_memory_manager
-
-        manager = get_memory_manager()
+        manager = self._own_memory()
         return manager.get_memory(user_id=get_effective_user_id(), **self._memory_scope_kwargs(manager))
 
     def import_memory(self, memory_data: dict) -> dict:
         """Import and persist full memory data."""
-        from deerflow.agents.memory import get_memory_manager
-
-        manager = get_memory_manager()
+        manager = self._own_memory()
         return manager.import_memory(memory_data, user_id=get_effective_user_id(), **self._memory_scope_kwargs(manager))
 
     def _row_model_id(self, model) -> str | None:
@@ -1959,9 +1960,7 @@ class DeerFlowClient:
         ``get_context`` backend) raises ``NotImplementedError`` so the caller
         sees a clean unsupported-op error instead of an uncaught propagation.
         """
-        from deerflow.agents.memory import get_memory_manager
-
-        manager = get_memory_manager()
+        manager = self._own_memory()
         user_id = get_effective_user_id()
         # Resolved before the fallback below: an unsupported agent scope must
         # not be mistaken for "no reload concept" and retried as a user-wide read.
@@ -1984,9 +1983,7 @@ class DeerFlowClient:
 
     def create_memory_fact(self, content: str, category: str = "context", confidence: float = 0.5) -> dict:
         """Create a single fact manually."""
-        from deerflow.agents.memory import get_memory_manager
-
-        manager = get_memory_manager()
+        manager = self._own_memory()
         memory_data, fact_id = manager.create_fact(content=content, category=category, confidence=confidence, user_id=get_effective_user_id(), **self._memory_scope_kwargs(manager))
         if fact_id is None:
             raise ValueError("Fact was not stored because the configured memory.max_facts capacity policy evicted it")
@@ -1994,9 +1991,7 @@ class DeerFlowClient:
 
     def delete_memory_fact(self, fact_id: str) -> dict:
         """Delete a single fact from memory by fact id."""
-        from deerflow.agents.memory import get_memory_manager
-
-        manager = get_memory_manager()
+        manager = self._own_memory()
         return manager.delete_fact(fact_id, user_id=get_effective_user_id(), **self._memory_scope_kwargs(manager))
 
     def update_memory_fact(
@@ -2007,9 +2002,7 @@ class DeerFlowClient:
         confidence: float | None = None,
     ) -> dict:
         """Update a single fact manually, preserving omitted fields."""
-        from deerflow.agents.memory import get_memory_manager
-
-        manager = get_memory_manager()
+        manager = self._own_memory()
         return manager.update_fact(
             fact_id=fact_id,
             content=content,

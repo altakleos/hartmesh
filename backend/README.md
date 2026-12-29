@@ -171,6 +171,7 @@ to a boundary (SQLite) or causing the search to fail (PostgreSQL).
 | `PUT /api/skills/{skill_name}` | Enable or disable a skill (admin only) |
 | `POST /api/skills/install` | Install skill from `.skill` archive |
 | `GET /api/memory` | Retrieve memory data |
+| `GET /api/memory/items` | A page of the saved facts, newest first, with `before`, `limit` (100 at most) and `search` (a piece of the text); `/items/{id}` gives one. `?answer=item` on adding, changing or removing a fact answers with that fact alone |
 | `POST /api/memory/reload` | Force memory reload |
 | `GET /api/memory/config` | Memory configuration; credential values in `backend_config` are masked |
 | `GET /api/memory/status` | Combined config (masked the same way) + data |
