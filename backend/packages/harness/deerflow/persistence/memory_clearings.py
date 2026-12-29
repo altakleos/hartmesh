@@ -28,8 +28,9 @@ synth's clearing is a column of its memory row instead
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -172,8 +173,19 @@ async def _hold_main_chat(session: AsyncSession, user_id: str) -> None:
     await session.execute(statement.on_conflict_do_update(index_elements=["user_id", "agent_name"], set_={"number": MemoryClearingRow.number}))
 
 
+async def _account_gone(session: AsyncSession, user_id: str) -> bool:
+    """Whether the account was deleted, held so that it is not until this transaction ends. Its rows are gone or go, and no new one is made."""
+    return await session.scalar(select(UserRow.released_at).where(UserRow.id == user_id).with_for_update(read=True)) is not None
+
+
 async def record_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, not_before: datetime | None = None) -> None:
     """The memory is cleared now; without *agent_name*, the whole of it."""
+    if not await _account_gone(session, user_id):
+        await _record(session, user_id, agent_name, not_before=not_before)
+
+
+async def _record(session: AsyncSession, user_id: str, agent_name: str | None, *, not_before: datetime | None = None) -> None:
+    """``record_in`` for an account that is held already."""
     user_id, name = make_safe_user_id(user_id), memory_name(agent_name)
     if name:
         await _hold_main_chat(session, user_id)
@@ -182,6 +194,12 @@ async def record_in(session: AsyncSession, user_id: str, agent_name: str | None 
 
 async def renew_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, not_before: datetime | None = None, at: datetime | None = None) -> None:
     """``record_in``, or with *at* as if it had been then, and the memory gets a new name; of the whole memory, each of its names."""
+    if not await _account_gone(session, user_id):
+        await _renew(session, user_id, agent_name, not_before=not_before, at=at)
+
+
+async def _renew(session: AsyncSession, user_id: str, agent_name: str | None, *, not_before: datetime | None = None, at: datetime | None = None) -> None:
+    """``renew_in`` for an account that is held already."""
     row = MemoryClearingRow
     user_id, name = make_safe_user_id(user_id), memory_name(agent_name)
     if name:
@@ -194,32 +212,75 @@ async def renew_in(session: AsyncSession, user_id: str, agent_name: str | None =
 async def begin_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, renews: bool = False) -> str:
     """A change starts that may clear the memory; the token answers for it."""
     token = uuid.uuid4().hex
+    if await _account_gone(session, user_id):
+        return token
     session.add(MemoryClearingPendingRow(token=token, user_id=make_safe_user_id(user_id), agent_name=memory_name(agent_name), started_at=_now(), renews=renews))
     await session.flush()
     return token
 
 
 async def confirm_in(session: AsyncSession, token: str) -> None:
-    """The change was made: the memory counts as cleared now, and never from before it began. A token answered before changes nothing."""
+    """The change was made: the memory counts as cleared now, and never from before it began. A token answered before changes nothing.
+
+    With ``renews`` a custom agent was deleted, whose items in the database go with it.
+    """
     pending = MemoryClearingPendingRow
+    # The account is held before the row, as whoever deletes the account does.
+    account = select(UserRow.released_at).join(pending, pending.user_id == UserRow.id).where(pending.token == token).with_for_update(read=True, of=UserRow)
+    gone = await session.scalar(account) is not None
     found = (await session.execute(delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at, pending.renews))).one_or_none()
-    if found is not None:
-        await (renew_in if found.renews else record_in)(session, found.user_id, found.agent_name, not_before=found.started_at)
+    if found is not None and not gone:
+        await (_renew if found.renews else _record)(session, found.user_id, found.agent_name, not_before=found.started_at)
+        if found.renews:
+            await _forget_items(session, found.user_id, found.agent_name)
 
 
-async def _confirm_abandoned(session: AsyncSession, tokens: Sequence[str]) -> None:
+async def _forget_items(session: AsyncSession, user_id: str, agent_name: str) -> None:
+    from deerflow.persistence.memory_items import forget_agent
+
+    await session.run_sync(forget_agent, user_id, agent_name)
+
+
+async def _still_there(session: AsyncSession, user_id: str, agent_names: Collection[str]) -> set[str]:
+    """Those of these agents that have items in the database and still exist, although their deletion was begun."""
+    from deerflow.persistence.agents import get_agent_store
+    from deerflow.persistence.memory_items import agents_with_items
+
+    with_items = await session.run_sync(agents_with_items, user_id, agent_names)
+
+    def owned() -> set[str]:
+        store = get_agent_store()
+        return {name for name in with_items if store.owns(name, user_id=user_id)}
+
+    return await asyncio.to_thread(owned) if with_items else set()
+
+
+async def _confirm_abandoned(session: AsyncSession, user_id: str, left: Mapping[str, str]) -> None:
     """Nobody said how these changes ended: each counts from when it began, as without a new name, so what was said since is not lost.
 
+    *left*: the tokens, each with its agent. The items of one that is gone go; one that is still there keeps them.
     All of them are taken before the main chat's row is. A transaction that held that
     row while asking for one of them would deadlock with whoever holds it.
     """
+    staying = await _still_there(session, user_id, set(left.values()))
+    gone = await _account_gone(session, user_id)
     pending, found = MemoryClearingPendingRow, []
-    for token in sorted(tokens):
+    for token in sorted(left):
         statement = delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at)
         found.append((await session.execute(statement)).one_or_none())
     for row in found:
-        if row is not None:
-            await renew_in(session, row.user_id, row.agent_name, at=row.started_at)
+        if row is not None and not gone:
+            await _renew(session, row.user_id, row.agent_name, at=row.started_at)
+            if row.agent_name not in staying:
+                await _forget_items(session, row.user_id, row.agent_name)
+
+
+async def finish_deletion_in(session: AsyncSession, user_id: str, agent_name: str) -> None:
+    """An agent of this name is made and there is none: a deletion of an earlier one that nobody ended has been made. Nothing of that one is the new one's."""
+    pending = MemoryClearingPendingRow
+    asked = select(pending.token).where(pending.user_id == make_safe_user_id(user_id), pending.agent_name == memory_name(agent_name), pending.renews)
+    for token in (await session.scalars(asked.order_by(pending.token))).all():
+        await confirm_in(session, token)
 
 
 async def withdraw_in(session: AsyncSession, token: str) -> None:
@@ -290,10 +351,10 @@ async def _rows_in(session: AsyncSession, user_id: str, names: set[str] | None, 
     statement = _asking(user_id, names, of_account=of_account)
     rows = (await session.execute(statement)).all()
     abandoned = _now() - UNDER_WAY_FOR
-    left = [row.token for row in rows if row.renews and row.at <= abandoned]
+    left = {row.token: row.agent_name for row in rows if row.renews and row.at <= abandoned}
     if left and not _is_deleted(rows):
         # Once: what runs out meanwhile is the next reader's, as the main chat's row is held now.
-        await _confirm_abandoned(session, left)
+        await _confirm_abandoned(session, user_id, left)
         rows = (await session.execute(statement)).all()
     return None if _is_deleted(rows) else rows
 
@@ -349,6 +410,10 @@ class MemoryClearings:
     async def confirm(self, token: str) -> None:
         async with self._sf() as session, session.begin():
             await confirm_in(session, token)
+
+    async def finish_deletion(self, user_id: str, agent_name: str) -> None:
+        async with self._sf() as session, session.begin():
+            await finish_deletion_in(session, user_id, agent_name)
 
     async def withdraw(self, token: str) -> None:
         async with self._sf() as session, session.begin():

@@ -96,6 +96,8 @@ class Fact(BaseModel):
     updatedAt: str | None = Field(default=None, description="Last fact update timestamp")
     consolidatedAt: str | None = None
     consolidatedFrom: list[str] | None = None
+    byHand: bool | None = Field(default=None, description="A person typed this text on a page. An import protects such a fact again.")
+    earlier: list[dict[str, Any]] | None = Field(default=None, description="What the fact said before, for memories kept in the database.")
 
     @field_validator("source", mode="before")
     @classmethod
@@ -131,6 +133,11 @@ class MemoryImportRequest(MemoryResponse):
     """Replacement imports must explicitly supply the facts to restore."""
 
     facts: list[Fact] = Field(description="Facts to restore. An empty list explicitly clears the selected fact bucket.")
+
+
+def imported_document(manager: MemoryManager, body: MemoryImportRequest) -> dict[str, Any]:
+    """The document to import. Files have no place for what the database keeps of a fact beside its text."""
+    return body.model_dump(exclude_none=True, exclude=None if manager.shows_items else {"facts": {"__all__": {"byHand", "earlier"}}})
 
 
 # A memory can hold thousands of facts. One call that checks or writes them all would keep
@@ -773,7 +780,7 @@ async def import_memory(body: MemoryImportRequest, request: Request, agent_name:
             "Import memory data",
             manager.import_memory,
             (NotImplementedError, ValueError, MemoryConflictError, MemoryCorruptionError, OSError),
-            body.model_dump(exclude_none=True),
+            imported_document(manager, body),
             user_id=user_id,
             **_agent_scope_kwargs(selected_agent),
         )

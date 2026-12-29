@@ -1016,7 +1016,8 @@ def test_a_change_asks_the_database_two_or_three_times(at_home, agents, change):
         # The second insert keeps the main chat's row locked, which a clearing of the whole memory takes first too.
         # The memory's own question whether the person may still write is asked by the import before and with its lock.
         assert [word for word in asked if word != "SELECT"] == (["INSERT", "DELETE"] if change == "refused" else ["INSERT", "DELETE", "INSERT", "INSERT"])
-        assert change == "import" or "SELECT" not in asked
+        # A deletion holds the account at its beginning and at its end, and asks once for items in the database.
+        assert change == "import" or asked.count("SELECT") == (1 if change == "refused" else 3)
 
     at_home(body)
 

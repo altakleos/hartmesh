@@ -41,7 +41,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     handed_over_at,
 )
 from deerflow.agents.memory.clearings import not_older
-from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close_pool, pool_of
+from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, give_back, pool_of
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
 from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
 from deerflow.config.database_config import DatabaseConfig
@@ -86,8 +86,16 @@ def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
 
     database = get_app_config().database
     if not kept_in_database(memory, database):
+        _say_files(database.backend)
         return {}
     return {"make_storage": lambda config: _storage_at(database, config)}
+
+
+@functools.cache
+def _say_files(backend: str) -> None:
+    """Once for a process: what the settings say of the database can be read as if it held for these too."""
+    if backend not in ("sqlite", "postgres"):
+        logger.warning("People's memories are kept in files, because database.backend is %r", backend)
 
 
 def _storage_at(database: DatabaseConfig, config: Any) -> MemoryStorage:
@@ -97,7 +105,7 @@ def _storage_at(database: DatabaseConfig, config: Any) -> MemoryStorage:
     a memory, unless its settings say that it must have one.
     """
     try:
-        return DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url))
+        return DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url, for_storage=True))
     except Exception as error:  # noqa: BLE001 -- whatever it is, it can hold the address and its password
         failed = type(error).__name__
     logger.warning("The database of people's memories cannot be used (%s)", failed)
@@ -135,20 +143,23 @@ class PeoplesMemories:
 
         return self.pool.write(admitted, seconds=seconds)
 
-    def empty[T](self, user_id: str, work: Callable[[Session], T]) -> T:
-        """A write that only takes away. It holds the account too, and the removal of a deleted one makes it as well."""
+    def empty[T](self, user_id: str, work: Callable[[Session], T], *, of_deleted: Callable[[Session], T]) -> T:
+        """A write that only takes away. It holds the account too. The removal of a deleted one makes it as well: *of_deleted*, which leaves no new row."""
 
         def held(session: Session) -> T:
-            session.execute(select(UserRow.id).where(UserRow.id == user_id).with_for_update(read=True))
-            return work(session)
+            return (of_deleted if _account_gone(session, user_id, hold=True) else work)(session)
 
         return self.pool.write(held)
 
 
+def _account_gone(session: Session, user_id: str, *, hold: bool = False) -> bool:
+    asked = select(UserRow.released_at).where(UserRow.id == user_id)
+    return session.scalar(asked.with_for_update(read=True) if hold else asked) is not None
+
+
 def require_account(session: Session, user_id: str, *, hold: bool = False) -> None:
     """Refuse a deleted account. An id without one, as where nobody signs in, has a memory."""
-    asked = select(UserRow.released_at).where(UserRow.id == user_id)
-    if session.scalar(asked.with_for_update(read=True) if hold else asked) is not None:
+    if _account_gone(session, user_id, hold=hold):
         raise MemoryOwnerGone("Nothing more is remembered of this person")
 
 
@@ -236,6 +247,7 @@ class DatabaseMemoryStorage(ItemStorage):
     def __init__(self, config: Any, pool: MemoryPool) -> None:
         self._config = config
         self._people = PeoplesMemories(pool)
+        self._closed = False
         # Touches no file until it is asked. The search index is about people, so it has none.
         self._nobodys = create_storage(config.model_copy(update={"retrieval_adapter": ""}))
         self._reader = MemoryReader()
@@ -247,7 +259,9 @@ class DatabaseMemoryStorage(ItemStorage):
 
     def close(self) -> None:
         self._nobodys.close()
-        close_pool(self._people.pool)
+        if not self._closed:
+            self._closed = True
+            give_back(self._people.pool)
 
     # --- what ``ItemStorage`` asks --------------------------------------------------------
 
@@ -297,7 +311,12 @@ class DatabaseMemoryStorage(ItemStorage):
 
     def _read(self, agent_name: str | None, user_id: str, *, whole: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         memory = self._allowed(user_id, agent_name)
-        document = self._people.read(lambda session: memory_items.read_document(session, memory, whole=whole))
+
+        def read(session: Session) -> dict[str, Any]:
+            # An account that was deleted remembers nothing, also while its rows are still there.
+            return create_empty_memory() if _account_gone(session, user_id) else memory_items.read_document(session, memory, whole=whole)
+
+        document = self._people.read(read)
         return document, document["facts"]
 
     # --- what a run may read --------------------------------------------------------------
@@ -461,7 +480,7 @@ class DatabaseMemoryStorage(ItemStorage):
             memory_items.clear(session, held)
             return memory_items.read_document(session, memory)
 
-        return self._cleared(user_id, clear)
+        return self._cleared(user_id, clear, agent_name)
 
     @_of_somebody
     def clear_all(self, *, user_id: str) -> dict[str, Any]:
@@ -475,15 +494,20 @@ class DatabaseMemoryStorage(ItemStorage):
 
         return self._cleared(user_id, clear)
 
-    def _cleared(self, user_id: str, clear: Callable[[Session], dict[str, Any]]) -> dict[str, Any]:
-        document = self._people.empty(user_id, clear)
+    def _cleared(self, user_id: str, clear: Callable[[Session], dict[str, Any]], agent_name: str | None = None) -> dict[str, Any]:
+        def of_deleted(session: Session) -> dict[str, Any]:
+            memory_items.forget_person(session, user_id, agent_name=agent_name)
+            return create_empty_memory()
+
+        document = self._people.empty(user_id, clear, of_deleted=of_deleted)
         self._people.pool.checkpoint()
         return document
 
     @_of_somebody
     def settle_writes(self, *, user_id: str) -> None:
         # Every write into a memory of this person's holds the main chat's row until it is stored.
-        self._people.empty(user_id, lambda session: memory_items.lock(session, of_person(user_id)) and None)
+        # Into a deleted account's nothing is written any more.
+        self._people.empty(user_id, lambda session: memory_items.lock(session, of_person(user_id)) and None, of_deleted=lambda _session: None)
 
     # --- learning ------------------------------------------------------------------------
 

@@ -327,6 +327,18 @@ async def change_recorded[T](
     return await await_drained(whole())
 
 
+async def deletion_ended(user_id: str, agent_name: str) -> None:
+    """To be called before a custom agent is made where there is none: nothing that is left of an earlier one of that name is the new one's."""
+    if (sf := open_session_factory()) is not None:
+        await MemoryClearings(sf).finish_deletion(user_id, agent_name)
+
+
+def deletion_ended_sync(user_id: str, agent_name: str) -> None:
+    """``deletion_ended`` off the loop."""
+    if open_session_factory() is not None:
+        run_on_engine_loop(lambda: deletion_ended(user_id, agent_name), timeout=_READ_SECONDS)
+
+
 async def import_recorded(manager: MemoryManager, user_id: str, agent_name: str | None, ask_backend: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
     """Import into a person's memory. It counts as clearing if it was stored and changed something.
 

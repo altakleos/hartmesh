@@ -13,7 +13,7 @@ from app.gateway.authz import require_permission
 from app.gateway.deps import get_config
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.storable_text import storable_text
-from deerflow.agents.memory.clearings import change_recorded
+from deerflow.agents.memory.clearings import change_recorded, deletion_ended
 from deerflow.agents.memory.manager import get_memory_manager
 from deerflow.agents.memory.reach import agent_deleted
 from deerflow.config.agents_api_config import get_agents_api_config
@@ -297,6 +297,8 @@ def _configured_tool_group_names(config: AppConfig) -> list[str]:
 async def _persist_new_agent(body: AgentCreateRequest, normalized_name: str, user_id: str, *, memory_enabled: bool = True) -> AgentResponse:
     """Atomically create and reload one user-scoped agent."""
     config_data = _build_agent_config(body, normalized_name, memory_enabled=memory_enabled)
+    if not await asyncio.to_thread(lambda: get_agent_store().owns(normalized_name, user_id=user_id)):
+        await deletion_ended(user_id, normalized_name)
 
     def _create_agent() -> AgentResponse:
         store = get_agent_store()

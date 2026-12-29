@@ -1006,6 +1006,31 @@ def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:
     return rows
 
 
+def agents_with_items(session: Session, user_id: str, agent_names: Collection[str]) -> list[str]:
+    row = MemoryItemRow
+    return list(session.scalars(select(row.agent_name).where(row.user_id == make_safe_user_id(user_id), row.instance_id == "", row.agent_name.in_(agent_names)).distinct().order_by(row.agent_name)))
+
+
+def forget_agent(session: Session, user_id: str, agent_name: str) -> None:
+    """A custom agent was deleted: its items go. What was said before may not bring them back into another memory of the person's.
+
+    For ``memory_clearings``, which holds the main chat's row and has set the time and the number of this one.
+    """
+    memory = of_person(user_id, agent_name)
+    if not agents_with_items(session, user_id, [memory.agent_name]):
+        return
+    clear(session, lock(session, memory))
+    main, now = session.get_one(MemoryClearingRow, (memory.user_id, WHOLE)), _now()
+    main.one_cleared_at = max(main.one_cleared_at or now, now)
+    session.flush()
+
+
+def forget_person(session: Session, user_id: str, *, agent_name: str | None = None) -> None:
+    """Delete the items of a person whose account is gone, with *agent_name* those of one memory. No row is made that would stay."""
+    theirs = MemoryItemRow.user_id == make_safe_user_id(user_id) if agent_name is None else where(of_person(user_id, agent_name))
+    _delete_all(session, theirs)
+
+
 def note_dropped(held: Held, ids: Sequence[str], limit: int, *, most: int | None = None) -> None:
     """Keep the ids of what was dropped to hold *limit*. The latest ``NOTES_OF_DROPPED`` notes stay, or fewer if the caller wants no more than *most*."""
     most = NOTES_OF_DROPPED if most is None else min(most, NOTES_OF_DROPPED)

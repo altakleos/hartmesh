@@ -334,7 +334,7 @@ def test_the_removal_of_an_account_does_not_deadlock_with(url, clock, other):
             if other == "a clearing of everything":
                 await memory_clearings.renew_in(session, "ann")
             else:
-                await memory_clearings._confirm_abandoned(session, ["b", "a"])
+                await memory_clearings._confirm_abandoned(session, "ann", {"b": "helper", "a": "helper"})
         await asyncio.wait_for(removals[0], 20)
         assert [await made.count(table) for table in sorted(tables)] == [0, 0]
 
@@ -467,8 +467,8 @@ def test_an_account_deleted_around_a_confirmation_is_answered_with_nothing(url, 
         gone = sa.update(UserRow).where(UserRow.id == "ann").values(released_at=T1)
         confirm = memory_clearings._confirm_abandoned
 
-        async def deleted_after(session, tokens):
-            await confirm(session, tokens)
+        async def deleted_after(session, *left):
+            await confirm(session, *left)
             await session.execute(gone)
 
         if when == "between the two reads":

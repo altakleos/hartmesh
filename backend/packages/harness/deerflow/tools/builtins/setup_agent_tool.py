@@ -8,6 +8,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool
 from langgraph.types import Command
 
+from deerflow.agents.memory.clearings import deletion_ended_sync
 from deerflow.config.agents_config import SOUL_FILENAME, validate_agent_name
 from deerflow.config.paths import get_paths
 from deerflow.knowledge_scope import canonicalize_knowledge_scope
@@ -103,7 +104,8 @@ def setup_agent(
             try:
                 existing = store.get(agent_name, user_id=user_id)
             except FileNotFoundError:
-                pass  # First bootstrap has no user-authored label to preserve.
+                # First bootstrap has no user-authored label to preserve, and nothing from an earlier agent of that name.
+                deletion_ended_sync(user_id, agent_name)
             else:
                 if existing.knowledge_scope is not None:
                     config_data["knowledge_scope"] = canonicalize_knowledge_scope(existing.knowledge_scope)
