@@ -17,6 +17,7 @@ from deerflow_extension_api import (
     RunStatusView,
 )
 
+from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.runtime.secret_context import redact_metadata_secrets
 
 _CURSOR_VERSION = 1
@@ -94,6 +95,15 @@ class StoreRunEvidenceReader:
         authority = self._conversations() if self._conversations is not None and self._user_id is not None else None
         return await authority.open_threads(self._user_id, thread_ids) if authority is not None and thread_ids else set(thread_ids)
 
+    async def _shown(self, thread_id: str, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Of a synth's conversation, what a person reads of it: no thinking and nothing the model was given."""
+        authority = self._conversations() if self._conversations is not None else None
+        if authority is None:
+            return events
+        cleaned = without_hidden_context(events)
+        # Asked only where it would change something.
+        return cleaned if cleaned != events and await authority.described(thread_id) is not None else events
+
     @staticmethod
     def _validate_limit(limit: int) -> None:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 2000:
@@ -154,6 +164,7 @@ class StoreRunEvidenceReader:
         next_after_seq = after_seq
         if page_events:
             next_after_seq = int(page_events[-1]["seq"])
+        page_events = await self._shown(thread_id, page_events)
         return RunEventPage(
             items=tuple(_event_view(event) for event in page_events),
             next_after_seq=next_after_seq,

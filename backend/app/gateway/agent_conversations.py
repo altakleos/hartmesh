@@ -15,6 +15,7 @@ from app.gateway.request_path import get_request_route_path
 from deerflow.agent_instances.contract import AgentDenied, AssignmentConversation
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.hidden_context import is_hidden_context, without_hidden_context
+from deerflow.agent_instances.thinking_view import message_without_thinking
 from deerflow.spaces.contract import PrincipalRef
 
 logger = logging.getLogger(__name__)
@@ -154,12 +155,14 @@ async def require_run_cancellation(request, record, *, action="interrupt"):
 
 
 def _frame_without_context(frame: str) -> str | None:
-    """One server-sent frame, its data without any hidden message, or None for a frame that is such a message.
+    """One server-sent frame, its data without any hidden message or thinking, or None for a frame that is a hidden message.
 
     A frame that holds none is returned as it came. A message frame is a pair, the message and where it came from,
     so a hidden message takes its frame with it instead of leaving half a pair.
     """
     lines = frame.split("\n")
+    # ``messages``, and ``messages|<namespace>`` of a subagent's graph.
+    live = any(line.startswith("event:") and line[6:].strip().split("|", 1)[0] == "messages" for line in lines)
     for index, line in enumerate(lines):
         if not line.startswith("data:"):
             continue
@@ -169,7 +172,12 @@ def _frame_without_context(frame: str) -> str | None:
             continue
         if isinstance(data, list) and data and is_hidden_context(data[0]):
             return None
-        cleaned = without_hidden_context(data)
+        if live and isinstance(data, list) and len(data) == 2 and all(isinstance(part, dict) for part in data):
+            # A live piece's text was cleaned by its run, which saw the pieces before it.
+            message = message_without_thinking(data[0], inline=data[0].get("type") != "AIMessageChunk")
+            cleaned = [without_hidden_context(part, thinking=True) for part in (message, data[1])]
+        else:
+            cleaned = without_hidden_context(data)
         if cleaned != data:
             lines[index] = "data: " + json.dumps(cleaned, default=str, ensure_ascii=False)
     return "\n".join(lines)

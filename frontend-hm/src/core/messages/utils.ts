@@ -81,6 +81,14 @@ function presentedByToolResultGroupOfTurn(
   return null;
 }
 
+/** Whether nothing of the model or its tools follows before the next person. */
+function endsItsTurn(messages: Message[], index: number) {
+  const next = messages
+    .slice(index + 1)
+    .find((message) => !isHiddenFromUIMessage(message));
+  return !next || next.type === "human";
+}
+
 export function getMessageGroups(
   messages: Message[],
   { isCurrentTurnLoading = false }: { isCurrentTurnLoading?: boolean } = {},
@@ -302,6 +310,15 @@ export function getMessageGroups(
           type: "assistant:caption",
           messages: [message],
         });
+      } else if (
+        // A synth's reply that only ever thought arrives empty. Once its turn is
+        // over it keeps its place, so that it can say how it ended and be tried
+        // again. While the turn runs, the working sign stands there.
+        message.additional_kwargs?.thinking_hidden === true &&
+        (currentTurnStartIndex < 0 || messageIndex < currentTurnStartIndex) &&
+        endsItsTurn(messages, messageIndex)
+      ) {
+        groups.push({ id: message.id, type: "assistant", messages: [message] });
       }
     }
   }
