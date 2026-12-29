@@ -107,7 +107,7 @@ const made = {
 };
 const gone = { item: null, total: 0, revision: 3 };
 const clients: QueryClient[] = [];
-/** The Chinese texts are given as they are: loading them takes too long here. */
+/** The Chinese texts as they stand in the locale file. */
 function InChinese({ on, children }: { on: boolean; children: ReactNode }) {
   const value = useContext(I18nContext)!;
   return (
