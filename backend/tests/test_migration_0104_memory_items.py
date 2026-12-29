@@ -144,11 +144,13 @@ class Going:
         self.thread = threading.Thread(target=body)
         self.thread.start()
 
-    def has_to_wait(self, connection, lines):
+    def has_to_wait(self, connection, lines, *, or_ends=False):
         waits = sa.text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")
         for _ in range(600):
             connection.execute(sa.text("SELECT pg_stat_clear_snapshot()"))
             if any("waiting" in line for line in lines) or connection.scalar(waits):
+                return
+            if or_ends and not self.thread.is_alive():
                 return
             assert self.thread.is_alive(), f"It waited for nothing: {self.error}"
             self.thread.join(0.05)

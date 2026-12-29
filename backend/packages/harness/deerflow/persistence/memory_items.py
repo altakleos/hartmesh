@@ -10,7 +10,7 @@ its transaction. ``lock`` comes before a write and holds the memory's row, so th
 writers of one memory take turns; readers and ``count_use`` don't wait for them.
 A change writes the rows of the items that differ and the memory's, no other.
 
-Order of all locks: the synth's home, the conversation, the synth, the account,
+Order of all locks: the synth's home, the conversation, the account, the synth,
 ``memory_clearings`` with the main chat's row first, ``agent_instance_memory``, the
 items by ``n``. Whoever holds a memory's row may write its items in any order; who
 deletes those of several memories holds their rows and takes the items ``in_order``.
@@ -60,7 +60,8 @@ class MemoryItemRow(Base):
     __table_args__ = (
         Index("ux_memory_items_id", "instance_id", "user_id", "agent_name", "id", unique=True),
         Index("ix_memory_items_same", "instance_id", "user_id", "agent_name", "same"),
-        Index("ix_memory_items_made", "instance_id", "user_id", "agent_name", "made_at"),
+        # The person first: this one also finds all items of a person, those above all of a synth.
+        Index("ix_memory_items_made", "user_id", "instance_id", "agent_name", "made_at"),
     )
 
     # In the order the items were added; decides between equal times.
@@ -286,7 +287,7 @@ def _columns(item: dict[str, Any], at: datetime) -> dict[str, Any]:
     if len(item["content"].encode("utf-8")) > MAX_TEXT_BYTES or len(item["id"]) > MAX_ID_CHARS:
         raise ValueError("A fact or its id is too long")
     if len(json.dumps({**item, "content": ""}, ensure_ascii=False).encode("utf-8")) > MAX_REST_BYTES:
-        raise ValueError("A fact holds too much beside its text")
+        raise ValueError("A fact's details besides its text are too large (64 KiB at most)")
     return {
         "id": item["id"],
         "text": item["content"],
@@ -301,6 +302,26 @@ def _columns(item: dict[str, Any], at: datetime) -> dict[str, Any]:
         "by_hand": BY_HAND in item,
         "data": {key: value for key, value in item.items() if key not in ("id", "content", "category", "confidence", "revision", BY_HAND)},
     }
+
+
+def _identical(one: Any, other: Any) -> bool:
+    """Equal, and of the same types all through: ``True`` and ``1`` are not."""
+    if type(one) is not type(other):
+        return False
+    if isinstance(one, dict):
+        return one.keys() == other.keys() and all(_identical(value, other[key]) for key, value in one.items())
+    if isinstance(one, list):
+        return len(one) == len(other) and all(map(_identical, one, other))
+    return one == other
+
+
+def _settled(item: dict[str, Any], scope: dict[str, str | None]) -> bool:
+    """Whether ``_normalize_fact``, which wrote this stored item, would leave it as it is.
+
+    It fills in a missing time, and strips a title again that it cut at a space.
+    """
+    title = item.get("title")
+    return item.get("scope") == scope and bool(item.get("createdAt") and item.get("updatedAt")) and isinstance(title, str) and title == title.strip() != ""
 
 
 def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scope: dict[str, str | None], expected_revision: int, rebase: bool = False, take_by_hand: bool = False) -> list[dict[str, Any]]:
@@ -352,7 +373,11 @@ def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scop
         said = item.pop(BY_HAND, None) is True
         if said if take_by_hand else existing is not None and BY_HAND in existing:
             item[BY_HAND] = True
-        item = _normalize_fact({**item, "revision": expected or 1}, scope=scope, existing=existing)
+        item["revision"] = expected or 1
+        if existing is not None and _identical(item, existing) and _settled(existing, scope):
+            stored.append(existing)
+            continue
+        item = _normalize_fact(item, scope=scope, existing=existing)
         stored.append(item)
         if existing is None:
             new.append({**held.memory._asdict(), **_columns(item, at)})

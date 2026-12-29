@@ -16,7 +16,10 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from test_personal_data_register import _postgres
 
+from app.gateway.account_data import selection
+from app.gateway.account_data.register import Gone
 from deerflow.agent_instances import ownership
+from deerflow.agents.memory.backends.deermem.deermem.core import storage
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryFactRevisionConflict, MemoryManifestRevisionConflict, create_empty_memory
 from deerflow.agents.memory.backends.deermem.deermem.core.updater import _manual_fact_content_key
 from deerflow.config.paths import make_safe_user_id
@@ -211,6 +214,57 @@ def test_one_change_asks_for_its_own_item_and_not_for_the_others(large, memory):
         assert len(asked) <= 5
 
 
+def test_only_what_differs_is_checked_anew(large, monkeypatch):
+    checked, check = [], storage._normalize_fact
+    monkeypatch.setattr(storage, "_normalize_fact", lambda item, **given: checked.append(item["id"]) or check(item, **given))
+    with taken_back(large) as session:
+        document = read_items(session, PERSON)
+        document[7]["confidence"] = 0.9
+        store(session, PERSON, *document, fact("new"))
+    assert checked == ["fact_7", "fact_new"]
+
+
+@pytest.mark.parametrize(
+    ("first", "again"),
+    [
+        ({}, {}),
+        ({"title": "x" * 159 + " and more"}, {}),
+        ({"title": " "}, {}),
+        ({"createdAt": ""}, {}),
+        ({"updatedAt": ""}, {}),
+        ({"confidence": 1}, {"confidence": True}),
+        ({"confidence": 1}, {"confidence": 1}),
+        ({"confirmationCount": 1}, {"confirmationCount": True}),
+        ({"confirmationCount": 1}, {"confirmationCount": 1.0}),
+        ({"schemaVersion": 7}, {"schemaVersion": True}),
+        ({"consolidatedFrom": ["a"], "topics": ["b"]}, {}),
+        ({"category": "", "source": "thread"}, {}),
+        ({"category": "other", "categoryExtension": "more"}, {}),
+        ({"nested": {"a": [1, {"b": None}]}}, {"nested": {"a": [1.0, {"b": None}]}}),
+        ({"nested": {"a": [1]}}, {"nested": {"a": [1, 2]}}),
+        ({}, {"scope": {"of": "another"}}),
+        ({}, {"byHand": True}),
+    ],
+)
+def test_an_item_that_comes_back_ends_as_it_would_with_every_check(db, monkeypatch, first, again):
+    def outcome():
+        with db.sf() as session:
+            try:
+                stored = store(session, PERSON, {**read_items(session, PERSON)[0], **again})
+                return stored, read_items(session, PERSON), read_document(session, PERSON)["revision"]
+            except ValueError as error:
+                return str(error)
+            finally:
+                session.rollback()
+
+    monkeypatch.setattr(storage, "utc_now_iso_z", lambda: "2026-05-01T12:00:00Z")
+    with db.sf.begin() as session:
+        store(session, PERSON, fact(1, **first))
+    now = outcome()
+    monkeypatch.setattr(memory_items, "_identical", lambda one, other: False)
+    assert now == outcome()
+
+
 # --- what is stored --------------------------------------------------------------------------
 
 
@@ -310,6 +364,11 @@ def test_what_cannot_be_kept_is_refused_and_nothing_is_written(db, wrong):
             store(session, PERSON, fact(2), wrong)
         session.rollback()
     assert db.rows() == {}
+
+
+def test_too_many_details_are_called_that(db):
+    with db.sf() as session, pytest.raises(ValueError, match=r"^A fact's details besides its text are too large \(64 KiB at most\)$"):
+        store(session, PERSON, fact(1, note="x" * 64 * 1024))
 
 
 def test_the_longest_item_is_kept_and_a_nul_is_left_out(db):
@@ -653,6 +712,37 @@ def test_forgetting_everything_of_a_person_takes_every_memory_of_theirs_and_no_o
         assert [(row.agent_name, row.revision) for row in rows] == [("", 2), ("helper", 2), ("with.s1", 2), ("with.s2", 2)]
         left = _left(session)
         assert [index for index, found in left.items() if found] == [0, 1, 5, 6]
+
+
+def _ways_to_items(connection, statement):
+    """How the database looks for rows of ``memory_items`` in this statement, and whether each way is an index's own."""
+    sql = str(statement.compile(connection.engine, compile_kwargs={"literal_binds": True}))
+    if connection.dialect.name == "sqlite":
+        lines = [row[-1] for row in connection.exec_driver_sql("EXPLAIN QUERY PLAN " + sql)]
+        return [(line, line.startswith("SEARCH") and "=?" in line and "ANY(" not in line) for line in lines if " memory_items" in line]
+
+    def nodes(node):
+        yield node
+        for child in node.get("Plans", ()):
+            yield from nodes(child)
+
+    # The tables here are small. Without a scan PostgreSQL shows whether it has another way.
+    connection.exec_driver_sql("SET LOCAL enable_seqscan = off")
+    [[[plan]]] = connection.exec_driver_sql("EXPLAIN (FORMAT JSON) " + sql.replace("%", "%%")).all()
+    return [(node, "Index Cond" in node or "Recheck Cond" in node or "TID Cond" in node) for node in nodes(plan["Plan"]) if node.get("Relation Name") == "memory_items" and node["Node Type"] != "ModifyTable"]
+
+
+@pytest.mark.parametrize("what", ["a person", "synths", "an account"])
+def test_whatever_goes_with_somebody_is_found_by_an_index(db, what):
+    items = MemoryItemRow.__table__
+    if what == "an account":
+        only = selection.rows(selection._ENTRIES["memory_items"], Gone("ann", synth_ids=["s1"]))
+    else:
+        only = MemoryItemRow.user_id == "ann" if what == "a person" else MemoryItemRow.instance_id.in_(["s1", "s2"])
+    with db.engine.connect() as connection:
+        for statement in (sa.delete(items).where(only), *([memory_items.in_order(only)] if db.dialect == "postgresql" else [])):
+            ways = _ways_to_items(connection, statement)
+            assert ways and all(own for _way, own in ways), ways
 
 
 def test_deleting_a_synth_takes_its_items_and_what_people_had_with_it(everybodys):

@@ -97,6 +97,9 @@ class Table:
     plain: str = ""
     # Tables that go first, besides those that lead to this one or point at it.
     after: tuple[str, ...] = ()
+    # The primary key of a large table that is found in more than one way: each way then
+    # asks for itself and by its own index, which PostgreSQL does not do for an OR.
+    key: str = ""
     # Set for a table only one of the two databases has.
     only_on: str | None = None
     # Stays because no column says whose it is: the operator is told to look.
@@ -274,10 +277,11 @@ TABLES: tuple[Table, ...] = (
         GOES,
         "One item of a memory: the person's own, what they have with a synth, or a private synth's. An item of a synth others use stays.",
         found={"user_id": PERSON, "instance_id": SYNTH},
-        people="user_id agent_name text words same earlier data",
-        plain="n instance_id id cutter category confidence revision made_at used_at by_hand held_since review_at expires_at",
+        people="user_id agent_name text words same category earlier data",
+        plain="n instance_id id cutter confidence revision made_at used_at by_hand held_since review_at expires_at",
         # As whoever changes an item takes them.
         after=("memory_clearings", "agent_instance_memory"),
+        key="n",
     ),
     Table("person_memory_marks", GOES, "Where learning into this person's memory stands for a conversation; goes with either.", found={"user_id": PERSON, "thread_id": CHAT}, people="user_id agent_name thread_id", plain="mark handed_at"),
     Table("instance_memory_names_left", GOES, "What the memories of the person's private synths are called. Until the memory is gone (``removal``).", found={"account_id": PERSON}, people="account_id", plain="id instance_id epoch"),
