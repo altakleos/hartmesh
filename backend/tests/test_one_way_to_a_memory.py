@@ -655,7 +655,7 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
     assert shop.statements == 0 and in_any_epoch == ["clear_all"]
     # Nor does the name of another memory reach one, whatever is done with items.
     for scope in ({"agent_name": "analyst", "user_id": "ann"}, {"agent_name": "other", "user_id": "bob"}):
-        for name in ("add_item", "change_item", "remove_item", "read_item", "page", "page of a search", "get_fact_usage", "record_capacity_eviction"):
+        for name in ("add_item", "change_item", "remove_item", "read_item", "to_rank", "page", "page of a search", "get_fact_usage", "record_capacity_eviction"):
             with pytest.raises(AgentDenied, match="cannot change the admitted instance scope"):
                 await asyncio.to_thread(operations[name])
                 pytest.fail(name)

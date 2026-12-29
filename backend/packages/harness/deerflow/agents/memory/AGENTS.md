@@ -175,6 +175,19 @@ the runtime user and agent. Named-agent reads require
 Missing and out-of-scope IDs share the same not-found response.
 `memory.injection_enabled: false` disables the complete injected block.
 
+In the usual mode a run that is given memory has `look_up_tool`, also named `memory_search`,
+and no other memory tool. `usual_mode_tools` says for which settings and backends; subagents and
+runs without a `RunLookups` have none, and an installation's own tool of that name wins.
+
+- It takes a question and nothing else; what it searches is `reach.readable`'s to say.
+- It goes through `MemoryManager.look_up`, which raises when a read fails, so that the model is
+  told "nothing found" and "could not be read" apart. Under `fail_closed` the raised
+  `MemoryReadError` passes `ToolErrorHandlingMiddleware` and ends the run, as at its start.
+- A result is escaped text on one line, its date and, with several memories, whose it is: never an
+  origin or an old text. The tool mode's `memory_search` and `memory_get` tell the same (`_told`) and
+  the id, which its other tools take; a backend without `search_memories` gives its facts whole there. The limits are in `tools.py` and `lookups.py`;
+  after the last search `still_offered` takes the tool out of the run's requests. The prompt stays.
+
 What a run looks up stays in its process (`lookups.py`):
 
 - One `RunLookups` per run: the worker and the embedded client make it and put it

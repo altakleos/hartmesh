@@ -39,6 +39,8 @@ def _given(lookups: RunLookups | None, request: ModelRequest) -> ModelRequest:
     else:
         lookups.know(request.tools)
         messages = lookups.restore(request.messages)
+        if (tools := lookups.still_offered(request.tools)) is not request.tools:
+            request = request.override(tools=tools)
     return request if messages is request.messages else request.override(messages=messages)
 
 
