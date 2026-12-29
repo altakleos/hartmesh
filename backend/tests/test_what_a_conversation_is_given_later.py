@@ -18,19 +18,20 @@ import pytest
 from _router_auth_helpers import _make_stub_user, make_authed_test_app
 from fastapi import Request
 from langgraph.checkpoint.base import empty_checkpoint
-from sqlalchemy import update
+from sqlalchemy import event, update
 from test_gateway_services import _make_start_run_persistence_context, _stub_app_config  # noqa: F401
 from test_where_a_conversation_begins import ALICE, ANN, BEN, LONG_AGO, Statements, give, made, row
 from test_where_a_conversation_begins import store as store
 
 from app.gateway import conversation_file_tools, services, unowned_chats
 from app.gateway.authz import AuthContext
+from app.gateway.conversation_file_upload import record_source
 from app.gateway.routers import threads
 from app.gateway.routers.thread_runs import RunCreateRequest
 from app.scheduler import ScheduledTaskService
 from deerflow.config.paths import Paths
 from deerflow.config.tool_output_config import ToolOutputConfig
-from deerflow.persistence.engine import get_session_factory
+from deerflow.persistence.engine import get_engine, get_session_factory
 from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
@@ -519,3 +520,74 @@ async def test_a_task_in_an_existing_chat_brings_the_age_of_its_oldest_text(stor
     await dispatch(store, "weekly")
 
     assert (await row("chat")).began_at == LONG_AGO
+
+
+# ── Writing only what changes, and never past a failure ───────────────────
+
+
+@contextmanager
+def rows_changed():
+    """How many conversation rows each update of them wrote."""
+    counts = []
+
+    def keep(_connection, cursor, statement, *_args):
+        if statement.startswith("UPDATE threads_meta"):
+            counts.append(cursor.rowcount)
+
+    engine = get_engine().sync_engine
+    event.listen(engine, "after_cursor_execute", keep)
+    try:
+        yield counts
+    finally:
+        event.remove(engine, "after_cursor_execute", keep)
+
+
+async def test_taking_a_beginning_that_changes_nothing_writes_nothing(store):
+    await made(store, "chat")
+    with rows_changed() as counts:
+        await store.take_beginning("chat", Beginning(None, at=datetime.now(UTC) + timedelta(days=1)))
+    assert counts == [0]
+    before = await row("chat")
+
+    with rows_changed() as counts:
+        await store.take_beginning("chat", Beginning(None, at=LONG_AGO))
+    assert counts == [1]
+    after = await row("chat")
+    assert (after.began_at, after.updated_at) == (LONG_AGO, before.updated_at)
+
+    with rows_changed() as counts:
+        await store.take_beginning("chat", Beginning(None, at=LONG_AGO))
+        await store.take_beginning("chat", Beginning("side_chat", at=LONG_AGO))
+        await store.take_beginning("chat", Beginning("side_chat", at=LONG_AGO))
+    assert counts == [0, 1, 0]
+    assert (await row("chat")).began_as == "side_chat"
+
+
+async def test_a_run_is_not_admitted_past_a_beginning_that_cannot_be_written(store, monkeypatch):
+    await made(store, "chat")
+    await task_of("weekly", context_mode="reuse_thread", thread_id="chat", prompt_changed_at=LONG_AGO)
+    monkeypatch.setattr(store, "take_beginning", AsyncMock(side_effect=OSError("disk")))
+
+    with pytest.raises(OSError):
+        await services._take_what_it_now_holds(store, await store.get("chat", user_id=ANN), LONG_AGO.isoformat())
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+async def test_a_goal_reads_the_saved_state_once(store, saved_before):
+    request = gateway(store)
+    if saved_before:
+        await saved(request.app, "chat")
+    reads = AsyncMock(side_effect=request.app.state.checkpointer.aget_tuple)
+    with patch.object(request.app.state.checkpointer, "aget_tuple", reads):
+        await threads._ensure_thread_for_goal("chat", request)
+
+    assert reads.await_count == 1
+    assert await request.app.state.checkpointer.aget_tuple({"configurable": {"thread_id": "chat", "checkpoint_ns": ""}}) is not None
+
+
+async def test_a_copy_from_a_conversation_without_a_row_is_old(store):
+    await made(store, "chat")
+
+    await record_source(signed_in(gateway(store).app), "chat", SimpleNamespace(thread_id="gone"))
+
+    assert (await row("chat")).began_at == OLD

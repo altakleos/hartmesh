@@ -12,6 +12,7 @@ app/gateway/conversation_file_import.py: _conversation_capture conversation_scop
 app/gateway/conversation_file_tools.py: bind_conversation_files
 app/gateway/extension_agent_runs.py: _BoundAgentRuns._request _BoundAgentRuns._start _BoundAgentRuns.authorize_control _BoundAgentRuns.cancel _BoundAgentRuns.configuration_evidence _BoundAgentRuns.start_batch_followup _BoundAgentRuns.validate_artifact_source
 app/gateway/native_file_sources.py: prepare_feature_source
+app/gateway/routers/agent_home.py: import_into_home
 app/gateway/routers/agent_work.py: _work_capacity
 app/gateway/routers/console.py: _own_runs _own_threads _visible_batch_usage console_runs console_stats console_usage
 app/gateway/routers/conversation_files.py: list_presented_files
@@ -74,6 +75,7 @@ app/gateway/context_usage.py: _resolve_thread_model_name
 app/gateway/conversation_access.py: prepare_conversation_reader prepare_scheduled_conversation_reader
 app/gateway/conversation_file_import.py: receipt_paths require_presented_file
 app/gateway/conversation_file_tools.py: _file_page
+app/gateway/conversation_file_upload.py: record_source
 app/gateway/conversation_reader.py: default_history_hidden_run_ids read_visible_message_page scan_visible_thread_messages
 app/gateway/conversation_shared_files.py: _presented_paths
 app/gateway/history_seed.py: reserve_history_seed write_history_seed

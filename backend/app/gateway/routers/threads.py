@@ -786,9 +786,12 @@ async def _ensure_thread_for_goal(thread_id: str, request: Request) -> None:
             if unscoped_record.get("user_id") != thread_owner_user_id:
                 await thread_store.update_owner(thread_id, thread_owner_user_id, user_id=None)
             record = await thread_store.get(thread_id, **thread_owner_kwargs)
+    root = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+    saved = None
+    looked = record is None
     if record is None:
         try:
-            saved = await checkpointer.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+            saved = await checkpointer.aget_tuple(root)
             older = {} if saved is None else {"beginning": EARLIER}
             await thread_store.create(thread_id, metadata={}, **thread_owner_kwargs, **older)
         except Exception:
@@ -796,7 +799,11 @@ async def _ensure_thread_for_goal(thread_id: str, request: Request) -> None:
             raise HTTPException(status_code=500, detail="Failed to create thread") from None
 
     try:
-        await ensure_thread_checkpoint(checkpointer, thread_id)
+        # Where it was just looked for, it isn't read again.
+        if not looked:
+            await ensure_thread_checkpoint(checkpointer, thread_id)
+        elif saved is None:
+            await write_initial_thread_checkpoint(checkpointer, root)
     except Exception:
         logger.exception("Failed to create goal checkpoint for thread %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread checkpoint") from None
@@ -1187,10 +1194,14 @@ async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thr
         if not await may_use(request, thread_store, thread_id, persons, require_existing=False):
             raise HTTPException(404, "Thread not found")
     config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+    # Read before the row is made: saved state without a row is of an earlier conversation.
     try:
-        # Read before the row is made: saved state without a row is of an earlier conversation.
         saved = await checkpointer.aget_tuple(config)
-        record = await _get_or_create_thread_record(body, request, thread_store, thread_id, thread_owner_kwargs, exact_owner=exact_owner, beginning=beginning if saved is None else EARLIER)
+    except Exception:
+        logger.exception("Failed to initialize checkpoint for thread %s", sanitize_log_param(thread_id))
+        raise HTTPException(status_code=500, detail="Failed to create thread") from None
+    record = await _get_or_create_thread_record(body, request, thread_store, thread_id, thread_owner_kwargs, exact_owner=exact_owner, beginning=beginning if saved is None else EARLIER)
+    try:
         # A retry of a complete thread is read-only, even during a run.
         if saved is not None:
             return record

@@ -9,6 +9,9 @@ from _synth_files_test_support import CAROL
 from sqlalchemy import delete, update
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
+from test_synth_assignments import folder as folder
+from test_synth_assignments import giving
+from test_synth_assignments import synth as synth
 from test_synth_branch import branch, checkpoint
 from test_synth_branch import surface as surface
 from test_synth_worker import company as company
@@ -230,3 +233,13 @@ async def test_a_handed_on_assignment_begins_with_the_conversation_it_came_from(
     grandchild = await derived_from(execution, child, second, statement="Check the images")
     third = (await admitted.authority.assignment(actor=ALICE, instance_id=admitted.instance.id, work_id=grandchild))["thread_id"]
     assert await thread(sf, third) == (LONG_AGO, "branch")
+
+
+@pytest.mark.asyncio
+async def test_an_assignment_given_with_files_of_a_conversation_begins_with_that_conversation(folder):
+    await move(folder.sf, ThreadMetaRow, ThreadMetaRow.thread_id == folder.thread_id, began_at=LONG_AGO)
+
+    record = await folder.work.delegate(actor=ALICE, instance_id=folder.instance.id, request=giving(folder, "outputs/report.md"))
+
+    made = await folder.authority.assignment(actor=ALICE, instance_id=folder.instance.id, work_id=record["id"])
+    assert await thread(folder.sf, made["thread_id"]) == (LONG_AGO, "branch")

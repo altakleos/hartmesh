@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import and_, case, column, func, select, table, text, update
+from sqlalchemy import and_, case, column, func, or_, select, table, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
@@ -184,9 +184,12 @@ class ThreadMetaRepository(ThreadMetaStore):
         async with self._sf() as session:
             began = await self._began(session, beginning, user_id)
             started_as = {} if beginning.kind is None else {"began_as": beginning.kind}
+            # Nothing is written where the record would stay as it is.
+            moves = mine > began
+            changes = moves if beginning.kind is None else or_(moves, ThreadMetaRow.began_as.is_distinct_from(beginning.kind))
             await session.execute(
                 update(ThreadMetaRow)
-                .where(ThreadMetaRow.thread_id == thread_id)
+                .where(ThreadMetaRow.thread_id == thread_id, changes)
                 .values(**started_as, began_at=case((mine > began, began), else_=ThreadMetaRow.began_at), updated_at=ThreadMetaRow.__table__.c.updated_at)
                 .execution_options(synchronize_session=False)
             )

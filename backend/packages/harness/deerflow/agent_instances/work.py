@@ -16,6 +16,7 @@ from deerflow.config.work_policy import WorkPolicy
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
+from deerflow.persistence.thread_meta.beginning import conversation_began
 from deerflow.spaces.contract import Permission, PrincipalRef
 from deerflow.utils.file_io import await_drained
 
@@ -688,6 +689,8 @@ class AgentWork:
                     return receipt
                 if admission is not None:
                     await admission(session)
+                # With files of a conversation it holds what that one holds.
+                began_at = None if request.conversation_files is None else await conversation_began(session, request.conversation_files.thread_id)
                 row = AgentWorkRow(
                     id=work_id,
                     instance_id=instance_id,
@@ -707,6 +710,7 @@ class AgentWork:
                     # One made at a set time goes by its task.
                     open_to_everyone=self.opened(parent, open_to_everyone) if timed_work_id is None else None,
                     news_from=datetime.now(UTC) if timed_work_id is None else None,
+                    began_at=began_at,
                 )
                 session.add(row)
                 snapshot = await self._event(session, actor, row, request, "delegate")

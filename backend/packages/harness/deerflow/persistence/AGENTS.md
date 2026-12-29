@@ -128,7 +128,9 @@ into a conversation records it in the same transaction, or before the text is gi
   with nothing in the answer telling which. Taken again at every run, because each
   question carries the parent's words;
 - `read_conversation` and the attachment tools: the earlier of the two
-  (`take_beginning_of`); unwritten, nothing is given;
+  (`take_beginning_of`); unwritten, nothing is given. A file of another
+  conversation copied into a chat, a synth Home or an assignment: the same, without a
+  row 1970, before the copy;
 - a scheduled launch: the oldest of the texts it carries (prompt, goal, stop rule,
   "done when", standing notes), each since its `scheduled_tasks` moment (empty: the
   task's `created_at`; unchanged saves keep it; no caller sets one). A new
@@ -139,7 +141,7 @@ into a conversation records it in the same transaction, or before the text is gi
 - a row written for a conversation that was there before it: `EARLIER` (1970). Every
   `create` of a row must say which it is.
 
-`take_beginning` never moves a beginning forward. An ordinary run writes nothing.
+`take_beginning` never moves a beginning forward and writes only a change. An ordinary run writes nothing.
 No route, metadata or client sets or reads these columns.
 
 ## Scheduled-task lifecycle
