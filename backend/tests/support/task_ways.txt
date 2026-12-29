@@ -211,6 +211,8 @@ app/gateway/account_data/delete.py: _purge_search_rows with_data
 app/gateway/account_data/removal.py: Removal._named Removal._nobodys Removal._theirs _still_used
 app/gateway/account_data/selection.py: _ended _locks _only_theirs _that_name_chats _unused_definition allowed in_chats_of_nobody still_shared
 app/gateway/account_export.py: AccountExportService._conversations AccountExportService._schedules _telegram_synths
+# The person's own facts even after access ends. Only the synth's name depends on access.
+app/gateway/account_export.py: synth_memory_export_document
 app/gateway/auth/account_holds.py: return_grants
 app/gateway/auth/account_work.py: AccountWork._ever_ran AccountWork._occurrences Reach _everything_left parts_still_running
 h/agent_instances/ownership.py: conversations_left_empty hand_over
@@ -237,6 +239,9 @@ h/agent_instances/file_recovery.py: _synth
 h/agent_instances/jobs.py: _stands claim_conversation
 h/agent_instances/memory.py: InstanceMemory._admitted execution_memory_enabled
 h/agent_instances/owner_gate.py: require_owner
+# Private facts require a conversation that has always been the requester's alone.
+# Assignments are excluded. The copy checks the same rule again and reads no task content.
+h/agent_instances/person_memory.py: held_by_copy may_use
 h/agent_instances/runtime.py: requester_can_manage
 h/agent_instances/service.py: AgentInstances._enroll AgentInstances.creator_or_owner AgentInstances.get AgentInstances.list AgentInstances.owned AgentInstances.require_owner AgentInstances.space_audience_admission
 h/persistence/mcp_tasks/sql.py: _lock_current_thread_incarnation _matches_current_thread_incarnation
