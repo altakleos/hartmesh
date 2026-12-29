@@ -14,7 +14,6 @@ Only the sender can answer a service in a shared chat.
 **Runtime**:
 - In `make dev`, Docker dev and production, Gateway runs `RunManager` + `run_agent()` + `StreamBridge` (`packages/harness/deerflow/runtime/`). Nginx rewrites `/api/langgraph/*` to Gateway's `/api/*` routers.
 - Managed resident startup, admission and shutdown: [registry rules](docs/RESIDENT_REGISTRY.md).
-- Only the served app calls `gc.freeze()`, once, right before it takes requests (`app/gateway/app.py`).
 - `models/response_view.py` hides routing before replay for everyone. Stored replies and usage show recorded choices outside admin sessions.
 - Multi-mode `messages-tuple` batches `write_file` and `str_replace` arguments with bounded size. Other frames flush batches. Full `values` snapshots are optional. Single-mode sends each chunk.
 - Keep `stream_subgraphs` SSE namespaces (`values|<ns>`) to avoid overwriting SDK threads (#4399). Delegates inherit the parent checkpoint namespace. File batching, subagent event storage and failure detection consume root frames only. Web uses root `task_*` without subgraph streaming.
