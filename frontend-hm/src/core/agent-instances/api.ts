@@ -3,7 +3,13 @@ import { awaitAbortable } from "@/core/api/abort";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 import type { ExecutionReason } from "@/core/features/api";
-import type { UserMemory } from "@/core/memory/types";
+import { listQuery } from "@/core/memory/items";
+import type {
+  MemoryItemAnswer,
+  MemoryList,
+  MemoryListQuery,
+  UserMemory,
+} from "@/core/memory/types";
 
 import type { SynthView } from "./synths";
 
@@ -208,15 +214,25 @@ export function getInstanceMemory(id: string, signal?: AbortSignal) {
   return request<UserMemory>(`${base(id)}/memory`, { signal });
 }
 
+export function listInstanceMemoryItems(
+  id: string,
+  query: MemoryListQuery,
+  signal?: AbortSignal,
+) {
+  return request<MemoryList>(`${base(id)}/memory/items?${listQuery(query)}`, {
+    signal,
+  });
+}
+
 export function createInstanceFact(
   id: string,
   content: string,
   signal?: AbortSignal,
 ) {
-  return write<unknown>(
-    `${base(id)}/memory/facts`,
+  return write<MemoryItemAnswer>(
+    `${base(id)}/memory/facts?answer=item`,
     "POST",
-    { content },
+    { content, category: "preference" },
     signal,
   );
 }
@@ -226,8 +242,8 @@ export function deleteInstanceFact(
   factId: string,
   signal?: AbortSignal,
 ) {
-  return request<unknown>(
-    `${base(id)}/memory/facts/${encodeURIComponent(factId)}`,
+  return request<MemoryItemAnswer>(
+    `${base(id)}/memory/facts/${encodeURIComponent(factId)}?answer=item`,
     { method: "DELETE", signal },
   );
 }

@@ -505,6 +505,8 @@ export function createEnUS(product: string): Translations {
         "That is too large for a memory import. Paste the text of a file made with Export memory.",
       memoryInvalid:
         "That is not a memory export. Paste the text of a file made with Export memory.",
+      memoryImportTooMany: (limit) =>
+        `This file has more facts than this memory can hold (${limit}).`,
       create: {
         nameInvalid: "Use a name of 1 to 128 characters.",
         roleBlank: "Blank brief",
@@ -654,12 +656,22 @@ export function createEnUS(product: string): Translations {
       fact: "New fact",
       addFact: "Add fact",
       removeFact: "Remove fact",
+      removeFactTitle: "Remove this fact?",
+      removeFactDescription:
+        "It is removed at once and cannot be brought back. Conversations keep what was said in them.",
       clearMemory: "Clear memory",
       exportMemory: "Export memory",
       importMemory: "Import memory",
       replaceMemory: "Replace memory",
       confirmMemory: (name) =>
         `This changes everything ${name} remembers and cannot be undone.`,
+      clearMemoryTitle: (name) => `Clear ${name}'s memory?`,
+      clearMemoryDescription: (name, count) =>
+        `${
+          count === 0
+            ? "There are no facts here now."
+            : `This removes ${count} ${count === 1 ? "fact" : "facts"}. It cannot be undone.`
+        } ${name}'s conversations, library and tasks are not touched.`,
       operationError: "That did not work. Refresh the page, then try again.",
       memoryUnavailable: (name) =>
         `${name}'s memory cannot be shown right now.`,
@@ -2986,7 +2998,7 @@ export function createEnUS(product: string): Translations {
           "This page is not available to you. Ask an administrator.",
       },
       customAgents: {
-        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. Most people need only synths.",
+        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files of its own, and only you use it. Most people need only synths.",
         open: "Open custom agents",
       },
       memory: {
@@ -3002,11 +3014,20 @@ export function createEnUS(product: string): Translations {
         clearAll: "Forget everything",
         clearWarning:
           "Removes the summary and every fact. This cannot be undone.",
+        clearFactsWarning: "Removes every fact. This cannot be undone.",
+        showMore: "Show more",
+        full: "This memory is full. To make room for new facts, the ones that were not used for the longest time are removed. To keep the others, remove what you no longer need.",
+        fullByHand:
+          "This memory is full, and nothing new is remembered. Remove facts you no longer need.",
+        matches: (count) => `${count} ${count === 1 ? "match" : "matches"}`,
+        shown: (count, found) => `Showing ${count} of ${found}`,
+        importedRow: (date) => `Imported by you · ${date}`,
+        before: (date, text) => `Before ${date}: ${text}`,
         clearAllConfirmTitle: `Forget everything ${product} remembers about you?`,
         clearAllSuccess: "Everything is forgotten.",
         factDeleteConfirmTitle: "Delete this fact?",
         factDeleteConfirmDescription:
-          "It is removed at once and cannot be brought back.",
+          "It is removed at once and cannot be brought back. Your conversations keep what was said in them.",
         factDeleteSuccess: "Deleted.",
         factContentLabel: `What ${product} should remember`,
         factValidationContent: `Write what ${product} should remember.`,
@@ -3016,6 +3037,7 @@ export function createEnUS(product: string): Translations {
         searchPlaceholder: "Search what is remembered",
         noMatches: "Nothing matches.",
         loadFailed: "Memory could not be loaded.",
+        factGone: "This fact is no longer there.",
         changeUnconfirmed:
           "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
         addAction: "Add",
@@ -3023,12 +3045,14 @@ export function createEnUS(product: string): Translations {
         deleteAction: "Delete fact",
         openConversation: "Open the conversation",
         unknownDate: "date unknown",
-        clearAllConfirmDescription: (count) =>
-          `This removes the summary and ${count} ${count === 1 ? "fact" : "facts"}. It cannot be undone. Your conversations, your files and what your synths remember are not touched.`,
+        clearAllConfirmDescription: (count, summary) =>
+          `This removes ${summary ? "the summary and " : ""}${count} ${count === 1 ? "fact" : "facts"}. It cannot be undone. Your conversations, your files and what your synths remember are not touched.`,
         manualRow: (date) => `Added by you · ${date}`,
         conversationRow: (date) => `From a conversation · ${date}`,
-        manualOrigin: (date) => `Added by you on ${date}.`,
-        conversationOrigin: (date) => `From a conversation on ${date}.`,
+        manualOrigin: (date, agent) =>
+          `Added by you on ${date}${agent ? ` · ${agent}` : ""}.`,
+        conversationOrigin: (date, agent) =>
+          `From a conversation on ${date}${agent ? ` · ${agent}` : ""}.`,
         tryAgain: "Try again",
         markdown: {
           overview: "Overview",

@@ -5,6 +5,7 @@ import {
   connection,
   memberService,
 } from "../fixtures/connection-rows";
+import { memoryStandIn } from "../fixtures/memory-stand-in";
 
 import { connections, CONNECTIONS, listPage } from "./utils/connections";
 import { sideways } from "./utils/low-rows";
@@ -325,16 +326,8 @@ for (const [name, opener, window] of [
   }) => {
     const state = await start(page);
     // A failure here would ask who is signed in, and the event below with it.
-    await page.route("**/api/memory", (route) =>
-      route.fulfill({
-        json: {
-          version: "1",
-          lastUpdated: "",
-          user: {},
-          history: {},
-          facts: [],
-        },
-      }),
+    await page.route("**/api/memory/items*", (route) =>
+      route.fulfill({ json: memoryStandIn([]).list(new URLSearchParams()) }),
     );
     await page.goto("/workspace/chats/new");
     await openSettingsFromMenu(page);
