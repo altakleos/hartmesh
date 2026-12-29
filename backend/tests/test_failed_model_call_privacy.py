@@ -44,7 +44,7 @@ from deerflow.runtime.runs.schemas import RunStatus
 
 THREAD = "thread-words"
 KEYS = (SIGNED_KEY, PLAIN_KEY, secret("co"))
-REJECTED = "Signed Model did not accept this message. Change it and send it again."
+REJECTED = "Signed Model did not accept this message. Change it, choose another model, or start a new chat."
 
 
 def _texts(value, seen=None) -> list[str]:

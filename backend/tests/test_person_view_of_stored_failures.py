@@ -22,15 +22,23 @@ from test_thread_messages_page import _make_app
 from test_threads_router import _PermissiveThreadMetaStore, _ThreadTestRunManager
 
 from app.gateway.auth.models import User
+from app.gateway.person_view_of_errors import person_view_of_run_error
 from app.gateway.routers import thread_runs, threads
 from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
-from deerflow.models.call_failures import UNANSWERED, person_view_of_messages
+from deerflow.models.call_failures import UNANSWERED, person_view_of_messages, person_view_of_subagent_error
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 
 MASKED = "sk-proj-****************************abcd"
 WORDS = f"Incorrect API key provided: {MASKED}. You can find your API key at the company's page."
 CLASS = "ExampleCorpAuthenticationError"
-NEW_SENTENCE = "large did not accept this message. Change it and send it again."
+NEW_SENTENCE = "large did not accept this message. Change it, choose another model, or start a new chat."
+EARLIER_SENTENCE = "large did not accept this message. Change it and send it again."
+
+
+@pytest.mark.parametrize("stored", [NEW_SENTENCE, EARLIER_SENTENCE])
+def test_a_stored_refusal_is_read_as_written_in_either_wording(stored):
+    assert person_view_of_run_error(stored, administrator=False) == stored
+    assert person_view_of_subagent_error(stored) == stored
 
 
 @pytest.mark.parametrize("field", [["string", "null"], {"kind": "number"}, "task_failed"])

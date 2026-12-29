@@ -50,7 +50,10 @@ tests keep DeerFlow's class. With no chain the lead agent's
   `error_type` `model_failure`, and one sentence as content and
   `error_detail`: "No AI model can answer right now. Your message is kept
   here. Ask an administrator.", or "{model} did not accept this message.
-  Change it and send it again." for the asked model's own rejection. A
+  Change it, choose another model, or start a new chat." for the asked
+  model's own rejection (chat apps end it "or send /new to start a new
+  one"; `is_sentence` still reads the earlier "Change it and send it
+  again.", which stored errors hold). A
   stand-in's rejection is told so only if each earlier place of the line
   rejected too, in the earliest's words; after any other failure or a
   place passed over (breaker open, run moved on), the first sentence, with
