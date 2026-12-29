@@ -801,14 +801,15 @@ async def test_a_synths_memory_in_a_service_is_renewed_by_a_clearing_alone(potte
 
 @pytest.mark.parametrize("whose", ["synth", "person"])
 async def test_a_backend_that_says_nothing_in_place_of_an_error_is_asked_again(pottery, monkeypatch, whose):
-    from deerflow.agent_instances.admitted_memory import AdmittedMemory
+    from _named_memory_backend import NamedMemoryBackend
+
     from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 
     monkeypatch.setattr(copies, "_SETTLED_AFTER", timedelta(0))
     if whose == "synth":
         await pottery.use(INVENTED)
         await pottery.tell(KILN)
-        chat, owner = await Conversation(pottery).turn(), AdmittedMemory
+        chat, owner = await Conversation(pottery).turn(), NamedMemoryBackend
         await pottery.clear()
         await pottery.tell(SHELF)
     else:
