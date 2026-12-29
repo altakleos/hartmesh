@@ -178,6 +178,8 @@ context.
 for a start by one person with nothing of anybody else's in it, and for a branch of
 such a one that only they were ever in. A new way to make a conversation passes
 `starts_empty` only if nothing is copied in; empty (older rows) counts as not alone.
+True covers the beginning only: whoever relies on it also checks, at that moment,
+that nobody else was ever a participant and that every run is that person's.
 `conversation_people.py` adds, leaves and ends one, locking thread then synth;
 `requester_id`, `runs.user_id` and `threads_meta.user_id` never admit a reader.
 Anyone in a conversation stops a reply in it. Only a message's sender changes or
