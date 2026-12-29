@@ -59,6 +59,8 @@ DROPPED_BEYOND_ADDED = 10
 USED_AGAIN_AFTER = timedelta(days=1)
 # More ids than this are looked for by reading the whole memory.
 _BY_ID = 500
+# Earlier than any message, and a time that both databases and every clock's zone can hold.
+_LONG_AGO = "1970-01-01T00:00:00+00:00"
 # How many items ``take_out_person`` looks at in one transaction.
 _NAMING_AT_ONCE = 200
 
@@ -552,9 +554,14 @@ def _holds(origin: Origin, learned: bool) -> bool:
     return not learned or origin.kind == PERSON
 
 
+def _held_from(origin: Origin) -> str:
+    """Since when a text from there is held. What was said at an unknown time is held against all but a person whose time is known."""
+    return origin.at or _LONG_AGO
+
+
 def _from_there(origin: Origin, held: Held, *, learned: bool) -> dict[str, Any]:
     """What the host keeps of a new item: where it comes from, and since when it is held."""
-    return {"origin": _told(origin, held), **({"heldSince": origin.at} if _holds(origin, learned) else {})}
+    return {"origin": _told(origin, held), **({"heldSince": _held_from(origin)} if _holds(origin, learned) else {})}
 
 
 def _held_against(whole: Mapping[str, Any], origin: Origin, *, restates: bool = False) -> bool:
@@ -643,7 +650,8 @@ def _take_origin(whole: Mapping[str, Any], origin: Origin, held: Held, *, learne
     """The item now comes from there, with the same text."""
     taken = {**whole, "origin": _told(origin, held), "source": _source_of(origin, learned)}
     if _holds(origin, learned):
-        taken["heldSince"] = max(origin.at, whole.get("heldSince") or origin.at, key=_when)
+        since = _held_from(origin)
+        taken["heldSince"] = max(since, whole.get("heldSince") or since, key=_when)
     if origin.kind == HAND:
         taken[BY_HAND] = True
     return taken
@@ -668,7 +676,7 @@ def add_item(
     """Add an item, unless its text is there.
 
     Then a page's act and a person's newer message still make it theirs; anybody else
-    changes nothing. *learned* is for the step that learns from a conversation: an old text
+    changes nothing, but what a person has said at any time is held. *learned* is for the step that learns from a conversation: an old text
     of an item is not a new item to it, but either *covered* by what the item says now or
     the item said again. *fresh*: the caller has looked, and no item says or said this.
     *more*: further fields of the contract. With *limit* the longest
@@ -686,6 +694,9 @@ def add_item(
             _changed(session, held.row, at)
         elif learned:
             row.used_at = at
+            if origin.kind == PERSON and "heldSince" not in whole:
+                # Somebody has said it all the same, so another reply does not change it.
+                row.held_since = _when(_held_from(origin))
             session.flush()
         return Done(THERE, row.id)
     if learned and not fresh and (row := once_said(session, held.memory, key)) is not None:
@@ -728,7 +739,8 @@ def change_item(
     more: Mapping[str, Any] = MappingProxyType({}),
 ) -> Done:
     """Change an item; its old text is kept with it. ``KeyError`` if there is none; a conflict if it has another *revision*.
-    *more*: further fields of the contract, which belong to the new text.
+    *more*: further fields of the contract, which belong to the new text. No ``sourceError``: a run
+    is given it as what to avoid, and here it would tell of the old text.
 
     If another item has the new text already, this one goes into it. *learned*: a held item
     is changed only by what a person said after it was held; if the new text only
@@ -756,7 +768,7 @@ def change_item(
             # What was known of the old text only.
             for name in ("sourceError", "origins", "expected_valid_days", "lastConfirmedAt", "confirmationCount"):
                 after.pop(name, None)
-            after.update(more)
+            after.update({name: value for name, value in more.items() if name != "sourceError"})
             after["earlier"] = _old_texts(*whole.get("earlier", ()), _replaced(whole, _told(origin, held)), without=key)
     if after == before:
         return Done(THERE, item_id)
@@ -772,7 +784,7 @@ def _merge(session, held, row, twin, *, origin, scope, at, category, confidence,
     if origin.kind == HAND or (origin.kind == PERSON and _newer(origin, whole["origin"])):
         after = _take_origin(after, origin, held, learned=learned)
         after["origins"] = [*whole.get("origins", ()), whole["origin"]][-OTHER_ORIGINS:]
-    held_since = [moment for moment in (after.get("heldSince"), gone.get("heldSince"), origin.at if _holds(origin, learned) else None) if moment]
+    held_since = [moment for moment in (after.get("heldSince"), gone.get("heldSince"), _held_from(origin) if _holds(origin, learned) else None) if moment]
     if held_since:
         after["heldSince"] = max(held_since, key=_when)
     if BY_HAND in gone:
@@ -801,11 +813,14 @@ def remove_item(session: Session, held: Held, item_id: str, *, origin: Origin, r
         return Done(REFUSED, item_id)
     session.delete(row)
     if not over and (not learned or origin.kind == PERSON):
-        said = at if not learned else _moment(origin.at, at)
-        # Neither goes back, whatever a clock says.
-        held.row.deleted_at, held.row.deleted_said_at = max(at, held.row.deleted_at or at), max(said, held.row.deleted_said_at or said)
+        note_deletion(held, at=at, said=at if not learned else _moment(origin.at, at))
     _changed(session, held.row, at)
     return Done(REMOVED, item_id)
+
+
+def note_deletion(held: Held, *, at: datetime, said: datetime) -> None:
+    """When something was deleted, and when somebody asked for that. Neither goes back, whatever a clock says."""
+    held.row.deleted_at, held.row.deleted_said_at = max(at, held.row.deleted_at or at), max(said, held.row.deleted_said_at or said)
 
 
 # --- a deleted account in the items of synths --------------------------------------------------

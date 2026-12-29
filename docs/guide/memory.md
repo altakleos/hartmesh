@@ -191,8 +191,9 @@ A synth's memory records the origin of a fact: the person, the time and the conv
 or the account that typed or imported it. The
 owner sees `manual` for facts that were typed or imported and `conversation` or
 `assignment` for all others, never who or which conversation. A corrected fact keeps its
-id and its last five texts, whoever corrects it, and so does a fact that automatic
-extraction merges from several, under a new id. The owner sees these texts, and a download
+id and its last five texts, whoever corrects it. If automatic extraction merges several
+facts, the merged one has a new id and keeps their earlier texts, the last five of them.
+The owner sees these texts, and a download
 holds them; the synth does not get them in a prompt, a search or a tool. Deleting a fact
 erases them too. Facts the owner
 typed or corrected are marked (`byHand`) in the owner's view and in a download, and
@@ -210,16 +211,24 @@ numbers to your own `memory_update` prompt too. A synth learns no user or histor
 
 What automatic extraction may change in a synth's memory depends on who said what, and when:
 
-- To change or remove a fact that somebody said, typed, corrected or imported takes a later
-  message of a person. The synth's own replies, and messages without a time, do not change it.
+- To correct or take back a fact that somebody said, typed, corrected or imported takes a
+  later message of a person. The synth's own replies, and messages without a time, do not
+  change it.
+- Unless somebody typed or corrected it on a page, such a fact can still change without a
+  message. The review by age, which is on by default, can remove it, and so can making room
+  for new facts. Optional merging can rewrite it together with others, but not where it
+  rests on a reply.
 - A text that was corrected returns only with a person's message from after the correction.
 - After a fact is deleted, or a person has it forgotten, conversations that began before that
   add only what a person says in them afterwards. The same holds after the memory is cleared,
   except that a conversation started by a timed task goes on teaching from new messages. An
   assignment counts from when it was written, not from when its work starts.
-- If a fact changes while the model is answering, what the answer says of that fact is left out.
-- A branch teaches only what is said in it, not the messages it was made with. A synth
-  learns nothing from somebody without an account, nor from its replies to them.
+- If a fact changes or goes while the model is answering, the answer still counts for it
+  where a person said so later than that; the rest of what it says of that fact is left out.
+- A branch teaches only what is said in it, not the messages it was made with.
+- A synth learns nothing from comments of people on GitHub who have no account here, nor
+  from its replies to them. Messages from a chat app whose sender has linked no
+  account are learned like replies of the synth, not as a person's word.
 
 A full synth's memory makes room for a fact that is added by its owner or a tool, but
 never by dropping one that the owner typed. When only such facts are left, nothing is

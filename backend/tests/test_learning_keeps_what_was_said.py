@@ -115,6 +115,12 @@ async def corrected(memory):
     return item_id
 
 
+def during(memory, act):
+    """Do this once while the model reads."""
+    loop, left = asyncio.get_running_loop(), [act]
+    memory.model.during = lambda: [asyncio.run_coroutine_threadsafe(left.pop()(), loop).result(30) for _ in left[:]]
+
+
 # --- the table ---------------------------------------------------------------------------------
 
 
@@ -159,6 +165,11 @@ CASES = {
     "a person said it at an unknown time": Case([HumanMessage(content="Pier 12", id="m1"), reply("Fine")], instead(THIRD_PIER, 1)),
     "only the reply says another text": Case([person("Which pier?"), reply(THIRD_PIER)], instead(THIRD_PIER, 2)),
     "no message says it": Case([person("Which pier?"), reply("Hm")], instead(THIRD_PIER)),
+    "no message says the old text": Case([person("Which pier?"), reply("Hm")], only(OLD_PIER)),
+    "no message says the old text in other words": Case([person("Which pier?"), reply("Hm")], only("Pier 4 has the ferry", restates=...)),
+    "no message says the old text instead": Case([person("Which pier?"), reply("Hm")], instead(OLD_PIER)),
+    "a timed task still says the old text": Case([person(OLD_PIER, kind=SENDER_KIND_HOST), reply("Fine")], only(OLD_PIER, 1), more={"began_as": "launch"}),
+    "a timed task corrects it to the old text": Case([person(OLD_PIER, kind=SENDER_KIND_HOST), reply("Fine")], instead(OLD_PIER, 1), more={"began_as": "launch"}),
     "the host says it": Case([person("Pier 12", kind=SENDER_KIND_HOST), reply("Fine")], instead(THIRD_PIER, 1)),
     "somebody unknown says it": Case([person("Pier 12", kind=SENDER_KIND_UNKNOWN), reply("Fine")], instead(THIRD_PIER, 1)),
     "the reply says the old text": Case([person("Which pier?"), reply(OLD_PIER)], only(OLD_PIER, 2)),
@@ -166,6 +177,10 @@ CASES = {
     "the reply replaces it by the old text": Case([person("Which pier?"), reply(OLD_PIER)], instead(OLD_PIER, 2)),
     "a person says the old text is true after all": Case([person("It is 4 after all"), reply("Fine")], only(OLD_PIER, 1), OLD_PIER, (NEW_PIER,), "m1"),
     "a person says so and the model names the item": Case([person("It is 4 after all"), reply("Fine")], only("Pier 4 has the ferry", 1, restates=...), "Pier 4 has the ferry", (OLD_PIER, NEW_PIER), "m1"),
+    "a person corrects only how it is written": Case([person("PIER 9"), reply("Fine")], instead(NEW_PIER.upper(), 1), NEW_PIER.upper(), message="m1"),
+    "the reply writes it in another way": Case([person("Which pier?"), reply(NEW_PIER.upper())], instead(NEW_PIER.upper(), 2)),
+    "a person wrote it in another way before": Case([person("PIER 9", at=-5), reply("Fine")], instead(NEW_PIER.upper(), 1)),
+    "a person only repeats it in capitals": Case([person("PIER 9"), reply("Fine")], only(NEW_PIER.upper(), 1), message="m1"),
     "a person says so and the model replaces the item": Case([person("It is 4 after all"), reply("Fine")], instead(OLD_PIER, 1), OLD_PIER, (NEW_PIER,), "m1"),
     "a person denies the old text": Case([person("Not 4"), reply("Fine")], lambda _item: {"newFacts": []}),
     "a person said the old text before the correction": Case([person("It is 4", at=-5), reply("Fine")], only(OLD_PIER, 1)),
@@ -174,6 +189,9 @@ CASES = {
     "the reply repeats what it says": Case([person("Which pier?"), reply(NEW_PIER)], only(NEW_PIER, 2)),
     "the reply repeats it in other words": Case([person("Which pier?"), reply("At pier 9")], only("Pier 9 has the ferry", 2, repeats=...)),
     "an earlier word repeats what it says": Case([person("Pier 9", at=-5), reply("Fine")], only(NEW_PIER, 1)),
+    "a person says the old text and the model calls it a repeat": Case([person("It is 4 after all"), reply("Fine")], only(OLD_PIER, 1, repeats=...), OLD_PIER, (NEW_PIER,), "m1"),
+    "the reply says the old text and the model calls it a repeat": Case([person("Which pier?"), reply(OLD_PIER)], only(OLD_PIER, 2, repeats=...)),
+    "a person says it anew with a note on the error": Case([person("No, 12"), reply("Fine")], only(THIRD_PIER, 1, restates=..., sourceError="It was never 9"), THIRD_PIER, (OLD_PIER, NEW_PIER), "m1"),
     "what it says now covers a shorter text": Case([person("A ferry leaves there"), reply("Fine")], only("A ferry leaves there", 1, restates=..., covered=True)),
     "what it says now covers the old text": Case([person("It is 4"), reply("Fine")], only(OLD_PIER, 1, covered=True)),
     "a person wants it forgotten": Case([person("Forget that"), reply("Fine")], without(1, why="taken_back"), None, deleted=NOW + timedelta(minutes=5)),
@@ -189,7 +207,7 @@ CASES = {
 async def test_a_corrected_item_and_one_conversation(memory, case):
     item_id = await corrected(memory)
     [before] = await memory.items()
-    thread = await memory.talk(case.messages, lambda shown: case.answer(pier(shown)))
+    thread = await memory.talk(case.messages, lambda shown: case.answer(pier(shown)), **case.more)
     items, row = await memory.items(), await memory.row()
     assert row.deleted_said_at == case.deleted and (row.deleted_at is None) is (case.deleted is None)
     if case.says is None:
@@ -198,13 +216,14 @@ async def test_a_corrected_item_and_one_conversation(memory, case):
     [item] = items
     assert (item["id"], item["content"], tuple(old["text"] for old in item["earlier"])) == (item_id, case.says, case.before)
     assert item["byHand"] is True, "what a page typed stays marked, whoever changes or repeats it"
+    assert "sourceError" not in item
     if case.message is None:
         assert item == before
         return
     at = minute(5)
     assert item["origin"] == {"kind": "person", "at": at, "by": {"id": "bob", "name": "bob@example.com"}, "thread": thread, "message": case.message}
     assert item["heldSince"] == at
-    if case.says != NEW_PIER:
+    if case.says.upper() != NEW_PIER.upper():
         last = item["earlier"][-1]
         assert last["text"] == NEW_PIER and last["origin"]["kind"] == "hand" and last["changed"]["message"] == "m1"
 
@@ -238,7 +257,8 @@ async def test_a_correction_keeps_the_item_and_begins_its_age_anew(memory):
     # From a reply: another one may correct it again.
     assert item["origin"]["kind"] == "reply" and "heldSince" not in item and item["earlier"][0]["text"] == OLD_PIER
     assert item["title"] != before["title"] and item["createdAt"] > before["createdAt"] and "lastConfirmedAt" not in item
-    assert (item["sourceError"], item["expected_valid_days"]) == ("The poster was old", 40)
+    # A run is given such a note as something to avoid, and this one can hold the old text.
+    assert "sourceError" not in item and item["expected_valid_days"] == 40
     async with memory.pottery.sf() as session:
         assert (await session.scalar(select(MemoryItemRow.review_at))) is None
 
@@ -260,6 +280,18 @@ async def test_a_refused_correction_stores_its_text_nowhere_and_a_twin_takes_wha
     items = {item["id"]: item for item in await memory.items()}
     assert free not in items and sorted(item["content"] for item in items.values()) == ["The ferry leaves from pier 9", "The kiosk sells tea"]
     assert [old["text"] for old in items[twin]["earlier"]] == ["The kiosk sells ice"]
+
+
+@pytest.mark.asyncio
+async def test_what_a_person_corrected_to_the_text_of_a_replys_item_is_held_there(memory):
+    twin = await memory.add(NEW_PIER, Origin(REPLY, LONG_BEFORE.isoformat(), message="r0"), learned=True)
+    await memory.add(OLD_PIER, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    await memory.talk([person("It is 9"), reply("Fine")], lambda shown: instead(NEW_PIER, 1)(shown.facts[OLD_PIER]))
+    before = await memory.items()
+    assert [(item["id"], item["content"], item["heldSince"], [old["text"] for old in item["earlier"]]) for item in before] == [(twin, NEW_PIER, minute(5), [OLD_PIER])]
+    for text in (OLD_PIER, THIRD_PIER):
+        await memory.talk([person("Which pier?", at=1), reply(text)], lambda shown, text=text: instead(text, 2)(shown.facts[NEW_PIER]))
+        assert await memory.items() == before
 
 
 @pytest.mark.asyncio
@@ -308,6 +340,19 @@ async def test_an_old_text_leads_to_its_own_item_whatever_item_the_model_names(m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("number,covered,left", [(1, False, 1), (1, True, 2), (2, False, 2)], ids=["a person", "covered", "a reply"])
+async def test_an_item_that_is_to_say_again_what_another_one_says_goes_into_that_one(memory, number, covered, left):
+    item_id, twin = await corrected(memory), await memory.add("Pier 4 has the ferry", Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    await memory.talk([person("It is 4 after all"), reply("Fine")], lambda shown: only("Pier 4 has the ferry", number, restates=..., covered=covered)(pier(shown)))
+    items = {item["id"]: item for item in await memory.items()}
+    assert len(items) == left and items[twin]["content"] == "Pier 4 has the ferry"
+    if left == 1:
+        assert [old["text"] for old in items[twin]["earlier"]] == [OLD_PIER, NEW_PIER] and items[twin]["heldSince"] == minute(5)
+    else:
+        assert items[item_id]["content"] == NEW_PIER
+
+
+@pytest.mark.asyncio
 async def test_what_is_to_be_forgotten_goes_also_if_the_answer_says_it_anew(memory):
     """Whether it may go rests on how it was held before the save, which this message would hold anew."""
     await memory.add(SCALES, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
@@ -315,39 +360,117 @@ async def test_what_is_to_be_forgotten_goes_also_if_the_answer_says_it_anew(memo
     assert await memory.items() == [] and (await memory.row()).deleted_said_at == NOW + timedelta(minutes=5)
 
 
-#: What an answer to pier 4 makes of the item, unless its text became another one meanwhile.
+#: What an answer to pier 4 makes of it, by the number of the message that says so: as the model was
+#: shown the item, and if its text became another one meanwhile.
+IN_OTHER_WORDS = "Pier 4 has the ferry"
 MEANWHILE = {
-    "over": (without(1, why="over"), None),
-    "taken back": (without(1, why="taken_back"), None),
-    "replaced": (instead(THIRD_PIER, 1), THIRD_PIER),
-    "restated": (only(THIRD_PIER, 1, restates=...), THIRD_PIER),
-    "repeated": (only("Pier 4 has the ferry", 1, repeats=...), OLD_PIER),
+    "over": (lambda *said: without(*said, why="over"), None, None),
+    "taken back": (lambda *said: without(*said, why="taken_back"), None, None),
+    "replaced": (lambda *said: instead(THIRD_PIER, *said), THIRD_PIER, THIRD_PIER),
+    "restated": (lambda *said: only(THIRD_PIER, *said, restates=...), THIRD_PIER, THIRD_PIER),
+    "covered": (lambda *said: only(IN_OTHER_WORDS, *said, restates=..., covered=True), OLD_PIER, IN_OTHER_WORDS),
+    "repeated": (lambda *said: only(IN_OTHER_WORDS, *said, repeats=...), OLD_PIER, IN_OTHER_WORDS),
 }
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("changed", ["on the page", "by the tool", None], ids=str)
-@pytest.mark.parametrize("answer,then", MEANWHILE.values(), ids=MEANWHILE)
-async def test_an_answer_to_a_text_that_changed_meanwhile_does_nothing(memory, answer, then, changed):
-    """The message is later than any change here, so that no time holds the answer up."""
+@pytest.mark.parametrize("changed", ["on the page", "by the tool", "by a reply", None], ids=str)
+@pytest.mark.parametrize("answer,then,then_too", MEANWHILE.values(), ids=MEANWHILE)
+async def test_only_a_persons_later_words_count_for_a_text_that_changed_meanwhile(memory, answer, then, then_too, changed):
+    """The first two answers were to another text. The message of the last one is later than any change here."""
     item_id = await memory.add(OLD_PIER, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
-    loop, runtime, late = asyncio.get_running_loop(), in_a_reply(await memory.pottery.run(BOB)), LATER_THAN_ANY
-    held = []
+    runtime, held = in_a_reply(await memory.pottery.run(BOB)), []
 
     async def change():
         if changed == "on the page":
             assert (await memory.pottery.ask("PATCH", f"/facts/{item_id}", json={"content": NEW_PIER})).status_code == 200
-        elif changed:
+        elif changed == "by the tool":
             assert "error" not in await memory.pottery.tool(runtime, tools.memory_update_tool, item_id, NEW_PIER)
-        held.extend(await memory.items())
+        elif changed:
+            await memory.write(memory_items.change_item, item_id, content=NEW_PIER, origin=Origin(REPLY, minute(1)), learned=True)
+        held[:] = await memory.items()
 
-    memory.model.during = lambda: asyncio.run_coroutine_threadsafe(change(), loop).result(30)
-    await memory.talk([person("It is 12", at=late), reply("Fine")], lambda shown: answer(shown.facts[OLD_PIER]))
-    items = await memory.items()
+    messages = [person("It is 12", at=LATER_THAN_ANY), reply("Fine")]
     if changed:
-        assert items == held and items[0]["content"] == NEW_PIER
-    else:
-        assert [item["content"] for item in items] == ([then] if then else []) and items != held
+        for numbers in ([2], []):
+            during(memory, change)
+            await memory.talk(messages, lambda shown, numbers=numbers: answer(*numbers)(next(iter(shown.facts.values()))))
+            assert await memory.items() == held and held[0]["content"] == NEW_PIER
+            async with memory.pottery.sf() as session, session.begin():
+                await session.execute(update(MemoryItemRow).values(text=OLD_PIER, same=memory_items.same_text(OLD_PIER), earlier=None))
+    during(memory, change)
+    await memory.talk(messages, lambda shown: answer(1)(next(iter(shown.facts.values()))))
+    items, says = await memory.items(), then_too if changed else then
+    assert [item["content"] for item in items] == ([says] if says else [])
+    if says and changed:
+        assert items[0]["id"] == item_id and items[0]["earlier"][-1]["text"] == NEW_PIER
+
+
+@pytest.mark.asyncio
+async def test_what_somebody_said_between_two_words_of_a_person_does_not_hide_the_later_one(memory):
+    """Two conversations are learned from at once, and the earlier word is stored first."""
+    item_id = await memory.add(OLD_PIER, Origin(PERSON, LONG_BEFORE.isoformat(), by_id="alice"), learned=True)
+    during(memory, lambda: memory.write(memory_items.change_item, item_id, content=NEW_PIER, origin=Origin(PERSON, minute(6), by_id="alice"), learned=True))
+    # Said before that: it stays.
+    await memory.talk([person("No, 12"), reply("Fine")], lambda shown: instead(THIRD_PIER, 1)(shown.facts[OLD_PIER]))
+    assert [item["content"] for item in await memory.items()] == [NEW_PIER]
+    during(memory, lambda: memory.write(memory_items.change_item, item_id, content=SCALES, origin=Origin(PERSON, minute(7), by_id="alice"), learned=True))
+    await memory.talk([person("No, 12", at=8), reply("Fine")], lambda shown: instead(THIRD_PIER, 1)(shown.facts[NEW_PIER]))
+    [item] = await memory.items()
+    assert (item["id"], item["content"], [old["text"] for old in item["earlier"]]) == (item_id, THIRD_PIER, [OLD_PIER, NEW_PIER, SCALES])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("number", [1, 2, None], ids=["a person", "a reply", "no message"])
+@pytest.mark.parametrize("act", ["replaced", "restated", "repeated", "taken back", "over"])
+async def test_a_persons_words_about_an_item_that_went_meanwhile_are_kept(memory, act, number):
+    """It was over, so nobody asked to forget it."""
+    item_id = await memory.add(OLD_PIER, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    during(memory, lambda: memory.write(memory_items.remove_item, item_id, origin=Origin(REPLY, minute(1)), learned=True, over=True))
+    answer, _then, says = MEANWHILE[act]
+
+    def with_a_note(shown):
+        found = answer(*([number] if number else []))(shown.facts[OLD_PIER])
+        for entry in found["newFacts"]:
+            entry["sourceError"] = "It was never 4"
+        return found
+
+    await memory.talk([person("It is 12"), reply("Fine")], with_a_note)
+    items = await memory.items()
+    assert [item["content"] for item in items] == ([says] if says and number == 1 else [])
+    assert (await memory.row()).deleted_said_at == (NOW + timedelta(minutes=5) if act == "taken back" and number == 1 else None)
+    if items:
+        assert items[0]["heldSince"] == minute(5) and ("sourceError" in items[0]) is (act == "repeated")
+
+
+@pytest.mark.asyncio
+async def test_a_deletion_meanwhile_holds_for_what_a_person_said_before_it(memory):
+    item_id = await memory.add(OLD_PIER, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    during(memory, lambda: memory.write(memory_items.remove_item, item_id, origin=Origin(PERSON, minute(6), by_id="alice"), learned=True))
+    await memory.talk([person("It is 12"), reply("Fine")], lambda shown: instead(THIRD_PIER, 1)(shown.facts[OLD_PIER]))
+    assert await memory.items() == []
+
+
+@pytest.mark.asyncio
+async def test_what_a_person_said_at_an_unknown_time_only_a_later_person_changes(memory):
+    """However it became theirs: as a new item, as a correction, by repeating it, by merging."""
+    unknown = lambda text: [HumanMessage(content=text, id="m0"), reply("Fine")]  # noqa: E731
+    await use(memory.pottery, memory.model, **MERGING)
+    for text in ("The oven is cold", "The lamp is blue", "Shelf one is full", "Shelf two is full", "Shelf three is full"):
+        await memory.add(text, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    await memory.talk(unknown(SCALES), lambda _shown: {"newFacts": [new(SCALES, 1), new("The lamp is blue", 1)]})
+    await memory.talk(unknown("The oven is hot"), lambda shown: instead("The oven is hot", 1)(shown.facts["The oven is cold"]))
+    await memory.talk(unknown("All full"), merge("All shelves are full", "Shelf one is full", "Shelf two is full", "Shelf three is full", **{"from": [1]}))
+    before = await memory.items()
+    assert {item["content"] for item in before} == {SCALES, "The lamp is blue", "The oven is hot", "All shelves are full"}
+    assert all("heldSince" in item and "by" not in item["origin"] for item in before), "nor is it known who said it"
+    for item in before:
+        for messages in ([person("Hm?"), reply("It is not so")], [HumanMessage(content="Hm?", id="m1")] * 2):
+            for answer in (instead("Not so", 2), without(2, why="taken_back")):
+                await memory.talk(messages, lambda shown, answer=answer, text=item["content"]: answer(shown.facts[text]))
+                assert await memory.items() == before
+    await memory.talk([person("They are old"), reply("Fine")], lambda shown: instead("The scales are old", 1)(shown.facts[SCALES]))
+    assert "The scales are old" in {item["content"] for item in await memory.items()}
 
 
 @pytest.mark.asyncio
@@ -427,6 +550,8 @@ OLD_CONVERSATIONS = {
     "it is said between the request to delete and the deletion": (EARLIER, None, person(SCALES, at=9.5), 1, True),
     "a person says it since": (EARLIER, None, person(SCALES, at=11), 1, True),
     "a branch of one from before": (EARLIER, "branch", reply(SCALES), 2, False),
+    "a side chat of one from before": (EARLIER, "side_chat", reply(SCALES), 2, False),
+    "a new conversation in which one from before was read": (EARLIER, None, reply(SCALES), 2, False),
     "a launch with a text from before": (EARLIER, "launch", person(SCALES, at=11, kind=SENDER_KIND_HOST), 1, False),
     "a new conversation": (LATER, None, reply(SCALES), 2, True),
     "a new conversation and no message": (LATER, None, reply(SCALES), None, True),
@@ -438,8 +563,9 @@ OLD_CONVERSATIONS = {
 @pytest.mark.parametrize("began,began_as,message,number,learned", OLD_CONVERSATIONS.values(), ids=OLD_CONVERSATIONS)
 async def test_what_was_deleted_is_not_learned_again_from_a_conversation_that_began_before(memory, began, began_as, message, number, learned):
     await memory.set_row(deleted_at=DELETED, deleted_said_at=NOW + timedelta(minutes=9))
+    """Reading an earlier conversation moves ``began_at`` back (``test_where_a_conversation_begins.py``)."""
     messages = [message, reply("Fine")] if isinstance(message, HumanMessage) else [person("What is new?", at=11), message]
-    await memory.talk(messages, lambda _shown: {"newFacts": [new(SCALES, *([number] if number else []))]}, began=began, began_as=began_as, made=LATER if began_as == "branch" else began)
+    await memory.talk(messages, lambda _shown: {"newFacts": [new(SCALES, *([number] if number else []))]}, began=began, began_as=began_as, made=LATER)
     assert [item["content"] for item in await memory.items()] == ([SCALES] if learned else [])
 
 
@@ -494,6 +620,27 @@ async def test_a_deletion_while_a_save_waits_counts_for_it(memory):
     memory.model.during = lambda: asyncio.run_coroutine_threadsafe(on_the_page(), loop).result(30)
     await memory.talk([person("What is new?"), reply(SCALES)], lambda _shown: {"newFacts": [new(SCALES, 2)]})
     assert await memory.items() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["on the page", "by the tool", "by somebody in a conversation"])
+async def test_what_was_deleted_is_nowhere_and_an_old_conversation_does_not_bring_it_back(memory, where):
+    item_id = await corrected(memory)
+    if where == "on the page":
+        assert (await memory.pottery.ask("DELETE", f"/facts/{item_id}")).status_code == 200
+    elif where == "by the tool":
+        runtime = in_a_reply(await memory.pottery.run(BOB))
+        assert (await memory.pottery.tool(runtime, tools.memory_delete_tool, item_id))["status"] == "deleted"
+    else:
+        await memory.talk([person("Forget the ferry"), reply("Fine")], lambda shown: without(1, why="taken_back")(pier(shown)))
+    async with memory.pottery.sf() as session:
+        for table in (MemoryItemRow.__table__, AgentMemoryRow.__table__):
+            assert "ferry" not in repr((await session.execute(select(table))).all())
+    old = [person("Pier 9, before that 4", at=1), reply("Pier 9, before that 4")]
+    await memory.talk(old, lambda _shown: {"newFacts": [new(text, *numbers) for text in (NEW_PIER, OLD_PIER) for numbers in ([1], [2], [])]})
+    assert await memory.items() == []
+    await memory.talk([person("It is 9", at=LATER_THAN_ANY), reply("Fine")], lambda _shown: {"newFacts": [new(NEW_PIER, 1)]})
+    assert [item["content"] for item in await memory.items()] == [NEW_PIER]
 
 
 @pytest.mark.asyncio
@@ -583,8 +730,36 @@ async def test_a_merge_that_rests_on_a_message_names_it_and_only_joins_what_it_w
 async def test_what_a_conversation_from_before_a_deletion_adds_to_a_merge_is_not_stored(memory):
     ids = await three(memory)
     await memory.set_row(deleted_at=DELETED, deleted_said_at=DELETED)
-    await memory.talk([person("Hello"), reply("The back door")], merge("Both, and the back door", "Closed on Tuesdays", "Open late in July", **{"from": [2]}), began=EARLIER)
-    assert {item["id"] for item in await memory.items()} == set(ids)
+    texts = "Closed on Tuesdays", "Open late in July"
+    for numbers in ({"from": [2]}, {"from": []}, {}):
+        await memory.talk([person("Hello"), reply("The back door")], merge("Both, and the back door", *texts, **numbers), began=EARLIER)
+        assert {item["id"] for item in await memory.items()} == set(ids)
+    await memory.talk([person("And the back door", at=11), reply("Fine")], merge("Both, and the back door", *texts, **{"from": [1]}), began=EARLIER)
+    assert {item["content"] for item in await memory.items()} == {"Open from noon", "Both, and the back door"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("number,at", [(2, 5), (1, -45)], ids=["a reply", "an earlier word"])
+async def test_a_merge_does_not_reword_what_is_held_by_what_changes_it_in_no_other_way(memory, number, at):
+    ids = await three(memory)
+    await memory.talk([person("On Mondays?", at=at), reply("Closed on Mondays")], merge("Closed on Mondays, open from noon", "Closed on Tuesdays", "Open from noon", **{"from": [number]}))
+    assert [item["id"] for item in await memory.items()] == list(ids)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("number", [1, 2, None], ids=["a person", "a reply", "no message"])
+async def test_a_merge_takes_in_what_a_person_said_though_a_part_changed_meanwhile(memory, number):
+    """What the part said in between is kept as an old text, since what it became does not say it."""
+    _monday, _noon, late = await three(memory)
+    during(memory, lambda: memory.write(memory_items.change_item, late, content="Open late in August", origin=Origin(REPLY, minute(1)), learned=True))
+    text = "Closed on Tuesdays but for the back door, open late in July"
+    await memory.talk([person("The back door is open on Tuesdays"), reply("Fine")], merge(text, "Closed on Tuesdays", "Open late in July", **{"from": [number]} if number else {}))
+    items = {item["content"]: item for item in await memory.items()}
+    if number != 1:
+        assert set(items) == {"Closed on Tuesdays", "Open from noon", "Open late in August"}
+        return
+    assert set(items) == {"Open from noon", text} and items[text]["heldSince"] == minute(5)
+    assert [old["text"] for old in items[text]["earlier"]] == ["Closed on Mondays", "Open late in July", "Open late in August"]
 
 
 @pytest.mark.asyncio
@@ -701,6 +876,27 @@ async def test_the_statements_of_a_save_do_not_grow_with_the_memory(memory, coun
             lambda shown: {"newFacts": texts, "factsToRemove": [{"id": shown.facts["Shelf 0 holds jar 0"], **REMOVAL, "replacementFactIndex": 1}]},
         )
     assert len([statement for statement in done if "memory_items" in statement]) <= 14
+
+
+@pytest.mark.asyncio
+async def test_old_texts_are_read_once_and_found_though_the_same_save_moves_them(memory):
+    """A search for each new text would read every item each time, while nobody else can write."""
+    first, second = await corrected(memory), await memory.add(SCALES, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    facts = [new(f"Shelf {number} is full", 1) for number in range(30)]
+
+    def answer(shown):
+        # The first becomes the second; then an old text of either one leads there.
+        numbers = {"first": pier(shown), "second": shown.facts[SCALES]}
+        gone = [{"id": numbers["first"], **REMOVAL, "from": [1], "replacementFactIndex": 0}, {"id": numbers["second"], **REMOVAL, "from": [3], "replacementFactIndex": 1}]
+        return {"newFacts": [new(SCALES, 1), new("The scales are old", 3), new(NEW_PIER, 2), new(OLD_PIER, 2), new(SCALES, 2), *facts], "factsToRemove": gone}
+
+    async with statements(memory.pottery) as done:
+        await memory.talk([person("All that"), reply("Fine"), said("They are old", at=6, id="m2")], answer)
+    items = {item["id"]: item for item in await memory.items()}
+    assert first not in items and len(items) == 31
+    assert items[second]["content"] == "The scales are old" and [old["text"] for old in items[second]["earlier"]] == [OLD_PIER, NEW_PIER, SCALES]
+    # Those that would look for an old text have it in their condition.
+    assert not [statement for statement in done if "earlier" in statement.partition(" WHERE ")[2]]
 
 
 # --- before the step --------------------------------------------------------------------------------------------

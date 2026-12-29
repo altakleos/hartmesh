@@ -357,8 +357,8 @@ starts to refuse must be left out there too. Never guess, and never take an orig
 a person from the answer: the host looks them up by the message's number.
 What passes the installation's settings is a `Lesson`. `persistence/memory_learned.py` decides
 what of it may be done while it holds the memory's row, by ids, times, equal texts and the
-kind of an origin, never by what a text says. An entry on an item whose text has changed
-since it was shown is left out. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
+kind of an origin, never by what a text says. An entry on an item that has changed or gone
+since it was shown counts only with a person's later message. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
 add a case there before you change a rule.
 
 Contradiction removals include `id`, `scope`, `reason`, and optional `replacementFactIndex`.
