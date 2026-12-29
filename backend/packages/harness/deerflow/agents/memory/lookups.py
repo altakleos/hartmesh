@@ -126,6 +126,8 @@ class RunLookups:
         self._told: set[tuple[Any, str]] = set()
         #: Calls of one answer run at once, each on a thread, and the next number is given to one of them only.
         self._searches = count(1)
+        #: Whether the run has made all its searches of the usual mode.
+        self.searched_out = False
 
     def know(self, tools: Iterable[Any]) -> None:
         """Learn from a request which of its tools are the host's lookups."""
@@ -260,7 +262,17 @@ class RunLookups:
 
     def may_search(self) -> bool:
         """Count one more search of this run and say whether it may still be made."""
-        return next(self._searches) <= MOST_SEARCHES
+        number = next(self._searches)
+        self.searched_out = self.searched_out or number >= MOST_SEARCHES
+        return number <= MOST_SEARCHES
+
+    def still_offered(self, tools: list[Any]) -> list[Any]:
+        """*tools* for the next request: without the search once the run has made all of them, or the model goes on asking.
+
+        It stays if it is the only one: some services refuse a request that has calls and no tools.
+        """
+        others = [tool for tool in tools if _field(tool) is None] if self.searched_out else []
+        return others or tools
 
     def question(self, call_id: Any) -> dict[str, Any] | None:
         """What the model asked by this call; ``None`` if this run did not ask it."""

@@ -184,7 +184,9 @@ runs without a `RunLookups` have none, and an installation's own tool of that na
   told "nothing found" and "could not be read" apart. Under `fail_closed` the raised
   `MemoryReadError` passes `ToolErrorHandlingMiddleware` and ends the run, as at its start.
 - A result is escaped text on one line, its date and, with several memories, whose it is: never an
-  id, an origin or an old text. The limits are in `tools.py` and `lookups.py`.
+  origin or an old text. The tool mode's `memory_search` and `memory_get` tell the same (`_told`) and
+  the id, which its other tools take; a backend without `search_memories` gives its facts whole there. The limits are in `tools.py` and `lookups.py`;
+  after the last search `still_offered` takes the tool out of the run's requests. The prompt stays.
 
 What a run looks up stays in its process (`lookups.py`):
 

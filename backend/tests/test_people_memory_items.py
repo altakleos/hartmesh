@@ -34,6 +34,7 @@ from deerflow.runtime.context_keys import PROJECT_CONTEXT_KEY
 
 OPEN, SHUT, LATE = "The kiln is lit on Mondays", "The kiln is lit on Fridays", "Clay comes late"
 FOR_A_RUN = {"id", "content", "category", "confidence", "createdAt"}
+TOLD_TO_A_MODEL = {"id", "text", "date", "from"}
 
 
 @pytest.fixture
@@ -100,9 +101,9 @@ def test_a_run_says_in_which_reply_it_wrote_and_is_told_nothing_of_where_items_c
     assert use(tools.memory_add_tool, OPEN + " ") == {"error": "Duplicate fact"}
     assert use(tools.memory_update_tool, fact_id, SHUT) == {"fact_id": fact_id, "status": "updated"}
     assert [old["text"] for old in whole(db)[0]["earlier"]] == [OPEN]
-    assert use(tools.memory_get_tool, fact_id)["fact"].keys() == FOR_A_RUN
+    assert use(tools.memory_get_tool, fact_id)["fact"].keys() == TOLD_TO_A_MODEL
     [found] = use(tools.memory_search_tool, "kiln")["results"]
-    assert found.keys() == FOR_A_RUN and use(tools.memory_search_tool, "Mondays")["count"] == 0
+    assert found.keys() == TOLD_TO_A_MODEL and use(tools.memory_search_tool, "Mondays")["count"] == 0
     # The same item on the page.
     assert page.read_item(fact_id, user_id=ANN)["origin"]["thread"] == "desk"
     assert page.search("kiln", user_id=ANN)[0]["content"] == SHUT

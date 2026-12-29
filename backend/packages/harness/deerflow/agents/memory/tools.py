@@ -156,22 +156,35 @@ def memory_search_tool(
         limit: Maximum results to return (default 10).
 
     Returns:
-        JSON string with "results" (list of fact objects) and "count".
-        Each fact has id, content, category, confidence, createdAt, and source.
+        JSON string with "results" and "count". Each result has the id that the other
+        memory tools take, its text and its date, and "from" where there are several memories.
     """
     return _kept_in_run(runtime, memory_search_tool, _search, query=query, category=category, limit=limit)
+
+
+def _with_ids(runtime: Runtime, manager: MemoryManager, facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the two lookups of the tool mode tell of *facts*: the same as in the usual mode, and the id, which the tools that change and delete take.
+
+    The facts of a backend that cannot search several memories are given as they are.
+    """
+    if not backend_can_look_up(get_memory_config().manager_class):
+        return facts
+    whose = _whose_in(runtime, manager)
+    return [{"id": fact.get("id"), **_told(fact, whose(fact))} for fact in facts]
 
 
 def _search(runtime: Runtime, *, query: str, category: str | None, limit: int) -> str:
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        results = _of_run(runtime, user_id=user_id, agent_name=agent_name).search(
+        manager = _of_run(runtime, user_id=user_id, agent_name=agent_name)
+        results = manager.search(
             query[:_QUESTION_CHARS],
             top_k=limit,
             user_id=user_id,
             agent_name=agent_name,
             category=category,
         )
+        results = _with_ids(runtime, manager, results)
         return json.dumps({"results": results, "count": len(results)}, ensure_ascii=False)
     except Exception as exc:
         logger.error("memory_search_tool failed (%s)", type(exc).__name__)
@@ -212,9 +225,8 @@ def search_for_run(runtime: Runtime, query: str, limit: int = _MOST_RESULTS) -> 
     agent_name, user_id = _resolve_scope(runtime)
     manager = _of_run(runtime, user_id=user_id, agent_name=agent_name)
     facts = manager.look_up(query[:_QUESTION_CHARS], limit, user_id=user_id, agent_name=agent_name)
-    # Only a backend that keeps items reads a person's other memories beside the run's own.
-    several = getattr(manager, "shows_items", False) is True and any(memory.kind == OTHERS for memory in reach.readable(runtime, user_id=user_id, agent_name=agent_name))
-    results = [_told(fact, _whose(fact, agent_name) if several else None) for fact in facts if str(fact.get("content") or "").strip()]
+    whose = _whose_in(runtime, manager)
+    results = [_told(fact, whose(fact)) for fact in facts if str(fact.get("content") or "").strip()]
     if not results:
         return json.dumps({"results": [], "note": "Nothing found for these words."})
     kept, room = [], _RESULT_TOKENS - 30
@@ -231,6 +243,14 @@ def search_for_run(runtime: Runtime, query: str, limit: int = _MOST_RESULTS) -> 
     return json.dumps({"results": kept, **({"left_out": left_out} if left_out else {})}, ensure_ascii=False)
 
 
+def _whose_in(runtime: Runtime, manager: MemoryManager) -> Callable[[dict[str, Any]], str | None]:
+    """Says of a fact whose it is, or nothing where this run reads one memory."""
+    agent_name, user_id = _resolve_scope(runtime)
+    # Only a backend that keeps items reads a person's other memories beside the run's own.
+    several = getattr(manager, "shows_items", False) is True and any(memory.kind == OTHERS for memory in reach.readable(runtime, user_id=user_id, agent_name=agent_name))
+    return lambda fact: _whose(fact, agent_name) if several else None
+
+
 def _whose(fact: dict[str, Any], own: str | None) -> str:
     """Which of a person's memories a fact is in; the run's is that of *own*, or the main chat's."""
     from deerflow.agents.memory.database_storage import DEFAULT_AGENT_BUCKET, other_memory
@@ -241,7 +261,7 @@ def _whose(fact: dict[str, Any], own: str | None) -> str:
 
 def _told(fact: dict[str, Any], whose: str | None) -> dict[str, str]:
     """A fact as the model reads it: its text on one line and escaped, as in the memory it is given, its date, and where there are several memories *whose* it is."""
-    told = {"text": html.escape(" ".join(str(fact["content"]).split()), quote=False)}
+    told = {"text": html.escape(" ".join(str(fact.get("content") or "").split()), quote=False)}
     try:
         told["date"] = date.fromisoformat(str(fact.get("createdAt"))[:10]).isoformat()
     except ValueError:
@@ -268,7 +288,7 @@ def memory_get_tool(runtime: Runtime, fact_id: str) -> str:
         fact_id: Exact fact ID returned by memory_search or memory_add.
 
     Returns:
-        JSON string with "fact" containing the stored fact object.
+        JSON string with "fact": its id, text and date, and "from" where there are several memories.
         Missing facts and unsupported backends return "error".
     """
     return _kept_in_run(runtime, memory_get_tool, _get, fact_id=fact_id)
@@ -283,7 +303,7 @@ def _get(runtime: Runtime, *, fact_id: str) -> str:
         try:
             if _by_item(runtime, manager):
                 fact = manager.read_item(fact_id, user_id=user_id, agent_name=agent_name)
-                return json.dumps({"error": f"Fact not found: {fact_id}"} if fact is None else {"fact": fact}, ensure_ascii=False)
+                return json.dumps({"error": f"Fact not found: {fact_id}"}, ensure_ascii=False) if fact is None else json.dumps({"fact": _with_ids(runtime, manager, [fact])[0]}, ensure_ascii=False)
             memory = manager.get_memory(user_id=user_id, agent_name=agent_name)
         except NotImplementedError:
             return json.dumps({"error": f"memory backend {type(manager).__name__} does not support get_memory"})
@@ -291,7 +311,7 @@ def _get(runtime: Runtime, *, fact_id: str) -> str:
             return json.dumps({"error": _UNREADABLE})
         for fact in memory.get("facts", []):
             if fact.get("id") == fact_id:
-                return json.dumps({"fact": fact}, ensure_ascii=False)
+                return json.dumps({"fact": _with_ids(runtime, manager, [fact])[0]}, ensure_ascii=False)
         return json.dumps({"error": f"Fact not found: {fact_id}"})
     except Exception as exc:
         logger.error("memory_get_tool failed (%s)", type(exc).__name__)

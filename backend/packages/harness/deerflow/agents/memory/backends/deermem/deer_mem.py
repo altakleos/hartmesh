@@ -497,11 +497,18 @@ class DeerMem(MemoryManager):
 
         A memory in the database is always ranked, by words.
         """
+        return self._find(query, top_k, user_id=user_id, agent_name=agent_name, category=category, only_matching=False)
+
+    def look_up(self, query: str, top_k: int = 10, *, user_id: str | None = None, agent_name: str | None = None) -> list[dict[str, Any]]:
+        """:meth:`search`, but with ``retrieval_relevance_enabled`` as well only what shares a word with ``query``: a model must read that nothing was found."""
+        return self._find(query, top_k, user_id=user_id, agent_name=agent_name, category=None, only_matching=True)
+
+    def _find(self, query: str, top_k: int, *, user_id: str | None, agent_name: str | None, category: str | None, only_matching: bool) -> list[dict[str, Any]]:
         if not query or not query.strip() or top_k <= 0:
             return []
         resolved_agent_name = _resolve_agent_name(agent_name)
         if self._storage.keeps_items_of(user_id):
-            results = self._search_rows(query, top_k=top_k, user_id=user_id, agent_name=resolved_agent_name, category=category)
+            results = self._search_rows(query, top_k=top_k, user_id=user_id, agent_name=resolved_agent_name, category=category, only_matching=only_matching)
         elif self._config.retrieval_relevance_enabled:
             results = self._relevance_search(
                 query,
@@ -509,6 +516,7 @@ class DeerMem(MemoryManager):
                 user_id=user_id,
                 agent_name=resolved_agent_name,
                 category=category,
+                only_matching=only_matching,
             )
         else:
             indexed = self._fts5_search(query, top_k=top_k, user_id=user_id, agent_name=resolved_agent_name, category=category)
@@ -532,9 +540,11 @@ class DeerMem(MemoryManager):
                 logger.warning("Failed to record memory-search access heat (%s)", type(exc).__name__)
         return results
 
-    def _search_rows(self, query: str, *, top_k: int, user_id: str | None, agent_name: str, category: str | None) -> list[dict[str, Any]]:
+    def _search_rows(self, query: str, *, top_k: int, user_id: str | None, agent_name: str, category: str | None, only_matching: bool) -> list[dict[str, Any]]:
         rows = [row for row in _call_backend(lambda: self._storage.to_rank(agent_name=agent_name, user_id=user_id)) if category is None or row.category == category]
         if self._config.retrieval_relevance_enabled:
+            if only_matching:
+                rows = [row for _, row in rank_items([rows], query)]
             facts = [{"content": row.text, "category": row.category, "confidence": row.confidence, "row": row} for row in rows]
             chosen = [fact["row"] for fact in self._by_relevance(facts, query, top_k)]
         else:
@@ -640,6 +650,7 @@ class DeerMem(MemoryManager):
         user_id: str | None,
         agent_name: str | None,
         category: str | None,
+        only_matching: bool,
     ) -> list[dict[str, Any]]:
         """Opt-in deterministic ranking over every fact in scope (issue #4495).
 
@@ -651,6 +662,8 @@ class DeerMem(MemoryManager):
         """
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id))
         facts = [fact for fact in memory_data.get("facts", []) if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category)]
+        if only_matching:
+            facts = rank_matching_facts(list(enumerate(facts)), query)
         return _compat_document({"facts": self._by_relevance(facts, query, top_k)})["facts"]
 
     def _by_relevance(self, facts: list[dict[str, Any]], query: str, top_k: int) -> list[dict[str, Any]]:
