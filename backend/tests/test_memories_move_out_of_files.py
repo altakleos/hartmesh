@@ -461,22 +461,58 @@ def test_a_clear_after_the_read_wins_even_when_there_were_no_rows(config, files,
     assert left(config) == []
 
 
-def test_a_second_whole_clear_wins_even_if_the_first_gateways_clock_was_ahead(config, files, pool, db, process, monkeypatch):
+@pytest.mark.parametrize("target", [None, DEFAULT_AGENT_BUCKET, BAKER])
+def test_a_move_between_the_clear_and_file_cleanup_cannot_restore_items(config, files, pool, process, monkeypatch, target):
+    keep(files, TRAM)
+    keep(files, RYE, agent=BAKER)
+    remove = memory_files.remove
+
+    def before_cleanup(*args):
+        memory_files.move(pool, config)
+        remove(*args)
+
+    monkeypatch.setattr(memory_files, "remove", before_cleanup)
     memory = process()
-    memory.clear_memory(user_id=ANN)
+    memory.clear_memory(user_id=ANN, agent_name=target)
+    assert texts(memory) == ([TRAM] if target == BAKER else [])
+    assert texts(memory, BAKER) == ([RYE] if target == DEFAULT_AGENT_BUCKET else [])
+    assert left(config) == []
+
+
+@pytest.mark.parametrize("abort", [False, True])
+def test_a_second_whole_clear_wins_even_if_the_first_gateways_clock_was_ahead(config, files, pool, db, process, monkeypatch, abort):
+    memory = process()
     with db.sf.begin() as session:
-        row = session.get(memory_files.MemoryClearingRow, (ANN, ""))
-        row.cleared_at = datetime.now(UTC) + timedelta(minutes=1)
+        session.add(memory_files.MemoryClearingRow(user_id=ANN, agent_name="", number=1, cleared_at=datetime.now(UTC) + timedelta(minutes=1)))
     keep(files, RYE, agent=BAKER)
     read = memory_files._read_person
 
     def cleared(*args):
         found = read(*args)
-        memory.clear_memory(user_id=ANN)
+        with pytest.raises(OSError, match="interrupted"):
+            memory.clear_memory(user_id=ANN)
         return found
 
-    monkeypatch.setattr(memory_files, "_read_person", cleared)
-    memory_files.move(pool, config)
+    with monkeypatch.context() as patched:
+        patched.setattr(memory_files, "_read_person", cleared)
+        patched.setattr(memory_files, "remove", lambda *_: (_ for _ in ()).throw(OSError("interrupted")))
+        if abort:
+            write = pool.write
+
+            def interrupted(work, **kwargs):
+                def rollback(session):
+                    work(session)
+                    raise RuntimeError("rollback")
+
+                return write(rollback, **kwargs)
+
+            patched.setattr(pool, "write", interrupted)
+        with pytest.raises(RuntimeError, match="rollback") if abort else nullcontext():
+            memory_files.move(pool, config)
+    memory.clear_memory(user_id=ANN, agent_name=DEFAULT_AGENT_BUCKET)
+    assert memory_files.move(pool, config) == (0, 0)
+    assert memory_files.move(pool, config) == (0, 0)
+    assert left(config) == []
     assert texts(memory, BAKER) == []
 
 

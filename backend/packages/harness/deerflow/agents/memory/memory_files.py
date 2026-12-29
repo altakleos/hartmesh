@@ -53,6 +53,8 @@ from deerflow.persistence.user.model import UserRow
 logger = logging.getLogger(__name__)
 
 MOVED, KEPT = "moved", "kept"
+# A whole clearing rules out all old files, including those of agents with no row.
+CLEARED_ALL = "cleared_all"
 # How long a start waits for another one that is moving, and one person's transaction may take.
 WAIT_SECONDS, PERSON_SECONDS = 600.0, 120.0
 _LOCK_KEY = 7_203_114_586_231_004
@@ -278,22 +280,22 @@ def _fits(thread: str, mark: list[str]) -> bool:
 class _Before(NamedTuple):
     files: str = ""
     number: int = 0
-    cleared_at: datetime | None = None
-    main_cleared_at: datetime | None = None
 
 
 def _states(session: Session, user_id: str) -> tuple[bool, dict[str, _Before]]:
     """The account and each memory's clearing state before reading the files."""
     row, person = MemoryClearingRow, of_person(user_id).user_id
     gone = session.scalar(select(UserRow.released_at).where(UserRow.id == user_id)) is not None
-    rows = session.execute(select(row.agent_name, row.files, row.number, row.cleared_at, row.main_cleared_at).where(row.user_id == person))
-    return gone, {agent or DEFAULT_AGENT_BUCKET: _Before(*values) for agent, *values in rows}
+    rows = session.execute(select(row.agent_name, row.files, row.number).where(row.user_id == person))
+    return gone, {agent or DEFAULT_AGENT_BUCKET: _Before(files, number) for agent, files, number in rows}
 
 
 def _move_person(pool: MemoryPool, files: FileMemoryStorage, manifest: Path, agents: list[str], user_id: str) -> tuple[bool, int]:
     """Whether anything of this person was moved, and how many of their memories were kept in files."""
     gone, before = pool.read(lambda session: _states(session, user_id))
     states = {agent: state.files for agent, state in before.items()}
+    if states.get(DEFAULT_AGENT_BUCKET) == CLEARED_ALL:
+        states.update(dict.fromkeys(agents, MOVED))
     read = {} if gone else _read_person(files, manifest, [agent for agent in agents if not states.get(agent)], user_id)
 
     def store(session: Session) -> tuple[bool, int]:
@@ -302,27 +304,21 @@ def _move_person(pool: MemoryPool, files: FileMemoryStorage, manifest: Path, age
             states.update(dict.fromkeys(agents, MOVED))
             return False, 0
         moved, kept = False, 0
-        earlier = before.get(DEFAULT_AGENT_BUCKET, _Before())
-        whole = None
+        main = None
         for agent, found in read.items():
             held = memory_items.lock(session, of_person(user_id, agent))
-            # The main row is locked with every memory. A whole clearing also
-            # covers agents that had no row yet, so their number alone cannot tell.
-            if whole is None:
+            # A clear may have committed after we read the files. The main row
+            # stays locked until the end of this person's transaction.
+            if main is None:
                 main = memory_items.deletions_of(session, held)
-                whole = main.cleared_at != earlier.cleared_at
-                # With a slow clock another clearing can leave the old time.
-                # If the number changed and we cannot attribute it to the main
-                # chat alone, leave any remaining files for the next start.
-                ambiguous = earlier.cleared_at is not None and main.number != earlier.number and not (main.number == earlier.number + 1 and main.main_cleared_at != earlier.main_cleared_at)
+                if main.files == CLEARED_ALL:
+                    states.update(dict.fromkeys(agents, MOVED))
+                    return False, 0
             if held.row.files:
                 states[agent] = held.row.files
                 continue
-            if whole or held.row.number != before.get(agent, _Before()).number:
+            if held.row.number != before.get(agent, _Before()).number:
                 held.row.files = states[agent] = MOVED
-            elif ambiguous and agent not in before:
-                states[agent] = ""
-                continue
             elif found is not None:
                 _store(session, held, found, scope=_scope_dict(user_id, agent), most_marks=files._config.watermark_max_keys)
                 held.row.files = states[agent] = MOVED
