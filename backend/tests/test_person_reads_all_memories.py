@@ -401,11 +401,11 @@ def test_a_change_and_the_clearing_of_that_memory_take_turns(filled, db, monkeyp
 def test_five_memories_are_read_in_one_statement(filled, db):
     for number in range(3):
         put(db, of_person(ANN, f"agent-{number}"), f"Agent {number} wants work")
-    # The look at the account comes first, by its key.
+    # The search checks the account in the same statement as the items.
     looked = lambda said: [text.split("FROM ")[1].split()[0] for text, _values in said]  # noqa: E731
     with statements(filled._storage._people.pool.engine) as said:
         assert len(found(run())) == 6
-    assert looked(said) == ["users", "memory_items"]
+    assert len(said) == 1 and "FROM users" in said[0][0] and "memory_items" in said[0][0]
     item_id = found(run())[RYE]
     with statements(filled._storage._people.pool.engine) as said:
         use(tools.memory_get_tool, run(), item_id)

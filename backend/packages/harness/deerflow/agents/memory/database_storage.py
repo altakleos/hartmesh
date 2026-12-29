@@ -338,6 +338,20 @@ class DatabaseMemoryStorage(ItemStorage):
     def _finds_all(self) -> bool:
         return self._reads_others
 
+    def _rows_to_rank(self, agent_name: str | None, user_id: str, also: Sequence[Any]) -> Sequence[Any]:
+        """Check the account and read its items in the same snapshot, even with no items."""
+        memory = self._allowed(user_id, agent_name)
+        gone = select(UserRow.id).where(UserRow.id == user_id, UserRow.released_at.is_not(None)).exists()
+        admitted = select(1).where(~gone).subquery()
+        items = memory_items.all_of(memory) if self._finds_all else memory_items.where(memory)
+        row = memory_items.MemoryItemRow
+        asked = select(*memory_items.row_columns(), *also).select_from(admitted).outerjoin(row, items).order_by(row.n)
+        rows = self._people.read(lambda session: session.execute(asked).all())
+        if not rows:
+            raise MemoryOwnerGone("Nothing more is remembered of this person")
+        # The outer join leaves one empty row for an admitted reader with no items.
+        return [] if rows[0].id is None else rows
+
     @property
     def _see(self) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
         return for_person if self._typed else for_run

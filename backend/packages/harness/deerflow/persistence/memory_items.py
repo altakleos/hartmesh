@@ -428,14 +428,18 @@ def read_all(session: Session, memory: Memory, *which: ColumnElement[bool], whol
     return [(_of(found), _whole(found, found.data, found.earlier) if whole else _item(found, found.data)) for found in rows]
 
 
+def row_columns(*, whole: bool = False) -> tuple[Any, ...]:
+    """Read JSON as text so that a worker can decode only the items it needs."""
+    as_text = (MemoryItemRow.data, MemoryItemRow.earlier)
+    return tuple(cast(column, Text).label(column.key) if any(column is json_column for json_column in as_text) else column for column in (_WHOLE if whole else _KEPT))
+
+
 def read_rows(session: Session, memory: Memory, *, whole: bool = False, also: Sequence[Any] = (), among_all: bool = False) -> Sequence[Any]:
     """The first half of ``read_items``, for a caller whose session is on an event loop. ``items_of`` is the slow half, for a thread.
 
     *also*: further columns, which the caller takes from the rows itself. *among_all*: of all memories of this person (``all_of``).
     """
-    as_text = (MemoryItemRow.data, MemoryItemRow.earlier)
-    kept = (cast(column, Text).label(column.key) if any(column is json_column for json_column in as_text) else column for column in (_WHOLE if whole else _KEPT))
-    return session.execute(select(*kept, *also).where(all_of(memory) if among_all else where(memory)).order_by(MemoryItemRow.n)).all()
+    return session.execute(select(*row_columns(whole=whole), *also).where(all_of(memory) if among_all else where(memory)).order_by(MemoryItemRow.n)).all()
 
 
 def items_of(rows: Sequence[Any], *, whole: bool = False) -> list[dict[str, Any]]:

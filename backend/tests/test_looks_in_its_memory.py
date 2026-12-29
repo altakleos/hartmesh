@@ -17,7 +17,7 @@ from langchain_core.tools import tool
 from test_memory_item_rows import statements
 from test_memory_lookups_in_a_run import ANSWER, ASKED, FOUND, LOOK, THOUGHT, USE, Scripted, call, given, jot, step
 from test_memory_lookups_in_a_run import place as place
-from test_people_memory_in_rows import ANN, BEN, clearing
+from test_people_memory_in_rows import ANN, BEN, clearing, release
 from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
 from test_people_memory_in_rows import template as template
@@ -152,6 +152,23 @@ def test_one_search_is_one_statement_and_counts_nothing(filled, db):  # noqa: F8
     with statements(filled._storage._people.pool.engine) as said:
         ask(run())
     assert len([text for text, _parameters in said if "memory_items" in text]) == len(said) == 1 and db.rows() == before
+
+
+@pytest.mark.parametrize("state", ["empty", "deleted", "without account"])
+def test_a_search_tells_an_empty_memory_from_a_deleted_account(base, db, state):
+    if state == "deleted":
+        release(db)
+    elif state == "without account":
+        with db.sf.begin() as session:
+            session.execute(sa.delete(UserRow).where(UserRow.id == ANN))
+        put(db, of_person(ANN), TRAM)
+    with statements(base._storage._people.pool.engine) as said:
+        result = ask(run())
+    if state == "without account":
+        assert list(texts(result)) == [TRAM]
+    else:
+        assert result == (UNREADABLE if state == "deleted" else NOTHING)
+    assert len(said) == 1
 
 
 # --- how much --------------------------------------------------------------------------------------
