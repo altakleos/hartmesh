@@ -258,6 +258,17 @@ async def test_a_conversation_that_was_ever_anybody_elses_neither_reads_nor_chan
     assert await pottery.has() == {GLAZE}
 
 
+async def test_the_only_participant_left_before_the_run_used_their_memory(pottery):
+    await pottery.use(DEFAULT)
+    execution = context(await pottery.run())
+    async with pottery.sf() as session:
+        assert (await session.execute(person_memory.may_use(execution.thread_id, pottery.synth.id, "bob"))).one_or_none() is not None
+    await join(pottery.sf, {"thread_id": execution.thread_id}, BOB, left=True)
+    async with pottery.sf() as session:
+        with pytest.raises(AgentDenied):
+            await session.run_sync(lambda session: person_memory.of_run(session, execution, write=False))
+
+
 async def test_an_assignments_run_does_not_use_it_whatever_the_conversation_says(pottery):
     await pottery.use(DEFAULT)
     execution = context(await pottery.run())

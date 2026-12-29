@@ -254,8 +254,19 @@ def instance_names(instance_id: str, epoch: int) -> tuple[InstanceMemoryName, ..
 
 async def instance_names_so_far(session: AsyncSession, instance_id: str) -> tuple[MemoryName, ...]:
     """Every name the memory of an instance has had, the present one too, and those of what each person had with it."""
-    own = instance_names(instance_id, await session.scalar(select(AgentMemoryRow.epoch).where(AgentMemoryRow.instance_id == instance_id)) or 0)
-    return own + await everybodys_names_with(session, [instance_id])
+    from deerflow.agents.memory.manager import PersonInstanceMemoryName
+
+    # Either side can exist alone. Only the instance's own row has no person.
+    memory, row = AgentMemoryRow, MemoryClearingRow
+    own = select(literal(None, String).label("person"), memory.epoch).where(memory.instance_id == instance_id)
+    shared = select(row.user_id, row.number).where(row.agent_name == WITH_SYNTH + instance_id)
+    epoch, names = 0, []
+    for person, last in await session.execute(union_all(own, shared).order_by("person")):
+        if person is None:
+            epoch = last
+        else:
+            names.extend(PersonInstanceMemoryName(person, instance_id, number) for number in range(last, -1, -1))
+    return instance_names(instance_id, epoch) + tuple(names)
 
 
 async def everybodys_names_with(session: AsyncSession, instance_ids: Collection[str]) -> tuple[PersonInstanceMemoryName, ...]:
