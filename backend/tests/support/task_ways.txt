@@ -247,6 +247,10 @@ h/spaces/provision.py: <module>
 h/spaces/upgrade_record.py: <module> resolve
 # When a conversation began, for what a memory may learn from it. They give back that time or none, never what is in it.
 h/agents/memory/database_storage.py: DatabaseMemoryStorage.branched_at
+# When runs were accepted, to refuse what a run of a deleted agent still writes. The times are compared, and nothing of a run is given back.
+h/agents/memory/database_storage.py: DatabaseMemoryStorage._require_not_deleted
+h/persistence/memory_clearings.py: finish_deletion_in
+h/persistence/memory_items.py: forget_agent
 # Whether a chat without an owner may be opened, once a synth's conversation was refused there. They give back yes or no, never what is in it.
 app/gateway/unowned_chats.py: _enter _has_words _wrote_it anything_saved
 # When and how the conversation began that a synth is in or has learned from. That goes to nobody: it decides what its memory may take from there.

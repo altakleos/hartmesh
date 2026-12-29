@@ -50,7 +50,7 @@ from .deermem.core.paths import DEFAULT_AGENT_BUCKET
 from .deermem.core.prompt import _count_tokens, format_memory_for_injection, load_prompt, load_prompt_messages, warm_tiktoken_cache
 from .deermem.core.queue import MemoryUpdateQueue, QueueFull
 from .deermem.core.relevance import build_idf, order_facts_for_query, rank_items, rank_matching_facts, tokenize, warm_tokenizer
-from .deermem.core.storage import MemoryRevisionConflict, MemoryStorage, MemoryStorageCorruption, create_storage
+from .deermem.core.storage import MemoryRevisionConflict, MemoryStorage, MemoryStorageCorruption, after_storing, create_storage
 from .deermem.core.updater import DuplicateFactIdError, MemoryUpdater, _coerce_source_confidence
 
 logger = logging.getLogger(__name__)
@@ -896,7 +896,8 @@ class DeerMem(MemoryManager):
     ) -> tuple[dict[str, Any], str | None]:
         if self._storage.keeps_items_of(user_id):
             added = self.add_item(content, category, confidence, agent_name=agent_name, user_id=user_id)
-            return self.get_memory(agent_name=agent_name, user_id=user_id), added.item and added.item["id"]
+            with after_storing():
+                return self.get_memory(agent_name=agent_name, user_id=user_id), added.item and added.item["id"]
         memory_data, fact_id = _call_backend(
             lambda: self._updater.create_memory_fact(
                 content,
@@ -917,7 +918,8 @@ class DeerMem(MemoryManager):
     ) -> dict[str, Any]:
         if self._storage.keeps_items_of(user_id):
             self.remove_item(fact_id, agent_name=agent_name, user_id=user_id)
-            return self.get_memory(agent_name=agent_name, user_id=user_id)
+            with after_storing():
+                return self.get_memory(agent_name=agent_name, user_id=user_id)
         memory_data = _call_backend(
             lambda: self._updater.delete_memory_fact(
                 fact_id,
@@ -939,7 +941,8 @@ class DeerMem(MemoryManager):
     ) -> dict[str, Any]:
         if self._storage.keeps_items_of(user_id):
             self.change_item(fact_id, content, category, confidence, agent_name=agent_name, user_id=user_id)
-            return self.get_memory(agent_name=agent_name, user_id=user_id)
+            with after_storing():
+                return self.get_memory(agent_name=agent_name, user_id=user_id)
         memory_data = _call_backend(
             lambda: self._updater.update_memory_fact(
                 fact_id,

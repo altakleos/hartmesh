@@ -29,6 +29,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any, ClassVar, Literal, NamedTuple
@@ -269,13 +270,16 @@ class MemoryReader:
     """Who uses a person's memory: the *person* on a page, who types what is added, or a run, in its *thread*.
 
     *reads* is what the run may read; without it, one memory as each call names it. A run that
-    *changes* nothing was started by somebody the memory is not about.
+    *changes* nothing was started by somebody the memory is not about. *run* is its id, and
+    *asked_at* when the message it answers was sent, for a run that the host keeps no record of.
     """
 
     person: bool = False
     thread: str | None = None
     reads: tuple[Readable, ...] = ()
     changes: bool = True
+    run: str | None = None
+    asked_at: datetime | None = None
 
 
 def bound_for(manager: MemoryManager, reader: MemoryReader) -> MemoryManager:

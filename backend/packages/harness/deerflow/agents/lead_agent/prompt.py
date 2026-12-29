@@ -1295,7 +1295,7 @@ def _chat_has_no_files():
     return isinstance(paths, ChatStoragePaths) and not paths.has_personal_files
 
 
-def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_enabled: bool = True) -> str:
+def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_enabled: bool = True, of_synth: bool = False) -> str:
     """Build tool-mode memory guidance for the static system prompt."""
     if not memory_enabled:
         return ""
@@ -1316,7 +1316,8 @@ def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_en
         from deerflow.agents.memory.database_storage import storage_hook
 
         injected = "contains only global user and history summaries; agent facts are not injected automatically"
-        if storage_hook(memory_config):
+        # A synth's run looks for everything itself: nothing is chosen for it.
+        if not of_synth and storage_hook(memory_config):
             injected = "holds the facts that were chosen for this conversation, and there can be many more"
     except Exception:
         logger.exception("Failed to build memory tool prompt section")
@@ -1446,7 +1447,7 @@ def apply_prompt_template(
     # Get deferred tools section (tool_search)
     deferred_tools_section = get_deferred_tools_prompt_section(deferred_names=deferred_names)
 
-    memory_tool_section = _build_memory_tool_section(app_config=app_config, memory_enabled=memory_enabled)
+    memory_tool_section = _build_memory_tool_section(app_config=app_config, memory_enabled=memory_enabled, of_synth=runtime_scope is not None and runtime_scope.memory == "instance")
     if runtime_scope is not None:
         if runtime_scope.memory == "disabled" or not any(name.startswith("memory_") for name in runtime_scope.tools):
             memory_tool_section = ""

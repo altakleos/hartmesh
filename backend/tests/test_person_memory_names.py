@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import itertools
 import json
 import logging
 import threading
@@ -468,10 +469,26 @@ def test_if_nobody_can_say_whether_an_agent_is_gone_its_content_is_not_removed(o
         await made.new_agent("helper")
         await made.say(TEA, "helper")
         fails = OSError("disk")
-        with patch.object(made.agents, "delete", side_effect=fails), patch.object(made.agents, "owns", side_effect=fails), pytest.raises(HTTPException) as failed:
+        # It is there when the deletion is asked for. After that nobody can say.
+        with patch.object(made.agents, "delete", side_effect=fails), patch.object(made.agents, "owns", side_effect=itertools.chain([True], itertools.repeat(fails))), pytest.raises(HTTPException) as failed:
             await made.delete_agent("helper")
         assert failed.value.status_code == 500 and TEA in made.service.everything()
         assert await made.seen("helper") == set(), "it counts as deleted"
+
+    office(body, kind)
+
+
+@both
+def test_if_nobody_can_say_whether_an_agent_is_the_persons_own_its_deletion_does_not_begin(office, kind):
+    async def body(made):
+        await made.new_agent("helper")
+        await made.say(TEA, "helper")
+        with patch.object(made.agents, "owns", side_effect=OSError("disk")), patch.object(MemoryClearings, "begin") as begun, pytest.raises(HTTPException) as failed:
+            await made.delete_agent("helper")
+        assert failed.value.status_code == 500 and not begun.called
+        assert made.agents.owns("helper", user_id="ann") and await made.seen("helper") == {TEA}
+        await made.delete_agent("helper")
+        assert not made.agents.owns("helper", user_id="ann") and await made.seen("helper") == set()
 
     office(body, kind)
 
@@ -713,7 +730,7 @@ def test_an_import_under_the_default_backend_renews_no_name(office, agent):
     async def body(made):
         await made.say(TEA, agent)
         await made.use(DEFAULT)
-        facts = [memory_routes.Fact(id="f1", content=RUST)]
+        facts = [memory_routes.ImportedFact(id="f1", content=RUST)]
         await made.route("import_memory", memory_routes.MemoryImportRequest(facts=facts), agent_name=agent)
         await made.use(MEM0)
         assert await made.seen(agent) == {TEA}
