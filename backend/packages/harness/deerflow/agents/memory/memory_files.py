@@ -275,39 +275,70 @@ def _fits(thread: str, mark: list[str]) -> bool:
     return "\0" not in thread and not any("\0" in part for part in mark) and len(thread) <= PersonMemoryMarkRow.thread_id.type.length and sum(map(len, mark)) <= _MARK_CHARS
 
 
-def _states(session: Session, user_id: str) -> tuple[bool, dict[str, str]]:
-    """Whether the account was deleted, and what became of the files of each memory."""
+class _Before(NamedTuple):
+    files: str = ""
+    number: int = 0
+    cleared_at: datetime | None = None
+    main_cleared_at: datetime | None = None
+
+
+def _states(session: Session, user_id: str) -> tuple[bool, dict[str, _Before]]:
+    """The account and each memory's clearing state before reading the files."""
     row, person = MemoryClearingRow, of_person(user_id).user_id
     gone = session.scalar(select(UserRow.released_at).where(UserRow.id == user_id)) is not None
-    return gone, {agent or DEFAULT_AGENT_BUCKET: files for agent, files in session.execute(select(row.agent_name, row.files).where(row.user_id == person))}
+    rows = session.execute(select(row.agent_name, row.files, row.number, row.cleared_at, row.main_cleared_at).where(row.user_id == person))
+    return gone, {agent or DEFAULT_AGENT_BUCKET: _Before(*values) for agent, *values in rows}
 
 
 def _move_person(pool: MemoryPool, files: FileMemoryStorage, manifest: Path, agents: list[str], user_id: str) -> tuple[bool, int]:
     """Whether anything of this person was moved, and how many of their memories were kept in files."""
-    gone, states = pool.read(lambda session: _states(session, user_id))
+    gone, before = pool.read(lambda session: _states(session, user_id))
+    states = {agent: state.files for agent, state in before.items()}
     read = {} if gone else _read_person(files, manifest, [agent for agent in agents if not states.get(agent)], user_id)
 
-    def store(session: Session) -> dict[str, str]:
+    def store(session: Session) -> tuple[bool, int]:
         # Held, so that the deletion of the account comes before or after.
         if session.scalar(select(UserRow.released_at).where(UserRow.id == user_id).with_for_update(read=True)) is not None:
-            return dict.fromkeys(agents, MOVED)
+            states.update(dict.fromkeys(agents, MOVED))
+            return False, 0
+        moved, kept = False, 0
+        earlier = before.get(DEFAULT_AGENT_BUCKET, _Before())
+        whole = None
         for agent, found in read.items():
             held = memory_items.lock(session, of_person(user_id, agent))
+            # The main row is locked with every memory. A whole clearing also
+            # covers agents that had no row yet, so their number alone cannot tell.
+            if whole is None:
+                main = memory_items.deletions_of(session, held)
+                whole = main.cleared_at != earlier.cleared_at
+                # With a slow clock another clearing can leave the old time.
+                # If the number changed and we cannot attribute it to the main
+                # chat alone, leave any remaining files for the next start.
+                ambiguous = earlier.cleared_at is not None and main.number != earlier.number and not (main.number == earlier.number + 1 and main.main_cleared_at != earlier.main_cleared_at)
             if held.row.files:
                 states[agent] = held.row.files
                 continue
-            if found is not None:
+            if whole or held.row.number != before.get(agent, _Before()).number:
+                held.row.files = states[agent] = MOVED
+            elif ambiguous and agent not in before:
+                states[agent] = ""
+                continue
+            elif found is not None:
                 _store(session, held, found, scope=_scope_dict(user_id, agent), most_marks=files._config.watermark_max_keys)
-            held.row.files = states[agent] = KEPT if found is None else MOVED
+                held.row.files = states[agent] = MOVED
+                moved = True
+            else:
+                held.row.files = states[agent] = KEPT
+                kept += 1
             session.flush()
-        return states
+        return moved, kept
 
-    states = pool.write(store, seconds=PERSON_SECONDS) if read or gone else states
+    result = pool.write(store, seconds=PERSON_SECONDS) if read or gone else (False, 0)
     # In the database it is safe now, and the next start removes what this one does not get to.
     for agent in agents:
         if states[agent] == MOVED:
             _remove(manifest, agent)
-    return any(found is not None for found in read.values()), sum(found is None for found in read.values())
+    return result
 
 
 # --- the move --------------------------------------------------------------------------------
