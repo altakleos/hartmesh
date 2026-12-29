@@ -179,6 +179,8 @@ jobs:
 
       - name: Run unit tests of backend (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         working-directory: backend
+        # A very slow runner has left a 7-minute shard half done after 21. PR and queue runs skip the SQLite twins and take under 15 minutes; a run that keeps them has taken 21.
+        timeout-minutes: ${{ inputs.sqlite_twins == 'skip' && 25 || 35 }}
         env:
           # Expose the job's Postgres service to the cross-pod dedupe integration
           # tests (issue #4120), which read DEDUPE_TEST_POSTGRES_URL. Without this

@@ -3043,7 +3043,7 @@ class MemoryUpdater:
         # target can be evicted the same way. Counting either would report an
         # accepted mutation even though the persistent facts are unchanged, and the
         # pre-screen evaluation reads any positive mutations_accepted on a skip as a
-        # lost memory (memory/AGENTS.md, "worth remembering"). Scoring against the
+        # lost memory (memory-guidance-details.md, "worth remembering"). Scoring against the
         # final fact set also excludes a fact a later consolidation consumed as a
         # source, whose merge is counted separately.
         final_fact_ids = {fact.get("id") for fact in current_memory.get("facts", []) if isinstance(fact, dict)}
