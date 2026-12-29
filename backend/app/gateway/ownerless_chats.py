@@ -50,6 +50,7 @@ from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta import ThreadMetaRepository
+from deerflow.persistence.thread_meta.beginning import EARLIER
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import AccountActRow
 from deerflow.persistence.user.model import UserRow
@@ -176,7 +177,7 @@ async def assign(app, sf, chat: str, account: str) -> dict[str, Any]:
         entered = await threads.claim_unowned(chat, person)
     else:
         try:
-            entered = bool(await threads.create(chat, user_id=person))
+            entered = bool(await threads.create(chat, user_id=person, beginning=EARLIER))
         except sa.exc.IntegrityError:
             entered = False
     if not entered:

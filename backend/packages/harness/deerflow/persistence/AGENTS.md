@@ -122,16 +122,21 @@ with `DEERFLOW_TEST_POSTGRES_URL` and uses connection-local temporary tables.
 `began_as` is `branch`, `side_chat`, `launch` or empty. A new way to put earlier text
 into a conversation records it in the same transaction, or before the text is given:
 
-- branch: the source's; side chat (`deerflow_sidecar`): the source's if the person may
-  use it, else 1970, with nothing in the answer telling which;
-- continued from a shared copy: `branch`, with the beginning of the conversation the
-  copy was taken from while the copy is shared, else 1970 (`take_beginning` again
-  before the words are written, for a row a client made under that name);
-- `read_conversation`: the earlier of the two (`take_beginning_of`); unwritten, no text;
-- a launch that makes its conversation, and a synth's timed assignment:
-  `scheduled_tasks.prompt_changed_at`, set when `prompt` differs; any other
-  assignment: when it was made.
+- branch: the source's; continued from a shared copy: `branch`, the source's while the
+  copy is shared, else 1970;
+- side chat (`deerflow_sidecar`): the parent's if the person may use it, else 1970,
+  with nothing in the answer telling which. Taken again at every run, because each
+  question carries the parent's words;
+- `read_conversation` and the attachment tools: the earlier of the two
+  (`take_beginning_of`); unwritten, nothing is given;
+- a launch that makes its conversation and a synth's timed assignment:
+  `scheduled_tasks.prompt_changed_at`, set when `prompt` differs (empty: the task's
+  `created_at`); a task in an existing chat moves it back to that; any other
+  assignment: when it was made;
+- a row written for a conversation that was there before it: `EARLIER` (1970). Every
+  `create` of a row must say which it is.
 
+`take_beginning` never moves a beginning forward. An ordinary run writes nothing.
 No route, metadata or client sets or reads these columns.
 
 ## Scheduled-task lifecycle

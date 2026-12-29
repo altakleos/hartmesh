@@ -178,15 +178,16 @@ class ThreadMetaRepository(ThreadMetaStore):
             return self.instance_authority.usable_by(user_id)
         return ThreadMetaRow.user_id == user_id
 
-    async def take_beginning(self, thread_id: str, beginning: Beginning) -> None:
+    async def take_beginning(self, thread_id: str, beginning: Beginning, *, user_id: str | None = None) -> None:
         """Record ``beginning`` for a conversation that already has its row; it never moves it forward."""
         mine = func.coalesce(ThreadMetaRow.began_at, ThreadMetaRow.created_at)
         async with self._sf() as session:
-            began = await self._began(session, beginning, None)
+            began = await self._began(session, beginning, user_id)
+            started_as = {} if beginning.kind is None else {"began_as": beginning.kind}
             await session.execute(
                 update(ThreadMetaRow)
                 .where(ThreadMetaRow.thread_id == thread_id)
-                .values(began_as=beginning.kind, began_at=case((mine > began, began), else_=ThreadMetaRow.began_at), updated_at=ThreadMetaRow.__table__.c.updated_at)
+                .values(**started_as, began_at=case((mine > began, began), else_=ThreadMetaRow.began_at), updated_at=ThreadMetaRow.__table__.c.updated_at)
                 .execution_options(synchronize_session=False)
             )
             await session.commit()

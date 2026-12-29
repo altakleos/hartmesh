@@ -220,7 +220,8 @@ class RunWorker:
             origin=origin,
             title=title,
             # From the row the prompt above was read from.
-            **({"prompt_changed_at": task["prompt_changed_at"]} if task.get("prompt_changed_at") else {}),
+            # A task written without the moment counts from when it was made.
+            **({"prompt_changed_at": changed} if (changed := task.get("prompt_changed_at") or task.get("created_at")) else {}),
             **({"scheduled_launch_claim": claim} if claim is not None else {}),
         )
 

@@ -31,10 +31,14 @@ class Beginning:
     can't be found, the new conversation is old.
     """
 
-    kind: str
+    kind: str | None
     source: str | None = None
     at: datetime | str | None = None
     publication: str | None = None
+
+
+# For a row made for a conversation that existed before it: how old it is can't be told.
+EARLIER = Beginning(None, at=OLD)
 
 
 def shared_source(publication_id: str):

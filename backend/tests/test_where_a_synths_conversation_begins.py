@@ -1,11 +1,11 @@
 """Where a synth's conversations begin: a branch with its source, an assignment with its words."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from _synth_files_test_support import CAROL
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
 from test_synth_branch import branch, checkpoint
@@ -16,7 +16,7 @@ from test_timed_task_acts import TASKS
 from test_timed_task_acts import ask as ask
 from test_work_execution import execution as execution
 
-from deerflow.persistence.agent_instances.model import AgentConversationRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.thread_meta import ThreadMetaRepository
@@ -131,3 +131,17 @@ async def test_a_side_chat_of_a_synths_conversation_begins_with_it_only_for_some
         thread_id = operation()
         await store.create(thread_id, user_id=person.subject_id, beginning=Beginning("side_chat", source=chat))
         assert await thread(surface.sf, thread_id) == (began, "side_chat"), person
+
+
+@pytest.mark.asyncio
+async def test_a_side_chat_of_a_synths_conversation_is_old_for_who_began_it_and_was_removed_from_it(surface):
+    chat = await surface.chat(BOB)
+    await move(surface.sf, ThreadMetaRow, ThreadMetaRow.thread_id == chat, began_at=LONG_AGO + timedelta(days=30))
+    async with surface.sf() as session, session.begin():
+        await session.execute(delete(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == chat, AgentConversationParticipantRow.user_id == BOB.subject_id))
+        assert (await session.get(ThreadMetaRow, chat)).user_id == BOB.subject_id
+    thread_id = operation()
+
+    await ThreadMetaRepository(surface.sf, instance_authority=surface.authority).create(thread_id, user_id=BOB.subject_id, beginning=Beginning("side_chat", source=chat))
+
+    assert await thread(surface.sf, thread_id) == (OLD, "side_chat")
