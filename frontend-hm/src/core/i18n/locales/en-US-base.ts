@@ -1124,12 +1124,6 @@ export function createEnUS(product: string): Translations {
         },
       },
       memory: {
-        profileTitle: "Old profile",
-        profileNote: (name) =>
-          `${name} kept this profile before it became a synth and no longer uses it in any conversation.`,
-        profileRemove: "Remove old profile",
-        profileRemoveBody: (name) =>
-          `This removes the old profile for good. What ${name} remembers otherwise stays.`,
         off: (name) =>
           `${name}'s memory is switched off. What it remembered is kept until you clear it.`,
       },

@@ -1,7 +1,9 @@
 """One memory for a synth: used for everyone with access, read and changed only by its owner."""
 
 import asyncio
+import importlib
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -12,7 +14,7 @@ from sqlalchemy import select
 from support.run_config import run_config
 from test_agent_conversation_http import app_for
 from test_agent_conversations import join
-from test_agent_instance_memory import backend
+from test_agent_instance_memory import backend, stored_memory
 from test_agent_instances import create
 from test_agent_instances import instances as instances
 
@@ -26,6 +28,7 @@ from deerflow.agents.memory.manager import memory_execution_scope
 from deerflow.config import app_config, memory_config
 from deerflow.config.app_config import AppConfig
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentMemoryRow
+from deerflow.persistence.memory_items import MemoryItemRow
 
 PERMISSIONS = ["agents:read", "agents:write", "memory:read", "memory:write"]
 FACT = {"content": "Ana prefers short reports", "category": "preference", "confidence": 0.9, "scope": "user", "durability": "durable", "authority": "descriptive"}
@@ -84,7 +87,8 @@ async def synth_with(instances, **create_options):
 
     agents, authority, threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(lambda c: AgentMemoryRow.__table__.create(c, checkfirst=True))
+        for row in (AgentMemoryRow, MemoryItemRow):
+            await connection.run_sync(row.__table__.create, checkfirst=True)
     from deerflow.agent_instances.memory import InstanceMemory
 
     memory = InstanceMemory(agents)
@@ -115,6 +119,53 @@ async def test_a_fact_learned_in_anas_conversation_reaches_a_run_answering_ben_a
             context = await asyncio.to_thread(_get_memory_context, "forged", app_config=config, user_id="forged")
         assert SYNTH_MEMORY_INTRODUCTION in context and FACT["content"] in context
         assert context.startswith("<memory>\n" + SYNTH_MEMORY_INTRODUCTION)
+
+
+CLAIMS = [
+    {"origin": {"kind": "person", "at": "2026-02-01T08:00:00Z", "by": {"id": "bob", "name": "Ben"}}, "heldSince": "2026-02-01T08:00:00Z"},
+    *({name: odd} for name in ("origin", "origins", "earlier", "heldSince") for odd in (None, 7, "Odd", [], [7], {}, {"kind": "odd"}, True)),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["upgrade", "import", "save", "change"])
+async def test_what_a_fact_says_of_its_own_origin_counts_for_nothing(instances, tmp_path, monkeypatch, way):
+    """Its owner reads and changes the memory whatever an old document, a file or a client put there."""
+    agents, authority, threads, sf, memory, agent = await synth_with(instances)
+    owner = person(agents, authority, threads, monkeypatch, ALICE, tmp_path)
+    path = f"/api/agent-instances/{agent.id}/memory"
+    storage = await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True)
+    facts = [{"id": f"f{number}", "content": f"Jar {number}", "category": "context", "confidence": 0.5, "revision": 1, "shelf": number, **claim} for number, claim in enumerate(CLAIMS)]
+    if way == "upgrade":
+        move = importlib.import_module("deerflow.persistence.migrations.versions.0105_synth_memories_in_rows")._move
+        async with sf.kw["bind"].begin() as connection:
+            assert await connection.run_sync(move, agent.id, json.dumps({"revision": 3, "facts": facts}), datetime.now(UTC)) == len(facts)
+    elif way == "import":
+        assert (await owner("POST", path + "/import", json={"document": {"facts": facts}})).status_code == 200
+    elif way == "save":
+        assert await asyncio.to_thread(storage.save, {"facts": facts}, "analyst")
+    else:
+        await asyncio.to_thread(storage.apply_changes, {"upserts": facts}, agent_name="analyst", expected_manifest_revision=0)
+    async with sf() as session:
+        rows = (await session.scalars(select(MemoryItemRow).order_by(MemoryItemRow.n))).all()
+    assert [row.data["shelf"] for row in rows] == list(range(len(facts)))
+    assert not {"origin", "origins", "earlier", "heldSince"} & {name for row in rows for name in row.data}
+    read = await owner("GET", path)
+    assert read.status_code == 200 and [fact["content"] for fact in read.json()["facts"]] == [fact["content"] for fact in facts]
+    assert (await owner("PATCH", path + "/facts/f3", json={"content": "Jar of nails"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_run_cannot_replace_the_whole_memory(instances, tmp_path):
+    agents, authority, _threads, _sf, memory, agent = await synth_with(instances)
+    owner = backend(tmp_path).with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
+    await asyncio.to_thread(owner.create_fact, "Lemons come on Tuesdays", agent_name="analyst", user_id="alice")
+    _chat, run = await run_for(authority, ALICE, agent)
+    of_run = await asyncio.to_thread(memory.manager, run, backend(tmp_path))
+    with pytest.raises(AgentDenied, match="management"):
+        await asyncio.to_thread(of_run.import_memory, {"facts": []}, agent_name="analyst", user_id="alice")
+    kept = await asyncio.to_thread(owner.get_memory, agent_name="analyst", user_id="alice")
+    assert [fact["content"] for fact in kept["facts"]] == ["Lemons come on Tuesdays"]
 
 
 @pytest.mark.asyncio
@@ -153,14 +204,13 @@ async def test_the_memory_routes_answer_only_the_owner_and_ownerless_on_a_synth_
         ("POST", base + "/facts", {"json": {"content": "Fact"}}),
         ("PATCH", base + "/facts/x", {"json": {"content": "Fact"}}),
         ("DELETE", base + "/facts/x", {}),
-        ("DELETE", base + "/profile", {}),
     ]
     for method, path, options in requests:
         denied = await shared(method, path, **options)
         assert (denied.status_code, denied.json()["reason"], denied.json()["owner_id"]) == (403, "not-owner", "alice"), (method, path, denied.text)
         unseen = await shared(method, path.replace(agent.id, stranger.id), **options)
         assert (unseen.status_code, unseen.json()) == (404, {"detail": "This synth is not available.", "reason": "unavailable"}), (method, path)
-    assert (await owner("GET", base)).status_code == 200 and (await owner("DELETE", base + "/profile")).status_code == 204
+    assert (await owner("GET", base)).status_code == 200
     async with sf() as session, session.begin():
         row = await session.get(AgentInstanceRow, agent.id)
         row.owner_id, row.previous_owner_id, row.ownerless_reason, row.ownerless_since = None, "alice", "account-off", datetime.now(UTC)
@@ -170,38 +220,52 @@ async def test_the_memory_routes_answer_only_the_owner_and_ownerless_on_a_synth_
 
 
 @pytest.mark.asyncio
-async def test_the_owner_reads_the_summaries_an_assistant_kept_and_removes_them_keeping_every_fact(instances, tmp_path, monkeypatch):
+@pytest.mark.parametrize("way", ["import", "save", "change", "change-with-a-fact", "learning-step", "old-page"])
+async def test_no_summary_comes_into_a_synths_memory_whoever_sends_one(instances, tmp_path, monkeypatch, way):
+    """A file of an earlier release, a whole save, a change that carries one, a step whose model wrote one, and a page of before."""
     agents, authority, threads, sf, memory, agent = await synth_with(instances)
     owner = person(agents, authority, threads, monkeypatch, ALICE, tmp_path)
-    base = f"/api/agent-instances/{agent.id}/memory"
-    assert (await owner("POST", base + "/facts", json={"content": "Kept fact"})).status_code == 201
-    async with sf() as session, session.begin():
-        row = await session.get(AgentMemoryRow, agent.id)
-        document = json.loads(json.dumps(row.document))
-        document["user"]["workContext"] = {"summary": "Works on the pricing team", "updatedAt": "2026-01-01T00:00:00Z"}
-        document["history"]["recentMonths"] = {"summary": "Wrote a pricing memo", "updatedAt": "2026-01-01T00:00:00Z"}
-        row.document = document
-    shown = (await owner("GET", base)).json()
-    assert shown["user"]["workContext"]["summary"] == "Works on the pricing team" and shown["history"]["recentMonths"]["summary"] == "Wrote a pricing memo"
-    assert (await owner("GET", base + "/export")).json()["user"]["workContext"]["summary"] == "Works on the pricing team"
-    assert (await owner("DELETE", base + "/profile")).status_code == 204
-    after = (await owner("GET", base)).json()
-    assert [fact["content"] for fact in after["facts"]] == ["Kept fact"]
-    assert after["user"]["workContext"].get("summary", "") == "" and after["history"]["recentMonths"].get("summary", "") == ""
-    assert (await owner("DELETE", base)).status_code == 200
-    assert (await owner("GET", base)).json()["facts"] == []
+    path = f"/api/agent-instances/{agent.id}/memory"
+    assert (await owner("POST", path + "/facts", json={"content": "Kept fact"})).status_code == 201
+    base, before = backend(tmp_path), (await owner("GET", path)).json()
+    summary = {"summary": "A profile of whoever spoke", "updatedAt": "2026-01-01T00:00:00Z"}
+    written = {"user": {"workContext": summary}, "history": {"recentMonths": summary}}
+    storage = await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True)
+    if way == "import":
+        assert (await owner("POST", path + "/import", json={"document": {**before, **written}})).status_code == 200
+    elif way == "save":
+        assert await asyncio.to_thread(storage.save, {**await asyncio.to_thread(storage.load, "analyst"), **written}, "analyst")
+    elif way.startswith("change"):
+        facts = {"upserts": [{"id": "new", "content": "Another fact"}]} if way == "change-with-a-fact" else {}
+        await asyncio.to_thread(storage.apply_changes, {**facts, "summaries": written}, agent_name="analyst", expected_manifest_revision=before["revision"])
+    elif way == "learning-step":
+        base._llm = Model()
+        chat, run = await run_for(authority, ALICE, agent)
+        learner = await asyncio.to_thread(memory.manager, run, base)
+        messages = [stamped("Please keep reports short.", "alice", "Ana"), AIMessage(content="I will keep them short.")]
+        assert await asyncio.to_thread(learner._updater.update_memory, messages, thread_id=chat["thread_id"], agent_name="analyst", user_id="alice")
+    else:
+        assert (await owner("DELETE", path + "/profile")).status_code in (404, 405)
+    shown = [(await owner("GET", path + route)).json() for route in ("", "/export")]
+    assert "Kept fact" in [fact["content"] for fact in shown[0]["facts"]]
+    assert not [part for document in shown for section in ("user", "history") for part in document[section].values() if part["summary"]]
+    assert "whoever spoke" not in json.dumps(shown)
 
 
 @pytest.mark.asyncio
 async def test_a_run_of_a_synth_carries_no_summary_text_whoever_it_answers(instances, tmp_path, monkeypatch):
+    """Whatever the storage gives: the prompt leaves summaries out by itself."""
+    from deerflow.agent_instances.memory import SqlMemoryStorage
+
     agents, authority, threads, sf, memory, agent = await synth_with(instances)
     owner = person(agents, authority, threads, monkeypatch, ALICE, tmp_path)
     assert (await owner("POST", f"/api/agent-instances/{agent.id}/memory/facts", json={"content": "Kept fact"})).status_code == 201
-    async with sf() as session, session.begin():
-        row = await session.get(AgentMemoryRow, agent.id)
-        document = json.loads(json.dumps(row.document))
-        document["user"]["workContext"] = {"summary": "Works on the pricing team", "updatedAt": "2026-01-01T00:00:00Z"}
-        row.document = document
+    load = SqlMemoryStorage.load
+
+    def with_a_summary(storage, *args, **scope):
+        return {**load(storage, *args, **scope), "user": {"workContext": {"summary": "Works on the pricing team", "updatedAt": "2026-01-01T00:00:00Z"}}}
+
+    monkeypatch.setattr(SqlMemoryStorage, "load", with_a_summary)
     base = backend(tmp_path)
     monkeypatch.setattr(manager_module, "_get_host_memory_manager", lambda: base)
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
@@ -269,8 +333,7 @@ async def test_a_memory_write_queued_before_the_owner_changed_the_brief_is_refus
         row.definition_revision = changed.revision
     messages = [stamped("Please keep reports short.", "bob", "Ben"), AIMessage(content="I will keep them short.")]
     assert not await asyncio.to_thread(queued._updater.update_memory, messages, thread_id=chat["thread_id"], agent_name="analyst", user_id="bob")
-    async with sf() as session:
-        assert (await session.get(AgentMemoryRow, agent.id)).document["facts"] == []
+    assert (await stored_memory(sf, agent.id))["facts"] == []
 
 
 @pytest.mark.asyncio
@@ -308,21 +371,16 @@ async def test_a_fact_says_how_the_synth_came_to_know_it_and_never_which_convers
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
     work_chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
     work = await AgentWork(agents).delegate(actor=ALICE, instance_id=agent.id, request=DelegateWork(operation_id=operation(), objective="Review", success_criteria="Reviewed"))
-    assert (await owner("GET", path)).status_code == 200  # the first read makes the synth's empty memory
     async with sf() as session, session.begin():
         binding = await session.get(AgentConversationRow, work_chat["thread_id"])
         binding.kind, binding.work_id = "assignment", work["id"]
-        row = await session.get(AgentMemoryRow, agent.id)
-        facts = [
-            {"id": "fact_chat", "content": "From a conversation", "source": {"type": "conversation", "threadId": chat["thread_id"]}},
-            {"id": "fact_work", "content": "From an assignment", "source": {"type": "conversation", "threadId": work_chat["thread_id"]}},
-            {"id": "fact_hand", "content": "Written by hand", "source": "manual"},
-        ]
-        from deerflow.agent_instances.memory import _normalize_fact
-
-        document = json.loads(json.dumps(row.document))
-        document["facts"] = [_normalize_fact(fact, scope={"instanceId": agent.id}) for fact in facts]
-        row.document = document
+    facts = [
+        {"id": "fact_chat", "content": "From a conversation", "source": chat["thread_id"]},
+        {"id": "fact_work", "content": "From an assignment", "source": work_chat["thread_id"]},
+        {"id": "fact_hand", "content": "Written by hand", "source": "manual"},
+    ]
+    storage = await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True)
+    assert await asyncio.to_thread(storage.save, {"facts": facts}, "analyst")
     for route in ("", "/export"):
         shown = (await owner("GET", path + route)).json()
         assert {fact["id"]: fact["source"] for fact in shown["facts"]} == {"fact_chat": "conversation", "fact_work": "assignment", "fact_hand": "manual"}
@@ -343,9 +401,7 @@ async def test_an_import_ignores_thread_ids_and_brings_no_summary(instances, tmp
     shown = (await owner("GET", path)).json()
     assert {fact["id"]: fact["source"] for fact in shown["facts"]} == {"fact_a": "manual", "fact_b": "manual"}
     assert shown["user"]["workContext"].get("summary", "") == "" and shown["history"]["recentMonths"].get("summary", "") == ""
-    async with sf() as session:
-        stored = (await session.get(AgentMemoryRow, agent.id)).document
-    assert {fact["source"]["threadId"] for fact in stored["facts"]} == {None}
+    assert {fact["source"]["threadId"] for fact in (await stored_memory(sf, agent.id))["facts"]} == {None}
 
 
 @pytest.mark.asyncio

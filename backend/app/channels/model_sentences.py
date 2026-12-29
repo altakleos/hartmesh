@@ -13,7 +13,7 @@ SENTENCES = {
         "error.model_unanswered_admin": "No AI model can answer right now. Your message is kept here. Open AI models in {product} on the web to see why.",
         "error.no_model": "No AI model is set up here yet. Ask an administrator.",
         "error.no_model_admin": "No AI model is set up here yet. Open AI models in {product} on the web.",
-        "error.model_rejected": "{model} did not accept this message. Change it and send it again.",
+        "error.model_rejected": "{model} did not accept this message. Change it, choose another model, or send /new to start a new one.",
         "error.model_too_long": "This conversation is too long for {model} to go on. Send /new to start a new one.",
     },
     "zh-CN": {
@@ -24,7 +24,7 @@ SENTENCES = {
         "error.model_unanswered_admin": "现在没有 AI 模型可以回答。你的消息已保留在这里。请在 {product} 网页版中打开“AI 模型”查看原因。",
         "error.no_model": "这里尚未设置 AI 模型。请联系管理员。",
         "error.no_model_admin": "这里尚未设置 AI 模型。请在 {product} 网页版中打开“AI 模型”。",
-        "error.model_rejected": "{model} 没有接受这条消息。请修改后再发送。",
+        "error.model_rejected": "{model} 没有接受这条消息。请修改消息、选择其他模型，或发送 /new 开始新的对话。",
         "error.model_too_long": "这段对话对 {model} 来说太长，无法继续。请发送 /new 开始新的对话。",
     },
 }

@@ -64,6 +64,16 @@ def unbuilt(error: Exception) -> bool:
     return True
 
 
+async def _for_a_request(backend: Awaitable[Any]) -> Any:
+    """What *backend* gives, or ``MemoryReadError`` if it cannot be built."""
+    try:
+        return await backend
+    except Exception as error:
+        if not unbuilt(error):
+            raise
+        raise MemoryReadError("The memory could not be read.") from None
+
+
 # ── By name ───────────────────────────────────────────────────────────────
 # A backend that takes names is bound for each use, and nobody keeps what is bound: every read
 # finds the number the memory has now. Without a database of the host there are no numbers, and
@@ -216,12 +226,7 @@ async def of_person(user_id: str, agent_name: str | None = None, *, write: bool 
     manager and chooses by those. Raises ``MemoryReadError`` if the backend cannot be built or
     the name cannot be found out.
     """
-    try:
-        manager = await asyncio.to_thread(backend_of_people)
-    except Exception as error:
-        if not unbuilt(error):
-            raise
-        raise MemoryReadError("The memory could not be read.") from None
+    manager = await _for_a_request(asyncio.to_thread(backend_of_people))
     if not takes_names(manager):
         return manager
     return _named(manager, await read_clearing(user_id, agent_name, named=True, write=write), write=write)
@@ -300,7 +305,7 @@ def bound(base: MemoryManager, storage: SqlMemoryStorage) -> tuple[MemoryManager
 
 async def _of_owner(agents, actor, instance_id: str, *, write: bool) -> tuple[MemoryManager, SqlMemoryStorage]:
     await _require_owner(agents, actor, instance_id)
-    base = await run_file_io(instance_backend)
+    base = await _for_a_request(run_file_io(instance_backend))
     if base is None:
         raise NotImplementedError("The configured memory backend has no qualified instance scope")
     from deerflow.agent_instances.memory import instance_memory_service  # Loaded off the loop by now.
@@ -311,7 +316,8 @@ async def _of_owner(agents, actor, instance_id: str, *, write: bool) -> tuple[Me
 async def of_instance(agents, actor, instance_id: str, *, write: bool = False) -> tuple[MemoryManager, dict[str, str]]:
     """An instance's memory for its owner, and the names each call takes; make the calls through ``ask_instance``.
 
-    Raises ``NotImplementedError`` if instances have no memory under the configured backend.
+    Raises ``NotImplementedError`` if instances have no memory under the configured backend,
+    and ``MemoryReadError`` if that cannot be built.
     """
     return bound(*await _of_owner(agents, actor, instance_id, write=write))
 
@@ -333,9 +339,8 @@ async def clear_instance(agents, actor, instance_id: str) -> dict[str, Any]:
     """Clear an instance's memory for its owner; return the empty one. Somebody who stops waiting stops no step.
 
     Where the backend takes names the epoch is raised first, and the memory is empty from then
-    on. Then what it holds under every earlier name is removed; ``MemoryManagerError`` says that
-    something may be left, there or in the host's row, and the next clearing asks for all of it
-    again. Raises ``NotImplementedError`` like ``of_instance``.
+    on. Then what it holds under every earlier name is removed; ``MemoryNotRemoved`` says that
+    something may be left there, and the next clearing asks for all of it again. Raises ``NotImplementedError`` like ``of_instance``.
     """
     base, storage = await _of_owner(agents, actor, instance_id, write=True)
     from deerflow.agent_instances.memory import run_memory_call
@@ -345,26 +350,9 @@ async def clear_instance(agents, actor, instance_id: str) -> dict[str, Any]:
         return await await_drained(run_memory_call(manager.clear_memory, **scope))
 
     async def both() -> dict[str, Any]:
-        before, failed = storage.scope.epoch, None
-        try:
-            await run_memory_call(storage.clear_all)
-        except Exception as error:  # noqa: BLE001 -- raised below, once the rest was tried
-            if storage.scope.epoch == before:
-                raise  # Nothing was changed.
-            failed = error
+        await run_memory_call(storage.clear_all)
         if left := await remove_from(base, instance_names(instance_id, storage.scope.epoch - 1), seconds=REMOVAL_SECONDS):
             raise MemoryNotRemoved(left)
-        if failed is not None:
-            raise MemoryManagerError("The copy of the default backend was not emptied") from failed
         return {"facts": []}
 
     return await await_drained(both())
-
-
-async def clear_instance_summaries(agents, actor, instance_id: str) -> None:
-    """Remove the summaries an earlier assistant kept of its owner. They are in the host's row, whatever the backend."""
-    from deerflow.agent_instances.memory import instance_memory_service, run_memory_call
-
-    await _require_owner(agents, actor, instance_id)
-    storage = await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=True)
-    await await_drained(run_memory_call(storage.clear_summaries))

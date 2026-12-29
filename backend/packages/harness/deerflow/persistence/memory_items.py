@@ -27,7 +27,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, delete, false, func, insert, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, cast, delete, false, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -51,6 +51,8 @@ DROPPED_BEYOND_ADDED = 10
 USED_AGAIN_AFTER = timedelta(days=1)
 # The field that says so in an item as the contract gives it; absent when nobody typed the item.
 BY_HAND = "byHand"
+# Names kept for what the host itself will say of where an item came from. No file and no client brings them.
+HOST_FIELDS = ("origin", "origins", "earlier", "heldSince")
 # More ids than this are looked for by reading the whole memory.
 _BY_ID = 500
 
@@ -177,7 +179,7 @@ def _named(memory: Memory) -> str:
 def _hold_writer(session: Session) -> None:
     if session.get_bind().dialect.name == "sqlite":
         # A write that changes nothing: SQLite has one writer, and from here on it is this one.
-        session.execute(text("UPDATE memory_clearings SET revision = revision WHERE 0"))
+        session.execute(text("UPDATE memory_items SET revision = revision WHERE 0"))
 
 
 def _rows_of(session: Session, user_id: str, *only: ColumnElement[bool]) -> list[MemoryClearingRow]:
@@ -228,8 +230,8 @@ def _changed(session: Session, row: MemoryClearingRow | AgentMemoryRow, at: date
 _KEPT = (MemoryItemRow.id, MemoryItemRow.text, MemoryItemRow.category, MemoryItemRow.confidence, MemoryItemRow.revision, MemoryItemRow.by_hand, MemoryItemRow.data)
 
 
-def _item(row: Any) -> dict[str, Any]:
-    item = {**row.data, "id": row.id, "content": row.text, "category": row.category, "confidence": row.confidence, "revision": row.revision}
+def _item(row: Any, data: dict[str, Any]) -> dict[str, Any]:
+    item = {**data, "id": row.id, "content": row.text, "category": row.category, "confidence": row.confidence, "revision": row.revision}
     return {**item, BY_HAND: True} if row.by_hand else item
 
 
@@ -238,12 +240,35 @@ def _found(session: Session, memory: Memory, ids: Collection[str] | None) -> lis
         return []
     some = [MemoryItemRow.id.in_(ids)] if ids is not None and len(ids) <= _BY_ID else []
     rows = session.execute(select(MemoryItemRow.n, *_KEPT).where(where(memory), *some).order_by(MemoryItemRow.n))
-    return [(row.n, _item(row)) for row in rows if ids is None or row.id in ids]
+    return [(row.n, _item(row, row.data)) for row in rows if ids is None or row.id in ids]
 
 
 def read_items(session: Session, memory: Memory, ids: Collection[str] | None = None) -> list[dict[str, Any]]:
     """The items as the memory contract gives them, in the order they were added; with *ids*, those of them."""
     return [item for _n, item in _found(session, memory, None if ids is None else set(ids))]
+
+
+def read_rows(session: Session, memory: Memory) -> Sequence[Any]:
+    """The first half of ``read_items``, for a caller whose session is on an event loop. ``items_of`` is the slow half, for a thread."""
+    kept = (cast(column, Text).label("data") if column is MemoryItemRow.data else column for column in _KEPT)
+    return session.execute(select(*kept).where(where(memory)).order_by(MemoryItemRow.n)).all()
+
+
+def items_of(rows: Sequence[Any]) -> list[dict[str, Any]]:
+    """The items in what ``read_rows`` gave. It needs no session."""
+    return [_item(row, json.loads(row.data)) for row in rows]
+
+
+def document_without_items(state: Any) -> dict[str, Any]:
+    """What a memory's own row says, as the contract gives it: no item and no summary. *state* is the row, its two columns or ``None``."""
+    from deerflow.agents.memory.backends.deermem.deermem.core.storage import create_empty_memory
+
+    document = create_empty_memory()
+    if state is not None:
+        document["revision"] = state.revision
+        if state.changed_at is not None:
+            document["lastUpdated"] = state.changed_at.isoformat().removesuffix("+00:00") + "Z"
+    return document
 
 
 def read_document(session: Session, memory: Memory) -> dict[str, Any]:
@@ -252,18 +277,10 @@ def read_document(session: Session, memory: Memory) -> dict[str, Any]:
     The revision is read first: with a change in between, the items are newer than
     it says, and a save that rests on them is refused instead of undoing the change.
     """
-    from deerflow.agents.memory.backends.deermem.deermem.core.storage import create_empty_memory
-
     row = MemoryClearingRow if memory.user_id else AgentMemoryRow
     this = (row.user_id == memory.user_id, row.agent_name == _named(memory)) if memory.user_id else (row.instance_id == memory.instance_id,)
     state = session.execute(select(row.revision, row.changed_at).where(*this)).one_or_none()
-    document = create_empty_memory()
-    if state is not None:
-        document["revision"] = state.revision
-        if state.changed_at is not None:
-            document["lastUpdated"] = state.changed_at.isoformat().removesuffix("+00:00") + "Z"
-    document["facts"] = read_items(session, memory)
-    return document
+    return {**document_without_items(state), "facts": read_items(session, memory)}
 
 
 # --- writing -------------------------------------------------------------------------------
@@ -347,8 +364,11 @@ def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scop
 
     incoming: dict[str, dict[str, Any]] = {}
     for given in upserts:
-        item = dict(given)
+        item = {key: value for key, value in given.items() if key not in HOST_FIELDS}
         item["id"] = str(item.get("id") or f"fact_{uuid.uuid4().hex}")
+        if "\0" in item["id"] or not item["id"].isascii():
+            # ``_normalize_fact`` says the same, but PostgreSQL cannot even look for some of these.
+            raise ValueError("fact.id may contain only letters, numbers, '_' and '-'")
         # PostgreSQL's text holds no NUL, which shows nowhere.
         item.update({key: without_nul(item[key]) for key in ("content", "category") if isinstance(item.get(key), str)})
         if item["id"] in incoming:

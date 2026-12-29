@@ -650,7 +650,7 @@ async def test_delete_says_what_the_memory_service_did_not_remove(operator, monk
     agent = await create(operator)
     async with operator.fixture.sf() as session, session.begin():
         (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-        session.add(AgentMemoryRow(instance_id=agent.id, epoch=3, document={}))
+        session.add(AgentMemoryRow(instance_id=agent.id, epoch=3))
     backend = NamedMemoryBackend()
     backend.store.refuse(InstanceMemoryName(agent.id, 2))
     monkeypatch.setattr(manager, "_memory_manager", backend)
@@ -672,7 +672,7 @@ async def test_delete_that_fails_afterwards_still_says_what_is_left(operator, mo
     async with operator.fixture.sf() as session, session.begin():
         (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
         await session.delete((await session.scalars(select(SpaceBackingRow))).one())
-        session.add(AgentMemoryRow(instance_id=agent.id, epoch=2, document={}))
+        session.add(AgentMemoryRow(instance_id=agent.id, epoch=2))
     told_before = []
 
     class Watching(NamedMemoryBackend):

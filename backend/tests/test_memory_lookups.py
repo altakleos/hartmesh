@@ -362,7 +362,8 @@ def test_the_signature_of_a_lookup_goes_back_within_the_run() -> None:
     """Gemini through its OpenAI address: the raw calls are kept for their signatures, arguments included, and only signed ones."""
     build, check, _ = ADAPTERS["gemini through openai"]
     said = json.dumps({"query": ASKED})
-    raw = [{"index": 0, "id": "c1", "type": "function", "function": {"name": "memory_search", "arguments": said[:14]}, "extra_content": {"google": {"thought_signature": "c2ln"}}, "thought_signature": "c2ln"}]
+    # Stored with the address that signed it, without which it is not sent.
+    raw = [{"service": build()._service(), "index": 0, "id": "c1", "type": "function", "function": {"name": "memory_search", "arguments": said[:14]}, "extra_content": {"google": {"thought_signature": "c2ln"}}, "thought_signature": "c2ln"}]
     pieces = [
         AIMessageChunk("", id="run-1", additional_kwargs={"tool_calls": raw}, tool_call_chunks=[{"name": "memory_search", "args": said[:14], "id": "c1", "index": 0}]),
         AIMessageChunk("", id="run-1", tool_call_chunks=[{"name": None, "args": said[14:], "id": None, "index": 0}]),
@@ -746,6 +747,25 @@ def test_a_run_that_starts_at_the_tools_knows_a_question_that_is_gone_by_its_mar
         with patch.object(tools.reach, "for_run_sync", side_effect=AssertionError):
             result = own.func(runtime, "1a2b3c4d")
         assert (result.content, result.additional_kwargs) == ("", {LOOKUPS_KEY: ["c1"]})
+
+
+@pytest.mark.parametrize("unread", ["memory_search", "timetable"])
+def test_a_call_that_cannot_be_read_shares_its_id_with_no_lookup(unread) -> None:
+    lookups = fresh()
+    said = {"timetable": {"line": "12"}, "memory_search": {"query": ASKED}}
+    read = next(name for name in said if name != unread)
+    broken = json.dumps(said[unread])[:-1]
+    message = AIMessage(
+        "",
+        id="run-1",
+        tool_calls=[{"name": read, "args": said[read], "id": "0", "type": "tool_call"}],
+        invalid_tool_calls=[{"name": unread, "args": broken, "id": "0", "error": None, "type": "invalid_tool_call"}],
+    )
+    saved = lookups.take(message)
+    ids = {call["name"]: call["id"] for call in [*saved.tool_calls, *saved.invalid_tool_calls]}
+    assert ids["timetable"] == "0" != ids["memory_search"] and saved.additional_kwargs[LOOKUPS_KEY] == [ids["memory_search"]]
+    other = next(call for call in [*saved.tool_calls, *saved.invalid_tool_calls] if call["name"] == "timetable")
+    assert other["args"] == (broken if unread == "timetable" else said["timetable"]) and ASKED not in repr(saved)
 
 
 def test_another_call_with_the_id_of_a_lookup_keeps_its_arguments() -> None:

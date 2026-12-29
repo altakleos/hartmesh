@@ -35,10 +35,11 @@ times only go up, decided in the upsert. A
 column that is compared as a time uses `clock.UtcDateTime`.
 
 `memory_items.py` keeps the items of memories, one row each, for people, synths and
-what a person has with a synth; nothing in the product uses it yet. Name a memory
+what a person has with a synth; so far only synths' memories use it. Name a memory
 with `of_bot`, `of_person` or `of_person_with`, call `lock` before a write, and never
 write a row another way: the revisions decide who is refused. The module gives the
-order of locks. `count_use` changes no revision and takes no memory's lock.
+order of locks. `count_use` changes no revision and takes no memory's lock; hand it
+to `memory_uses.NOTES`, which writes behind the reader and may lose a note.
 
 A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps one
 in JSON but then refuses each query that reads a field of it. Either left a run

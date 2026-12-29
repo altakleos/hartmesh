@@ -323,9 +323,9 @@ async def test_failed_turn_message_and_retry_availability(db, monkeypatch, admin
             retry = await session.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "retry_message"))
         assert reply.parts[0]["source_ref"] == {"key": key, "values": values}
         if ending != "other":
-            # An administrator reads the same sentence for now.
+            # An administrator reads the same sentence for now; a chat names its command for a new chat.
             told = render(key, "en-US", **values)
-            assert told == sentence("rejected_request" if ending == "rejected_request" else "did_not_answer", values.get("model"))
+            assert told == sentence("rejected_request" if ending == "rejected_request" else "did_not_answer", values.get("model")).replace("start a new chat.", "send /new to start a new one.")
         if ending == "rejected_request":
             assert retry is None
         else:

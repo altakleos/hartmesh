@@ -20,9 +20,9 @@ import _storage_spaces_test_support
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
-from sqlalchemy import event, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
-from test_agent_instance_memory import setup_memory
+from test_agent_instance_memory import setup_memory, stored_memory
 from test_agent_instances import create, definition, make_instances, owned_by, pending_creation
 from test_agent_instances import instances as instances
 from test_memory_manager_interface import _MinimalBackend
@@ -39,8 +39,10 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMem
 from deerflow.agents.memory.manager import MemoryManager, memory_execution_scope
 from deerflow.config import agents_api_config, memory_config
 from deerflow.config.memory_config import MemoryConfig
+from deerflow.persistence import memory_uses
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.engine import SQLITE_CONNECT_ARGS
+from deerflow.persistence.memory_items import MemoryItemRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.spaces.contract import PrincipalRef, SpaceConflict
@@ -270,8 +272,8 @@ async def change(host, agent, **values):
 
 async def stored(host, agent):
     async with host.sf() as session:
-        row = await session.get(AgentMemoryRow, agent.id)
-        return row.epoch, row.document
+        used = (await session.execute(select(MemoryItemRow.id, MemoryItemRow.used_at).where(MemoryItemRow.instance_id == agent.id))).all()
+        return (await session.get(AgentMemoryRow, agent.id)).epoch, await stored_memory(host.sf, agent.id), {id_: at for id_, at in used}
 
 
 async def refused(host, names, **options):
@@ -551,10 +553,16 @@ async def test_a_memory_named_twice_is_counted_once(instances, tmp_path, monkeyp
 async def test_an_instances_memory_and_its_use_stay_as_they_are(instances, tmp_path, monkeypatch, settings):
     host = await installation(instances, tmp_path, monkeypatch, **settings)
     storage = await host.memory.bind(actor=ALICE, instance_id=host.agent.id, management_write=True)
-    await asyncio.to_thread(storage.record_fact_accesses, ["h1"], agent_name="analyst", user_id="alice")
+    learned = (await stored(host, host.agent))[2]["h1"]
+    # The search of one memory does record a use, so that this test can tell.
+    notes = []
+    monkeypatch.setattr(memory_uses.NOTES, "put", notes.append)
+    one = host.base.with_storage(storage)
+    assert "h1" in ids(await asyncio.to_thread(one.search, "Kestrel", agent_name="analyst", user_id="alice"))
+    await asyncio.to_thread(notes.pop())
     before, kept = await stored(host, host.agent), files(tmp_path)
-    assert before[1]["_meta"]["usage"]["h1"]["accessCount"] == 1
-    assert ids(await host.ask([MAIN, host.boathouse]))
+    assert before[2]["h1"] > learned
+    assert ids(await host.ask([MAIN, host.boathouse])) and notes == []
     assert (await stored(host, host.agent), files(tmp_path)) == (before, kept)
 
 
@@ -599,8 +607,7 @@ async def _unfinished_backup(host, agent):
 
 async def _damage(host, agent):
     async with host.sf() as session, session.begin():
-        row = await session.get(AgentMemoryRow, agent.id)
-        row.document = {**row.document, "revision": -1}
+        (await session.get(AgentMemoryRow, agent.id)).revision = -1
 
 
 @pytest.mark.asyncio

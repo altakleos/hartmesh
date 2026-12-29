@@ -459,3 +459,12 @@ def ci_marked_modules() -> dict[str, set[str]]:
                     if marker in value:
                         modules.add(path.relative_to(tests_dir).as_posix())
     return marked
+
+
+@pytest.fixture(autouse=True)
+def _forget_failed_memory_build():
+    """A memory backend that failed to build is kept for the process: the next test tries anew."""
+    yield
+    manager = sys.modules.get("deerflow.agents.memory.manager")
+    if manager is not None:
+        manager._failed_build = None

@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from support.service_gateway import local_gateway
-from test_agent_instance_memory import backend
+from test_agent_instance_memory import backend, stored_memory
 from test_company_credential_authority import connected as connected
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
@@ -30,7 +30,6 @@ from deerflow.agents.memory import manager as managers
 from deerflow.agents.memory.manager import memory_execution_scope
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config import app_config
-from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.journal import RunJournal
@@ -99,8 +98,7 @@ async def test_later_shared_reader_gets_the_learned_fact_without_the_source_conn
         await MemoryMiddleware(agent_name=agent_name).aafter_agent({"messages": messages}, SimpleNamespace(context=context))
         assert await asyncio.to_thread(instance_memory_service(world.service).shutdown_flush, 10)
         assert len(model.inputs) == 1 and fact in model.inputs[0] and trace not in model.inputs[0]
-        async with world.sf() as db:
-            memory_doc = (await db.get(AgentMemoryRow, synth.id)).document
+        memory_doc = await stored_memory(world.sf, synth.id)
         assert [stored["content"] for stored in memory_doc["facts"]] == [fact]
         secrets = [*mail.authority.access, *mail.authority.refresh, mail.client_secret, trace]
         assert not any(value in json.dumps(memory_doc) for value in secrets)

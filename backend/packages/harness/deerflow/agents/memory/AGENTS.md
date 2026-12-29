@@ -468,10 +468,14 @@ Honcho's `get_memory` answers somebody who asks to see the memory and raises
 `MemoryReadError` under either value, so a failed read is never an empty document.
 The memory routes answer it with 503, the download lists the memory as left out,
 and `memory_get` / `memory_add` report it with a fixed text. While a backend
-cannot be built, `reach` gives a finished run nothing to hand over to and
-`of_person` raises `MemoryReadError`; errors of a built backend pass as they are.
-Honcho answers an unknown workspace or peer with an empty representation, so every
-404 is a failure.
+cannot be built, `reach` gives a finished run nothing to hand over to,
+`of_person` and `of_instance` raise `MemoryReadError` and every memory tool
+answers with that text; errors of a built backend pass as they are. A failed
+build is raised again, without a new attempt, for `manager._BUILD_RETRY_SECONDS`
+(30, the pause between two attempts) while the settings stay the same; one that
+could end a run (operating system, database or `MemoryManagerError`) is not
+kept. Honcho answers an unknown workspace or peer with an empty representation,
+so every 404 is a failure.
 Backends declare their policy through `read_failures_are_fatal_for_config()`.
 `DynamicContextMiddleware` preserves that policy at its injection timeout.
 Policy methods must use only in-memory config. The non-loading lookup returns
@@ -639,8 +643,8 @@ default to `off`, which constructs nothing. Before changing either, read
 
 `agent_instances/memory.py` supplies the host SQL scope; DeerMem `with_storage`
 rebuilds updater/queue/retrieval wiring through its portable port without local
-file initialization. Facts and all summaries belong to an instance, never a
-fake user or a renamed user bucket. Runtime tools, injection, capture and
+file initialization. Facts belong to an instance, never a
+fake user or a renamed user bucket; no summary is stored. Runtime tools, injection, capture and
 compaction share typed admission and generation/epoch fencing; unsupported
 backend scope is explicit. SQL search uses lexical/relevance ranking without
 disk indexes. Keep the backend portable and legacy contracts unchanged. See

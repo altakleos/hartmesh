@@ -18,11 +18,7 @@ import * as api from "@/core/agent-instances/api";
 import { readRefusal } from "@/core/agent-instances/errors";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { synthRefusal } from "@/core/agent-instances/refusals";
-import {
-  isOwner,
-  removeMemoryProfile,
-  type SynthView,
-} from "@/core/agent-instances/synths";
+import { isOwner, type SynthView } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
@@ -118,8 +114,7 @@ function MemorySwitch({
 
 type Confirmation =
   | { action: "clear" }
-  | { action: "replace"; document: unknown }
-  | { action: "profile" };
+  | { action: "replace"; document: unknown };
 
 function MemoryContent({ instance, lifecyclePending = false }: Props) {
   const { user } = useAuth();
@@ -204,29 +199,12 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
   function confirmed(choice: Confirmation, signal: AbortSignal) {
     return choice.action === "clear"
       ? api.clearInstanceMemory(instance.id, signal)
-      : choice.action === "profile"
-        ? removeMemoryProfile(instance.id, signal)
-        : api.importInstanceMemory(instance.id, choice.document, signal);
+      : api.importInstanceMemory(instance.id, choice.document, signal);
   }
   if (!canRead) return null;
   const data = !memory.isError ? memory.data : undefined;
-  const markdown = t.settings.memory.markdown;
-  const profile = data
-    ? [
-        [markdown.work, data.user.workContext.summary],
-        [markdown.personal, data.user.personalContext.summary],
-        [markdown.topOfMind, data.user.topOfMind.summary],
-        [markdown.recentMonths, data.history.recentMonths.summary],
-        [markdown.earlierContext, data.history.earlierContext.summary],
-        [markdown.longTermBackground, data.history.longTermBackground.summary],
-      ].filter(([, summary]) => summary)
-    : [];
   const confirmLabel =
-    confirmation?.action === "clear"
-      ? copy.clearMemory
-      : confirmation?.action === "profile"
-        ? t.synths.memory.profileRemove
-        : copy.replaceMemory;
+    confirmation?.action === "clear" ? copy.clearMemory : copy.replaceMemory;
   return (
     <div className="@container space-y-4">
       <p>{copy.memoryNotice(instance.name)}</p>
@@ -272,36 +250,6 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
               </li>
             ))}
           </ul>
-          {profile.length > 0 && (
-            <section
-              className="space-y-3"
-              aria-label={t.synths.memory.profileTitle}
-            >
-              <h4 className="font-medium">{t.synths.memory.profileTitle}</h4>
-              <p>{t.synths.memory.profileNote(instance.name)}</p>
-              <dl className="grid gap-3 sm:grid-cols-2">
-                {profile.map(([label, summary]) => (
-                  <div key={label}>
-                    <dt className="font-medium">{label}</dt>
-                    <dd className="whitespace-pre-wrap">{summary}</dd>
-                  </div>
-                ))}
-              </dl>
-              {writable && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    setError(undefined);
-                    setConfirmation({ action: "profile" });
-                  }}
-                >
-                  {t.synths.memory.profileRemove}
-                </Button>
-              )}
-            </section>
-          )}
           <Button
             type="button"
             variant="outline"
@@ -385,9 +333,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
         <DialogContent showCloseButton={!busy}>
           <DialogTitle>{confirmLabel}</DialogTitle>
           <DialogDescription>
-            {confirmation?.action === "profile"
-              ? t.synths.memory.profileRemoveBody(instance.name)
-              : copy.confirmMemory(instance.name)}
+            {copy.confirmMemory(instance.name)}
           </DialogDescription>
           {error && <p role="alert">{error}</p>}
           <DialogFooter>
