@@ -73,8 +73,8 @@ class Removal:
         # Said to be gone in this process: not asked again unless the last look finds something.
         self._gone: dict[str, set[str]] = {}
         self._forgotten: set[str] = set()
-        # The same, for a memory service that keeps each memory under a name: which of the names.
-        self._removed: dict[str, set[MemoryName]] = {}
+        # For a memory service that keeps each memory under a name: every name asked for so far.
+        self._names: dict[str, set[MemoryName]] = {}
         # Without a row of their own and not finished at this look: what names them has to stay.
         self._unfinished: dict[str, set[str]] = {}
 
@@ -108,7 +108,7 @@ class Removal:
             self._gone.pop(account_id, None)
         if not found:
             self._forgotten.discard(account_id)
-            self._removed.pop(account_id, None)
+            self._names.pop(account_id, None)
             self._unfinished.pop(account_id, None)
         return found
 
@@ -266,13 +266,14 @@ class Removal:
     async def _memory_by_names(self, account_id: str, manager: MemoryManager) -> dict[str, int]:
         """Ask for every name the person's memories ever had, those in use too; what is still left.
 
-        Each look reads the names anew: a run that was going may have given an agent its first one.
+        Every look reads the names anew, as a run that was going may have given an agent its
+        first one, and asks for all of them, as the service may have stored something since.
+        The last look comes after the rows went, so the names are kept here.
         """
-        removed = self._removed.setdefault(account_id, set())
-        names = [name for name in await MemoryClearings(self._sf).names_so_far(account_id, current=True) if name not in removed]
-        left = await remove_from(manager, names)
-        removed.update(set(names) - set(left))
-        if not left:
+        names = self._names.setdefault(account_id, set())
+        now = await MemoryClearings(self._sf).names_so_far(account_id, current=True)
+        names.update(now)
+        if not await remove_from(manager, (*now, *(names - set(now)))):
             return {}
         return {"memory": 1, f"memory{BECAUSE}{_REFUSED}": 1}
 

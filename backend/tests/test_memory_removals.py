@@ -6,9 +6,11 @@ import asyncio
 import logging
 import sqlite3
 import threading
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from _named_memory_backend import NamedMemoryBackend
 from test_account_goes_completely import _delete, company
 from test_chat_goes_completely import copies as copies
@@ -72,6 +74,23 @@ async def test_nobody_waits_longer_than_the_limit_and_the_removal_goes_on():
     goes_on.set()
     assert await asyncio.to_thread(ended.wait, 20)
     assert not backend.store.kept
+
+
+@pytest.mark.asyncio
+async def test_removals_that_hang_hold_up_no_copy_of_the_default_backend(files):
+    goes_on = threading.Event()
+
+    class Hanging(NamedMemoryBackend):
+        def remove(self, names):
+            goes_on.wait(20)
+
+    try:
+        for _ in range(4):
+            assert await removals.remove_from(Hanging(), [OLD], seconds=0.01) == (OLD,)
+        assert await removals.empty_default_copy("ann", seconds=10)
+        assert files.held() == set()
+    finally:
+        goes_on.set()
 
 
 # --- the default backend's files ----------------------------------------------------------
@@ -161,11 +180,42 @@ def test_an_accounts_removal_asks_for_every_name_until_none_is_left(copies, tmp_
             backend.store.calls.clear()
             await made.finish()
             assert set(backend.store.kept) == {"ben"}
-            asked = [texts for operation, _bound, texts in backend.store.calls if operation == "remove"]
-            assert sorted(asked) == sorted([(memory_text(OTHER),), (memory_text(late),)])
+            # Every look asks for all, the last one after their rows went.
+            asked = Counter(text for operation, _bound, texts in backend.store.calls if operation == "remove" for text in texts)
+            assert set(asked) == {memory_text(name) for name in (*names, late)}
+            assert min(asked.values()) == max(asked.values()) > 1
 
     with caplog.at_level(logging.WARNING, removal.__name__):
         asyncio.run(body())
+
+
+def test_what_the_service_stores_after_the_first_removal_goes_with_the_last_look(copies, tmp_path, monkeypatch):
+    stores_late = (OLD, NEW, OTHER)
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            backend = made.memory = NamedMemoryBackend()
+            clearings = MemoryClearings(made.sf)
+            await clearings.names("ann", "helper")
+            await clearings.renew("ann")
+            await _delete(made)
+            await made.space_is_reclaimed()
+            rows, late = removal.Removal._rows, []
+
+            async def then_stored(self, mine, waiting):
+                number = await rows(self, mine, waiting)
+                if number and "memory" not in waiting and not late:
+                    async with made.sf() as session:
+                        late.append(await session.scalar(sa.text("SELECT count(*) FROM memory_clearings WHERE user_id = 'ann'")))
+                    keep(backend, *stores_late)
+                return number
+
+            monkeypatch.setattr(removal.Removal, "_rows", then_stored)
+            await made.finish()
+            assert late == [0], "the rows with the names were gone"
+            assert backend.store.kept == {}
+
+    asyncio.run(body())
 
 
 def test_an_accounts_removal_holds_no_thread_of_the_file_pool(copies, tmp_path, monkeypatch):
