@@ -181,6 +181,13 @@ when they were sent, chat-app messages from intake: the internal-only
 press counts from the press; "Try again" keeps it. What the host adds beside a
 run's input, and a client's state write, carry no key.
 
+Human messages of a run's input, and the run's context, also carry `sender_kind`
+(`app/gateway/sender_kinds.py`): `person`, `host`, `stranger` (GitHub) or
+`unknown`. Read anything but `person` as not a person's own words; a missing key
+is a host note or a message from before the stamp. Repeats keep the stored value,
+a stranger's also through resume; a state write keeps it or writes `unknown`.
+The key is server-owned in message metadata and in the context.
+
 ## Development Workflow
 
 ### Test-Driven Development (TDD) — MANDATORY

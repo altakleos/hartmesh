@@ -4,7 +4,7 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import anyio
 import pytest
@@ -4920,7 +4920,8 @@ def test_update_thread_state_overwrites_reducer_fields_and_writes_last_values_di
     accessor.aget_metadata.assert_awaited_once_with(
         {"configurable": {"thread_id": "state-overwrite", "checkpoint_ns": ""}},
     )
-    accessor.aget.assert_awaited_once_with(updated_config)
+    # Messages written by a client are compared with the stored ones first, for their sender.
+    assert accessor.aget.await_args_list == [call({"configurable": {"thread_id": "state-overwrite", "checkpoint_ns": ""}}), call(updated_config)]
     assert response.json()["checkpoint_id"] == "ckpt-updated"
 
 

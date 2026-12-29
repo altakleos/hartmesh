@@ -4215,7 +4215,7 @@ def test_start_run_preserves_internal_injection_markers(_stub_app_config):
     from deerflow.utils.messages import ACCEPTED_AT_KEY, UNTRUSTED_INPUT_KEY
 
     kwargs = graph_input["messages"][0].additional_kwargs
-    assert kwargs == {"hide_from_ui": True, ACCEPTED_AT_KEY: kwargs[ACCEPTED_AT_KEY]}
+    assert kwargs == {"hide_from_ui": True, ACCEPTED_AT_KEY: kwargs[ACCEPTED_AT_KEY], "sender_kind": "unknown"}
     assert UNTRUSTED_INPUT_KEY not in graph_input["messages"][0].additional_kwargs
 
 

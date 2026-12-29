@@ -47,11 +47,12 @@ from app.gateway.internal_auth import (
     get_trusted_internal_owner_user_id,
 )
 from app.gateway.knowledge_scope_admission import admit_message_knowledge_scope
-from app.gateway.message_times import acceptance_time, keep_accepted, stamp_accepted, stored_time, without_accepted_times
+from app.gateway.message_times import acceptance_time, keep_accepted, stamp_accepted, stored_time, without_admission_stamps
 from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
+from app.gateway.sender_kinds import keep_sender_kind, sender_kind, stamp_sender_kind, stored_sender_kind
 from app.gateway.storable_text import make_storable, refuse_unstorable
 from app.gateway.utils import sanitize_log_param
 from app.gateway.who_can_see_here import bind_for_the_ai
@@ -146,6 +147,11 @@ from deerflow.utils.messages import (
     IMPORTED_HISTORY_KEY,
     ORIGINAL_USER_CONTENT_KEY,
     SENDER_ID_KEY,
+    SENDER_KIND_HOST,
+    SENDER_KIND_KEY,
+    SENDER_KIND_PERSON,
+    SENDER_KIND_STRANGER,
+    SENDER_KIND_UNKNOWN,
     SENDER_NAME_KEY,
     SHARED_HISTORY_KEY,
     SUBTASK_INSTRUCTION_KEY,
@@ -236,6 +242,8 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             SENDER_NAME_KEY,
             # When a message was accepted: the Gateway says that as well.
             ACCEPTED_AT_KEY,
+            # And its `sender_kind`: a person, the host or a stranger.
+            SENDER_KIND_KEY,
             "imported_files",
             PRESENTED_FILES_KEY,
             PRESENTED_BY_KEY,
@@ -1297,6 +1305,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: frozenset[str] = (
             "is_internal",
             "authz_attributes",
             "channel_user_id",
+            SENDER_KIND_KEY,
             "is_subagent",
             "agent_id",
             "__run_loop_detection_recorder",
@@ -2571,6 +2580,7 @@ class RepeatedMessage(NamedTuple):
 
     knowledge_scope: object | None = None
     accepted_at: str | None = None
+    sender_kind: str | None = None
 
 
 async def _recover_run_knowledge_scope(
@@ -2633,7 +2643,7 @@ async def _recover_run_knowledge_scope(
     if source is None:
         return RepeatedMessage()
     additional_kwargs = _message_additional_kwargs(source)
-    return RepeatedMessage(additional_kwargs.get(KNOWLEDGE_SCOPE_KEY), stored_time(additional_kwargs))
+    return RepeatedMessage(additional_kwargs.get(KNOWLEDGE_SCOPE_KEY), stored_time(additional_kwargs), stored_sender_kind(additional_kwargs))
 
 
 async def _resend_scope(request: Request, thread_id: str, message: HumanMessage) -> RepeatedMessage:
@@ -2647,7 +2657,7 @@ async def _resend_scope(request: Request, thread_id: str, message: HumanMessage)
     source = await prepare_resend(thread_id, ResendRequest(message_id=notice), request)
     if message_to_text(message) != source.text or data.get("files", []) != source.files or data.get(KNOWLEDGE_SCOPE_KEY) != source.knowledge_scope:
         raise HTTPException(409, "The input no longer matches")
-    return RepeatedMessage(source.knowledge_scope, source.accepted_at)
+    return RepeatedMessage(source.knowledge_scope, source.accepted_at, source.sender_kind)
 
 
 def _current_human_message(graph_input: object) -> HumanMessage | None:
@@ -3230,10 +3240,12 @@ async def _start_run(
         request_input = _canonical_run_record_input(body.input, graph_input) if idempotency_key else None
         knowledge_default_request_hash = hashlib.sha256(json.dumps(request_input, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if idempotency_key else None
         queued_attachments = getattr(request.state, "queued_input_attachments", None)
+        run_sender = sender_kind(request, origin, work=work_attempt is not None, publication=publication is not None)
         given_message_ids = {message.id for message in graph_input.get("messages") or [] if isinstance(message, BaseMessage) and message.id} if isinstance(graph_input, dict) else set()
         if isinstance(graph_input, dict):
             graph_input = _assign_missing_run_input_message_ids(graph_input, thread_id=thread_id, idempotency_key=idempotency_key)
             graph_input = stamp_accepted(graph_input, accepted_at)
+            graph_input = stamp_sender_kind(graph_input, run_sender)
             if instance_execution is not None:
                 from app.gateway.message_senders import stamp_senders
 
@@ -3398,9 +3410,18 @@ async def _start_run(
             # even when two browser tabs use different request keys.
             identity = json.dumps([thread_id, reply_kwargs["resend_of"]]).encode()
             idempotency_key = "chat-resend:" + hashlib.sha256(identity).hexdigest()
-        if resending or (isinstance(target_message_id, str) and target_message_id and replay_kind != "edit"):
+        repeats = resending or (isinstance(target_message_id, str) and bool(target_message_id) and replay_kind != "edit")
+        if repeats:
             # The same message once more, so it keeps its time. An edited one is new.
             keep_accepted(graph_input, repeated.accepted_at)
+        # So does its sender. Work that is picked up again is that message's too,
+        # and what a stranger started stays theirs when somebody answers it.
+        if (repeats or graph_input is None) and run_sender == SENDER_KIND_PERSON:
+            run_sender = repeated.sender_kind or SENDER_KIND_UNKNOWN
+        if (repeats or graph_input is None or isinstance(graph_input, Command)) and repeated.sender_kind == SENDER_KIND_STRANGER:
+            run_sender = SENDER_KIND_STRANGER
+        if repeats:
+            keep_sender_kind(graph_input, run_sender)
         # Match lead-agent assembly: runtime context overrides configurable.
         # Older API/channel callers may name an agent through context while
         # retaining lead_agent as their routing assistant ID.
@@ -3528,7 +3549,9 @@ async def _start_run(
             internal_owner_user=internal_owner_user,
             request_context=getattr(body, "context", None),
         )
-        # After the server-owned keys are cleared: who a service may ask in this run.
+        # After the server-owned keys are cleared: who sent what this run answers.
+        config["context"][SENDER_KIND_KEY] = run_sender
+        # And who a service may ask in this run.
         stamp_asker(
             request,
             config,
@@ -3601,7 +3624,7 @@ async def _start_run(
                         *reference_messages,
                         HumanMessage(
                             content="Read-only conversation references for this run: " + json.dumps(source_ids),
-                            additional_kwargs={"hide_from_ui": True},
+                            additional_kwargs={"hide_from_ui": True, SENDER_KIND_KEY: SENDER_KIND_HOST},
                         ),
                     ],
                 }
@@ -3626,7 +3649,10 @@ async def _start_run(
                     if isinstance(graph_input, dict):
                         graph_input = {
                             **graph_input,
-                            "messages": [*(graph_input.get("messages") or []), HumanMessage(content="Read-only conversation references for this run: " + json.dumps(source_ids), additional_kwargs={"hide_from_ui": True})],
+                            "messages": [
+                                *(graph_input.get("messages") or []),
+                                HumanMessage(content="Read-only conversation references for this run: " + json.dumps(source_ids), additional_kwargs={"hide_from_ui": True, SENDER_KIND_KEY: SENDER_KIND_HOST}),
+                            ],
                         }
 
         # Resolve and pin the thread's project context once per run (spec
@@ -4106,7 +4132,7 @@ async def _start_run(
                             or matches_legacy_default_request
                             or stored_input == body.input
                             or stored_input == request_input
-                            or without_accepted_times(stored_input) == without_accepted_times(run_record_input)
+                            or without_admission_stamps(stored_input) == without_admission_stamps(run_record_input)
                         )
                     if not matches_idempotency_request or not matches_input or record.assistant_id != body.assistant_id or stored.get("conversation_references", []) != conversation_references:
                         raise HTTPException(

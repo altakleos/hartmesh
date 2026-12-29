@@ -94,7 +94,7 @@ from deerflow.uploads.manager import (
     upload_artifact_url,
     upload_virtual_path,
 )
-from deerflow.utils.messages import ACCEPTED_AT_KEY
+from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_KEY, SENDER_KIND_PERSON
 from deerflow.utils.thread_id import resolve_thread_id, validate_thread_id
 
 logger = logging.getLogger(__name__)
@@ -1246,6 +1246,7 @@ class DeerFlowClient:
             "thread_id": thread_id,
             "run_id": run_id,
             THREAD_INCARNATION_CONTEXT_KEY: thread_incarnation,
+            SENDER_KIND_KEY: SENDER_KIND_PERSON,
         }
         for key in _EMBEDDED_AUTHORIZATION_CONTEXT_KEYS:
             if key in kwargs:
@@ -1280,7 +1281,7 @@ class DeerFlowClient:
             deerflow_trace_id=deerflow_trace_id,
         )
 
-        state: dict[str, Any] = {"messages": [HumanMessage(content=message, additional_kwargs={"run_id": run_id, ACCEPTED_AT_KEY: accepted_at})]}
+        state: dict[str, Any] = {"messages": [HumanMessage(content=message, additional_kwargs={"run_id": run_id, ACCEPTED_AT_KEY: accepted_at, SENDER_KIND_KEY: SENDER_KIND_PERSON})]}
         context[DEERFLOW_TRACE_METADATA_KEY] = deerflow_trace_id
         if self._agent_name:
             context["agent_name"] = self._agent_name

@@ -54,6 +54,7 @@ from app.gateway.hidden_context import hide_context
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.left_sessions import end_sessions_of
+from app.gateway.sender_kinds import keep_stored_sender_kinds
 from app.gateway.services import (
     abuild_checkpoint_state_accessor,
     build_checkpoint_state_mutation_accessor,
@@ -2373,6 +2374,10 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
                 current = await thread_store.get(thread_id)
                 if current is None or current.get("incarnation") != incarnation:
                     raise HTTPException(409, "The conversation changed before it could be renamed")
+            if isinstance(values.get("messages"), list):
+                current_values = (await accessor.aget(read_config)).values or {}
+                kept = keep_stored_sender_kinds(values["messages"], current_values.get("messages") or [])
+                updates["messages"] = Overwrite(kept) if "messages" in reducer_fields else kept
             source_metadata = await accessor.aget_metadata(read_config)
             update_config = {
                 **read_config,
