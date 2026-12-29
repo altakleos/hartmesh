@@ -27,7 +27,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from langchain_core.messages import BaseMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 from pydantic.json_schema import SkipJsonSchema
 from starlette.background import BackgroundTask
 
@@ -83,6 +83,7 @@ from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_
 from app.gateway.hidden_context import administrator_session, hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
 from app.gateway.message_senders import require_own_turn
+from app.gateway.message_times import stored_time
 from app.gateway.pagination import trim_run_message_page
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_http_run_input
@@ -388,6 +389,13 @@ class ResendInput(BaseModel):
     #: Which new-chat row the message answered.
     # Left out of the description and, without a value, of the answer: both stay as released.
     starter: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda value: value is None)
+    # For admission in this process, which takes the time from here and never from a request.
+    _accepted_at: str | None = PrivateAttr(default=None)
+
+    @property
+    def accepted_at(self) -> str | None:
+        """When the message was accepted, if that is known."""
+        return self._accepted_at
 
 
 class RegeneratePrepareResponse(BaseModel):
@@ -1555,9 +1563,11 @@ async def prepare_resend(thread_id: ThreadId, body: ResendRequest, request: Requ
     scope = data.get(KNOWLEDGE_SCOPE_KEY)
     starter = data.get("starter")
     try:
-        return ResendInput(text=text, files=files, starter=starter if isinstance(starter, str) and starter else None, knowledge_scope=canonicalize_knowledge_scope(scope) if scope is not None else None)
+        answer = ResendInput(text=text, files=files, starter=starter if isinstance(starter, str) and starter else None, knowledge_scope=canonicalize_knowledge_scope(scope) if scope is not None else None)
     except ValueError as exc:
         raise HTTPException(409, "Invalid knowledge selection") from exc
+    answer._accepted_at = stored_time(data)
+    return answer
 
 
 @router.post("/{thread_id}/runs/regenerate/prepare", response_model=RegeneratePrepareResponse)

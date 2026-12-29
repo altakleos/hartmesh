@@ -21,6 +21,7 @@ from app.channels.execution import ChannelExecutionContext, ChannelExecutionProt
 from app.channels.execution_client import ChannelExecutionFacade, ValidatedRun
 from app.channels.message_bus import InboundMessage, InboundMessageType, MessageBus
 from app.gateway.run_output import RunOutputProjectionV2
+from app.telegram_bots.arrivals import arrived_at
 from app.telegram_bots.inbox import InboxRepository, InboxRow, PublicationRecord, PublicationScope, chat_input_parts, validate_chat_file
 from app.telegram_bots.links import BotLink, prepare_publication_guard
 from app.telegram_bots.producer import Outbox, freeze_reply_presentation
@@ -548,8 +549,10 @@ class PublicationCoordinator:
         text = "\n\n".join(value for value, _files in parts if value)
         files = [file for _text, items in parts for file in items]
         human_kwargs = {}
+        # Several messages can make one turn, which is as old as the oldest of them.
+        said_at = min(arrived_at(row) for row in origins)
         if record.owner_callback_id is not None or any("submission" in row.route_basis for row in origins):
-            text, human_kwargs, files = await self.inbox.read_publication_message(record, guard=create_guard)
+            text, human_kwargs, files, said_at = await self.inbox.read_publication_message(record, guard=create_guard)
         if link.agent_kind == "instance":
             from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
 
@@ -582,6 +585,7 @@ class PublicationCoordinator:
                 "human_message_kwargs": {**human_kwargs, "channel_turn_id": record.publication_id},
             },
             files=files,
+            created_at=said_at.timestamp(),
             execution_required=True,
             execution_context=ChannelExecutionContext(execution_scope, facade, admission, saved_files={} if saved_files is None else saved_files),
         )

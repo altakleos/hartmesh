@@ -536,6 +536,11 @@ Its synchronous constructor resolves SDK paths, so the supervisor must construct
 the channel with `await asyncio.to_thread(...)`; this creates objects only.
 Initialize, start, poll, send and shutdown all use the one Gateway loop;
 inherited thread/lifecycle and retry helpers are not used.
+`arrivals.py` keeps when each update was first fetched, through startup holds,
+store faults and new pollers. Rows save it as `arrived_at` in `route_basis` or
+the press's owner; a run's message carries it. Order, expiry and recovery use
+`accepted_at`/`pressed_at`, the time of storing. Whoever replaces a row's
+`route_basis` takes `kept_arrival` over.
 Its limiter preserves a monotonic short hold through overlapping requests,
 cancellation and exhausted retries. A long 429 releases the worker through the
 durable retry path. Capture destination/purpose/generation/token before a call;

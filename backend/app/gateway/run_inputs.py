@@ -612,6 +612,8 @@ async def dispatch_one_input(thread_id, run_id, input_id, request, *, retry=Fals
         request.state.check_queued_run = check_reserved_run
     if stage := entry.get("attachment_stage"):
         request.state.queued_input_attachments = QueuedAttachments(inputs, input_id, attempt, stage)
+    # The run takes the message up now. It was accepted when it was queued.
+    request.state.queued_accepted_at = entry.get("created_at")
     if entry.get("source", "user") == "user":
         # This fact comes from the stored, authenticated input, not from text
         # or an arbitrary extension-supplied metadata flag.

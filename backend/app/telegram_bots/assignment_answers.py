@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from app.telegram_bots.acts import _snapshot
+from app.telegram_bots.arrivals import arrival_of
 from app.telegram_bots.assignment_controls import consent_origin, displayed_assignment
 from app.telegram_bots.assignment_drafts import AssignmentDrafts, DraftProjection, snapshot_draft
 from app.telegram_bots.assignment_lineage import require_fresh_draft
@@ -217,6 +218,7 @@ class AssignmentAnswers:
                         "state": "accepted",
                         "closed_at": None,
                         "pressed_at": datetime.now(UTC).isoformat(),
+                        **arrival_of(link.id, update_id),
                     }
                     control.payload = {**control.payload, CALLBACK_PUBLICATION_KEY: owner}
                     _owner, saved = _callback_owner(control.payload, callback_id)

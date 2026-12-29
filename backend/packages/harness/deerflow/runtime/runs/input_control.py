@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, Tool
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from deerflow.agents.human_input import extract_unanswered_human_input_request
-from deerflow.utils.messages import SUBAGENT_RESULT_MESSAGE_NAME, SUBTASK_INSTRUCTION_KEY
+from deerflow.utils.messages import ACCEPTED_AT_KEY, SUBAGENT_RESULT_MESSAGE_NAME, SUBTASK_INSTRUCTION_KEY
 
 from .inputs import RunInputs, input_sender
 from .schemas import GOAL_RUN_HARD_STOP_REASONS
@@ -179,7 +179,14 @@ class RunInputControl:
                     content=entry["text"],
                     id=entry["message_id"],
                     name=None if direct else "extension-input",
-                    additional_kwargs={"run_input_id": entry["id"], "run_input_source": entry.get("source", "user"), "run_id": self.inputs.run_id, **({"hide_from_ui": True, "untrusted_input": True} if not direct else input_sender(entry))},
+                    additional_kwargs={
+                        "run_input_id": entry["id"],
+                        "run_input_source": entry.get("source", "user"),
+                        "run_id": self.inputs.run_id,
+                        # It joins the run now. It was accepted when it was sent.
+                        ACCEPTED_AT_KEY: entry.get("created_at"),
+                        **({"hide_from_ui": True, "untrusted_input": True} if not direct else input_sender(entry)),
+                    },
                 )
             )
         if not messages:

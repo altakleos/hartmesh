@@ -757,6 +757,7 @@ class WechatChannel(Channel):
                     timeout=max(self._current_longpoll_timeout_seconds() + 5.0, 10.0),
                 )
 
+                taken_in = time.time()
                 ret = data.get("ret", 0)
                 if ret not in (0, None):
                     errcode = data.get("errcode")
@@ -779,7 +780,7 @@ class WechatChannel(Channel):
                 # not abort the whole batch and strand every message after it.
                 for raw_message in data.get("msgs", []):
                     try:
-                        await self._handle_update(raw_message)
+                        await self._handle_update(raw_message, taken_in)
                     except asyncio.CancelledError:
                         raise
                     except Exception:
@@ -814,7 +815,8 @@ class WechatChannel(Channel):
             logger.error("[WeChat] bot token expired; scan again or update bot_token and restart the channel")
             self._running = False
 
-    async def _handle_update(self, raw_message: Any) -> None:
+    async def _handle_update(self, raw_message: Any, taken_in: float | None = None) -> None:
+        """Pass one message on. *taken_in* is when its poll returned: the downloads of it and of those before it come later."""
         if not isinstance(raw_message, dict):
             return
         sent = raw_message.get("create_time_ms") or raw_message.get("create_time")
@@ -882,6 +884,7 @@ class WechatChannel(Channel):
                     "raw_message": raw_message,
                 },
                 sent=sent,
+                taken_in=taken_in,
             )
             inbound.topic_id = None
             inbound = await self._attach_connection_identity(inbound)

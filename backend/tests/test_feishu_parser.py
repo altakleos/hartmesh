@@ -2140,7 +2140,7 @@ def test_feishu_pending_clarification_is_consumed_once():
     with pytest.MonkeyPatch.context() as m:
         created = []
 
-        def fake_make_inbound(*, sent=None, **kwargs):
+        def fake_make_inbound(*, sent=None, taken_in=None, **kwargs):
             inbound = InboundMessage(channel_name="feishu", **kwargs)
             created.append(inbound)
             return inbound
@@ -2236,7 +2236,7 @@ def test_feishu_multiple_pending_clarifications_are_consumed_in_order():
     with pytest.MonkeyPatch.context() as m:
         created = []
 
-        def fake_make_inbound(*, sent=None, **kwargs):
+        def fake_make_inbound(*, sent=None, taken_in=None, **kwargs):
             inbound = InboundMessage(channel_name="feishu", **kwargs)
             created.append(inbound)
             return inbound

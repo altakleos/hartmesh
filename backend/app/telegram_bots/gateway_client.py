@@ -16,6 +16,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from app.channels.execution import BeforeDispatch, ChannelExecutionProtocolError, ChannelHttpError, ChannelJsonResponse, ChannelOperation, ChannelOwnedStream, JsonValue, QueryValue
+from app.gateway.internal_auth import ACCEPTED_AT_HEADER_NAME
 from deerflow.runtime.runs.output_inventory import is_output_path
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.thread_id import validate_thread_id
@@ -155,6 +156,9 @@ def _extra_headers(headers, *, streaming=False, replay=False):
             raise ChannelExecutionProtocolError()
         if name == "idempotency-key":
             if not value or len(value) > 256 or any(c.isspace() for c in value):
+                raise ChannelExecutionProtocolError()
+        elif name == ACCEPTED_AT_HEADER_NAME.lower():
+            if not value or len(value) > 64 or any(c.isspace() for c in value):
                 raise ChannelExecutionProtocolError()
         elif name == "x-deerflow-require-thread-binding":
             if value != "true":

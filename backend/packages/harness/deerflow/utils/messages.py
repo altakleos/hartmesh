@@ -16,6 +16,12 @@ SUMMARY_MESSAGE_NAME = "summary"
 #: person's id, and the name the screens showed for them when they sent it.
 SENDER_ID_KEY = "sender_id"
 SENDER_NAME_KEY = "sender_name"
+
+#: Server-owned time at which the Gateway accepted a human message (UTC, ISO 8601).
+#: ``None``: it repeats a message that has no time. Without the key, the host put
+#: the message into the conversation beside a run's input, a client wrote it with a
+#: state, or it is from before messages carried a time.
+ACCEPTED_AT_KEY = "accepted_at"
 SUBAGENT_RESULT_MESSAGE_NAME = "subagent-result"
 SUBTASK_INSTRUCTION_KEY = "subtask_instruction"
 

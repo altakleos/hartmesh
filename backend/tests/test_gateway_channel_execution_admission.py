@@ -51,7 +51,7 @@ async def test_canonical_response_reaches_worker_with_the_new_publication(gatewa
     response = input_response()
     record = await launched(e, body(input={"messages": [{"role": "human", "content": response["value"], "additional_kwargs": {"human_input_response": response}}]}))
     actual = e.worker_inputs[0]["graph_input"]["messages"][0]
-    assert actual.additional_kwargs == {"human_input_response": response, "channel_turn_id": PUBLICATION}
+    assert actual.additional_kwargs == {"human_input_response": response, "channel_turn_id": PUBLICATION, "accepted_at": actual.additional_kwargs["accepted_at"]}
     assert record.user_id == e.owner_id
 
 
@@ -79,7 +79,7 @@ async def test_supplied_markers_are_scrubbed_and_only_admitted_human_is_stamped(
     before = deepcopy(request_body.model_dump(mode="json"))
     record = await launched(e, request_body)
     actual = e.worker_inputs[0]["graph_input"]["messages"][0]
-    assert actual.additional_kwargs == {"channel_turn_id": PUBLICATION, "original_user_content": "Original question", "files": [{"path": "uploads/fixture.txt"}]}
+    assert actual.additional_kwargs == {"channel_turn_id": PUBLICATION, "accepted_at": actual.additional_kwargs["accepted_at"], "original_user_content": "Original question", "files": [{"path": "uploads/fixture.txt"}]}
     assert record.metadata["channel_turn_id"] == PUBLICATION and record.metadata["kept"] == "metadata"
     assert "channel_turn_id" not in record.kwargs["config"]["metadata"]
     assert record.kwargs["config"]["metadata"]["kept_config"] == "yes"
@@ -260,7 +260,7 @@ async def test_v1_private_snapshot_survives_caller_mutation_during_owner_lookup(
         await asyncio.gather(task, return_exceptions=True)
     actual = e.worker_inputs[0]["graph_input"]["messages"][0]
     assert actual.content == [{"type": "text", "text": "Original question"}]
-    assert actual.additional_kwargs == {"channel_turn_id": PUBLICATION}
+    assert actual.additional_kwargs == {"channel_turn_id": PUBLICATION, "accepted_at": actual.additional_kwargs["accepted_at"]}
     assert record.kwargs["config"]["metadata"]["retained"] == ["original"]
     assert record.kwargs["input"]["messages"][0]["content"] == actual.content
 

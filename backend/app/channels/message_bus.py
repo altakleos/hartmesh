@@ -96,7 +96,8 @@ class InboundMessage:
         workspace_id: Optional external workspace/guild/team id.
         files: Optional list of file attachments (platform-specific dicts).
         metadata: Arbitrary extra data from the channel.
-        created_at: Unix timestamp when the message was created.
+        created_at: Unix timestamp when the app's connection took the message in.
+            The run it starts, however much later, counts its message from then.
         execution_required: Host-only discriminator; a required missing context
             refuses. Never derive this from provider metadata.
         execution_context: Process-local capability issued by trusted host code.
@@ -210,14 +211,19 @@ class InboundReservation:
     scheduling their final identity/ack preparation onto the Gateway loop
     bounds both the queue and those scheduled callbacks. A reservation must be
     committed exactly once or released in a ``finally`` block.
+
+    A connection can reserve for a message, look up where it belongs, and commit
+    another object. The message was still taken in when the slot was reserved.
     """
 
-    def __init__(self, bus: MessageBus, token: object) -> None:
+    def __init__(self, bus: MessageBus, token: object, taken_in: float) -> None:
         self._bus = bus
         self._token = token
+        self._taken_in = taken_in
 
     def commit(self, msg: InboundMessage) -> None:
         """Commit the reserved message from the MessageBus event loop."""
+        msg.created_at = min(msg.created_at, self._taken_in)
         self._bus._commit_inbound(self._token, msg)
 
     def release(self) -> None:
@@ -290,7 +296,7 @@ class MessageBus:
                     should_warn = True
             else:
                 self._inbound_reservations.add(token)
-                return InboundReservation(self, token)
+                return InboundReservation(self, token, msg.created_at)
 
         if should_warn:
             logger.warning(
