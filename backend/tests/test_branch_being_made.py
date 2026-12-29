@@ -1,24 +1,26 @@
 """While a branch of a conversation with a synth is being made, nobody joins it or changes its files.
 
-The branch's row is listed to its maker before its folder is copied. A person added
-or a file put there meanwhile made the copy fail, and the unfinished conversation
-could then not be removed, because somebody else was in it. The run store is the
-SQL one: what refuses is the reservation the making holds in it.
+The branch's row is listed to its maker before its folder is copied. A file put
+there meanwhile made the copy fail, and the branch was removed again; an invitation
+alone went through. Only both together left the unfinished conversation behind, as
+it could not be removed with somebody else in it. The run store is the SQL one: what
+refuses is the reservation the making holds in it.
 """
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_test_support import BOB
+from _storage_spaces_test_support import BOB, operation
 from _synth_files_test_support import CAROL
 from sqlalchemy import select
 from test_agent_instances import instances as instances
 from test_synth_branch import bound_threads, branch, conversation_with_files, leave_while_the_branch_is_made
 from test_synth_branch import surface as surface
 
+from deerflow.agent_instances.areas import BRANCH_BEING_MADE
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
-from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunProducerPolicyRow
+from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunProducerPolicyRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
 from deerflow.runtime import RunManager, ThreadOperationKind
 
@@ -99,3 +101,13 @@ async def test_another_write_to_a_conversation_closes_it_to_nobody(stored):
     async with stored.app.state.run_manager.reserve_thread_operation(chat, kind=ThreadOperationKind.checkpoint_write, user_id=BOB.subject_id):
         assert (await invite(stored, chat)).status_code == 201
         assert (await stored.attach(BOB, chat)).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_a_reservation_that_has_ended_closes_a_conversation_to_nobody(stored):
+    chat = await conversation_with_files(stored, BOB)
+    async with stored.sf() as session, session.begin():
+        session.add(RunRow(run_id=operation(), thread_id=chat, user_id="bob", operation_kind="branch", status="error"))
+        session.add(RunRow(run_id=operation(), thread_id=chat, user_id="bob", operation_kind="checkpoint_write", status="success", metadata_json={BRANCH_BEING_MADE: True}))
+    assert (await invite(stored, chat)).status_code == 201
+    assert (await stored.attach(BOB, chat)).status_code == 201

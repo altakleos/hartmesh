@@ -148,7 +148,7 @@ async def _holding(session, thread_id):
 
 
 def _making(held) -> bool:
-    return held is not None and held.operation_kind == "checkpoint_write" and bool((held.metadata_json or {}).get(BRANCH_BEING_MADE))
+    return held is not None and bool((held.metadata_json or {}).get(BRANCH_BEING_MADE))
 
 
 async def being_made(session, thread_id) -> bool:

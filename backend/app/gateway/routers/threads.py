@@ -1394,12 +1394,9 @@ async def _branch_thread_with_reservation(
         "new_thread_id": new_thread_id,
     }
     owner = synth.actor.subject_id if synth is not None else get_trusted_internal_owner_user_id(request) or get_effective_user_id()
-    mark = {}
-    if synth is not None:
-        from deerflow.agent_instances.areas import BRANCH_BEING_MADE
+    from deerflow.agent_instances.areas import BRANCH_BEING_MADE
 
-        mark["metadata"] = {BRANCH_BEING_MADE: True}
-    async with reserve_checkpoint_write(request, new_thread_id, user_id=owner, **mark) as reservation:
+    async with reserve_checkpoint_write(request, new_thread_id, user_id=owner, metadata={BRANCH_BEING_MADE: True}) as reservation:
         writes = BranchWrites(get_run_manager(request), reservation)
         async with native_branch_scope(request, thread_id, new_thread_id, latest=branch_from_latest_turn, ordinary=synth is None, writes=writes) as native_mode:
             return await _materialize_branch(thread_id, body, request, synth=synth, native_mode=native_mode, writes=writes, **options)
