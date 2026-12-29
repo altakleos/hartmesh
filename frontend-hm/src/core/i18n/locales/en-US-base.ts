@@ -3027,6 +3027,7 @@ export function createEnUS(product: string): Translations {
         searchPlaceholder: "Search what is remembered",
         noMatches: "Nothing matches.",
         loadFailed: "Memory could not be loaded.",
+        factGone: "This fact is no longer there.",
         changeUnconfirmed:
           "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
         addAction: "Add",

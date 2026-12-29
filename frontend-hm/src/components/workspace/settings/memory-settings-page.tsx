@@ -302,7 +302,20 @@ export function MemorySettingsPage() {
     } catch (error) {
       if (error instanceof MemoryRequestError && error.code === "memory_full")
         setNoRoom(true);
-      else setFailed(true);
+      else if (
+        selected &&
+        error instanceof MemoryRequestError &&
+        error.status === 404
+      ) {
+        // Removed elsewhere since it was read.
+        list.reload();
+        const gone = () => {
+          setDeleteOpen(false);
+          finish(copy.factGone);
+        };
+        if (deleteOpen) closeSettingsLayers(gone);
+        else gone();
+      } else setFailed(true);
     } finally {
       pending.current = false;
       setBusy(false);

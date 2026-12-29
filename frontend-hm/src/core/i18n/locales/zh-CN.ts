@@ -2772,6 +2772,7 @@ export function createZhCN(product: string): Translations {
         searchPlaceholder: "搜索记住的内容",
         noMatches: "没有匹配项。",
         loadFailed: "无法加载记忆。",
+        factGone: "这条事实已不存在。",
         changeUnconfirmed:
           "无法确认更改已保存。请选择“重试”，操作不会重复执行。",
         addAction: "添加",

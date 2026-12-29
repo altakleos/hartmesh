@@ -133,8 +133,8 @@ test("an added item stands on top, also after the next first page", async () => 
   list.search("note");
   await reads[2]!.answer(page([items[0]!]));
   list.search("");
-  await reads[3]!.answer(page(items.slice(0, 100), { total: 251 }));
-  expect(state().items[0]).toBe(added);
+  await reads[3]!.answer(page([items[0]!, added], { total: 251 }));
+  expect(state().items[0]).toEqual(added);
 });
 
 test("an add to a full memory reads the list again, for what it pushed out", async () => {
@@ -249,4 +249,76 @@ test("the summaries come with the first page and stay during a search", async ()
   list.search("x");
   await reads[1]!.answer(page([]));
   expect(state().summary).toEqual(["In a few words."]);
+});
+
+test("an added item is not put back once the server has another text for it", async () => {
+  const { list, reads, state } = await loaded();
+  const added = { ...items[0]!, id: "added", content: "Added here" };
+  list.added(added);
+  await reads[1]!.answer(page([added], { found: 251, total: 251 }));
+  list.search("note");
+  await reads[2]!.answer(page([items[0]!]));
+  list.search("");
+  const rewritten = { ...added, content: "Rewritten in another tab" };
+  await reads[3]!.answer(page([rewritten, items[0]!]));
+  expect(contents(state().items)).toEqual([
+    "Rewritten in another tab",
+    items[0]!.content,
+  ]);
+});
+
+test("an added item that was removed elsewhere does not come back", async () => {
+  const { list, reads, state } = await loaded();
+  list.added({ ...items[0]!, id: "added", content: "Added here" });
+  await reads[1]!.answer(page([items[0]!], { found: 251, total: 251 }));
+  list.search("note");
+  await reads[2]!.answer(page([items[0]!]));
+  list.search("");
+  await reads[3]!.answer(page(items.slice(0, 2)));
+  expect(state().items).toHaveLength(2);
+});
+
+test("an add during a search reads the first page and no count beside it", async () => {
+  const { list, reads, state } = await loaded();
+  list.search("note");
+  await reads[1]!.answer(page([items[0]!]));
+  const added = { ...items[0]!, id: "added", content: "Added here" };
+  list.added(added);
+  list.search("");
+  expect(reads).toHaveLength(3);
+  expect(reads[2]!.query).toEqual({ search: "", limit: 100 });
+  await reads[2]!.answer(page([items[0]!, added], { total: 251 }));
+  expect(reads).toHaveLength(3);
+  expect(state().items[0]).toEqual(added);
+});
+
+test("coming back to the window reads the first page and keeps the further ones", async () => {
+  const { list, reads, state } = await loaded();
+  list.more();
+  await reads[1]!.answer(
+    page(items.slice(100, 200), { found: 250, total: 250, next: "n2" }),
+  );
+  list.refocus();
+  expect(reads[2]!.query).toEqual({ search: "", limit: 100 });
+  const rewritten = { ...items[1]!, content: "Rewritten in another tab" };
+  // Item 0 was removed elsewhere, so the page reaches one item further.
+  await reads[2]!.answer(
+    page([rewritten, ...items.slice(2, 101)], {
+      found: 249,
+      total: 249,
+      next: "n1b",
+    }),
+  );
+  expect(state().items).toHaveLength(199);
+  expect(state().items[0]).toBe(rewritten);
+  expect(state().total).toBe(249);
+  expect(state().next).toBe("n2");
+});
+
+test("a failed read on coming back keeps the list and says nothing", async () => {
+  const { list, reads, state } = await loaded();
+  list.refocus();
+  await reads[1]!.fail(new Error("offline"));
+  expect(state().items).toHaveLength(100);
+  expect(state().failed).toBeNull();
 });

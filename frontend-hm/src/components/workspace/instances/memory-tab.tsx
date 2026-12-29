@@ -158,6 +158,7 @@ function Memory({ instance, lifecyclePending = false }: Props) {
   const busyRef = useRef(false);
   const [error, setError] = useState<string>();
   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
+  const rowElements = useRef(new Map<string, HTMLLIElement>());
   const field = useRef<HTMLInputElement>(null);
   /** Where focus goes once a removal is done; `""` is the field. */
   const focusAfter = useRef<string | null>(null);
@@ -174,6 +175,7 @@ function Memory({ instance, lifecyclePending = false }: Props) {
   async function run(
     work: (signal: AbortSignal) => Promise<() => void>,
     clearing = false,
+    removal = false,
   ) {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -188,12 +190,24 @@ function Memory({ instance, lifecyclePending = false }: Props) {
     } catch (failure) {
       if (!signal.aborted) {
         const detail = memoryRefusal(failure);
+        const gone =
+          removal &&
+          failure instanceof api.InstanceApiError &&
+          failure.status === 404 &&
+          !refusal(failure);
+        if (gone) {
+          // Removed elsewhere since it was read.
+          focusAfter.current = "";
+          list.reload();
+        }
         setError(
-          detail?.code === "memory_full"
-            ? memoryCopy.fullByHand
-            : detail?.code === "memory_too_large" && detail.limit
-              ? copy.memoryImportTooMany(detail.limit)
-              : (refusal(failure) ?? copy.operationError),
+          gone
+            ? memoryCopy.factGone
+            : detail?.code === "memory_full"
+              ? memoryCopy.fullByHand
+              : detail?.code === "memory_too_large" && detail.limit
+                ? copy.memoryImportTooMany(detail.limit)
+                : (refusal(failure) ?? copy.operationError),
         );
         // Often it is empty all the same: what failed is the removal of what nobody reads any more.
         if (clearing) list.reload();
@@ -216,16 +230,20 @@ function Memory({ instance, lifecyclePending = false }: Props) {
     });
   }
   function remove(item: MemoryItem) {
-    void run(async (signal) => {
-      await api.deleteInstanceFact(instance.id, item.id, signal);
-      return () => {
-        const rows = list.getSnapshot().items;
-        const index = rows.findIndex((row) => itemKey(row) === itemKey(item));
-        const next = rows[index + 1] ?? rows[index - 1];
-        focusAfter.current = next ? itemKey(next) : "";
-        list.removed(item);
-      };
-    });
+    void run(
+      async (signal) => {
+        await api.deleteInstanceFact(instance.id, item.id, signal);
+        return () => {
+          const rows = list.getSnapshot().items;
+          const index = rows.findIndex((row) => itemKey(row) === itemKey(item));
+          const next = rows[index + 1] ?? rows[index - 1];
+          focusAfter.current = next ? itemKey(next) : "";
+          list.removed(item);
+        };
+      },
+      false,
+      true,
+    );
   }
   /** The whole memory is read only when it is asked for. */
   function exportAll() {
@@ -297,6 +315,12 @@ function Memory({ instance, lifecyclePending = false }: Props) {
               <li
                 data-theme-part="card"
                 key={itemKey(item)}
+                ref={(element) => {
+                  if (element) rowElements.current.set(itemKey(item), element);
+                  else rowElements.current.delete(itemKey(item));
+                }}
+                // Where the reader cannot remove, the row itself takes focus.
+                tabIndex={writable ? undefined : -1}
                 className="flex items-start justify-between gap-3 rounded border p-2"
               >
                 <p
@@ -334,7 +358,11 @@ function Memory({ instance, lifecyclePending = false }: Props) {
             list={list}
             focusEntry={(index) => {
               const item = list.getSnapshot().items[index];
-              if (item) removeButtons.current.get(itemKey(item))?.focus();
+              if (!item) return;
+              const key = itemKey(item);
+              (
+                removeButtons.current.get(key) ?? rowElements.current.get(key)
+              )?.focus();
             }}
           />
           <Button

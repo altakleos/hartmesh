@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -351,4 +356,65 @@ it("offers another read without printing the server error", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByText("Handover note 0");
   expect(requests).toHaveLength(2);
+});
+
+it.each([
+  ["a change", "Change"],
+  ["a removal", "Delete"],
+] as const)(
+  "says that a fact is gone when %s finds it gone, and reads the list again",
+  async (_, action) => {
+    serve(fixture(3));
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: /note 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    // Removed in another tab meanwhile.
+    server.handle("DELETE", "facts/fact-1", new URLSearchParams(), null);
+    if (action === "Delete")
+      fireEvent.click(screen.getByRole("button", { name: "Delete fact" }));
+    else
+      fireEvent.submit(
+        screen
+          .getByRole("textbox", { name: "What HartMesh should remember" })
+          .closest("form")!,
+      );
+    await screen.findByText("This fact is no longer there.");
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  },
+);
+
+it("reads the first page again when the window gets the focus back", async () => {
+  serve(fixture(3));
+  mount();
+  await screen.findByText("Handover note 1");
+  server.handle("DELETE", "facts/fact-1", new URLSearchParams(), null);
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  focusManager.setFocused(undefined);
+});
+
+it("offers no further page under a search that failed", async () => {
+  serve(fixture(101));
+  mount();
+  await screen.findByRole("button", { name: "Show more" });
+  refuse = [503];
+  type("note 7");
+  await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+});
+
+it("tells the same number of matches again after another search", async () => {
+  serve(fixture(20));
+  mount();
+  await screen.findByText("Handover note 1");
+  type("note 7");
+  const first = await screen.findByText("1 match");
+  type("note 8");
+  await waitFor(() => expect(screen.getByText("1 match")).not.toBe(first));
 });

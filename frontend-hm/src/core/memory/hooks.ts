@@ -1,4 +1,5 @@
 import {
+  focusManager,
   useMutation,
   useQuery,
   useQueryClient,
@@ -48,7 +49,13 @@ export function useItemList(
   );
   useEffect(() => {
     list.start();
-    return () => list.dispose();
+    const stop = focusManager.subscribe((focused) => {
+      if (focused) list.refocus();
+    });
+    return () => {
+      stop();
+      list.dispose();
+    };
   }, [list]);
   return [state, list] as const;
 }

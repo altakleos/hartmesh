@@ -96,18 +96,18 @@ export function MemoryListEnd({
     from.current = null;
   });
   const { notice } = state;
-  const [told, setTold] = useState("");
+  const [told, setTold] = useState({ number: 0, text: "" });
   useEffect(() => {
     if (!notice) return;
-    setTold(
+    const text =
       notice.kind === "more"
         ? copy.shown(state.items.length, state.found)
         : !state.search
           ? copy.shown(state.items.length, state.found)
           : state.found
             ? copy.matches(state.found)
-            : copy.noMatches,
-    );
+            : copy.noMatches;
+    setTold({ number: notice.number, text });
     // Once for each answer, not again when an entry changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notice]);
@@ -121,7 +121,7 @@ export function MemoryListEnd({
           </Button>
         </div>
       )}
-      {state.next && state.search !== undefined && (
+      {state.next && state.failed?.kind !== "first" && (
         <div>
           <Button
             ref={button}
@@ -140,7 +140,8 @@ export function MemoryListEnd({
         </div>
       )}
       <p role="status" className="sr-only">
-        {told}
+        {/* A new element each time, so the same words are said again. */}
+        <span key={told.number}>{told.text}</span>
       </p>
     </>
   );

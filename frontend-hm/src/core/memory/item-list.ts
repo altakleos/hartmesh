@@ -1,8 +1,11 @@
 import { itemKey, MEMORY_PAGE_SIZE } from "./items";
 import type { MemoryItem, MemoryList, MemoryListQuery } from "./types";
 
-/** `first`: the page of a new search. `reload`: the whole memory changed. */
-type ReadKind = "first" | "reload" | "more" | "counts";
+/**
+ * `first`: the page of a new search. `reload`: the whole memory changed.
+ * `refocus`: the person came back, and it may have changed elsewhere.
+ */
+type ReadKind = "first" | "reload" | "more" | "refocus" | "counts";
 
 export type ItemListState = {
   items: MemoryItem[];
@@ -15,7 +18,7 @@ export type ItemListState = {
   search: string;
   loaded: boolean;
   reading: boolean;
-  failed: { kind: Exclude<ReadKind, "counts">; error: unknown } | null;
+  failed: { kind: "first" | "reload" | "more"; error: unknown } | null;
   /** The last answer worth telling a screen reader about. */
   notice: { kind: "search" | "more"; number: number } | null;
 };
@@ -43,12 +46,18 @@ export class MemoryItemList {
   private state = EMPTY;
   private listeners = new Set<() => void>();
   private wanted = "";
-  private need = { first: false, reload: false, more: false, counts: false };
+  private need = {
+    first: false,
+    reload: false,
+    more: false,
+    refocus: false,
+    counts: false,
+  };
   private changes = 0;
   private notices = 0;
   private running = false;
   private generation = 0;
-  /** The item added or changed here last, which stands on top. */
+  /** The item added here last, which stands on top of the next first page. */
   private pinned: MemoryItem | null = null;
 
   constructor(
@@ -108,6 +117,13 @@ export class MemoryItemList {
     }
   }
 
+  /** Reads the first page again, without saying so; further pages stay. */
+  refocus() {
+    if (!this.state.loaded) return;
+    this.need.refocus = true;
+    void this.run();
+  }
+
   /** The memory was replaced on the server. */
   reload() {
     this.changes += 1;
@@ -137,6 +153,12 @@ export class MemoryItemList {
     const known = this.state.items.some((other) => itemKey(other) === key);
     const step = known ? 0 : 1;
     this.pinned = item;
+    // A search ends with an add, so its first page is read in place of a count.
+    if (this.wanted || this.state.search) {
+      this.wanted = "";
+      this.need.first = true;
+      this.need.more = false;
+    }
     // A full memory drops an item to take this one, and no answer names it:
     // then the list is read again, not only counted.
     if (this.state.full.some((memory) => memory.agent_name === item.agent_name))
@@ -203,6 +225,11 @@ export class MemoryItemList {
           limit: MEMORY_PAGE_SIZE,
         },
       };
+    if (need.refocus)
+      return {
+        kind: "refocus",
+        query: { search: state.search, limit: MEMORY_PAGE_SIZE },
+      };
     if (need.counts)
       return { kind: "counts", query: { search: state.search, limit: 1 } };
     return null;
@@ -233,7 +260,9 @@ export class MemoryItemList {
       if (!answer) {
         this.need[kind] = false;
         if (kind === "reload") this.need.first = false;
-        if (kind !== "counts") this.set({ failed: { kind, error } });
+        // What is shown stays; nobody asked for these reads.
+        if (kind !== "counts" && kind !== "refocus")
+          this.set({ failed: { kind, error } });
         continue;
       }
       this.apply(kind, query, answer);
@@ -253,7 +282,23 @@ export class MemoryItemList {
     };
     const search = query.search ?? "";
     if (kind === "counts") this.set(numbers);
-    else if (kind === "more") {
+    else if (kind === "refocus") {
+      const fresh = new Set(answer.items.map(itemKey));
+      const last = answer.items.at(-1);
+      const at = last
+        ? this.state.items.findIndex((item) => itemKey(item) === itemKey(last))
+        : -1;
+      // What was drawn beyond the first page stays where it joins on to it.
+      const rest = (
+        answer.next && at >= 0 ? this.state.items.slice(at + 1) : []
+      ).filter((item) => !fresh.has(itemKey(item)));
+      this.set({
+        ...numbers,
+        items: [...answer.items, ...rest],
+        next: rest.length ? this.state.next : answer.next,
+        ...(!search && { summary: answer.summary ?? [] }),
+      });
+    } else if (kind === "more") {
       const shown = new Set(this.state.items.map(itemKey));
       const items = [
         ...this.state.items,
@@ -266,8 +311,19 @@ export class MemoryItemList {
         notice: { kind: "more", number: ++this.notices },
       });
     } else {
-      this.need.first = this.need.more = false;
-      const top = !search && this.pinned;
+      this.need.first = this.need.more = this.need.refocus = false;
+      // Only while the page still has it as it was: it may have been rewritten
+      // or removed elsewhere since.
+      const pinned = this.pinned;
+      const top =
+        !search &&
+        pinned &&
+        answer.items.find(
+          (item) =>
+            itemKey(item) === itemKey(pinned) &&
+            item.content === pinned.content,
+        );
+      if (!search) this.pinned = null;
       const searched = search !== this.state.search;
       this.set({
         ...numbers,

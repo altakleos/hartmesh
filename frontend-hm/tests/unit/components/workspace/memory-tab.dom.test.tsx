@@ -362,3 +362,34 @@ test("the whole memory is read only when it is exported", async () => {
   expect(JSON.parse(await blobs[0]!.text())).toEqual(memory);
   create.mockRestore();
 });
+test("a removal that finds the entry gone says so and reads the list again", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page(three));
+  show();
+  await screen.findByText("Fact 1");
+  rs.mocked(api.deleteInstanceFact).mockRejectedValue(
+    new api.InstanceApiError(404, "DIAGNOSTIC"),
+  );
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page([three[0]!, three[2]!]),
+  );
+  fireEvent.click(removes()[1]!);
+  await screen.findByText("This fact is no longer there.");
+  await waitFor(() => expect(removes()).toHaveLength(2));
+  expect(screen.queryByText("Fact 2")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(addField()));
+});
+test("after the last further page, a paused synth's first new entry takes the focus", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page(three.slice(0, 1), { total: 3, found: 3, next: "after" }),
+  );
+  show({ status: "suspended" });
+  const more = await screen.findByRole("button", { name: "Show more" });
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page(three.slice(1), { total: 3, found: 3 }),
+  );
+  more.focus();
+  fireEvent.click(more);
+  await waitFor(() =>
+    expect(document.activeElement?.textContent).toBe("Fact 2"),
+  );
+});

@@ -2369,6 +2369,7 @@ export interface Translations {
       noMatches: string;
       loadFailed: string;
       changeUnconfirmed: string;
+      factGone: string;
       addAction: string;
       change: string;
       deleteAction: string;
