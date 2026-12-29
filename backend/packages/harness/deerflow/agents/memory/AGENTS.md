@@ -212,7 +212,8 @@ and use live revisions for existing IDs. Omitted revisions stay valid. Preserve
 manifest, upsert, absence and delete preconditions.
 
 The weak lock cache must not retain inactive user scopes.
-Cache validation uses the manifest metadata and persisted revision.
+Cache validation uses the manifest metadata, its persisted revision and the identity of the agent's
+facts folder: deleting an agent removes that folder and moves no revision.
 Unlocked `load()`/`reload()` compute that signature before reading the document.
 Unlocked fact scans skip entries deleted after listing; present unreadable entries are corruption.
 Out-of-band Markdown edits require `reload()`.
@@ -267,14 +268,14 @@ Storage sends adapter updates after it releases durable locks.
 Adapter failures mark the scope dirty.
 Search then uses canonical substring matching until rebuild succeeds.
 
-Cross-process freshness: `rebuild_index` records each agent scope's manifest
-signature `(mtime_ns, size, revision)` before reading that scope's complete
+Cross-process freshness: `rebuild_index` records each agent scope's
+signature `(mtime_ns, size, revision, facts folder)` before reading that scope's complete
 fact list (never a `list_facts` page); `search_facts` rebuilds a scope whose
 live signature differs (a peer wrote the user's memory), and a manifest read
 failure during that compare logs and serves the local index. A commit that produced
 a new revision advances the recorded signatures of that user's scopes that were
-in sync at the pre-commit revision read under the user lock; a no-op commit
-advances nothing. Own writes therefore never rebuild while an interleaved peer
+in sync at the pre-commit revision read under the user lock, each keeping its own
+folder part; a no-op commit advances nothing. Own writes therefore never rebuild while an interleaved peer
 write still does. Promotion is generation-fenced: `rebuild_index` bumps a
 per-scope (full rebuild: storage-wide) generation under `_cache_lock` when it
 publishes or forgets rows, the dispatcher snapshots them before its first
@@ -369,6 +370,23 @@ last learned message that stays. Offer `conversation` only to a backend that nam
 A save can end long after its hand-over: the queue and the compaction set
 `storage.handed_over_at` around it, for a storage that orders its watermarks.
 `tests/test_compaction_learns_once.py`.
+
+What was cleared is not learned again (`clearings.py`). Both hand-overs, whatever the
+backend, pass the state's messages through `messages_to_learn` first: older is what was
+accepted up to the clearing, and a message without a time once there is one. A reply goes
+with the human message before it; the host's own notes (hidden or named, without the
+`accepted_at` key) open nothing. While a change is under way, or without an answer
+from the database, nothing is handed over and no mark moves; the next run brings what no compaction took. Clear a
+person's memory through `clear_recorded`, which records first; a new way to clear or to
+hand over uses the same functions. Read the record on the loop: no pool thread waits for it.
+`tests/test_cleared_memory_stays_cleared.py`.
+
+Importing and deleting a custom agent clear only if that was done: they go through
+`change_recorded`, whose provisional record refuses every save until it is known. An import counts
+unless the backend says it stored nothing (by the type of the error or its `nothing_stored`; wrap what
+follows the store in `after_storing`) or answers what the memory held before; an unknown end counts. A deletion takes the memory's lock once (`settle_writes`), then removes the folder; what a
+save writes beside the memory asks as the save does (`learning_from`), or it makes the folder anew.
+`tests/test_replaced_memory_learns_nothing_older.py`.
 
 Staleness review reuses the regular updater call.
 It can keep, remove, or extend eligible aged facts.
@@ -531,6 +549,8 @@ Legacy fact normalization in DeerMem and `frontend/src/core/memory/import-memory
 DeerMem takes `FileMemoryStorage._writing` for every write, never the file lock alone: it asks
 the host hook `may_write` under that lock, so nothing is written for a deleted account, and
 `clear_all` takes the same lock. A new write path asks too (`test_account_goes_completely.py`).
+A save asks `still_to_learn` instead, with the messages it learned from (`learning_from`): if the
+memory was cleared of one, it stores nothing and learns the rest anew.
 
 #### Extraction cost gate and model hints (opt-in)
 

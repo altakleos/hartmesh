@@ -3,13 +3,13 @@
 ``agent_name`` ``""`` is the whole memory, which covers the main chat and every
 custom agent; a custom agent's own row covers that agent alone. A row without a
 time records no clearing. ``user_id`` is kept as the person's folder is named
-(``make_safe_user_id``), whichever form a caller has. The time of a row never goes back. Every process reads
-the rows; nobody caches them.
+(``make_safe_user_id``), whichever form a caller has. The time of a row never goes
+back. Every process reads the rows; nobody caches them.
 
 ``record`` is for a memory that is cleared now. ``begin``, then ``confirm`` or
 ``withdraw``, is for a change that may clear it, where the change and its record
 must be one step for whoever saves meanwhile. ``read`` says what a memory may
-still learn.
+still learn, ``read_in`` the same in a session the caller has open.
 
 The rows go with their account (``app/gateway/account_data/register.py``). A
 synth's clearing is a column of its memory row instead
@@ -22,7 +22,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from sqlalchemy import Index, PrimaryKeyConstraint, String, delete, false, or_, select, true, union_all
+from sqlalchemy import Index, PrimaryKeyConstraint, String, delete, literal, or_, select, type_coerce, union_all
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -31,6 +31,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
+from deerflow.persistence.user.model import UserRow
 
 WHOLE = ""
 # DeerMem's name for the memory of the main chat, which a caller may give instead of none.
@@ -92,6 +93,26 @@ async def _keep_latest(session: AsyncSession, user_id: str, agent_name: str, not
     )
 
 
+async def read_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:
+    """What holds for one memory, read in *session*; with *of_account*, ``None`` once the account was deleted."""
+    done, pending, names = MemoryClearingRow, MemoryClearingPendingRow, {WHOLE, memory_name(agent_name)}
+    person = make_safe_user_id(user_id)
+    # One statement, so that a confirmation cannot fall between the two tables.
+    parts = [
+        select(literal("done").label("kind"), done.cleared_at.label("at")).where(done.user_id == person, done.agent_name.in_(names)),
+        select(literal("pending"), pending.started_at).where(pending.user_id == person, pending.agent_name.in_(names)),
+    ]
+    if of_account:
+        parts.append(select(literal("deleted"), type_coerce(UserRow.released_at, UtcDateTime)).where(UserRow.id == user_id, UserRow.released_at.is_not(None)))
+    rows = (await session.execute(union_all(*parts))).all()
+    if any(row.kind == "deleted" for row in rows):
+        return None
+    abandoned = _now() - UNDER_WAY_FOR
+    under_way = any(row.kind == "pending" and row.at > abandoned for row in rows)
+    counted = [row.at for row in rows if row.at is not None and (row.kind == "done" or row.at <= abandoned)]
+    return Clearing(max(counted, default=None), under_way)
+
+
 class MemoryClearings:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._sf = session_factory
@@ -123,16 +144,5 @@ class MemoryClearings:
 
     async def read(self, user_id: str, agent_name: str | None = None) -> Clearing:
         """What holds for the memory of *agent_name*, or of the main chat without one."""
-        done, pending, names = MemoryClearingRow, MemoryClearingPendingRow, {WHOLE, memory_name(agent_name)}
-        user_id = make_safe_user_id(user_id)
-        # One statement, so that a confirmation cannot fall between the two tables.
-        statement = union_all(
-            select(false().label("pending"), done.cleared_at.label("at")).where(done.user_id == user_id, done.agent_name.in_(names)),
-            select(true(), pending.started_at).where(pending.user_id == user_id, pending.agent_name.in_(names)),
-        )
         async with self._sf() as session:
-            rows = (await session.execute(statement)).all()
-        abandoned = _now() - UNDER_WAY_FOR
-        under_way = any(row.pending and row.at > abandoned for row in rows)
-        counted = [row.at for row in rows if row.at is not None and (not row.pending or row.at <= abandoned)]
-        return Clearing(max(counted, default=None), under_way)
+            return await read_in(session, user_id, agent_name)

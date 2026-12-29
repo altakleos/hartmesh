@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from copy import deepcopy
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import HumanMessage
@@ -51,6 +52,15 @@ IMPORTED_HISTORY_CHANNEL = "imported_history"
 #: not be told apart from the owner's: the history the import wrote is no longer
 #: readable. Memory capture skips such a thread rather than guess.
 IMPORTED_HISTORY_UNRESOLVED = "unresolved"
+
+
+def accepted_time(value: Any) -> datetime | None:
+    """The moment a value under :data:`ACCEPTED_AT_KEY` names, in UTC, or ``None``."""
+    try:
+        moment = datetime.fromisoformat(value)
+        return moment.astimezone(UTC) if moment.tzinfo is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _is_imported_message(message: object) -> bool:

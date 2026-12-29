@@ -146,6 +146,13 @@ class AgentExecution:
         return asyncio.run_coroutine_threadsafe(self._owner_now(), self.owner_loop).result()
 
 
+def execution_of(runtime) -> AgentExecution | None:
+    """What a synth's run is admitted for; ``None`` for a run that is not a synth's."""
+    context = getattr(runtime, "context", None)
+    execution = context.get(AGENT_EXECUTION_CONTEXT_KEY) if isinstance(context, dict) else None
+    return execution if isinstance(execution, AgentExecution) else None
+
+
 class AgentConversations:
     def __init__(self, instances, *, session_factory=None):
         self.instances = instances

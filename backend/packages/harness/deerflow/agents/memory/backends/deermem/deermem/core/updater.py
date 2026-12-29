@@ -35,11 +35,14 @@ from .prompt import (
     synth_instructions,
 )
 from .storage import (
+    MemoryCleared,
     MemoryFactRevisionConflict,
     MemoryManifestRevisionConflict,
     MemoryStorage,
+    after_storing,
     create_empty_memory,
     handed_over_at,
+    learning_from,
     normalize_memory_data,
     utc_now_iso_z,
 )
@@ -1298,7 +1301,8 @@ class MemoryUpdater:
                 agent_name=agent_name,
                 user_id=user_id,
             )
-            return self._storage.load(agent_name, user_id=user_id)
+            with after_storing():
+                return self._storage.load(agent_name, user_id=user_id)
         if agent_name is None:
             memory_data["facts"] = []
             capacity_decision = None
@@ -1326,7 +1330,8 @@ class MemoryUpdater:
             agent_name=agent_name,
             user_id=user_id,
         )
-        return self._storage.load(agent_name, user_id=user_id)
+        with after_storing():
+            return self._storage.load(agent_name, user_id=user_id)
 
     def clear_memory_data(self, agent_name: str | None = None, *, user_id: str | None = None) -> dict[str, Any]:
         """Clear one selected agent's facts without resetting shared summaries."""
@@ -2047,6 +2052,8 @@ class MemoryUpdater:
         thread_id, user_id, agent_name = scope
         try:
             setter(thread_id, list(value), agent_name=agent_name, user_id=user_id)
+        except MemoryCleared:
+            logger.debug("Memory watermark not persisted: the memory was cleared (thread=%s)", thread_id)
         except Exception:
             logger.warning("Failed to persist the memory watermark (thread=%s)", thread_id, exc_info=True)
 
@@ -2103,7 +2110,8 @@ class MemoryUpdater:
         if learned and learned[-1].id in going:
             stays = next((message for message in reversed(learned) if message.id not in going), None)
             if stays is not None:
-                self._watermark_set(key, _message_identity(stays), in_background=True)
+                with learning_from(conversation, agent_name):
+                    self._watermark_set(key, _message_identity(stays), in_background=True)
         return {message.id for message in learned if message.id}
 
     def _do_update_memory_sync_impl(
@@ -2145,7 +2153,7 @@ class MemoryUpdater:
         success = False
         attempted = False
         try:
-            self._storage.before_extraction(user_id)
+            messages = self._storage.still_to_learn(messages, agent_name=agent_name, user_id=user_id)
             watermark_key = (thread_id, user_id, agent_name)
             if bypass_watermark:
                 # Emergency flush: extract the carried subset in full.
@@ -2153,7 +2161,7 @@ class MemoryUpdater:
             else:
                 feed_messages = self._feed_after_watermark(watermark_key, messages)
             if not feed_messages:
-                logger.debug("Memory update skipped: no new messages since watermark (thread=%s)", thread_id)
+                logger.debug("Memory update skipped: no new messages since watermark or clearing (thread=%s)", thread_id)
                 return True
             # Re-detect signals on the post-watermark feed so extraction hints
             # reference only turns the LLM will actually see. The admission-time
@@ -2204,7 +2212,8 @@ class MemoryUpdater:
                 # the watermark put would re-judge a longer batch every turn and the
                 # digest-keyed cache could never hit.
                 if not bypass_watermark:
-                    self._watermark_set(watermark_key, _message_identity(messages[-1]))
+                    with learning_from(feed_messages, agent_name):
+                        self._watermark_set(watermark_key, _message_identity(messages[-1]))
                 success = True
                 # The judge record is this batch's only trace, so emit it even though
                 # no LLM call happened (the finally-block gate reads this flag).
@@ -2276,15 +2285,16 @@ class MemoryUpdater:
                 started=started,
                 model_name=model_name,
             )
-            success = self._finalize_update(
-                current_memory=current_memory,
-                response_content=response.content,
-                thread_id=thread_id,
-                agent_name=agent_name,
-                user_id=user_id,
-                metrics=metrics,
-                signals=frozenset(feed_signals),
-            )
+            with learning_from(feed_messages, agent_name):
+                success = self._finalize_update(
+                    current_memory=current_memory,
+                    response_content=response.content,
+                    thread_id=thread_id,
+                    agent_name=agent_name,
+                    user_id=user_id,
+                    metrics=metrics,
+                    signals=frozenset(feed_signals),
+                )
             if success and project is not None:
                 try:
                     project["apply"](_parse_memory_update_response(response.content), self._config.fact_confidence_threshold)
@@ -2300,11 +2310,16 @@ class MemoryUpdater:
                 # suffix, so this is messages[-1]). Skipped on the emergency
                 # path -- the subset's last message is older than the
                 # conversation's latest, so advancing from it would regress.
-                self._watermark_set(watermark_key, _message_identity(messages[-1]))
+                # It asks like the save, so that it does not make the folder of an
+                # agent anew that was deleted since.
+                with learning_from(feed_messages, agent_name):
+                    self._watermark_set(watermark_key, _message_identity(messages[-1]))
             return success
         except json.JSONDecodeError as e:
             logger.warning("Failed to parse LLM response for memory update: %s", e)
             return False
+        except MemoryCleared:
+            pass  # Below: what it was not cleared of is still to be learned.
         except Exception as e:
             _log_failure(logging.ERROR, "Memory update failed", e)
             return False
@@ -2332,6 +2347,9 @@ class MemoryUpdater:
                     response=response,
                     success=success,
                 )
+        # The memory was cleared while the model worked. Nothing was stored and the
+        # watermark is where it was; the new start leaves out what is older.
+        return self._do_update_memory_sync_impl(messages, thread_id, agent_name, signals, user_id, trace_id, bypass_watermark=bypass_watermark, judge=judge)
 
     def _notify_llm_result(
         self,

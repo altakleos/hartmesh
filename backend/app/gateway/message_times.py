@@ -17,19 +17,11 @@ from langchain_core.messages import BaseMessage, HumanMessage
 
 from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
 from app.gateway.internal_auth import ACCEPTED_AT_HEADER_NAME
-from deerflow.utils.messages import ACCEPTED_AT_KEY
+from deerflow.utils.messages import ACCEPTED_AT_KEY, accepted_time
 
 
 def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
-
-
-def _read(value: Any) -> datetime | None:
-    try:
-        moment = datetime.fromisoformat(value)
-        return moment.astimezone(UTC) if moment.tzinfo is not None else None
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 def accepted_at_headers(taken_in: float) -> dict[str, str]:
@@ -46,11 +38,11 @@ def acceptance_time(request: Request) -> str | None:
     """
     state = getattr(request, "state", None)
     if hasattr(state, "queued_accepted_at"):
-        queued = _read(state.queued_accepted_at)
+        queued = accepted_time(state.queued_accepted_at)
         return _iso(queued) if queued is not None else None
     now = datetime.now(UTC)
     if getattr(state, "auth_source", None) == AUTH_SOURCE_INTERNAL:
-        taken_in = _read((getattr(request, "headers", None) or {}).get(ACCEPTED_AT_HEADER_NAME))
+        taken_in = accepted_time((getattr(request, "headers", None) or {}).get(ACCEPTED_AT_HEADER_NAME))
         if taken_in is not None:
             now = min(now, taken_in)
     return _iso(now)
@@ -81,7 +73,7 @@ def keep_accepted(graph_input: Any, accepted_at: str | None) -> None:
 def stored_time(additional_kwargs: Mapping[str, Any]) -> str | None:
     """The time a stored message carries, or ``None`` for one without."""
     value = additional_kwargs.get(ACCEPTED_AT_KEY)
-    return value if _read(value) is not None else None
+    return value if accepted_time(value) is not None else None
 
 
 def without_accepted_times(run_input: Any) -> Any:

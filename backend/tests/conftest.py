@@ -191,6 +191,16 @@ def _keep_product_log_levels():
 
 
 @pytest.fixture(autouse=True)
+def _forget_closed_database():
+    """That a database was open and is closed is process-global: the next test never had one."""
+    from deerflow.persistence import engine
+
+    engine._closed = False
+    yield
+    engine._closed = False
+
+
+@pytest.fixture(autouse=True)
 def _forget_company_keys():
     """The held company keys, states and choices are process-global: no test sees another's."""
     from deerflow.config import company_keys, key_states, model_choices

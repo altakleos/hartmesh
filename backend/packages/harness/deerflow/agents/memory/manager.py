@@ -597,6 +597,13 @@ class MemoryManager(BaseModel):
         """
         return 0
 
+    def settle_writes(self, *, user_id: str | None = None) -> None:
+        """Return once every write that was under way in a user's memory has ended, in any process; raise if one does not end.
+
+        The host calls it before it deletes a custom agent, whose folder can hold its memory.
+        Backends that keep nothing there inherit this, which does nothing.
+        """
+
     def import_memory(
         self,
         memory_data: dict[str, Any],
@@ -1240,6 +1247,7 @@ def _collect_host_hooks() -> dict[str, Any]:
     silently degrading on the first batch: it can decide whether a call happens,
     so a half-configured one must not run.
     """
+    from deerflow.agents.memory.clearings import still_to_learn
     from deerflow.projects.memory import prepare_project_extraction
     from deerflow.projects.rule_proposals import merge_project_captures
     from deerflow.trace_context import ensure_trace_context
@@ -1253,6 +1261,7 @@ def _collect_host_hooks() -> dict[str, Any]:
         "project_memory": scoped_project_extraction,
         "merge_queue_messages": merge_project_captures,
         "may_write": _host_may_write,
+        "still_to_learn": still_to_learn,
         "callbacks": LangfuseMemoryCallbacks(),
         "should_keep_hidden_message": _host_default_should_keep_hidden_message,
         "trace_context_manager": ensure_trace_context,

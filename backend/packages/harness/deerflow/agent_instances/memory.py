@@ -18,7 +18,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 
@@ -40,6 +40,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
 )
 from deerflow.persistence.agent_instances import memory_marks
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
+from deerflow.persistence.memory_clearings import Clearing
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
 from deerflow.utils.file_io import FileWorkerCannotWait, await_drained, refuse_file_worker
@@ -121,6 +122,8 @@ class MemoryScope:
     agent_name: str
     execution: AgentExecution | None = None
     management_write: bool = False
+    # Read with the epoch, so both are of one moment.
+    cleared_at: datetime | None = None
 
 
 class InstanceMemory:
@@ -146,7 +149,7 @@ class InstanceMemory:
             definition = await self.agents._stored_definition(session, view.definition_revision)
         scope = MemoryScope(actor, identity, home.generation, 0, asyncio.get_running_loop(), definition.config["name"].lower(), execution, management_write)
         async with self._admitted(scope, write=False, check_epoch=False) as (_session, row):
-            scope = MemoryScope(actor, identity, home.generation, row.epoch, scope.owner_loop, scope.agent_name, execution, management_write)
+            scope = replace(scope, epoch=row.epoch, cleared_at=row.cleared_at)
         return SqlMemoryStorage(self, scope)
 
     @asynccontextmanager
@@ -307,7 +310,7 @@ class SqlMemoryStorage(MemoryStorage):
         if user_id not in (None, self.scope.actor.subject_id) or agent_name not in (None, self.scope.agent_name):
             raise AgentDenied("Memory arguments cannot change the admitted instance scope")
 
-    def _call(self, *, write, operation=None, in_session=None):
+    def _call(self, *, write, operation=None, in_session=None, check_epoch=True):
         """Run ``operation`` on the memory's row, or await ``in_session``, in one admitted transaction."""
         if self.scope.execution is not None:
             from deerflow.config.memory_config import get_memory_config
@@ -316,7 +319,7 @@ class SqlMemoryStorage(MemoryStorage):
                 raise AgentDenied("Instance memory is disabled")
 
         async def run():
-            async with self.service._admitted(self.scope, write=write) as (session, row):
+            async with self.service._admitted(self.scope, write=write, check_epoch=check_epoch) as (session, row):
                 if in_session is not None:
                     return await in_session(session)
                 result = operation(row)
@@ -402,12 +405,16 @@ class SqlMemoryStorage(MemoryStorage):
             document["_meta"] = metadata
             if summaries is not None:
                 document.update({key: copy.deepcopy(summaries[key]) for key in ("user", "history") if key in summaries})
+            replaced = any(document[key] != row.document[key] for key in ("facts", "user", "history"))
             document["revision"] += 1
             document["lastUpdated"] = utc_now_iso_z()
             if _replacement.get() is self:
                 if not self.scope.management_write or row.epoch >= 2**31 - 1:
                     raise AgentDenied("Memory replacement requires current management admission")
                 row.epoch += 1
+                if replaced:
+                    now = datetime.now(UTC)
+                    row.cleared_at = max(row.cleared_at or now, now)
                 document["_meta"] = {}
             row.document = _document(document, self.scope.instance.id, incoming=True)
             return document
@@ -435,18 +442,35 @@ class SqlMemoryStorage(MemoryStorage):
         return True
 
     def clear_all(self, *, user_id=None):
+        """Record the clearing, then empty the memory: the record stays if the second step fails.
+
+        Neither step asks for the epoch it was bound to: of two clearings that overlap, both succeed.
+        """
         self._scope_args(None, user_id)
 
-        def clear(row):
+        def record(row):
             if row.epoch >= 2**31 - 1:
                 raise AgentDenied("Memory epoch is exhausted")
+            now = datetime.now(UTC)
+            row.cleared_at = max(row.cleared_at or now, now)
+            # With the record, so that no save from before it can store.
+            row.epoch += 1
+            return row.epoch, row.cleared_at, row.document["revision"]
+
+        epoch, cleared_at, revision = self._call(write=True, operation=record, check_epoch=False)
+        self.scope = replace(self.scope, epoch=epoch, cleared_at=cleared_at)
+
+        def clear(row):
+            # Another clearing or an import came between the two steps and has replaced the
+            # document, or a clearing has only recorded itself and will.
+            if row.epoch != epoch and row.document["revision"] != revision:
+                return row.document
             document = create_empty_memory()
             document["revision"] = row.document["revision"] + 1
-            row.epoch += 1
             row.document = document
             return document
 
-        return self._call(write=True, operation=clear)
+        return self._call(write=True, operation=clear, check_epoch=False)
 
     def clear_summaries(self):
         """Empty the summaries an earlier assistant kept of its owner and keep every fact. Only the owner's own routes call it."""
@@ -611,13 +635,21 @@ def get_instance_memory_manager(execution, host_factory):
     return instance_memory_service(execution.authority.instances).manager(execution, host_factory())
 
 
+def synth_clearing(manager) -> Clearing | None:
+    """When a synth's memory was cleared, as it was bound; ``None`` for a memory that is not a synth's.
+
+    A clearing since then has raised the epoch, so this binding stores nothing any more.
+    """
+    storage = getattr(manager, "_storage", None)
+    return Clearing(storage.scope.cleared_at, under_way=False) if isinstance(storage, SqlMemoryStorage) else None
+
+
 def runtime_memory_manager(runtime, legacy_factory):
     """An explicit host runtime binding also covers compaction and children."""
-    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+    from deerflow.agent_instances.conversations import execution_of
 
-    context = getattr(runtime, "context", None)
-    execution = context.get(AGENT_EXECUTION_CONTEXT_KEY) if isinstance(context, dict) else None
-    if isinstance(execution, AgentExecution):
+    execution = execution_of(runtime)
+    if execution is not None:
         from deerflow.agents.memory.manager import _get_host_memory_manager
 
         return get_instance_memory_manager(execution, _get_host_memory_manager)

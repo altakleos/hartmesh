@@ -77,7 +77,9 @@ def _call_backend(operation):
     except MemoryRevisionConflict as exc:
         raise MemoryConflictError(str(exc)) from exc
     except MemoryStorageCorruption as exc:
-        raise MemoryCorruptionError(str(exc)) from exc
+        error = MemoryCorruptionError(str(exc))
+        error.nothing_stored = getattr(exc, "nothing_stored", True)
+        raise error from exc
     except DuplicateFactIdError as exc:
         raise MemoryDuplicateFactIdError(str(exc)) from exc
 
@@ -221,7 +223,7 @@ class DeerMem(MemoryManager):
         ``model_post_init`` (shared with direct construction).
         """
         config_dict = dict(backend_config or {})
-        for key in ("should_keep_hidden_message", "trace_context_manager", "extraction_callback", "judge", "project_memory", "merge_queue_messages", "may_write"):
+        for key in ("should_keep_hidden_message", "trace_context_manager", "extraction_callback", "judge", "project_memory", "merge_queue_messages", "may_write", "still_to_learn"):
             if key not in config_dict and key in host_hooks:
                 config_dict[key] = host_hooks[key]
         if "host_llm" not in config_dict:
@@ -645,6 +647,9 @@ class DeerMem(MemoryManager):
             user_id=user_id,
             all_agents=False,
         )
+
+    def settle_writes(self, *, user_id: str | None = None) -> None:
+        self._storage.settle_writes(user_id=user_id)
 
     def clear_memory(
         self,

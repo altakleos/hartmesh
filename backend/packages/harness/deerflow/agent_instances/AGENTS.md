@@ -360,6 +360,10 @@ its original so that neither the checkpoint nor the journal holds the line
 (`tests/test_synth_sender_names.py`). `hidden_context.py` leaves the memory and the
 reminders out of every read of a synth's thread, streams included; it knows them by the
 host's flag alone, never by an id, which the sender chooses.
+`clear_all` records `cleared_at` with the new epoch, then empties the document in a second
+transaction, so the time stays if that fails. `bind` reads both together, and a run's
+hand-overs leave out what is older (`agents/memory/clearings.py`). `clear_summaries` records none.
+An import that changes something records the time in the transaction that raises the epoch.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale
