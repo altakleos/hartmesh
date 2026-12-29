@@ -20,7 +20,7 @@ Everything here is called off the event loop.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -169,7 +169,10 @@ class ConversationCopy:
             if self.execution is not None:
                 # The epoch it was bound with, which is never later than the one the text was read with.
                 self._marks = {_WHOLE + self.execution.instance.id: str(manager.scope.epoch)}
-            note = self._note_of_whole().to_json()
+            # Some of these backends answer a failed read with nothing. Where there was a text, the next
+            # run asks again, until there is one.
+            nothing = not text and (self.held or old is not None and old.missing)
+            note = replace(self._note_of_whole(), missing=nothing).to_json()
         self.note, self.unread = note, False
         self.same = self.held and old is not None and not old.missing and same_items(old, Note.from_json(note))
         return text

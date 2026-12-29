@@ -759,6 +759,44 @@ async def test_a_synths_memory_in_a_service_is_renewed_by_a_clearing_alone(potte
     assert await chat.start() is None
 
 
+@pytest.mark.parametrize("whose", ["synth", "person"])
+async def test_a_backend_that_says_nothing_in_place_of_an_error_is_asked_again(pottery, monkeypatch, whose):
+    from deerflow.agent_instances.admitted_memory import AdmittedMemory
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+
+    monkeypatch.setattr(copies, "_SETTLED_AFTER", timedelta(0))
+    if whose == "synth":
+        await pottery.use(INVENTED)
+        await pottery.tell(KILN)
+        chat, owner = await Conversation(pottery).turn(), AdmittedMemory
+        await pottery.clear()
+        await pottery.tell(SHELF)
+    else:
+        await pottery.use(DEFAULT)
+        chat, owner = await with_person_memory(pottery), DeerMem
+        await clear(pottery)
+        await person_memory(pottery, "create_fact", SHELF)
+    assert KILN in chat.copy
+    with monkeypatch.context() as away:
+        away.setattr(owner, "get_context", lambda *_args, **_options: "")
+        for _ in range(2):
+            await chat.start()
+            assert chat.copy is None and chat.note["missing"] is True
+            chat.answer()
+    await chat.start()
+    assert SHELF in chat.copy and "missing" not in chat.note
+    chat.answer()
+    assert await chat.start() is None
+
+
+async def test_a_new_conversation_with_an_empty_memory_is_not_asked_about_again(pottery, monkeypatch):
+    await pottery.use(DEFAULT)
+    chat = await Conversation(pottery, synth=False).turn()
+    assert chat.copy is None and "missing" not in chat.note
+    monkeypatch.setattr(copies.ConversationCopy, "read", lambda *_args: pytest.fail("Nothing says that there is more"))
+    assert await chat.start() is None
+
+
 # ── A person's memory in rows ──────────────────────────────────────────────
 
 

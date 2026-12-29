@@ -190,7 +190,9 @@ At each start of a run `agents/memory/copies.py` compares the note with the memo
 - `note_given` counts what a run was given (`Choice.used`) as used, once a day, behind
   the run.
 - A backend that stores single items overrides `context_with_note`; the default gives
-  `get_context` and no note.
+  `get_context` and no note. Such a backend may answer a failed read with nothing. So an
+  empty answer also counts as `missing` in a conversation that held a copy, and each run asks again
+  until there is a text; after a real clearing that is once something is remembered.
 
 ## Extraction cost gate and model hints
 
