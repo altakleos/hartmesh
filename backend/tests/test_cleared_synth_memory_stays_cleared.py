@@ -4,25 +4,37 @@ The scripted model keeps every sentence it is shown, so one that is back was han
 """
 
 import asyncio
+import functools
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import sqlalchemy as sa
+from _storage_spaces_test_support import ALICE, operation
+from langchain_core.messages import AIMessage
 from test_agent_instances import instances as instances
+from test_agent_work_records import delegate
+from test_agent_work_records import work as work
+from test_message_times import gateway as gateway
 from test_synth_learns_once import BOXES, LABELS, MONDAYS, Synth, compact, compaction, said
 
+from app.gateway.work_execution import activate_work_run
+from app.telegram_bots.authority import internal_request
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
-from deerflow.agent_instances.memory import SqlMemoryStorage
+from deerflow.agent_instances.memory import InstanceMemory, SqlMemoryStorage
+from deerflow.agent_instances.work_execution import WorkExecution
+from deerflow.agent_instances.work_execution_contract import ActivateWork
+from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.clearings import clearing_for_flush
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
+from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
 
 async def clear(synth):
@@ -305,3 +317,127 @@ async def test_two_changes_that_overlap_both_succeed(instances, tmp_path, monkey
         assert await contents(synth) == [BOXES] == [fact["content"] for fact in seen[0]["facts"]]
     else:
         assert [answer["facts"] for answer in seen] == [[]] * (1 if between == "stored" else 2) and await contents(synth) == []
+
+
+@pytest.mark.asyncio
+async def test_a_sentence_that_was_cleared_is_learned_when_it_is_said_again(instances, tmp_path, monkeypatch):
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    old, new = await synth.chat(), await synth.chat()
+    history = said(LABELS, 1)
+    await synth.run(old, history)
+    for chat, told in ((old, history), (new, [])):
+        await clear(synth)
+        assert await contents(synth) == []
+        await synth.run(chat, told + said(LABELS, len(told) // 2 + 1))
+        assert await contents(synth) == [LABELS]
+
+
+@pytest.mark.asyncio
+async def test_a_save_that_waits_stores_nothing_when_another_service_clears(instances, tmp_path, monkeypatch):
+    """The other memory service shares nothing with the one that holds the save but the database."""
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    chat = await synth.chat()
+    waiting = await synth.hand_over(chat, said(LABELS, 1))
+    other = InstanceMemory(synth.agents)
+    owner = synth.base.with_storage(await other.bind(actor=ALICE, instance_id=synth.agent.id, management_write=True))
+    await asyncio.to_thread(owner.clear_memory, agent_name="analyst", user_id="alice")
+    await synth.save(waiting)
+    assert await contents(synth) == [] and await synth.marks() == {}
+
+
+@pytest.mark.asyncio
+async def test_a_clearing_between_the_check_of_a_save_and_its_store_refuses_the_store(instances, tmp_path, monkeypatch):
+    """The save was let in and the model has answered; the clearing comes as the save goes to store."""
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    chat = await synth.chat()
+    owner = await synth.owner()
+    store, stores = SqlMemoryStorage.apply_changes, []
+
+    def cleared_first(storage, *args, **options):
+        stores.append(len(synth.model.shown))
+        owner.clear_memory(agent_name="analyst", user_id="alice")
+        return store(storage, *args, **options)
+
+    with patch.object(SqlMemoryStorage, "apply_changes", cleared_first):
+        await synth.run(chat, said(LABELS, 1))
+    assert stores == [1] and await contents(synth) == [] and await synth.marks() == {}
+
+
+@pytest.mark.asyncio
+async def test_after_a_clearing_that_failed_older_messages_are_not_learned(instances, tmp_path, monkeypatch):
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    chat = await synth.chat()
+    history = said(LABELS, 1)  # Not learned yet, so no place in the conversation keeps it out.
+    owner = await synth.owner()
+    with patch("deerflow.agent_instances.memory.create_empty_memory", side_effect=OSError("no space")), pytest.raises(OSError):
+        await asyncio.to_thread(owner.clear_memory, agent_name="analyst", user_id="alice")
+    await synth.run(chat, history + said(BOXES, 2))
+    assert synth.shown() == [[BOXES]] and await contents(synth) == [BOXES]
+
+
+@pytest.mark.asyncio
+async def test_older_messages_are_still_learned_after_the_old_summaries_are_removed(instances, tmp_path, monkeypatch):
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    chat = await synth.chat()
+    history = said(LABELS, 1)  # Not learned yet.
+    owner = await synth.owner()
+    await asyncio.to_thread(owner._storage.clear_summaries)
+    await synth.run(chat, history)
+    assert await contents(synth) == [LABELS]
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_a_running_run_compacts_away_after_a_clearing_is_not_learned(instances, tmp_path, monkeypatch):
+    """A limit: a run that had its memory before the clearing stores nothing. What it is told
+    afterwards is learned when the conversation next runs, unless that same run compacts the
+    message away first. Then the synth does not learn it.
+    """
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    chat = await synth.chat()
+    runtime = await synth.turn(chat)
+    execution = runtime.context[AGENT_EXECUTION_CONTEXT_KEY]
+    running = await asyncio.to_thread(synth.memory.manager, execution, synth.base)
+    await clear(synth)
+    given, later = said(LABELS, 1), said(BOXES, 2)
+    add, handed = DeerMem.add_nowait, []
+
+    @functools.wraps(add)
+    def noted(memory, thread_id, messages, **options):
+        handed.append([message.id for message in messages])
+        add(memory, thread_id, messages, **options)
+
+    monkeypatch.setattr(DeerMem, "add_nowait", noted)
+    await asyncio.to_thread(memory_flush_hook, compaction(runtime, given, later[:1], given + later[:1]))
+    await synth.save(running)
+    assert handed == [["q1", "a1"]] and synth.shown() == [] and await contents(synth) == []
+    await synth.run(chat, later)  # What the conversation holds now.
+    assert await contents(synth) == [BOXES]
+
+
+@pytest.mark.asyncio
+async def test_an_assignment_started_after_a_clearing_is_learned_from(work, instances, gateway, tmp_path, monkeypatch):
+    """Nobody writes in it: the host's own message starts the run, and admission gives it its time."""
+    service, instance, _sf = work
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    synth.agent = instance
+    record = await delegate(service, instance)
+    await clear(synth)
+    conversation = await synth.authority.assignment(actor=ALICE, instance_id=instance.id, work_id=record["id"])
+    admitted = await synth.authority.execution(actor=ALICE, thread_id=conversation["thread_id"])
+    gateway.app.state.agent_instances, gateway.app.state.agent_conversations = synth.agents, synth.authority
+    gateway.app.state.thread_store = ThreadMetaRepository(synth.sf, instance_authority=synth.authority)
+    start = ActivateWork(operation_id=operation(), expected_revision=record["revision"], expected_assignment_revision=record["assignment_revision"])
+    started, running = [], asyncio.Event()
+
+    async def run_agent(*_args, graph_input, **_options):
+        started.extend(graph_input["messages"])
+        running.set()
+
+    # The accounts are not the subject here.
+    monkeypatch.setattr("app.gateway.services._refuse_launch_for_refused_owner", AsyncMock())
+    with patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", side_effect=run_agent):
+        await activate_work_run(internal_request(gateway.app, "alice"), WorkExecution(service), admitted, record["id"], start)
+        await asyncio.wait_for(running.wait(), 20)
+    [message] = started
+    await synth.run(conversation["thread_id"], [message, AIMessage(content=LABELS, id="answer")])
+    assert await contents(synth) == [LABELS]

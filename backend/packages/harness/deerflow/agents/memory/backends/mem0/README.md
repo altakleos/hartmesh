@@ -54,11 +54,14 @@ asked for: otherwise, and whenever the request fails, the search fails, with eit
 read policy. A result without a score ranks as 0. mem0 documents no limit on the
 number of values of `in`.
 
+An instance's conversation arrives with who wrote before each person's text, for
+example `Person {"name": "Ana"}: ` or `Person (name not recorded): `, so these
+names are sent to mem0 as part of the text.
+
 A call without `bind` goes to the account's own `user_id`, whichever agent it
 is about: **mem0 does not keep one person's agents apart there**. Clearing
 everything works; a request to clear a single agent raises
-`NotImplementedError`. The Gateway and the embedded client call the backend this
-way. A bound main chat starts out under that same id, so both ways read the same
+`NotImplementedError`. The embedded client calls the backend this way. A bound main chat starts out under that same id, so both ways read the same
 records.
 
 `remove` deletes each name with one request, eight at a time, tries every one of

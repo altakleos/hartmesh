@@ -54,6 +54,15 @@ teaches any of them. The items an agent holds are kept. An import that is refuse
 changes nothing, and a deletion that is refused, do not count. If a Gateway process dies
 in the middle of one, that memory learns nothing for ten minutes, and then it counts.
 
+With mem0, clearing gives the memory a new name there and then removes what is under
+the earlier ones. The memory is empty from the first step on. If mem0 refuses, or takes
+longer than 30 seconds, clearing reports a failure although nothing of the memory is
+shown or used any more; clear it again to remove what is left. The log names it
+("The memory service may still hold what was to be removed"). Deleting a custom agent
+removes its memory the same way, but its deletion stands if mem0 refuses: look in the
+log. Each custom agent's memory can now be read and cleared by itself with mem0, and the
+main chat uses all of them. What was stored in mem0 before stays with the main chat.
+
 DeerMem debounces pending updates independently per conversation, user, and agent.
 `memory.backend_config.debounce_seconds` sets the quiet period (default 30 seconds),
 and `max_wait_seconds` caps debounce deferral from the first pending update
@@ -134,6 +143,14 @@ available for the hosted mem0 Platform API or API-compatible self-hosted
 servers. Its token-bearing `base_url` must use HTTPS by default; plaintext HTTP
 requires an explicit local-development opt-in. See the
 [mem0 backend guide](../../backend/packages/harness/deerflow/agents/memory/backends/mem0/README.md).
+
+With mem0 a synth has a memory there too, one for everybody who works with it. mem0 gets
+each conversation with the synth, with the name of the person before every message. What
+it keeps is up to mem0, which is not told the synth's brief. The owner reads and clears
+that memory in the synth's settings. Changing one entry and importing are not
+available. What the default backend remembered for a synth is not copied to mem0. If mem0
+does not delete what was cleared, the owner is told that clearing failed; the memory is
+empty all the same, and clearing again asks for everything once more.
 
 Malformed, undecodable, or excessively nested mem0 JSON responses, non-object
 envelopes, and invalid result containers are failed reads. For search and run

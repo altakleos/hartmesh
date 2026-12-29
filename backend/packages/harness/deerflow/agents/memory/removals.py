@@ -30,7 +30,11 @@ atexit.register(partial(_REMOVALS.shutdown, wait=False, cancel_futures=True))
 
 def takes_names(manager: object) -> bool:
     """Whether this backend keeps each memory under a name the host gives it."""
-    return bool(getattr(type(manager), "takes_names", bool)())
+    return class_takes_names(type(manager))
+
+
+def class_takes_names(kind: type) -> bool:
+    return bool(getattr(kind, "takes_names", bool)())
 
 
 def texts(names: Sequence[MemoryName]) -> str:
@@ -103,13 +107,12 @@ def _holds_something(memory: Path, agent_name: str | None) -> bool:
 async def empty_default_copy(user_id: str, agent_name: str | None = None, *, seconds: float = REMOVAL_SECONDS) -> bool:
     """Empty what the default backend keeps of a person's memory while another one is in use.
 
-    Otherwise a change of the backend would bring back what was cleared. It is looked for
-    where the current settings put the default backend's files, without starting that
-    backend. Without *agent_name*, the whole memory. Never raises.
+    Otherwise a change of the backend would bring back what was cleared. The files
+    are those the present settings lead to; that backend is not started. Without *agent_name*, the whole memory. Never raises.
     """
     agent = agent_name.lower() if agent_name else None
     try:
         return await _within(seconds, lambda: _empty_default_copy(user_id, agent))
     except Exception as error:  # noqa: BLE001 -- the caller says that the clearing failed
-        logger.warning("What the default memory backend holds of a cleared memory could not be emptied (%s)", type(error).__name__)
+        logger.warning("The default memory backend's copy of a cleared memory could not be emptied (%s)", type(error).__name__)
         return False

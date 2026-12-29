@@ -27,7 +27,7 @@ from langchain_core.messages import BaseMessage, HumanMessage
 from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents.memory import manager as host
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManager, MemoryManagerError, MemoryNotRemoved
-from deerflow.agents.memory.removals import REMOVAL_SECONDS, empty_default_copy, remove_from, takes_names
+from deerflow.agents.memory.removals import REMOVAL_SECONDS, class_takes_names, empty_default_copy, remove_from, takes_names
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.engine import ask_engine_loop, open_session_factory, run_on_engine_loop
 from deerflow.persistence.memory_clearings import Clearing, MemoryClearings, MemoryState, read_in
@@ -115,7 +115,7 @@ def _ask(user_id: str, agent_name: str | None, named: bool, write: bool) -> Call
 
 
 def unreadable(error: Exception) -> Clearing:
-    logger.warning("Nothing is handed to memory now: whether it was cleared could not be read (%s)", type(error).__name__)
+    logger.warning("Nothing of this conversation is handed to memory: whether that memory was cleared could not be read (%s)", type(error).__name__)
     return _NOT_KNOWN
 
 
@@ -129,21 +129,20 @@ async def read_clearing(user_id: str, agent_name: str | None, *, named: bool = F
         if ask is None:
             return None
         return await ask_engine_loop(ask, timeout=_READ_SECONDS)
-    except Exception as error:  # noqa: BLE001 -- the run goes on; the next one hands everything over
+    except Exception as error:  # noqa: BLE001 -- the run goes on; the next one hands over what is still there
         return unreadable(error)
 
 
 def installation_takes_names() -> bool:
     """Whether the installation's backend takes names. Asked of the class, so that none is built for it; called off the loop."""
-    built = host._memory_manager
-    return takes_names(built) if built is not None else host._resolve_manager_class(get_memory_config().manager_class).takes_names()
+    return class_takes_names(host.built_manager_class() or host._resolve_manager_class(get_memory_config().manager_class))
 
 
 async def names_are_taken() -> bool:
     """``installation_takes_names`` on the loop."""
-    built = host._memory_manager
+    built = host.built_manager_class()
     # To find a class can mean to import it.
-    return takes_names(built) if built is not None else await asyncio.to_thread(installation_takes_names)
+    return class_takes_names(built) if built is not None else await asyncio.to_thread(installation_takes_names)
 
 
 async def clearing_for_flush(runtime: Any, agent_name: str | None) -> Clearing | MemoryState | None:
@@ -235,7 +234,7 @@ async def take_out_earlier(manager: MemoryManager, user_id: str, agent_name: str
 
     async def from_files() -> None:
         if not await empty_default_copy(user_id, agent_name):
-            raise MemoryManagerError("What the default backend holds of a memory was not emptied")
+            raise MemoryManagerError("The default backend's copy of a memory was not emptied")
 
     failed = [outcome for outcome in await asyncio.gather(from_service(), from_files(), return_exceptions=True) if outcome is not None]
     if failed:

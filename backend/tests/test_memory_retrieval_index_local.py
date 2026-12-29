@@ -14,6 +14,7 @@ without rebuilding a scope this process wrote itself.
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -168,6 +169,31 @@ def test_own_writes_do_not_rebuild_a_scope_this_instance_indexed(tmp_path: Path)
             assert pod.search_facts("beta", scopes=[SCOPE]) == []
 
         assert rebuild.call_count == 0
+    finally:
+        pod.close()
+
+
+@pytest.mark.parametrize("scoped", [False, True], ids=["whole-index", "each-scope"])
+def test_each_agent_is_in_sync_with_its_own_folder_only(tmp_path: Path, scoped: bool) -> None:
+    """A rebuild records the folder each agent was read from, and a write to one agent leaves the other's as it was."""
+    storage_root = tmp_path / "home"
+    pod = _instance(storage_root, tmp_path / "index-a")
+    scopes = [SCOPE, {**SCOPE, "agentName": "agent-b"}]
+    try:
+        for scope in scopes:
+            pod.upsert_fact(_fact("one", "alpha item"), user_id="alice", agent_name=scope["agentName"])
+        assert pod.rebuild_index(scopes if scoped else None)["failed"] == 0
+
+        with patch.object(pod, "rebuild_index", wraps=pod.rebuild_index) as rebuild:
+            assert [_ids(pod.search_facts("alpha", scopes=[scope])) for scope in scopes] == [["one"], ["one"]]
+            pod.upsert_fact(_fact("two", "beta item"), user_id="alice", agent_name="agent-a")
+            assert [_ids(pod.search_facts("alpha", scopes=[scope])) for scope in scopes] == [["one"], ["one"]]
+            assert rebuild.call_count == 0
+
+            # Deleted with its agent: the shared manifest does not move.
+            shutil.rmtree(storage_root / "users" / "alice" / "agents" / "agent-b")
+            assert [_ids(pod.search_facts("alpha", scopes=[scope])) for scope in scopes] == [["one"], []]
+            assert rebuild.call_count == 1
     finally:
         pod.close()
 
