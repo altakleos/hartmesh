@@ -28,7 +28,7 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
 from deerflow.agents.memory.backends.deermem.deermem.core import learn as step
-from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem, as_update, choose, facts_text, number_messages, read_answer, sections
+from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem, choose, facts_text, number_messages, read_answer, sections
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.persistence import memory_items
 from deerflow.persistence.memory_items import MemoryItemRow
@@ -36,6 +36,8 @@ from deerflow.persistence.user.model import UserRow
 from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_ID_KEY, SENDER_KIND_HOST, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_UNKNOWN, SENDER_NAME_KEY
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+#: In minutes after ``NOW``: later than whatever a test does on a page, which takes the clock's time.
+LATER_THAN_ANY = 60 * 24 * 365 * 50
 FORM = {"category": "context", "confidence": 0.9, "scope": "user", "durability": "durable", "authority": "descriptive"}
 OLD_PIER, NEW_PIER = "The ferry leaves from pier 4", "The ferry leaves from pier 9"
 
@@ -400,45 +402,16 @@ def test_only_one_large_memory_is_ranked_at_a_time(monkeypatch):
     assert most == [1]
 
 
-def test_what_repeats_an_item_is_not_new_and_only_a_person_makes_an_old_text_true_again():
-    facts = [{"id": f"f{number}", "content": f"Text {number}"} for number in range(1, 7)]
-    answer = read(
-        {
-            "newFacts": [fact("said otherwise", repeats=1, **{"from": [1]}), fact("again", restates=2, **{"from": [1]}), fact("by the reply", restates=3, **{"from": [2]}), fact("shorter", restates=4, covered=True, **{"from": [1]})],
-            "factsToRemove": [{"id": 5, "scope": "user", "reason": "moved", "replacementFactIndex": 0}, {"id": 6, "scope": "user", "reason": "moved", "replacementFactIndex": 2}],
-        }
-    )
-    made = as_update(answer, facts, TALK)
-    assert [entry["content"] for entry in made["newFacts"]] == ["Text 1", "again"]
-    assert [(entry["id"], entry["replacementFactIndex"]) for entry in made["factsToRemove"]] == [("f2", 1), ("f5", 0)]
-    # Items that a page has removed meanwhile do not come back.
-    made = as_update(answer, facts[4:], TALK)
-    assert made["newFacts"] == made["factsToRemove"] == []
+def test_two_removals_of_one_item_that_differ_leave_it_as_it_is_also_beside_a_restatement():
+    gone = {"id": 1, "scope": "user", "reason": "r"}
+    answer = read({"newFacts": [fact("true again", restates=1)], "factsToRemove": [{**gone, "why": "over"}, {**gone, "why": "taken_back"}]})
+    assert answer.new == [None] and answer.removed == [] and answer.left_out == {"doubled": 3}
 
 
-def test_what_somebody_typed_meanwhile_is_neither_reviewed_away_nor_merged():
-    settings = {"staleness_min_candidates": 1, "consolidation_enabled": True, "consolidation_min_facts": 6, "consolidation_max_sources": 8}
-    answer = read({"newFacts": [], "staleFactsToRemove": [{"id": 1}], "staleFactsToExtend": [{"id": 2, "extend_by_days": 5}], "factsToConsolidate": [{"sourceIds": [3, 4], "consolidated": fact("both")}]}, settings=settings)
-    facts = [{"id": f"f{number}", "content": f"Text {number}"} for number in range(1, 7)]
-    assert all(as_update(answer, facts, TALK)[name] for name in ("staleFactsToRemove", "staleFactsToExtend", "factsToConsolidate"))
-    made = as_update(answer, [{**item, "byHand": True} if item["id"] in ("f1", "f2", "f3") else item for item in facts], TALK)
-    assert not any(made.values())
-
-
-def test_a_merged_item_is_not_said_to_come_from_this_conversation():
-    answer = read({"newFacts": [fact("One  thing", **{"from": [1]}), fact("one thing", **{"from": [3]})]})
-    after = [{"id": "f1", "content": "One  thing"}, {"id": "n1", "content": "One  thing"}, {"id": "n2", "content": "Both", "source": "consolidation"}, {"id": "n3", "content": "Else"}]
-    found = step.origins(answer, after[:1], after, TALK)
-    assert {id_: (said.kind, said.message) for id_, said in found.items()} == {"n1": ("person", "m1"), "n3": ("unknown", None)}
-
-
-def test_the_next_review_is_never_too_far_off_and_only_for_what_was_shown():
-    items = [stored(number) for number in range(1, 5)]
-    shown = shown_of(items, staleness_min_candidates=1)
-    answer = read_answer(json.dumps({"newFacts": [], "staleFactsToExtend": [{"id": 1, "extend_by_days": 9999}, {"id": 2, "extend_by_days": 5}]}), shown, TALK)
-    after = [item.item for item in items[:2]] + [{**items[2].item, "revision": 2}, items[3].item]
-    found = step.next_reviews(answer, shown, after, config(staleness_max_extension_days=100, staleness_age_days=30), now=NOW)
-    assert {id_: (at - NOW).days for id_, at in found.items()} == {"f1": 100, "f2": 5, "f4": 30}
+def test_an_answer_is_found_behind_a_long_list_of_other_acts():
+    """The list stands in the same object, before the new facts."""
+    answer = {"factsToRemove": [{"id": 9, "why": "over"}] * 3 * step._ANSWER_TRIES, "newFacts": [fact("One")]}
+    assert read(answer).new[0].fact["content"] == "One"
 
 
 # --- a synth's memory ------------------------------------------------------------------------------
@@ -581,8 +554,8 @@ async def test_a_correction_finds_its_item_among_thousands(pottery, model):
     first = [said("Where does the ferry leave?", id="m1", at=1), reply(OLD_PIER, "r1")]
     model.answer = lambda shown: {"newFacts": []}
     await run(pottery, runtime, first)
-    model.answer = lambda shown: {"newFacts": []} if OLD_PIER not in shown.facts else {"newFacts": [], "factsToRemove": [{"id": shown.facts[OLD_PIER], "scope": "user", "reason": "taken back", "why": "taken_back"}]}
-    await run(pottery, await pottery.run_in(runtime.context["thread_id"], BOB), [*first, said("It is 9 now", id="m2", at=2), reply("Noted", "r2")])
+    model.answer = lambda shown: {"newFacts": []} if OLD_PIER not in shown.facts else {"newFacts": [], "factsToRemove": [{"id": shown.facts[OLD_PIER], "scope": "user", "reason": "taken back", "why": "taken_back", "from": [1]}]}
+    await run(pottery, await pottery.run_in(runtime.context["thread_id"], BOB), [*first, said("It is 9 now", id="m2", at=LATER_THAN_ANY), reply("Noted", "r2")])
     assert [len(shown.facts) <= 150 for shown in model.shown] == [True, True] and list(model.shown[1].messages) == ["It is 9 now", "Noted"]
     items = await by_text(pottery)
     assert OLD_PIER not in items and len(items) == 5000
@@ -656,7 +629,7 @@ async def test_a_change_on_the_page_meanwhile_is_kept_and_the_answer_worked_out_
         "newFacts": [fact("Pier 4 has the ferry", repeats=shown.facts[OLD_PIER]), fact("The scales are new", **{"from": [1]})],
         "staleFactsToRemove": [{"id": shown.facts["Shelf 3 holds jar 3"], "reason": "old"}, {"id": shown.facts["Shelf 0 holds jar 0"], "reason": "old"}],
     }
-    await run(pottery, await pottery.run(BOB), [said("The scales are new", id="m1", at=1), reply("Noted")])
+    await run(pottery, await pottery.run(BOB), [said("The scales are new", id="m1", at=LATER_THAN_ANY), reply("Noted")])
     items = await by_text(pottery)
     assert items.keys() == {"Shelf 1 holds jar 1", "Shelf 2 holds jar 2", "Shelf 3 is mine", "The scales are new"}
     assert items["The scales are new"]["origin"]["message"] == "m1" and items["Shelf 3 is mine"]["byHand"] is True and len(model.shown) == 1

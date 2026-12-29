@@ -7,6 +7,7 @@ message reaches the model once more.
 
 import asyncio
 import json
+import re
 import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -61,7 +62,11 @@ class Remembering:
         during, self.during = self.during, None
         if during is not None:
             during()
-        facts = [{"content": sentence, "category": "context", "confidence": 0.9, "scope": "user", "durability": "durable", "authority": "descriptive"} for sentence in SENTENCES if sentence in text]
+        form = {"category": "context", "confidence": 0.9, "scope": "user", "durability": "durable", "authority": "descriptive"}
+        # Each message begins with a marker that has its number, for a memory that asks where a text stands.
+        messages = re.split(r"\[#\w+-(\d+)\] ", text)
+        numbered = list(zip(map(int, messages[1::2]), messages[2::2], strict=True))
+        facts = [{"content": sentence, **form, "from": [number for number, message in numbered if sentence in message]} for sentence in SENTENCES if sentence in text]
         return AIMessage(content=json.dumps({"user": {}, "history": {}, "newFacts": facts, "factsToRemove": []}))
 
 

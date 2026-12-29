@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,27 +18,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Stored, digest
-from deerflow.agents.memory.backends.deermem.deermem.core.learn import Said, StoredItem
+from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, stored_words
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
-from deerflow.persistence import memory_items
-from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, UNKNOWN, Origin, for_run, known_origin
+from deerflow.persistence import memory_items, memory_learned
+from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_run, known_origin
 from deerflow.persistence.memory_items import Held, MemoryItemRow
+from deerflow.persistence.thread_meta.beginning import OLD, beginning_of
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 # Set while an import runs: its one change replaces the memory, and its answer has the host's fields.
 importing: ContextVar[bool] = ContextVar("memory_import", default=False)
 
 
-def origins_now(learned: Mapping[str, Said] | None) -> dict[str, Origin]:
-    """Where learned items come from, by their ids, for a change whose turn it is: a message has its own time, and what no message states is from now."""
-    now = datetime.now(UTC).isoformat()
-    return {id_: Origin(**{**said._asdict(), "at": now if said.kind == UNKNOWN else said.at}) for id_, said in (learned or {}).items()}
-
-
-def accounts_of(imported: Origin | None, learned: Mapping[str, Said] | None) -> set[str]:
-    """The people whom a change names, who must not be deleted while it is stored."""
-    return {imported.by_id} if imported else {said.by_id for said in (learned or {}).values() if said.by_id}
+def at_its_turn(imported: Origin | None) -> Origin | None:
+    """With the memory held: whatever was said or done before now is older than the file."""
+    return imported and replace(imported, at=datetime.now(UTC).isoformat())
 
 
 class ItemStorage(MemoryStorage):
@@ -146,6 +143,23 @@ class ItemStorage(MemoryStorage):
 
         document, rows = self._admitted(read, agent_name, user_id, write=False)
         return document, [StoredItem(item, row.review_at, row.words, row.cutter) for row, item in zip(rows, memory_items.items_of(rows, whole=True), strict=True)]
+
+    def _learned_in(self, thread_id: str | None) -> str | None:
+        """The conversation that a lesson is taken from, if it can be told."""
+        return thread_id
+
+    def learn(self, lesson, *, thread_id, agent_name=None, user_id=None):
+        """Store what was learned from a conversation, as far as ``memory_learned.py`` allows; how often each outcome came about."""
+        thread_id, scope = self._learned_in(thread_id), self._items_scope(agent_name, user_id)
+        room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
+
+        def store(session, held):
+            thread = session.get(ThreadMetaRow, thread_id) if thread_id else None
+            # If it cannot be told when a conversation began, it is old.
+            began, began_as = (OLD, None) if thread is None else (beginning_of(thread.began_at, thread.created_at), thread.began_as)
+            return memory_learned.store_lesson(session, held, lesson, scope=scope, began=began, began_as=began_as, **room)
+
+        return self._admitted(store, agent_name, user_id, write=True, accounts=lesson.people)
 
     # ── A page ───────────────────────────────────────────────────────────
     def page(self, *, before, search, limit, agent_name=None, user_id=None):

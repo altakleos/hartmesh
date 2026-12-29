@@ -117,6 +117,17 @@ class Clearing(NamedTuple):
     under_way: bool
 
 
+class SynthClearing(NamedTuple):
+    """``Clearing`` for a synth's memory, which learns nothing from a stranger either, nor what a branch took over.
+
+    *branched_at*: when the conversation was made as a branch. What was said before then is learned where it was said.
+    """
+
+    cleared_at: datetime | None
+    under_way: bool
+    branched_at: datetime | None
+
+
 class MemoryState(NamedTuple):
     """``Clearing`` and, from the same read, the memory's names.
 

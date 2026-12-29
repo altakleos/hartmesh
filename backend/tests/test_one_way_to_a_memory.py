@@ -630,6 +630,7 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
         "clear_all": lambda: storage.clear_all(),
         "shown": lambda: storage.shown("analyst"),
         "items_to_learn": lambda: storage.items_to_learn(**scope),
+        "learn": lambda: storage.learn(SimpleNamespace(people=set()), thread_id=execution.thread_id, **scope),
         "add_item": lambda: storage.add_item("Toner is in the cellar", "context", 0.5, **scope),
         "change_item": lambda: storage.change_item("f", "Toner is in the attic", None, None, **scope),
         "remove_item": lambda: storage.remove_item("f", **scope),

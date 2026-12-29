@@ -5,6 +5,7 @@ import json
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -634,7 +635,9 @@ async def test_synth_memory_correction_at_the_cap_keeps_every_unrelated_fact(ins
         "factsToRemove": [{"id": 1, "scope": "user", "reason": "corrected", "replacementFactIndex": 0}],
     }
     manager._updater._llm = SimpleNamespace(invoke=lambda *args, **kwargs: SimpleNamespace(content=json.dumps(answer)))
-    messages = [HumanMessage(content="Supplier 0 is paid weekly now."), AIMessage(content="Noted: weekly from now on.")]
+    answer["factsToRemove"][0]["from"] = [1]
+    # The owner typed the items, so only what a person says since then corrects one.
+    messages = [HumanMessage(content="Supplier 0 is paid weekly now.", additional_kwargs={"accepted_at": datetime.now(UTC).isoformat()}), AIMessage(content="Noted: weekly from now on.")]
     assert await asyncio.to_thread(manager._updater.update_memory, messages, thread_id="thread", **scope)
     facts = (await asyncio.to_thread(manager.get_memory, **scope))["facts"]
     assert sorted(fact["content"] for fact in facts) == sorted(["Supplier 0 is paid weekly", *(f"Supplier {number} is paid monthly" for number in range(1, 10))])

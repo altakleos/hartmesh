@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import re
 import threading
 from collections import OrderedDict
 from concurrent.futures import Future
@@ -66,7 +67,11 @@ class Remembering:
     def invoke(self, messages: list, **_kwargs: Any) -> AIMessage:
         text = str(messages[-1].content).split("<conversation>", 1)[1].split("</conversation>", 1)[0]
         self.shown.append(text)
-        facts = [{"content": fact, "category": "preference", "confidence": 0.95, "scope": "user", "durability": "durable", "authority": "descriptive"} for fact in FACTS if fact in text]
+        # A memory in the database numbers the messages and asks in which one a fact stands.
+        parts = re.split(r"\[#\w+-(\d+)\] ", text)
+        messages = list(zip(map(int, parts[1::2]), parts[2::2], strict=True))
+        form = {"category": "preference", "confidence": 0.95, "scope": "user", "durability": "durable", "authority": "descriptive"}
+        facts = [{"content": fact, **form, **({"from": [number for number, said in messages if fact in said]} if messages else {})} for fact in FACTS if fact in text]
         return AIMessage(content=json.dumps({"user": {}, "history": {}, "newFacts": facts, "factsToRemove": []}))
 
 

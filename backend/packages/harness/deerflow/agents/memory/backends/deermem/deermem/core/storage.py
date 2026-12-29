@@ -624,9 +624,8 @@ class MemoryStorage(abc.ABC):
     # (one item it loaded), ``add_item``, ``change_item``, ``remove_item``, ``read_item``, ``page``,
     # ``to_choose`` (what a run's choice is made from), ``to_rank`` (all items for a search),
     # ``found`` (those it chose of them) and ``note_given`` (what a run was given).
-    # For the learning step (``learn.py``) it has ``items_to_learn``, and ``apply_changes``
-    # takes ``learned`` (where each new item comes from) and ``reviewed`` (when each item
-    # that was reviewed is up for review again).
+    # For the learning step (``learn.py``) it has ``items_to_learn``, and ``learn``, which
+    # stores a ``Lesson`` as far as it may and says how often each outcome came about.
     keeps_items: bool = False
 
     def keeps_items_of(self, user_id: str | None) -> bool:

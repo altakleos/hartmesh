@@ -9,8 +9,8 @@ import pytest
 import sqlalchemy as sa
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
-from test_learning_step_sees_numbers import Step, fact, minute, reply, said
+from langchain_core.messages import AIMessage, HumanMessage
+from test_learning_step_sees_numbers import LATER_THAN_ANY, Step, fact, minute, reply, said
 from test_memory_item_rows import statements
 from test_people_memory_in_rows import ANN, BEN, WAIT, clearing, release, until
 from test_people_memory_in_rows import db as db
@@ -19,6 +19,7 @@ from test_people_memory_in_rows import template as template
 
 from app.gateway.routers import memory as memory_routes
 from deerflow.agents.memory import tools
+from deerflow.agents.memory.backends.deermem.deermem.core.learn import OTHER_IDS
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryOwnerGone
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryReader
@@ -26,6 +27,11 @@ from deerflow.client import DeerFlowClient
 from deerflow.persistence import memory_items
 from deerflow.persistence.memory_clearings import MemoryClearingRow
 from deerflow.persistence.memory_items import MemoryItemRow, of_person
+from deerflow.persistence.projects.model import ProjectRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.projects.memory import ProjectMemoryRepository, prepare_project_extraction, with_project_memory
+from deerflow.runtime.context_keys import PROJECT_CONTEXT_KEY
+from deerflow.utils.messages import SENDER_KIND_STRANGER
 
 OPEN, SHUT, LATE = "The kiln is lit on Mondays", "The kiln is lit on Fridays", "Clay comes late"
 FOR_A_RUN = {"id", "content", "category", "confidence", "createdAt"}
@@ -317,6 +323,73 @@ def test_a_persons_memory_learns_by_numbers_and_knows_who_said_it(base, page, db
         assert session.scalar(sa.select(MemoryItemRow.review_at).where(MemoryItemRow.text == "The shelf is full")) > before
 
 
+def test_a_persons_memory_keeps_what_they_said_as_a_synths_does(base, page, db):
+    """The rules are one piece of code (``test_learning_keeps_what_was_said.py``); here, that a person's memory asks it and knows when a conversation began."""
+    model, long_ago = Step(), datetime(2020, 1, 1, tzinfo=UTC)
+    base._updater._llm = model
+    with db.sf.begin() as session:
+        session.add(ThreadMetaRow(thread_id="before", user_id=ANN, created_at=long_ago))
+        session.add(ThreadMetaRow(thread_id="after", user_id=ANN, created_at=datetime(2090, 1, 1, tzinfo=UTC)))
+    item_id = page.add_item(OPEN, user_id=ANN).item["id"]
+    page.change_item(item_id, SHUT, user_id=ANN)
+    page.remove_item(page.add_item(LATE, user_id=ANN).item["id"], user_id=ANN)
+
+    def talk(thread, *messages, new):
+        model.answer = lambda _shown: {"newFacts": new}
+        assert base._updater.update_memory(list(messages), thread_id=thread, agent_name=DEFAULT_AGENT_BUCKET, user_id=ANN)
+        return [item["content"] for item in whole(db)]
+
+    # What was typed since stays beside an older message and a reply.
+    corrected = [fact(OPEN, **{"from": [1]}), fact(OPEN, **{"from": [2]})]
+    assert talk("after", said("It is Mondays", ANN, at=1), reply("Mondays"), new=corrected) == [SHUT]
+    # In a conversation from before the deletion a reply brings nothing back, in a later one it does.
+    late = [fact(LATE, **{"from": [2]})]
+    assert talk("before", said("When does it come?", ANN, at=2), reply("Late"), new=late) == [SHUT]
+    assert talk("after", said("When does it come?", ANN, at=3), reply("Late"), new=late) == [SHUT, LATE]
+
+
+def test_a_comment_of_somebody_without_an_account_corrects_nothing_a_person_holds(base, page, db):
+    """Custom agents answer on GitHub too. Such a comment counts no more than a reply does."""
+    model = base._updater._llm = Step()
+    page.change_item(page.add_item(OPEN, user_id=ANN).item["id"], SHUT, user_id=ANN)
+    held = whole(db)
+    for text in (OPEN, LATE):
+        # Later than what the person typed: only who says it counts here.
+        comment = said(text, "octo", at=LATER_THAN_ANY, id="c1", kind=SENDER_KIND_STRANGER)
+        model.answer = lambda shown, text=text: {
+            "newFacts": [fact(text, **{"from": [1]})],
+            "factsToRemove": [{"id": shown.facts[f"[MANUAL] {SHUT}"], "scope": "user", "reason": "corrected", "from": [1], "replacementFactIndex": 0}],
+        }
+        assert base._updater.update_memory([comment, reply("Noted")], thread_id="desk", agent_name=DEFAULT_AGENT_BUCKET, user_id=ANN)
+        assert whole(db) == held
+
+
+def test_one_answer_teaches_a_person_and_their_project(base, db):
+    """The project reads the same answer, which has no summaries, and names its own facts by their ids."""
+    before, known = "Bowls are fired twice", "Cups are fired once"
+    kept = {"id": "project-1", "content": known, "source": "extracted"}
+    with db.sf.begin() as session:
+        session.add(ProjectRow(id="kiln", user_id=ANN, name="Kiln", memory={"enabled": True, "revision": 0, "facts": [kept]}))
+        session.add(ThreadMetaRow(thread_id="desk", user_id=ANN, project_id="kiln"))
+    repo, seen = ProjectMemoryRepository(db.sf), []
+    model = base._updater._llm = Step()
+    base._config.project_memory = lambda messages, thread_id, user_id: prepare_project_extraction(messages, thread_id, user_id, repo=repo)
+    base._config.extraction_callback = seen.append
+    model.answer = lambda _shown: {
+        "newFacts": [fact(OPEN, **{"from": [1]}), fact(before, **{"from": [1], "scope": "project"}), {"content": 5}],
+        "factsToRemove": [{"id": "77", "scope": "user", "reason": "gone", "from": [1]}],
+    }
+    said_here = [HumanMessage(content="Bowls are fired twice, on Mondays", id="m1"), AIMessage(content="Fine", id="r1")]
+    messages = with_project_memory(said_here, {PROJECT_CONTEXT_KEY: {"project_id": "kiln", "memory": repo.get("kiln", ANN)}})
+    assert base._updater.update_memory(messages, thread_id="desk", agent_name=DEFAULT_AGENT_BUCKET, user_id=ANN)
+    [item] = whole(db)
+    assert item["content"] == OPEN and [found["content"] for found in repo.get("kiln", ANN)["facts"]] == [known, before]
+    assert seen[0]["project_memory_apply_success"] is True
+    assert model.shown[0].system.rstrip().endswith(OTHER_IDS)
+    # Nobody else speaks in a person's own chat, so a message without a sender is theirs.
+    assert item["origin"]["by"] == {"id": ANN, "name": f"{ANN}@example.com"} and item["origin"]["kind"] == "person"
+
+
 def test_nobodys_memory_in_the_files_learns_as_it_did(base, db):
     asked = []
 
@@ -339,7 +412,18 @@ def test_every_call_without_a_person_goes_to_the_files(page, db):
     assert page.create_fact(LATE)[1] and page.reload_memory()["facts"] and page.import_memory({"facts": [{"id": "f1", "content": LATE}]})["facts"][0]["source"] == "unknown"
     assert page.update_fact("f1", content=OPEN)["facts"][0]["content"] == OPEN and page.delete_fact("f1")["facts"] == []
     assert page.remove_item(page.add_item(OPEN).item["id"]).total == 0
+    kept = page.add_item(OPEN).item["id"]
+    page._storage.record_fact_accesses([kept], agent_name=DEFAULT_AGENT_BUCKET, user_id=None)
+    assert page._storage.get_fact_usage(agent_name=DEFAULT_AGENT_BUCKET, user_id=None)[kept]["accessCount"] == 1
     assert db.rows() == {} and db.rows(MemoryClearingRow) == {}
+
+
+def test_a_page_that_adds_a_text_which_is_there_gets_its_item(base, page, db):
+    """A run is refused instead, so that its model hears of it."""
+    learned = use(tools.memory_add_tool, OPEN)["fact_id"]
+    added = page.add_item(OPEN + " ", user_id=ANN)
+    assert (added.item["id"], added.total) == (learned, 1) and whole(db)[0]["origin"]["kind"] == "hand"
+    assert page.add_item(OPEN, user_id=ANN).item["id"] == learned and len(whole(db)) == 1
 
 
 def test_what_was_dropped_is_noted_and_every_item_says_when_it_was_used(base, page, db):

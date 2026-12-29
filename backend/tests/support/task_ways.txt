@@ -247,6 +247,9 @@ h/spaces/provision.py: <module>
 h/spaces/upgrade_record.py: <module> resolve
 # Whether a chat without an owner may be opened, once a synth's conversation was refused there. They give back yes or no, never what is in it.
 app/gateway/unowned_chats.py: _enter _has_words _wrote_it anything_saved
+# When and how the conversation began that a synth is in or has learned from. That goes to nobody: it decides what its memory may take from there.
+h/agent_instances/memory.py: InstanceMemory.bind
+h/agents/memory/item_storage.py: ItemStorage.learn
 
 [telegram]
 # Telegram shows and does nothing before its own check, which stands in attention_authority.py.

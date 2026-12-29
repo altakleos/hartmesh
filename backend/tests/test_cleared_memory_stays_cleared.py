@@ -51,6 +51,7 @@ from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import engine, models  # noqa: F401 -- register the application schema
 from deerflow.persistence.base import Base
 from deerflow.persistence.memory_clearings import Clearing, MemoryClearings
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.tui.persistence import build_persistence
@@ -59,7 +60,7 @@ from deerflow.utils.messages import ACCEPTED_AT_KEY, IMPORTED_HISTORY_KEY
 HOOK_MODULE = "deerflow.agents.memory.summarization_hook"
 ANN = "ann"
 WAIT = 20
-TABLES = [Base.metadata.tables[name] for name in ("users", "memory_clearings", "memory_clearings_pending", "memory_items", "person_memory_marks")]
+TABLES = [Base.metadata.tables[name] for name in ("users", "threads_meta", "memory_clearings", "memory_clearings_pending", "memory_items", "person_memory_marks")]
 
 
 class RemoteMemory(MemoryManager):
@@ -155,6 +156,14 @@ class Chat:
     def __init__(self, home, thread_id="desk", agent_name=None):
         self.home, self.agent_name, self.messages, self.count, self.replies = home, agent_name, [], 0, 0
         self.runtime = SimpleNamespace(context={"thread_id": thread_id, "user_id": ANN, **({"agent_name": agent_name} if agent_name else {})})
+        self.began = datetime.now(UTC)
+
+    async def on_record(self):
+        """A memory in the database asks when a conversation began."""
+        if getattr(self.home, "kind", None) == "database":
+            async with self.home.sf.begin() as session:
+                if await session.get(ThreadMetaRow, self.runtime.context["thread_id"]) is None:
+                    session.add(ThreadMetaRow(thread_id=self.runtime.context["thread_id"], user_id=ANN, created_at=self.began))
 
     def ask(self, text, *, stamped=True, **extra):
         self.count += 1
@@ -172,6 +181,7 @@ class Chat:
         self.reply()
 
     async def end_run(self):
+        await self.on_record()
         middleware = MemoryMiddleware(agent_name=self.agent_name, memory_config=MemoryConfig(enabled=True))
         await middleware.aafter_agent({"messages": list(self.messages)}, self.runtime)
 
@@ -183,6 +193,7 @@ class Chat:
         await self.home.save()
 
     async def compact(self, keep=1):
+        await self.on_record()
         model = MagicMock()
         model.with_config.return_value = model
 
@@ -325,7 +336,11 @@ def test_a_reply_after_a_hidden_note_of_the_host_goes_with_the_message_before(at
             await chat.compact()
         else:
             await chat.run()
-        assert await chat.remembered() == {RUST}
+        if kind == "database":
+            # It is shown there too, but a conversation from before the clearing teaches only what a person says.
+            assert RUST in home.model.shown[-1] and await chat.remembered() == set()
+        else:
+            assert await chat.remembered() == {RUST}
 
     at_home(body, kind)
 

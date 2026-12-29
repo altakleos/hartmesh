@@ -30,10 +30,10 @@ from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruption
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, class_takes_names, empty_default_copy, remove_from, takes_names
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.engine import ask_engine_loop, open_session_factory, run_on_engine_loop
-from deerflow.persistence.memory_clearings import Clearing, MemoryClearings, MemoryState, read_in
+from deerflow.persistence.memory_clearings import Clearing, MemoryClearings, MemoryState, SynthClearing, read_in
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.utils.file_io import await_drained
-from deerflow.utils.messages import ACCEPTED_AT_KEY, accepted_time
+from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, accepted_time
 
 logger = logging.getLogger(__name__)
 
@@ -50,21 +50,24 @@ _NOT_IMPORTED = (NotImplementedError, ValueError, MemoryConflictError, MemoryCor
 _BOOKKEEPING = {"version", "revision", "lastUpdated"}
 
 
-def _times(messages: Iterable[BaseMessage]) -> list[datetime | None]:
-    """When what each message belongs to was accepted; ``None`` for what has no time, which counts as older.
+def _belongs_to(messages: Iterable[BaseMessage]) -> list[tuple[datetime | None, bool]]:
+    """When what each message belongs to was accepted, and whether it is a stranger's; ``None`` for what has no time, which counts as older.
 
     A human message opens a group and everything up to the next one goes with it. Without the
     key it is either from before messages carried a time or a note the host wrote for itself.
-    Such a note is hidden or has a name, and opens nothing.
+    Such a note is hidden or has a name, and opens nothing. What a stranger started ends only
+    with the next words of a person, not with what the host adds.
     """
-    times, current = [], None
+    groups, time, strange = [], None, False
     for message in messages:
         if isinstance(message, HumanMessage):
             kwargs = message.additional_kwargs
             if ACCEPTED_AT_KEY in kwargs or not (message.name or kwargs.get("hide_from_ui")):
-                current = accepted_time(kwargs.get(ACCEPTED_AT_KEY))
-        times.append(current)
-    return times
+                time = accepted_time(kwargs.get(ACCEPTED_AT_KEY))
+                kind = kwargs.get(SENDER_KIND_KEY, SENDER_KIND_PERSON)
+                strange = kind == SENDER_KIND_STRANGER or (strange and kind != SENDER_KIND_PERSON)
+        groups.append((time, strange))
+    return groups
 
 
 def _is_older(time: datetime | None, clearing: Clearing) -> bool:
@@ -79,8 +82,8 @@ def _with_time(message: BaseMessage, time: datetime | None) -> BaseMessage:
     return message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, ACCEPTED_AT_KEY: said}})
 
 
-def messages_to_learn(messages: Sequence[BaseMessage], clearing: Clearing | None, *, conversation: Sequence[BaseMessage] = ()) -> list[BaseMessage]:
-    """Leave out of *messages* what was accepted before their memory was cleared. The one place that does.
+def messages_to_learn(messages: Sequence[BaseMessage], clearing: Clearing | SynthClearing | None, *, conversation: Sequence[BaseMessage] = ()) -> list[BaseMessage]:
+    """Leave out of *messages* what was accepted before their memory was cleared, and what else *clearing* says teaches nothing. The one place that does.
 
     Pass them as they stand in the conversation, before anything else is taken out. If only
     a part of it is handed over, *conversation* is the whole, which says what a reply
@@ -91,12 +94,16 @@ def messages_to_learn(messages: Sequence[BaseMessage], clearing: Clearing | None
         return list(messages)
     if clearing.under_way:
         return []
-    by_id = dict(zip([message.id for message in conversation], _times(conversation), strict=True))
+    by_id = dict(zip([message.id for message in conversation], _belongs_to(conversation), strict=True))
     if None in by_id or len(by_id) != len(conversation) or any(message.id not in by_id for message in messages):
-        times = _times(messages)
+        groups = _belongs_to(messages)
     else:
-        times = [by_id[message.id] for message in messages]
-    return [_with_time(message, time) for message, time in zip(messages, times, strict=True) if not _is_older(time, clearing)]
+        groups = [by_id[message.id] for message in messages]
+    told = [(message, time, strange) for message, (time, strange) in zip(messages, groups, strict=True)]
+    if isinstance(clearing, SynthClearing):
+        told = [one for one in told if not one[2]]
+        clearing = Clearing(max(filter(None, (clearing.cleared_at, clearing.branched_at)), default=None), under_way=False)
+    return [_with_time(message, time) for message, time, _strange in told if not _is_older(time, clearing)]
 
 
 def _ask(user_id: str, agent_name: str | None, named: bool, write: bool) -> Callable[[], Awaitable[Clearing | MemoryState]] | None:

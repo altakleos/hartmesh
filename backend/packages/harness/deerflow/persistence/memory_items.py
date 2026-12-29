@@ -60,6 +60,8 @@ DROPPED_BEYOND_ADDED = 10
 USED_AGAIN_AFTER = timedelta(days=1)
 # More ids than this are looked for by reading the whole memory.
 _BY_ID = 500
+# Earlier than any message, and a time that both databases and every clock's zone can hold.
+_LONG_AGO = "1970-01-01T00:00:00+00:00"
 # How many items ``take_out_person`` looks at in one transaction.
 _NAMING_AT_ONCE = 200
 
@@ -145,6 +147,11 @@ class Held(NamedTuple):
     row: MemoryClearingRow | AgentMemoryRow
     # The accounts this transaction holds (``hold_accounts``). No other person is written into an item.
     people: Mapping[str, str | None] = MappingProxyType({})
+    # How many characters a change of many steps may still cut into words, in all of them together; ``None``: each step ``CUT_AT_ONCE``.
+    cuts: list[int] | None = None
+
+    def for_many_steps(self) -> Held:
+        return self._replace(cuts=[CUT_AT_ONCE])
 
 
 class Done(NamedTuple):
@@ -439,19 +446,19 @@ def _columns(item: dict[str, Any], at: datetime, host: Mapping[str, Any]) -> dic
     }
 
 
-def _with_words(rows: Iterable[dict[str, Any]]) -> None:
+def _with_words(rows: Iterable[dict[str, Any]], held: Held) -> None:
     """Put the words of its text into each of these rows, all of which get a new text. Every write of a text calls this.
 
-    It may run on an event loop, so one call cuts ``CUT_AT_ONCE`` characters and loads no
+    It may run on an event loop, so one change cuts ``CUT_AT_ONCE`` characters and loads no
     dictionary. The rows beyond that are stored without words, never with those of the
     text before; ``memory_words.py`` makes them later.
     """
     from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cuts_at_once, cutter, stored_words
 
-    left, by = CUT_AT_ONCE if cuts_at_once() else -1, cutter()
+    left, can, by = held.cuts or [CUT_AT_ONCE], cuts_at_once(), cutter()
     for row in rows:
-        now = len(row["text"]) <= left
-        left -= len(row["text"]) if now else 0
+        now = can and len(row["text"]) <= left[0]
+        left[0] -= len(row["text"]) if now else 0
         row["words"], row["cutter"] = (stored_words(row["text"]), by) if now else ("", "")
 
 
@@ -511,7 +518,6 @@ def apply_changes(
     rebase: bool = False,
     take_by_hand: bool = False,
     imported: Origin | None = None,
-    learned: Mapping[str, Origin] = MappingProxyType({}),
 ) -> list[dict[str, Any]]:
     """Store a change set of the memory contract: one item, or a whole changed memory.
 
@@ -527,8 +533,7 @@ def apply_changes(
 
     The ``HOST_FIELDS`` count for nothing either; an item that is there keeps its own.
     Only an import, which *imported* says who made and when, takes the old texts of its
-    file. Its items come from it and are held from then on. *learned* says of new items by
-    their id where the host found that a conversation says them; what a person said holds.
+    file. Its items come from it and are held from then on.
     """
     from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryFactRevisionConflict, MemoryManifestRevisionConflict, _normalize_fact
 
@@ -586,8 +591,6 @@ def apply_changes(
         elif existing is not None and same_text(item["content"]) != same_text(existing["content"]):
             # Nobody said where the other text comes from: its ``source`` is all there is.
             host = {name: value for name, value in host.items() if name not in ("origin", "origins")}
-        elif existing is None and (origin := learned.get(key)) is not None:
-            host = _from_there(origin, held, learned=True)
         if existing is None:
             new.append({**held.memory._asdict(), **_columns(item, at, host)})
             new_text.append(new[-1])
@@ -595,7 +598,7 @@ def apply_changes(
             other.append({"n": n, **_columns(item, at, host)})
             if item["content"] != existing["content"]:
                 new_text.append(other[-1])
-    _with_words(new_text)
+    _with_words(new_text, held)
 
     if going:
         session.execute(delete(MemoryItemRow).where(MemoryItemRow.n.in_([there[key][0] for key in going])).execution_options(synchronize_session=False))
@@ -640,9 +643,14 @@ def _holds(origin: Origin, learned: bool) -> bool:
     return not learned or origin.kind == PERSON
 
 
+def _held_from(origin: Origin) -> str:
+    """Since when a text from there is held. What was said at an unknown time is held against all but a person whose time is known."""
+    return origin.at or _LONG_AGO
+
+
 def _from_there(origin: Origin, held: Held, *, learned: bool) -> dict[str, Any]:
     """What the host keeps of a new item: where it comes from, and since when it is held."""
-    return {"origin": _told(origin, held), **({"heldSince": origin.at} if _holds(origin, learned) else {})}
+    return {"origin": _told(origin, held), **({"heldSince": _held_from(origin)} if _holds(origin, learned) else {})}
 
 
 def _held_against(whole: Mapping[str, Any], origin: Origin, *, restates: bool = False) -> bool:
@@ -673,6 +681,13 @@ def _named_one(session: Session, memory: Memory, item_id: str, revision: int | N
     return row
 
 
+def once_said(session: Session, memory: Memory, same: str) -> MemoryItemRow | None:
+    """The first item one of whose old texts has this ``same_text``."""
+    # The hash is in the stored JSON of the item that once said this.
+    found = session.scalars(select(MemoryItemRow).where(where(memory), cast(MemoryItemRow.earlier, Text).contains(same)).order_by(MemoryItemRow.n).execution_options(populate_existing=True)).all()
+    return next((row for row in found if any(old["same"] == same for old in row.earlier)), None)
+
+
 def _clean(content: str) -> str:
     content = without_nul(content).strip()
     if not content:
@@ -681,18 +696,23 @@ def _clean(content: str) -> str:
 
 
 def _old_texts(*texts: Mapping[str, Any], without: str) -> list[dict[str, Any]]:
-    """The last of these, which come in the order they were replaced; none twice, and not the one that is true (again)."""
+    """The last of these, which come in the order they were replaced; none twice, and not the one that is true (again).
+
+    Those that only learning from a reply replaced (``free``) go first, so that replies cannot push out what a person corrected.
+    """
     latest: dict[str, dict[str, Any]] = {}
     for old in texts:
-        latest.pop(old["same"], None)
-        latest[old["same"]] = dict(old)
+        before = latest.pop(old["same"], old)
+        latest[old["same"]] = {key: value for key, value in old.items() if key != "free" or "free" in before}
     latest.pop(without, None)
-    return list(latest.values())[-OLD_TEXTS:]
+    kept = list(latest.values())
+    going = sorted(range(len(kept)), key=lambda place: "free" not in kept[place])[: max(len(kept) - OLD_TEXTS, 0)]
+    return [old for place, old in enumerate(kept) if place not in going]
 
 
-def _replaced(whole: Mapping[str, Any], changed: dict[str, Any]) -> dict[str, Any]:
-    """The text an item has now, as one of its old ones."""
-    old = {"text": whole["content"], "same": same_text(whole["content"]), "origin": whole["origin"], "changed": changed}
+def _replaced(whole: Mapping[str, Any], changed: dict[str, Any], *, free: bool = False) -> dict[str, Any]:
+    """The text an item has now, as one of its old ones. *free*: whoever changes it holds nothing (``_holds``)."""
+    old = {"text": whole["content"], "same": same_text(whole["content"]), "origin": whole["origin"], "changed": changed, **({"free": True} if free else {})}
     return {**old, "origins": whole["origins"]} if whole.get("origins") else old
 
 
@@ -711,7 +731,7 @@ def _store_one(session: Session, held: Held, row: MemoryItemRow | None, item: di
         item["createdAt"] = item["updatedAt"]
     columns = _columns(item, at, host)
     if row is None or row.text != columns["text"]:
-        _with_words([columns])
+        _with_words([columns], held)
     if row is None:
         session.add(MemoryItemRow(**held.memory._asdict(), **columns))
     else:
@@ -729,7 +749,8 @@ def _take_origin(whole: Mapping[str, Any], origin: Origin, held: Held, *, learne
     """The item now comes from there, with the same text."""
     taken = {**whole, "origin": _told(origin, held), "source": _source_of(origin, learned)}
     if _holds(origin, learned):
-        taken["heldSince"] = max(origin.at, whole.get("heldSince") or origin.at, key=_when)
+        since = _held_from(origin)
+        taken["heldSince"] = max(since, whole.get("heldSince") or since, key=_when)
     if origin.kind == HAND:
         taken[BY_HAND] = True
     return taken
@@ -747,21 +768,23 @@ def add_item(
     more: Mapping[str, Any] | None = None,
     learned: bool = False,
     covered: bool = False,
+    fresh: bool = False,
     limit: int | None = None,
     notes: int | None = None,
 ) -> Done:
     """Add an item, unless its text is there.
 
     Then a page's act and a person's newer message still make it theirs; anybody else
-    changes nothing. *learned* is for the step that learns from a conversation: an old text
+    changes nothing, but what a person has said at any time is held. *learned* is for the step that learns from a conversation: an old text
     of an item is not a new item to it, but either *covered* by what the item says now or
-    the item said again. *more*: further fields of the contract. With *limit* the longest
+    the item said again. *fresh*: the caller has looked, and no item says or said this.
+    *more*: further fields of the contract. With *limit* the longest
     unused lasting items make room, never one typed by hand; ``FULL`` if none may go.
     *notes* as in ``note_dropped``.
     """
     content, at = _clean(content), _now()
     key = same_text(content)
-    row = _one(session, held.memory, MemoryItemRow.same == key)
+    row = None if fresh else _one(session, held.memory, MemoryItemRow.same == key)
     if row is not None:
         whole = _whole(row, row.data, row.earlier)
         if origin.kind == HAND or (learned and origin.kind == PERSON and _newer(origin, whole["origin"])):
@@ -770,13 +793,13 @@ def add_item(
             _changed(session, held.row, at)
         elif learned:
             row.used_at = at
+            if origin.kind == PERSON and "heldSince" not in whole:
+                # Somebody has said it all the same, so another reply does not change it.
+                row.held_since = _when(_held_from(origin))
             session.flush()
         return Done(THERE, row.id)
-    if learned:
-        # The hash is in the stored JSON of the item that once said this.
-        for row in session.scalars(select(MemoryItemRow).where(where(held.memory), cast(MemoryItemRow.earlier, Text).contains(key)).order_by(MemoryItemRow.n)).all():
-            if any(old["same"] == key for old in row.earlier):
-                return Done(THERE, row.id) if covered else change_item(session, held, row.id, origin=origin, scope=scope, content=content, learned=True, restates=True)
+    if learned and not fresh and (row := once_said(session, held.memory, key)) is not None:
+        return Done(THERE, row.id) if covered else change_item(session, held, row.id, origin=origin, scope=scope, content=content, learned=True, restates=True)
     item_id = f"fact_{uuid.uuid4().hex}"
     item = {
         **{name: value for name, value in (more or {}).items() if name not in HOST_FIELDS and name != BY_HAND},
@@ -812,8 +835,11 @@ def change_item(
     revision: int | None = None,
     learned: bool = False,
     restates: bool = False,
+    more: Mapping[str, Any] = MappingProxyType({}),
 ) -> Done:
     """Change an item; its old text is kept with it. ``KeyError`` if there is none; a conflict if it has another *revision*.
+    *more*: further fields of the contract, which belong to the new text. No ``sourceError``: a run
+    is given it as what to avoid, and here it would tell of the old text.
 
     If another item has the new text already, this one goes into it. *learned*: a held item
     is changed only by what a person said after it was held; if the new text only
@@ -838,9 +864,11 @@ def change_item(
         after["content"] = content
         after.pop("title", None)
         if anew:
-            after.pop("sourceError", None)
-            after.pop("origins", None)
-            after["earlier"] = _old_texts(*whole.get("earlier", ()), _replaced(whole, _told(origin, held)), without=key)
+            # What was known of the old text only.
+            for name in ("sourceError", "origins", "expected_valid_days", "lastConfirmedAt", "confirmationCount"):
+                after.pop(name, None)
+            after.update({name: value for name, value in more.items() if name != "sourceError"})
+            after["earlier"] = _old_texts(*whole.get("earlier", ()), _replaced(whole, _told(origin, held), free=not _holds(origin, learned)), without=key)
     if after == before:
         return Done(THERE, item_id)
     _store_one(session, held, row, *_split(after), scope=scope, at=at, anew=anew)
@@ -852,10 +880,10 @@ def _merge(session, held, row, twin, *, origin, scope, at, category, confidence,
     """The text *row* was to have is *twin*'s, so what *row* said before and where that came from go there."""
     gone, whole = _whole(row, row.data, row.earlier), _whole(twin, twin.data, twin.earlier)
     after = dict(whole)
-    if origin.kind in (PERSON, HAND) and _newer(origin, whole["origin"]):
+    if origin.kind == HAND or (origin.kind == PERSON and _newer(origin, whole["origin"])):
         after = _take_origin(after, origin, held, learned=learned)
         after["origins"] = [*whole.get("origins", ()), whole["origin"]][-OTHER_ORIGINS:]
-    held_since = [moment for moment in (after.get("heldSince"), gone.get("heldSince"), origin.at if _holds(origin, learned) else None) if moment]
+    held_since = [moment for moment in (after.get("heldSince"), gone.get("heldSince"), _held_from(origin) if _holds(origin, learned) else None) if moment]
     if held_since:
         after["heldSince"] = max(held_since, key=_when)
     if BY_HAND in gone:
@@ -864,8 +892,12 @@ def _merge(session, held, row, twin, *, origin, scope, at, category, confidence,
         after["category"] = without_nul(category).strip() or "context"
     if confidence is not None:
         after["confidence"] = confidence
-    both = sorted((*whole.get("earlier", ()), *gone.get("earlier", ())), key=lambda old: _when(old["changed"]["at"]))
-    after["earlier"] = _old_texts(*both, _replaced(gone, _told(origin, held)), without=twin.same)
+    stay, free = whole.get("earlier", ()), not _holds(origin, learned)
+    come = (*gone.get("earlier", ()), _replaced(gone, _told(origin, held), free=free))
+    if free:
+        # No old text makes room for these.
+        come = [old for old in come if old["same"] not in {its["same"] for its in stay}][: OLD_TEXTS - len(stay)]
+    after["earlier"] = _old_texts(*sorted((*stay, *come), key=lambda old: _when(old["changed"]["at"])), without=twin.same)
     session.delete(row)
     session.flush()
     _store_one(session, held, twin, *_split(after), scope=scope, at=at)
@@ -873,20 +905,25 @@ def _merge(session, held, row, twin, *, origin, scope, at, category, confidence,
     return Done(MERGED, twin.id)
 
 
-def remove_item(session: Session, held: Held, item_id: str, *, origin: Origin, revision: int | None = None, learned: bool = False, over: bool = False) -> Done:
+def remove_item(session: Session, held: Held, item_id: str, *, origin: Origin, revision: int | None = None, learned: bool = False, over: bool = False, judged: bool = False) -> Done:
     """Delete an item with its old texts and origins. The memory keeps when, and when it was asked for, so that nobody learns it again from earlier talk.
 
     *over*: it isn't true any longer, and nobody asked to forget it; then no time is kept. Errors and *learned* as in ``change_item``.
+    *judged*: the caller has asked already whether it is held against *origin*.
     """
     row, at = _named_one(session, held.memory, item_id, revision), _now()
-    if learned and _held_against(_whole(row, row.data, row.earlier), origin):
+    if learned and not judged and _held_against(_whole(row, row.data, row.earlier), origin):
         return Done(REFUSED, item_id)
     session.delete(row)
     if not over and (not learned or origin.kind == PERSON):
-        said = at if not learned else _moment(origin.at, at)
-        held.row.deleted_at, held.row.deleted_said_at = at, max(said, held.row.deleted_said_at or said)
+        note_deletion(held, at=at, said=at if not learned else _moment(origin.at, at))
     _changed(session, held.row, at)
     return Done(REMOVED, item_id)
+
+
+def note_deletion(held: Held, *, at: datetime, said: datetime) -> None:
+    """When something was deleted, and when somebody asked for that. Neither goes back, whatever a clock says."""
+    held.row.deleted_at, held.row.deleted_said_at = max(at, held.row.deleted_at or at), max(said, held.row.deleted_said_at or said)
 
 
 # --- a deleted account in the items of synths --------------------------------------------------
