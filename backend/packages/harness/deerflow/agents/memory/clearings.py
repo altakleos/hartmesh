@@ -128,7 +128,7 @@ async def read_clearing(user_id: str, agent_name: str | None) -> Clearing | None
         if ask is None:
             return None
         return await ask_engine_loop(ask, timeout=_READ_SECONDS)
-    except Exception as error:  # noqa: BLE001 -- the run goes on; the next one hands everything over
+    except Exception as error:  # noqa: BLE001 -- the run goes on; the next one hands over what is still there
         return _unreadable(error)
 
 
