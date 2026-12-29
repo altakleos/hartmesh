@@ -60,6 +60,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 30
 
       # The bookmark browser test starts the real Python action/router fixture.
       - name: Set up Python
@@ -269,6 +272,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 30
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

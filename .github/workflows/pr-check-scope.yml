@@ -75,6 +75,9 @@ jobs:
 
       - uses: actions/checkout@v6
         timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 30
         id: checkout
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         continue-on-error: true

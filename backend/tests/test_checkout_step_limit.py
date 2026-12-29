@@ -31,3 +31,6 @@ def test_every_checkout_the_queue_waits_for_has_its_own_limit():
     assert {GATE, "backend-unit-tests.yml"} <= {name for name, _, _ in checkouts}
     # A checkout takes seconds. Without a limit of its own only the job's ends a hung one.
     assert [(name, job_id) for name, job_id, step in checkouts if step.get("timeout-minutes") != 3] == []
+    # A stalled git does not exit, so checkout cannot retry it. These make git give up on a silent transfer.
+    stall = {"GIT_HTTP_LOW_SPEED_LIMIT": 1000, "GIT_HTTP_LOW_SPEED_TIME": 30}
+    assert [(name, job_id) for name, job_id, step in checkouts if not stall.items() <= step.get("env", {}).items()] == []
