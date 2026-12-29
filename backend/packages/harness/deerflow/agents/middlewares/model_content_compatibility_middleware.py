@@ -91,6 +91,10 @@ it. Widening the rule beyond ``ToolMessage`` therefore costs nothing and keeps
 foreign history from bricking a thread. The rewrite is order-preserving and
 idempotent — placeholder text blocks pass through unchanged on any later
 application.
+
+Messages whose thinking was removed get the form this model's service accepts
+(``deerflow.utils.thinking.past_calls_as_text``). It runs here because every
+model that answers, a fallback included, passes through.
 """
 
 from __future__ import annotations
@@ -113,6 +117,7 @@ from langchain_openai.chat_models.base import BaseChatOpenAI
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
 from deerflow.tools.resource_placeholder import model_visible_location, resource_placeholder_text
+from deerflow.utils.thinking import past_calls_as_text
 
 logger = logging.getLogger(__name__)
 
@@ -443,6 +448,9 @@ class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
         if (told := PICTURES_LEFT_OUT.get()) is not None:
             # The model handler around this call reads it for the call that answered: the last one made.
             told[:] = [not vision and any(_has_picture(message) for message in request.messages)]
+        messages = patched if patched is not None else request.messages
+        if (accepted := past_calls_as_text(messages, request.model)) is not messages:
+            patched = accepted
         if declared is True and _sends_text_only_tool_results(request):
             patched = _move_tool_images_to_user_message(patched if patched is not None else request.messages) or patched
         if patched is None:

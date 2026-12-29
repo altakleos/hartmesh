@@ -27,7 +27,7 @@ test:
 	$(MAKE) --no-print-directory -k -j$(TEST_JOBS) $(TEST_SHARD_TARGETS)
 
 $(TEST_SHARD_TARGETS):
-	$(MAKE) --no-print-directory test-shard SPLITS=4 GROUP=$(patsubst test-shard-%,%,$@) TEST_WORKERS=0
+	$(MAKE) --no-print-directory test-shard SPLITS=4 GROUP=$(patsubst test-shard-%,%,$@) TEST_WORKERS=0 WORKER=
 
 test-live:
 	DEER_FLOW_RUN_LIVE_TESTS=1 PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest -m live tests/ -v -s
@@ -54,8 +54,8 @@ test-blocking-io:
 # `make test-shard SPLITS=4 GROUP=2` runs shard 2 of 4; a bare `make test-shard`
 # runs the whole offline suite as a single split; `make test` runs all four shards.
 # TEST_WORKERS=4 runs the shard as four pytest processes at once
-# (tests/support/shard_workers.py). Each holds a fixed quarter of the shard's
-# files in path order, has its own PostgreSQL and Redis databases
+# (tests/support/shard_workers.py). Each is dealt a part of the shard's files by
+# recorded time (WORKER=W runs process W of 4 by hand), has its own PostgreSQL and Redis databases
 # (tests/support/worker_services.py), and writes its log and JUnit report to
 # TEST_OUTPUT. A fifth process then runs the shard's files that
 # tests/alone_files.txt lists, and up to five failed tests each run once more by
@@ -73,7 +73,7 @@ test-shard:
 	@test -f "$(DURATIONS_FILE)" || \
 		(echo "error: $(DURATIONS_FILE) is missing; run 'make test-shard-durations' to regenerate the duration baseline" >&2; exit 1)
 ifeq ($(TEST_WORKERS),0)
-	PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest $(TEST_SHARD_SELECT) --file-shard $(GROUP)/$(SPLITS) $(TEST_SHARD_RUN)
+	PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest $(TEST_SHARD_SELECT) --file-shard $(GROUP)/$(SPLITS) $(if $(WORKER),--file-workers 4 --file-worker $(WORKER)) $(TEST_SHARD_RUN)
 else
 	PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run python tests/support/shard_workers.py --shard $(GROUP)/$(SPLITS) --workers $(TEST_WORKERS) --output "$(TEST_OUTPUT)" --name backend-unit-shard-$(GROUP) -- $(TEST_SHARD_SELECT) $(TEST_SHARD_RUN)
 endif

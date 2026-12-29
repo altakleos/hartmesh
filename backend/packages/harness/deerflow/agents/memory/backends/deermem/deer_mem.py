@@ -40,6 +40,7 @@ from .deermem.core.message_processing import (
     detect_signals,
     filter_messages_for_memory,
     load_patterns,
+    what_teaches,
 )
 from .deermem.core.paths import DEFAULT_AGENT_BUCKET
 from .deermem.core.prompt import format_memory_for_injection, load_prompt, load_prompt_messages, warm_tiktoken_cache
@@ -344,19 +345,18 @@ class DeerMem(MemoryManager):
         self,
         messages: list[Any],
     ) -> tuple[list[Any], frozenset[str]] | None:
-        """Filter to user+final-AI messages, require both, detect signals.
+        """Filter to user+final-AI messages, require a user turn, detect signals.
 
         Returns ``(filtered, signals)`` where ``signals`` is the set of signal
-        classes detected in the recent turns, or ``None`` when there is no
-        conversation containing both a user and an assistant turn.
+        classes detected in the recent turns, or ``None`` when there is no user
+        turn, or neither a reply nor anything a person said.
         """
         filtered = filter_messages_for_memory(
             messages,
             should_keep_hidden_message=self._config.should_keep_hidden_message,
         )
         user_messages = [m for m in filtered if getattr(m, "type", None) == "human"]
-        assistant_messages = [m for m in filtered if getattr(m, "type", None) == "ai"]
-        if not user_messages or not assistant_messages:
+        if not user_messages or not what_teaches(filtered):
             return None
         signals = detect_signals(filtered, patterns_dir=self._config.patterns_dir)
         return filtered, frozenset(signals)

@@ -17,7 +17,7 @@ from langchain_core.messages import BaseMessage, HumanMessage
 
 from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
 from app.gateway.internal_auth import ACCEPTED_AT_HEADER_NAME
-from deerflow.utils.messages import ACCEPTED_AT_KEY, accepted_time
+from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_KEY, accepted_time
 
 
 def _iso(moment: datetime) -> str:
@@ -76,15 +76,20 @@ def stored_time(additional_kwargs: Mapping[str, Any]) -> str | None:
     return value if accepted_time(value) is not None else None
 
 
-def without_accepted_times(run_input: Any) -> Any:
-    """A recorded run input as its caller sent it: a retry of a request is accepted at another time."""
+def without_admission_stamps(run_input: Any) -> Any:
+    """A recorded run input as its caller sent it: without what admission says of each message.
+
+    A retry of a request is accepted at another time, and a record can be from
+    before messages said who sent them.
+    """
     if not isinstance(run_input, dict) or not isinstance(run_input.get("messages"), list):
         return run_input
+    stamps = (ACCEPTED_AT_KEY, SENDER_KIND_KEY)
 
     def bare(message: Any) -> Any:
         kwargs = message.get("additional_kwargs") if isinstance(message, dict) else None
-        if not isinstance(kwargs, dict) or ACCEPTED_AT_KEY not in kwargs:
+        if not isinstance(kwargs, dict) or not any(key in kwargs for key in stamps):
             return message
-        return {**message, "additional_kwargs": {key: value for key, value in kwargs.items() if key != ACCEPTED_AT_KEY}}
+        return {**message, "additional_kwargs": {key: value for key, value in kwargs.items() if key not in stamps}}
 
     return {**run_input, "messages": [bare(message) for message in run_input["messages"]]}

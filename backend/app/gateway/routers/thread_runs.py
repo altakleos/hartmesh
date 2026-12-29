@@ -88,6 +88,7 @@ from app.gateway.pagination import trim_run_message_page
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_http_run_input
 from app.gateway.run_models import RunCreateRequest
+from app.gateway.sender_kinds import stored_sender_kind
 from app.gateway.services import (
     build_thread_checkpoint_state_accessor,
     read_wait_run_result,
@@ -391,11 +392,17 @@ class ResendInput(BaseModel):
     starter: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda value: value is None)
     # For admission in this process, which takes the time from here and never from a request.
     _accepted_at: str | None = PrivateAttr(default=None)
+    _sender_kind: str | None = PrivateAttr(default=None)
 
     @property
     def accepted_at(self) -> str | None:
         """When the message was accepted, if that is known."""
         return self._accepted_at
+
+    @property
+    def sender_kind(self) -> str | None:
+        """Who sent the original, for the run that sends it again. Never serialized."""
+        return self._sender_kind
 
 
 class RegeneratePrepareResponse(BaseModel):
@@ -1567,6 +1574,7 @@ async def prepare_resend(thread_id: ThreadId, body: ResendRequest, request: Requ
     except ValueError as exc:
         raise HTTPException(409, "Invalid knowledge selection") from exc
     answer._accepted_at = stored_time(data)
+    answer._sender_kind = stored_sender_kind(data)
     return answer
 
 

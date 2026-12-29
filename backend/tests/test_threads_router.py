@@ -4,7 +4,7 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import anyio
 import pytest
@@ -4103,6 +4103,72 @@ def test_branch_seeds_run_events_with_parent_history(monkeypatch, mode) -> None:
     assert asyncio.run(event_store.list_messages(source_thread_id, user_id=None)) == []
 
 
+@pytest.mark.parametrize("mode", ["full", "delta"])
+def test_branch_leaves_behind_the_thinking_kept_for_the_first_reader(monkeypatch, mode) -> None:
+    from deerflow.runtime.events.store.memory import MemoryRunEventStore
+    from deerflow.utils.thinking import without_thinking
+
+    app, _store, checkpointer = _build_thread_app()
+    custom_factory = _wire_extension_agent(monkeypatch, app, checkpointer, mode)
+    app.state.run_event_store = event_store = MemoryRunEventStore()
+    source = f"kept-thinking-{mode}"
+    answers = [without_thinking(AIMessage(id=f"a{n}", content="answer", additional_kwargs={"reasoning_content": "wombat"}), shown=True) for n in (1, 2)]
+
+    with TestClient(app) as client:
+        assert client.post("/api/threads", json={"thread_id": source, "metadata": {}, "assistant_id": "extension-agent"}).status_code == 200
+        accessor = CheckpointStateAccessor.bind(custom_factory(), checkpointer, mode=mode)
+        config = {"configurable": {"thread_id": source, "checkpoint_ns": ""}}
+        for number, answer in enumerate(answers, 1):
+            asyncio.run(accessor.aupdate(config, {"messages": [HumanMessage(id=f"h{number}", content="question"), answer]}, as_node="model"))
+        shown = client.get(f"/api/threads/{source}/state").json()["values"]["messages"]
+        assert [message["additional_kwargs"].get("reasoning_content") for message in shown] == [None, "wombat", None, "wombat"]
+        branch = client.post(f"/api/threads/{source}/branches", json={"message_id": "a2", "message_ids": ["a2"]})
+        assert branch.status_code == 200, branch.text
+        branch_id = branch.json()["thread_id"]
+
+    # Every checkpoint of the branch, the one a new answer starts from included, and its feed.
+    checkpoints = list(checkpointer.list({"configurable": {"thread_id": branch_id}}))
+    assert checkpoints and "answer" in str(checkpoints)
+    assert "wombat" not in str(checkpoints)
+    rows = asyncio.run(event_store.list_messages(branch_id, user_id=None))
+    assert len(rows) == 4 and "wombat" not in str(rows)
+
+
+@pytest.mark.parametrize("mode", ["full", "delta"])
+def test_a_written_back_answer_does_not_bring_removed_thinking_back(monkeypatch, mode) -> None:
+    from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, without_thinking
+
+    app, _store, checkpointer = _build_thread_app()
+    custom_factory = _wire_extension_agent(monkeypatch, app, checkpointer, mode)
+    thread_id = f"written-back-{mode}"
+    gone = without_thinking(AIMessage(id="a1", content="answer", additional_kwargs={"reasoning_content": "wombat"}), shown=True)
+    whole = AIMessage(id="a2", content="answer", additional_kwargs={"reasoning_content": "badger"})
+
+    with TestClient(app) as client:
+        assert client.post("/api/threads", json={"thread_id": thread_id, "metadata": {}, "assistant_id": "extension-agent"}).status_code == 200
+        accessor = CheckpointStateAccessor.bind(custom_factory(), checkpointer, mode=mode)
+        config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+        asyncio.run(accessor.aupdate(config, {"messages": [HumanMessage(id="h1", content="question"), gone, whole]}, as_node="model"))
+        messages = client.get(f"/api/threads/{thread_id}/state").json()["values"]["messages"]
+        messages[1]["content"] = "a better answer"
+        for _ in range(2):  # the mark is still there for the second write
+            written = client.post(f"/api/threads/{thread_id}/state", json={"values": {"messages": messages}})
+            assert written.status_code == 200, written.text
+            messages = written.json()["values"]["messages"]
+        assert [message["additional_kwargs"].get("reasoning_content") for message in messages] == [None, "wombat", "badger"]
+        stored = asyncio.run(accessor.aget(config)).values["messages"]
+        # What is written still replaces the whole list, and may be nothing.
+        for fewer in (messages[:2], None):
+            written = client.post(f"/api/threads/{thread_id}/state", json={"values": {"messages": fewer}})
+            assert [message["id"] for message in written.json()["values"]["messages"] or []] == (["h1", "a1"] if fewer else []), written.text
+
+    assert [message.id for message in stored] == ["h1", "a1", "a2"]
+    assert stored[1].content == "a better answer"
+    kept = [message.additional_kwargs for message in stored[1:]]
+    assert (kept[0][THINKING_GONE_KEY], kept[0][SHOWN_THINKING_KEY], "reasoning_content" in kept[0]) == (True, "wombat", False)
+    assert kept[1]["reasoning_content"] == "badger" and THINKING_GONE_KEY not in kept[1]
+
+
 def test_branch_history_seed_failure_keeps_branch_usable(monkeypatch) -> None:
     """A seeding failure must degrade, not fail the branch (best-effort)."""
 
@@ -4874,7 +4940,8 @@ def test_update_thread_state_overwrites_reducer_fields_and_writes_last_values_di
         aget_metadata=AsyncMock(
             return_value={CHECKPOINT_AGENT_NAME_METADATA_KEY: "stateless-worker"},
         ),
-        aget=AsyncMock(return_value=snapshot),
+        # One read before the write serves the stored messages and their metadata.
+        aget=AsyncMock(side_effect=[SimpleNamespace(values={}, metadata={CHECKPOINT_AGENT_NAME_METADATA_KEY: "stateless-worker"}), snapshot]),
     )
 
     async def build_accessor(_request, *, thread_id, as_node, checkpoint_id=None):
@@ -4917,10 +4984,8 @@ def test_update_thread_state_overwrites_reducer_fields_and_writes_last_values_di
     assert updates["artifacts"].value == ["artifact-1"]
     assert updates["title"] == "Renamed"
     assert as_node == "manual_state_update"
-    accessor.aget_metadata.assert_awaited_once_with(
-        {"configurable": {"thread_id": "state-overwrite", "checkpoint_ns": ""}},
-    )
-    accessor.aget.assert_awaited_once_with(updated_config)
+    accessor.aget_metadata.assert_not_awaited()
+    assert accessor.aget.await_args_list == [call({"configurable": {"thread_id": "state-overwrite", "checkpoint_ns": ""}}), call(updated_config)]
     assert response.json()["checkpoint_id"] == "ckpt-updated"
 
 
