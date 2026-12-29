@@ -3893,7 +3893,7 @@ It is for two situations. The first is a synth that has no owner, at a customer 
 2. It requires that the synth has no owner, or that it is a private synth whose owner's account is turned off; otherwise it refuses with the reason `owner-active`. That is a private synth whose owner can sign in, and every shared synth that has an owner, since a shared synth whose owner's account is turned off has no owner. An account that is on but cannot sign in yet counts as on. It does not check whether an administrator can sign in.
 3. It refuses a synth whose setting up did not finish. For one that is already deleted it goes on with step 6.
 4. It closes the workspace exactly as `close-workspace` does in its steps 2 to 5, with the reason `operator`, the same refusal while a run is in flight and the same two flags. When the wait runs out while a run has not ended or an attempt is not settled, it stops there: verdict `workspace_closed`, exit 2, and nothing is deleted. Running it again continues from there.
-5. By the host's authority, in one transaction, it marks the synth and its Space deleted. For a synth with an owner it first holds the owner's key, then checks again under the synth's row lock that the owner is the same and that the owner's account is still turned off, so turning the account on cannot slip in between the check and the deletion: it either finds the synth deleted, or the command refuses with `owner-active`. The deletion is recorded as an act of the host on behalf of the owner, or of the previous owner for a synth without an owner, not as an act of a person. From this moment the synth is in nobody's list and counts toward no number.
+5. By the host's authority, in one transaction, it marks the synth and its Space deleted. For a synth with an owner it first holds the owner's key, then checks again under the synth's row lock that the owner is the same and that the owner's account is still turned off, so turning the account on cannot slip in between the check and the deletion: it either finds the synth deleted, or the command refuses with `owner-active`. The deletion is recorded as an act of the host on behalf of the owner, or of the previous owner for a synth without an owner, not as an act of a person. From this moment the synth is in nobody's list and counts toward no number. With mem0 as the memory service it then has mem0 remove what the synth remembered, for at most 30 seconds. If something may be left, the document has `memory_left` and the synth is deleted all the same: remove those records in mem0 by hand, since a second run of the command does not ask again.
 6. It does not free the slot itself. The running Gateway does, at the next pass of its 60-second task, exactly as it completes a deletion that a person started: it empties the slot and removes its tie to the Space, and the slot is then free for the next synth. The verb waits for that, for at most `--wait-seconds` again, and reports what it finds. When the Gateway has freed the slot it writes `agents: synth 9a8b… deleted by the operator; space 7d8e… released`.
 
 The Gateway frees the slot, and not the verb, because the Gateway keeps its own list of the slots in use: a slot freed behind it would stay taken until its next restart. For the same reason the release waits while storage is `unavailable` for the deployment (§ "Reading the start-up lines").
@@ -3922,6 +3922,7 @@ Afterwards `list` shows the synth only with `--all`. While its slot is not free 
 | `attempts_settled` | array of objects | As for `close-workspace`. |
 | `attempts_unconfirmed` | array of strings | As for `close-workspace`. |
 | `waited_seconds` | number | How long the waits of steps 4 and 6 lasted together. |
+| `memory_left` | array of strings | Only when the memory service may still hold something of the synth: under which `user_id`s. |
 
 Example:
 
@@ -4159,7 +4160,9 @@ minutes at most. These reasons may need you, or stay:
 
 With mem0 as the memory service, text it accepted before the deletion may become
 memory there after the person's memory was cleared, because mem0 makes memories
-later. Look there once more for the account's id.
+later. Look there once more for the account's id. Look for every `user_id` that contains it,
+or the id of a private synth that was deleted with it (`<synth id>.bot.<number>`), and do so
+also where mem0 was in use earlier and another memory service is now: that one is asked for nothing.
 
 mem0 can also hold records under an `agent_id` alone: what a custom agent said,
 written by an earlier version. Nothing reads or deletes them, they survive the

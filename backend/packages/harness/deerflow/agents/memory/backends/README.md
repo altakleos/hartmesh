@@ -125,7 +125,7 @@ DeerMem reads each memory as `get_memory` does and uses `lexical_relevance` alon
 
 ### 7. Memories by name (optional)
 
-Two calls let a caller say which memory it means. Override them together: a backend with just one of them is not built. `takes_names()` answers from the class alone. Nothing in DeerFlow calls `bind` or `remove` yet. Of the bundled backends mem0 has them.
+Two calls let a caller say which memory it means. Override them together: a backend with just one of them is not built. `takes_names()` answers from the class alone. Of the bundled backends mem0 has them. Under a backend with both, persistent instances have a memory; the host binds it anew for each call, after its own checks, and puts who wrote before each person's text.
 
 A name's `number` counts the clearings of that memory. `None` is its first name; for an instance's memory the number is its epoch, which starts at 1. Keep memories of different numbers apart.
 

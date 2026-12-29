@@ -144,6 +144,16 @@ def _of_this_installation(host: str) -> bool:
         return "." not in host or host.endswith((".svc", ".svc.cluster.local", ".docker.internal"))
 
 
+def _keeps_synths(config: AppConfig) -> bool:
+    """Whether the memory in use keeps what synths remember under a name of its own."""
+    from deerflow.agents.memory.manager import _resolve_manager_class
+
+    try:
+        return _resolve_manager_class(config.memory.manager_class).takes_names()
+    except ValueError:  # A memory that isn't there keeps nothing.
+        return False
+
+
 def _stored_outside(config: AppConfig) -> bool:
     """Whether chats or files are kept by a database or a file store that isn't part of this installation."""
     databases = [config.database.postgres_url] if config.database.backend == "postgres" else []
@@ -204,6 +214,8 @@ async def read(app: Any, config: AppConfig, *, user_id: str | None = None, liste
         recorded=get_tracing_config().leaves_the_server,
         pictures_built_in=_pictures_built_in(app, config),
         stored_outside=_stored_outside(config),
+        memory_service=config.memory.enabled and config.memory.manager_class not in ("deermem", "noop"),
+        memory_of_synths=await run_file_io(_keeps_synths, config),
         own_keys=policy.get("mode") in ("layered", "bundle") and (policy.get("company_keys") or {}).get("allowed", True),
     )
 

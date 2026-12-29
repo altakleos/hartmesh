@@ -719,6 +719,48 @@ async def test_a_run_and_every_route_answer_with_a_single_thread_for_files(potte
         pool.shutdown(wait=False, cancel_futures=True)
 
 
+@pytest.mark.parametrize("instances", ["sqlite"], indirect=True)
+@pytest.mark.parametrize(
+    ("use", "under_names", "under_the_default"),
+    [
+        ("prompt, first", 58, 58),
+        ("prompt, again", 27, 27),
+        ("tool search", 27, 27),
+        # The default backend only queues here and asks later, when it learns.
+        ("hand-over", 27, 17),
+        ("read", 22, 22),
+        ("clear", 32, 32),
+        ("delete", 59, None),
+    ],
+)
+async def test_how_often_each_use_asks_the_database(pottery, use, under_names, under_the_default):
+    async def count(kind):
+        await pottery.use(kind)
+        await pottery.ask("GET")  # The first use of a memory ever makes its row.
+        runtime = await pottery.run(BOB)
+        if use != "prompt, first":
+            await pottery.prompt(runtime)
+        uses = {
+            "prompt, first": lambda: pottery.prompt(runtime),
+            "prompt, again": lambda: pottery.prompt(runtime),
+            "tool search": lambda: pottery.tool(runtime, tools.memory_search_tool, GLAZE),
+            "hand-over": lambda: pottery.hand_over(runtime, GLAZE),
+            "read": lambda: pottery.ask("GET"),
+            "clear": pottery.clear,
+            "delete": pottery.delete,
+        }
+        statements = []
+        event.listen(pottery.database.sync_engine, "before_cursor_execute", noted := lambda *args: statements.append(args[2]))
+        try:
+            await uses[use]()
+        finally:
+            event.remove(pottery.database.sync_engine, "before_cursor_execute", noted)
+        return len(statements)
+
+    default = None if use == "delete" else await count(DEFAULT)
+    assert (await count(INVENTED), default) == (under_names, under_the_default)
+
+
 # ── Who wrote ─────────────────────────────────────────────────────────────
 
 

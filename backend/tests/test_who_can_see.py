@@ -241,6 +241,38 @@ def test_what_nobody_can_name_is_said_to_be_there(pack):  # noqa: F811
     }
 
 
+def test_a_service_that_keeps_the_memory_has_a_row_and_the_names_go_there_with_synths(pack):  # noqa: F811
+    def told(**here):
+        return others(page(pack, here=Here("Quill", "Hostwell", **here))).get("What the AI remembers")
+
+    service = "The IT company that runs your company's server has chosen a service that keeps it. The service gets what you write and the answers. It isn't known here which company runs it."
+    assert told() is None and told(synths=True, memory_of_synths=True) is None
+    assert told(memory_service=True) == told(memory_service=True, synths=True) == told(memory_service=True, memory_of_synths=True) == service
+    assert told(memory_service=True, synths=True, memory_of_synths=True) == service + " It gets your conversations with synths, too, with the name of each person who writes."
+
+
+@pytest.mark.parametrize(
+    ("memory", "service", "synths"),
+    [
+        ({}, False, False),
+        ({"manager_class": "noop"}, False, False),
+        ({"manager_class": "mem0", "enabled": False}, False, True),
+        ({"manager_class": "mem0"}, True, True),
+        ({"manager_class": "honcho"}, True, False),
+        ({"manager_class": "_named_memory_backend:NamedMemoryBackend"}, True, True),
+        ({"manager_class": "nobody_has:This"}, True, False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_which_memories_are_kept_by_a_service(memory, service, synths):
+    from app.gateway import who_can_see_here
+
+    config = configured(memory=memory)
+    set_app_config(config)
+    here = await who_can_see_here.read(SimpleNamespace(state=SimpleNamespace()), config)  # noqa: F811
+    assert (here.memory_service, here.memory_of_synths) == (service, synths)
+
+
 def test_a_heading_over_nothing_is_left_out(pack):  # noqa: F811
     told = for_a_person(pack.config(), pack.catalog, (), language="en", provider="Hostwell")
     parts = tell(told, HERE_NOW, administrator=False, language="en")

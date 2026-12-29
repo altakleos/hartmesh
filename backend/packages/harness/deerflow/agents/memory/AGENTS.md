@@ -368,12 +368,17 @@ Tests: `tests/test_search_several_memories.py`.
 
 `bind` and `remove` are optional and belong together (`takes_names`); names carry an
 optional `number`, and `names.py::memory_text` turns one into a single text. The rules
-are in `backends/README.md`. mem0 is the one bundled backend with the calls; the host
-calls neither. Unbound, it keys every agent by the account, never sets `agent_id`
+are in `backends/README.md`. mem0 is the one bundled backend with the calls. `reach.py`
+binds: a person's memory by `_named`, a persistent instance's through
+`agent_instances/admitted_memory.py`, which runs the checks before each call, ends their
+transaction and puts the sender before each person's text. Clearing an instance's memory is
+`reach.clear_instance`, which raises the epoch and then removes every earlier name; a deletion
+reads the names in its transaction and calls `reach.remove_names` after the commit. Unbound, it keys every agent by the account, never sets `agent_id`
 and raises for a single agent's clearing. `tests/_named_memory_backend.py` is a
 backend with both calls, which can store late; `tests/_mem0_standin.py` stands in for
 the mem0 service and records in `rejected` what its documentation does not describe.
-Tests: `tests/test_memory_names.py`, `tests/test_mem0_memories_by_name.py`.
+Tests: `tests/test_memory_names.py`, `tests/test_mem0_memories_by_name.py`,
+`tests/test_synth_memory_names.py`.
 
 #### Capacity and review
 

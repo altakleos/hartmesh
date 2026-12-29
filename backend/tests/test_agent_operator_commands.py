@@ -634,6 +634,27 @@ async def test_delete_tombstones_atomically_and_leaves_the_bound_slot_for_gatewa
     repeated = await operator.run("delete", instance_id=agent.id, end_running_work=False, wait_seconds=0)
     assert repeated["returncode"] == 0 and repeated["verdict"] == "already_deleted"
     assert repeated["space"] == {"space_id": agent.home_id, "slot_id": None, "release": "done", "use": None}
+    assert not {"memory_left"} & (document.keys() | repeated.keys())
+
+
+@pytest.mark.asyncio
+async def test_delete_says_what_the_memory_service_did_not_remove(operator, monkeypatch):
+    from _named_memory_backend import NamedMemoryBackend
+
+    from deerflow.agents.memory import manager
+    from deerflow.agents.memory.manager import InstanceMemoryName
+
+    agent = await create(operator)
+    async with operator.fixture.sf() as session, session.begin():
+        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
+        session.add(AgentMemoryRow(instance_id=agent.id, epoch=3, document={}))
+    backend = NamedMemoryBackend()
+    backend.store.refuse(InstanceMemoryName(agent.id, 2))
+    monkeypatch.setattr(manager, "_memory_manager", backend)
+    document = await operator.run("delete", instance_id=agent.id, end_running_work=False, wait_seconds=0)
+    assert document["verdict"] == "deleted" and document["memory_left"] == [f"{agent.id}.bot.2"]
+    assert f"remove there: {agent.id}.bot.2" in document["note"]
+    assert [texts for _operation, _bound, texts in backend.store.calls] == [(f"{agent.id}.bot.{number}",) for number in (1, 2, 3)]
 
 
 @pytest.mark.asyncio

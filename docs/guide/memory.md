@@ -135,6 +135,14 @@ servers. Its token-bearing `base_url` must use HTTPS by default; plaintext HTTP
 requires an explicit local-development opt-in. See the
 [mem0 backend guide](../../backend/packages/harness/deerflow/agents/memory/backends/mem0/README.md).
 
+With mem0 a synth has a memory there too, one for everybody who works with it. mem0 gets
+each conversation with the synth, with the name of the person before every message. What
+it keeps is up to mem0, which is not told the synth's brief. The owner reads and clears
+that memory in the synth's settings. Changing one entry and importing are not
+available. What the default backend remembered for a synth is not copied to mem0. If mem0
+does not delete what was cleared, the owner is told that clearing failed; the memory is
+empty all the same, and clearing again asks for everything once more.
+
 Malformed, undecodable, or excessively nested mem0 JSON responses, non-object
 envelopes, and invalid result containers are failed reads. For search and run
 context they follow the configured read failure policy: `fail_open` returns empty

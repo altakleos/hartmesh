@@ -382,7 +382,12 @@ therefore call through `memory.run_memory_call`, whose threads do no other work.
 `validate_sync`, `owner_now_sync`, `_observed_metadata` and the connection tool's `invoke`
 refuse file-pool threads (`file_io.refuse_file_worker`); do not catch that error as a
 refusal. `InstanceMemory.admit` holds the checks before each use of a bound memory; do not
-write a second copy. `_admitted` passes its session to every lookup of a person
+write a second copy. Under a backend that takes names, `admitted_memory.py` admits each call,
+ends that transaction and only then calls the service, bound to the present epoch; the
+owner's routes make that second step on the default pool (`reach.ask_instance`), so a slow
+service holds none of those threads. A deletion reads every name before the memory's row goes
+and has them removed after the commit, for at most 30 seconds
+(`tests/test_synth_memory_names.py`). `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
 
 `memory_search.search_memories` searches a person's own memories and those of synths

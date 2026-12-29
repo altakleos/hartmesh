@@ -47,11 +47,14 @@ backend's HTTP client, and passes its limits (`top_k`, `max_injection_chars`) to
 all of them together. `may_write` is asked with the account's id before a write
 to a person's memory, and not at all for an instance's.
 
+An instance's conversation arrives with who wrote before each person's text, for
+example `Person {"name": "Ana"}: ` or `Person (name not recorded): `, so these
+names are sent to mem0 as part of the text.
+
 A call without `bind` goes to the account's own `user_id`, whichever agent it
 is about: **mem0 does not keep one person's agents apart there**. Clearing
 everything works; a request to clear a single agent raises
-`NotImplementedError`. The Gateway and the embedded client call the backend this
-way. A bound main chat starts out under that same id, so both ways read the same
+`NotImplementedError`. The embedded client calls the backend this way. A bound main chat starts out under that same id, so both ways read the same
 records.
 
 `remove` deletes each name with one request, eight at a time, tries every one of
