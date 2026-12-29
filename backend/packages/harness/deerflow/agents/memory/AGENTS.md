@@ -208,6 +208,8 @@ What a run looks up stays in its process (`lookups.py`):
 - A tool is a lookup if it runs the host's function, never by its name: an installation's
   own of that name gets an empty mark. Only `quiet_old_message` goes by the name, for
   what was saved before marks: it changes what people are shown, not the state.
+- Run streams filter those old messages before publication and again on delivery.
+  Reconnecting readers can replay frames buffered by an older worker.
 - A tool gets the question by its call id. A run continued by another process has none.
 - Without a `RunLookups` (agents built with `create_deerflow_agent` and run by the
   caller) lookups are saved in full.

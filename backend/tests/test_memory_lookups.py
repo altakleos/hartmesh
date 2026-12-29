@@ -848,6 +848,57 @@ def old_messages() -> list[dict]:
     ]
 
 
+@pytest.mark.parametrize("mode", ["values", "updates", "checkpoints", "tasks", "debug"])
+def test_old_lookups_stay_out_of_the_replay_buffer(mode):
+    from deerflow.models.response_view import serialize_for_stream
+
+    state = {"messages": old_messages()}
+    chunk = {"values": state, "updates": {"model": state}, "checkpoints": {"values": state}, "tasks": {"input": state}, "debug": {"payload": {"values": state}}}[mode]
+    sent = serialize_for_stream(chunk, mode=mode)
+    assert ASKED not in repr(sent) and FOUND not in repr(sent)
+    assert "hourly" in repr(sent)
+    assert ASKED in repr(state) and FOUND in repr(state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["admin", "user"])
+@pytest.mark.parametrize("replay", [False, True])
+async def test_old_lookups_in_a_new_runs_stream(role, replay):
+    from app.gateway.services import sse_consumer
+    from deerflow.runtime.runs.schemas import RunStatus
+    from deerflow.runtime.runs.worker import _publish_stream_item
+    from deerflow.runtime.stream_bridge import MemoryStreamBridge
+
+    class Request:
+        headers = {}
+        state = SimpleNamespace(user=SimpleNamespace(system_role=role))
+
+        async def is_disconnected(self):
+            return False
+
+    bridge = MemoryStreamBridge()
+    record = SimpleNamespace(run_id="run-2", thread_id="thread-1", status=RunStatus.running)
+    await bridge.publish(record.run_id, "custom", {"ready": True})
+    stream = sse_consumer(bridge, record, Request(), None, apply_on_disconnect=False)
+    ready = await anext(stream)
+    messages = old_messages()
+    if replay:
+        # The bridge may still hold a snapshot from an earlier worker.
+        await stream.aclose()
+        await bridge.publish(record.run_id, "values", {"messages": messages})
+        Request.headers["Last-Event-ID"] = next(line[3:].strip() for line in ready.splitlines() if line.startswith("id:"))
+        stream = sse_consumer(bridge, record, Request(), None, apply_on_disconnect=False)
+    else:
+        history = [(AIMessage if msg["type"] == "ai" else ToolMessage)(**msg) for msg in messages]
+        await _publish_stream_item(bridge=bridge, run_id=record.run_id, mode="values", chunk={"messages": history}, namespace=(), file_tool_chunk_batcher=None, subagent_events=None)
+    await bridge.publish_end(record.run_id)
+    frame, end = [item async for item in stream]
+    assert frame.startswith("event: values") and end.startswith("event: end")
+    assert ASKED not in frame and FOUND not in frame
+    assert "Let me see." in frame and "hourly" in frame
+    assert ASKED in repr(messages) and FOUND in repr(messages)
+
+
 def test_people_are_shown_nothing_of_what_was_saved_before() -> None:
     messages = old_messages()
     before = copy.deepcopy(messages)
