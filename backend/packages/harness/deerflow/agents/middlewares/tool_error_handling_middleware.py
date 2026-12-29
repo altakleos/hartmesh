@@ -16,6 +16,7 @@ from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 
 from deerflow.agents.memory.lookups import run_lookups
+from deerflow.agents.memory.manager import MemoryReadError
 from deerflow.agents.middlewares.skill_context import (
     SKILL_CONTEXT_DENIED_KEY,
     SKILL_CONTEXT_ENTRY_KEY,
@@ -436,8 +437,9 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
     ) -> ToolMessage | Command:
         try:
             result = handler(request)
-        except GraphBubbleUp:
-            # Preserve LangGraph control-flow signals (interrupt/pause/resume).
+        except (GraphBubbleUp, MemoryReadError):
+            # Preserve LangGraph control-flow signals (interrupt/pause/resume), and end
+            # a run that must not go on without its memory, as its first read would.
             raise
         except Exception as exc:
             _log_tool_failure(request, exc, "sync")
@@ -455,8 +457,9 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
     ) -> ToolMessage | Command:
         try:
             result = await handler(request)
-        except GraphBubbleUp:
-            # Preserve LangGraph control-flow signals (interrupt/pause/resume).
+        except (GraphBubbleUp, MemoryReadError):
+            # Preserve LangGraph control-flow signals (interrupt/pause/resume), and end
+            # a run that must not go on without its memory, as its first read would.
             raise
         except Exception as exc:
             _log_tool_failure(request, exc, "async")

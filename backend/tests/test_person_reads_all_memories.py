@@ -45,7 +45,7 @@ def use(tool, runtime, *args, **given):
 
 
 def found(runtime, query="wants"):
-    return {result["content"]: result["id"] for result in use(tools.memory_search_tool, runtime, query)["results"]}
+    return {result["text"]: result["id"] for result in use(tools.memory_search_tool, runtime, query)["results"]}
 
 
 def put(db, memory, content, *, item_id=None):
@@ -263,7 +263,7 @@ def test_a_conversation_nobody_can_say_the_beginning_of_is_not_handed_over(fille
 
 def test_an_item_is_read_corrected_and_deleted_where_it_is(filled, db):
     ids = found(run())
-    assert use(tools.memory_get_tool, run(), ids[RYE])["fact"]["content"] == RYE
+    assert use(tools.memory_get_tool, run(), ids[RYE])["fact"]["text"] == RYE
     changed = use(tools.memory_update_tool, run(), ids[RYE], "Rye bread wants steam")
     assert changed == {"fact_id": ids[RYE], "status": "updated"}
     assert there(db, of_person(ANN, BAKER)) == ["Rye bread wants steam"] and there(db, of_person(ANN)) == [TRAM]

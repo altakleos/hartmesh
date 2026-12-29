@@ -437,18 +437,22 @@ class Mem0Manager(MemoryManager):
         if category:
             parts = filters["AND"] if "AND" in filters else [filters]
             filters = {"AND": [*parts, {"categories": {"contains": category}}]}
-        return self._read_or_fallback(
-            [],
-            lambda: [
-                _to_fact(record)
-                for record in self._client.search_memories(
-                    query=query,
-                    filters=filters,
-                    top_k=top_k,
-                    threshold=self._config.score_threshold,
-                )
-            ],
-        )
+        return self._read_or_fallback([], lambda: self._found(query, filters, top_k))
+
+    def _found(self, query: str, filters: dict[str, Any], top_k: int, **more: Any) -> list[dict[str, Any]]:
+        return [_to_fact(record) for record in self._client.search_memories(query=query, filters=filters, top_k=top_k, threshold=self._config.score_threshold, **more)]
+
+    def look_up(self, query: str, top_k: int = 10, *, user_id: str | None = None, agent_name: str | None = None) -> list[dict[str, Any]]:
+        """:meth:`search`, but a failed one is an error whatever ``failure_policy.read`` says."""
+        filters = _build_filters(user_id=self._scope(user_id))
+        if filters is None or not query.strip():
+            return []
+        try:
+            return self._found(query, filters, top_k, require_results=True)
+        except (Mem0APIError, ValueError) as e:
+            # As in search_memories: either can quote what was sent or received.
+            logger.warning("mem0 search failed (%s)", str(e) if isinstance(e, Mem0ResponseError) else type(e).__name__)
+            raise MemoryReadError("The memory could not be read.") from None
 
     async def asearch(
         self,

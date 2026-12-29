@@ -32,6 +32,30 @@ def test_fingerprint_is_stable_for_identical_assemblies():
     assert make().fingerprint == make().fingerprint
 
 
+def test_what_a_tool_takes_is_described_once(monkeypatch):
+    """Also for a tool with a ``runtime``, whose schema cannot be made."""
+    from langchain_core.tools import tool
+
+    from deerflow.agents.assembly_descriptor import _tool_schema, describe_tool
+    from deerflow.agents.memory.tools import look_up_tool
+
+    @tool
+    def weigh(clay: int) -> str:
+        """Weigh it."""
+
+    @tool
+    def wedge(minutes: int) -> str:
+        """Wedge it."""
+
+    asked = (look_up_tool, weigh, wedge)
+    first = [describe_tool(one) for one in asked]
+    assert _tool_schema(look_up_tool) == {} and [*_tool_schema(weigh)["properties"], *_tool_schema(wedge)["properties"]] == ["clay", "minutes"]
+    made = []
+    for one in asked:
+        monkeypatch.setattr(one.args_schema, "model_json_schema", lambda *_, **__: made.append(1))
+    assert [describe_tool(one) for one in asked] == first and made == []
+
+
 def test_fingerprint_changes_when_a_middleware_policy_changes():
     from dataclasses import replace
 

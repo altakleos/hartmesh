@@ -19,6 +19,7 @@ import json
 import secrets
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from itertools import count
 from typing import Any, NamedTuple
 from uuid import uuid4
 
@@ -40,6 +41,8 @@ LOOKUPS_KEY = "deerflow_lookups"
 #: The host's tools that look something up, and the one field each keeps in what is saved.
 _FIELDS = {"memory_search": "query", "memory_get": "fact_id"}
 _ARGUMENTS = ("args", "arguments", "input")
+#: So often a run may search in the usual mode.
+MOST_SEARCHES = 8
 
 
 class _Call(NamedTuple):
@@ -89,10 +92,10 @@ def run_lookups(runtime: Any) -> RunLookups | None:
 
 def _field(tool: Any) -> str | None:
     """The field that *tool* keeps if it is a lookup of the host's, also a copy with another name or description."""
-    from deerflow.agents.memory.tools import memory_get_tool, memory_search_tool
+    from deerflow.agents.memory.tools import look_up_tool, memory_get_tool, memory_search_tool
 
     runs = getattr(tool, "func", None)
-    return next((_FIELDS[own.name] for own in (memory_search_tool, memory_get_tool) if runs is not None and runs is own.func), None)
+    return next((_FIELDS[own.name] for own in (memory_search_tool, memory_get_tool, look_up_tool) if runs is not None and runs is own.func), None)
 
 
 def _plain(name: Any) -> str:
@@ -121,6 +124,10 @@ class RunLookups:
         self._found: dict[str, str] = {}
         self._pieces: dict[Any, dict[Any, _Slot]] = {}
         self._told: set[tuple[Any, str]] = set()
+        #: Calls of one answer run at once, each on a thread, and the next number is given to one of them only.
+        self._searches = count(1)
+        #: Whether the run has made all its searches of the usual mode.
+        self.searched_out = False
 
     def know(self, tools: Iterable[Any]) -> None:
         """Learn from a request which of its tools are the host's lookups."""
@@ -252,6 +259,20 @@ class RunLookups:
         """
         messages = state.get("messages") if isinstance(state, Mapping) else None
         return self.offered or any(call_id in _ids(message.additional_kwargs.get(LOOKUPS_KEY)) for message in messages or () if isinstance(message, AIMessage))
+
+    def may_search(self) -> bool:
+        """Count one more search of this run and say whether it may still be made."""
+        number = next(self._searches)
+        self.searched_out = self.searched_out or number >= MOST_SEARCHES
+        return number <= MOST_SEARCHES
+
+    def still_offered(self, tools: list[Any]) -> list[Any]:
+        """*tools* for the next request: without the search once the run has made all of them, or the model goes on asking.
+
+        It stays if it is the only one: some services refuse a request that has calls and no tools.
+        """
+        others = [tool for tool in tools if _field(tool) is None] if self.searched_out else []
+        return others or tools
 
     def question(self, call_id: Any) -> dict[str, Any] | None:
         """What the model asked by this call; ``None`` if this run did not ask it."""

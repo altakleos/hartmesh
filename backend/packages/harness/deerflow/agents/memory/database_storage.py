@@ -257,6 +257,11 @@ def _memory(user_id: str, agent_name: str | None) -> Memory:
     return of_person(user_id, agent_name)
 
 
+def other_memory(item_id: str) -> str | None:
+    """The agent whose memory an item is in that a run found in another one than its own, ``DEFAULT_AGENT_BUCKET`` for the main chat's; ``None``: in its own."""
+    return item_id.rpartition(_IN)[2] if _IN in item_id else None
+
+
 def _of_somebody(method):
     """Without a ``user_id`` the call goes to the files, where installations without accounts kept theirs."""
 

@@ -165,7 +165,7 @@ class Pottery:
         prompt, found = await self.prompt(runtime), set()
         for text in SAID:
             results = (await self.tool(runtime, tools.memory_search_tool, text))["results"]
-            assert any(text in fact for fact in page) == (text in prompt) == any(text in result["content"] for result in results)
+            assert any(text in fact for fact in page) == (text in prompt) == any(text in (result.get("text") or result["content"]) for result in results)
             found |= {text for fact in page if text in fact}
         return found
 
@@ -271,7 +271,8 @@ async def test_in_tool_mode_a_synth_searches_and_reads_its_memory(pottery, kind)
     await pottery.tell(GLAZE)
     runtime = await pottery.run(BOB)
     [found] = (await pottery.tool(runtime, tools.memory_search_tool, GLAZE))["results"]
-    assert (await pottery.tool(runtime, tools.memory_get_tool, found["id"]))["fact"]["content"] == label("alice") + GLAZE
+    fact = (await pottery.tool(runtime, tools.memory_get_tool, found["id"]))["fact"]
+    assert fact["text" if kind == MEM0 else "content"] == label("alice") + GLAZE
     assert "does not support create_fact" in (await pottery.tool(runtime, tools.memory_add_tool, CLAY))["error"]
     assert await pottery.epoch() == 1
 

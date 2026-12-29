@@ -194,7 +194,7 @@ class Office:
         assert export == page and all(fact in prompt for fact in page)
         for fact in {TEA, RUST, AUTUMN} - page:
             assert fact not in prompt
-            assert fact not in {result["content"] for result in (await self.search(fact, agent, user=user))["results"]}
+            assert fact not in {result.get("text") or result["content"] for result in (await self.search(fact, agent, user=user))["results"]}
         return page - {"Noted."}
 
     async def clear(self, agent=None, *, user=ANN):
