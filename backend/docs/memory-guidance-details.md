@@ -138,8 +138,9 @@ for a memory in files `get_context` still formats through `core/prompt.py`.
   piece of the text). Parts such as "de" or "The" count only if nothing else is left
   of the name, and a common word only with a capital.
 - Cutting texts into words is dear too, so rows keep them (`words`, `cutter`), and
-  `to_choose` cuts one without them once for the whole start. `search_items` ranks the
-  same rows for a search by relevance, so accents make no difference there.
+  `to_choose` cuts one without them once for the whole start. `rank_items` ranks
+  rows with their words for a search too (`search_items` with `relevance_weight`), so
+  accents make no difference there.
 - The diversity penalty compares the best 300 items of a share, and only with items
   that were given.
 - With `old`, the note of the last copy, changed items come first, then the

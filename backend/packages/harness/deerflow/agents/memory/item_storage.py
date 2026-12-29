@@ -208,12 +208,16 @@ class ItemStorage(MemoryStorage):
         old = {(name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
         return Stored(name, tuple(items), cleared, old)
 
-    def pick(self, choose: Callable[[Sequence[Any]], Sequence[Any]], *, agent_name: str | None = None, user_id: str | None = None) -> list[dict[str, Any]]:
-        """The items that *choose* returns, in its order. It is given all as ``relevance.rank_items`` takes them, on the caller's thread."""
+    def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None) -> Sequence[Any]:
+        """All items as ``relevance.rank_items`` takes them. ``found`` makes items of the few that are wanted."""
         also = (MemoryItemRow.n.label("key"), MemoryItemRow.words, MemoryItemRow.cutter)
         rows = self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also), agent_name, user_id, write=False)
         self._want_words(rows, agent_name, user_id)
-        return memory_items.items_of(choose(rows))
+        return rows
+
+    def found(self, rows: Sequence[Any]) -> list[dict[str, Any]]:
+        """What this reader may see of the items in these rows of ``to_rank``, in their order. It reads nothing."""
+        return [self.as_shown(item) for item in memory_items.items_of(rows)]
 
     def _want_words(self, rows: Sequence[Any], agent_name: str | None, user_id: str | None) -> None:
         by = cutter()

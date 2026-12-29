@@ -611,6 +611,9 @@ slices, over whole texts with accents folded. `rank_items`
 keeps the scores and order of `rank_matching_facts`. The words of
 `deermem/core/common_words.py` are always left out by `nearest_items`, and by
 `rank_items` only on request (never in a search).
+It is the one ranking for every search in rows (`DeerMem.search`, `search_memories`):
+`storage.to_rank` gives all rows with their words, `storage.found` makes facts of the
+few that were chosen. `search_memories` ranks memories in files with it too.
 A stored `words` value counts only with the `cutter` that made it: raise `relevance._CUT`
 when `stored_words` gives anything else for a text.
 `deermem/core/choose.py` chooses a run's items from a memory too large for the prompt, and

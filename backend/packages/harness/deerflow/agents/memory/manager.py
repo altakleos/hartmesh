@@ -539,7 +539,8 @@ class MemoryManager(BaseModel):
         ``instance_readers`` has, for every instance named, a call that returns its
         memory as :meth:`get_memory` does. It has to be made off the event loop.
         What it raises must reach the caller: an answer without one of the
-        memories is not allowed.
+        memories is not allowed. The host's readers also have ``to_rank()`` and
+        ``found(rows)``, for a backend that ranks rows and needs only a few whole facts.
 
         A backend that takes names is given names that carry their present numbers and
         no readers: the host has admitted each instance's memory before the call.

@@ -25,10 +25,11 @@ from __future__ import annotations
 import copy
 import logging
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, NamedTuple
 
 from pydantic import PrivateAttr
 
@@ -48,7 +49,7 @@ from .deermem.core.message_processing import (
 from .deermem.core.paths import DEFAULT_AGENT_BUCKET
 from .deermem.core.prompt import _count_tokens, format_memory_for_injection, load_prompt, load_prompt_messages, warm_tiktoken_cache
 from .deermem.core.queue import MemoryUpdateQueue, QueueFull
-from .deermem.core.relevance import build_idf, order_facts_for_query, rank_matching_facts, tokenize, warm_tokenizer
+from .deermem.core.relevance import build_idf, order_facts_for_query, rank_items, tokenize, warm_tokenizer
 from .deermem.core.storage import MemoryRevisionConflict, MemoryStorage, MemoryStorageCorruption, create_storage
 from .deermem.core.updater import DuplicateFactIdError, MemoryUpdater, _coerce_source_confidence
 
@@ -72,6 +73,20 @@ def _memory_key(name: MemoryName) -> tuple[Any, ...]:
     if isinstance(name, InstanceMemoryName):
         return ("instance", name.instance_id)
     raise TypeError("A memory is named by PersonMemoryName or InstanceMemoryName")
+
+
+class _Fact(NamedTuple):
+    """A fact of one of several memories, for ``rank_items``."""
+
+    key: tuple[Any, ...]
+    text: str
+    confidence: Any
+    words: str | None
+    cutter: str | None
+    memory: MemoryName
+    row: Any
+    #: Makes facts of rows; the one fact itself where the memory came as a document.
+    found: Callable[[Sequence[Any]], list[dict[str, Any]]]
 
 
 def _call_backend(operation):
@@ -488,11 +503,15 @@ class DeerMem(MemoryManager):
         With ``retrieval_relevance_enabled``, the opt-in relevance-aware
         strategy ranks every fact in scope (adapter-free, deterministic) and
         may return related facts without a literal substring match.
+
+        A memory in the database is always ranked by the words stored with its facts.
         """
         if not query or not query.strip() or top_k <= 0:
             return []
         resolved_agent_name = _resolve_agent_name(agent_name)
-        if self._config.retrieval_relevance_enabled:
+        if self._storage.keeps_items_of(user_id):
+            results = _call_backend(lambda: self._search_rows(query, top_k=top_k, user_id=user_id, agent_name=resolved_agent_name, category=category))
+        elif self._config.retrieval_relevance_enabled:
             results = self._relevance_search(
                 query,
                 top_k=top_k,
@@ -520,7 +539,19 @@ class DeerMem(MemoryManager):
                 # Usage is an eviction hint, never canonical memory. A sidecar
                 # write failure must not make memory_search lose its results.
                 logger.warning("Failed to record memory-search access heat (%s)", type(exc).__name__)
-        return [self._storage.as_shown(fact) for fact in results] if self._storage.keeps_items_of(user_id) else results
+        return results
+
+    def _search_rows(self, query: str, *, top_k: int, user_id: str | None, agent_name: str, category: str | None) -> list[dict[str, Any]]:
+        rows = [row for row in self._storage.to_rank(agent_name=agent_name, user_id=user_id) if category is None or row.category == category]
+        if self._config.retrieval_relevance_enabled:
+            chosen = search_items(rows, query, relevance_weight=self._config.retrieval_relevance_weight, diversity_weight=self._config.retrieval_diversity_weight, limit=top_k)
+        else:
+            chosen = [row for _, row in rank_items([rows], query, limit=top_k)]
+            if not chosen:
+                # Signs that are in no word, such as an accent by itself.
+                literally = query.strip().lower()
+                chosen = sorted((row for row in rows if literally in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:top_k]
+        return self._storage.found(chosen)
 
     def search_memories(
         self,
@@ -533,31 +564,38 @@ class DeerMem(MemoryManager):
     ) -> list[dict[str, Any]]:
         """Rank the facts of all ``memories`` by relevance, then confidence.
 
-        This loads whole documents through :meth:`get_memory` and ignores the index
-        and every ``retrieval_*`` setting, so :meth:`search` for one of them may
-        order the same facts differently.
+        The order is that of ``rank_items`` over the facts of all of them. It ignores
+        the index and every ``retrieval_*`` setting, so :meth:`search` for one of them
+        may order the same facts differently. A memory in the database brings the words
+        stored with its facts; one in files is read as a document, and its texts are cut
+        here. The memories are read one after the other, and only facts that match are kept.
         """
         if not query.strip() or top_k <= 0:
             return []
         named: dict[tuple[Any, ...], MemoryName] = {}
         for name in memories:
             named.setdefault(_memory_key(name), name)
-        found: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
-        for key in sorted(named):
-            name = named[key]
-            if isinstance(name, InstanceMemoryName):
-                document = instance_readers[name.instance_id]()
-            else:
-                document = self.get_memory(user_id=name.user_id, agent_name=name.agent_name)
-            for fact in document.get("facts", []):
-                if not isinstance(fact.get("content"), str) or (category is not None and fact.get("category") != category):
-                    continue
-                result = {**fact, "memory": name}
-                if isinstance(name, InstanceMemoryName):
-                    # It can be the id of a conversation that only its people may know of.
-                    result.pop("source", None)
-                found.append(((*key, str(fact.get("id"))), result))
-        return rank_matching_facts(found, query)[:top_k]
+        parts = (self._facts_to_rank(key, named[key], category, instance_readers) for key in sorted(named))
+        best = [fact for _, fact in rank_items(parts, query, limit=top_k)]
+        # A question without a word reads nothing, but a memory that cannot be read must still be told.
+        deque(map(list, parts), maxlen=0)
+        return [{**fact.found([fact.row])[0], "memory": fact.memory} for fact in best]
+
+    def _facts_to_rank(self, key: tuple[Any, ...], name: MemoryName, category: str | None, readers: Mapping[str, Any] | None) -> Iterator[_Fact]:
+        """The facts of one memory, which is read when the first of them is asked for."""
+        if isinstance(name, InstanceMemoryName):
+            reader = readers[name.instance_id]
+            rows, found = _call_backend(reader.to_rank), reader.found
+        elif self._storage.keeps_items_of(name.user_id):
+            rows, found = _call_backend(lambda: self._storage.to_rank(agent_name=_resolve_agent_name(name.agent_name), user_id=name.user_id)), self._storage.found
+        else:
+            for fact in self.get_memory(user_id=name.user_id, agent_name=name.agent_name).get("facts", []):
+                if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category):
+                    yield _Fact((*key, str(fact.get("id"))), fact["content"], fact.get("confidence"), None, None, name, fact, list)
+            return
+        for row in rows:
+            if category is None or row.category == category:
+                yield _Fact((*key, row.id), row.text, row.confidence, row.words, row.cutter, name, row, found)
 
     def _fts5_search(
         self,
@@ -626,20 +664,19 @@ class DeerMem(MemoryManager):
         applies before the ``top_k`` slice. Caller-owned fact dicts are never
         mutated.
         """
-        weights = {"relevance_weight": self._config.retrieval_relevance_weight, "diversity_weight": self._config.retrieval_diversity_weight, "limit": top_k}
-        if self._storage.keeps_items_of(user_id):
-
-            def choose_among(rows: Sequence[Any]) -> list[Any]:
-                return search_items([row for row in rows if category is None or row.category == category], query, **weights)
-
-            ranked = _call_backend(lambda: self._storage.pick(choose_among, agent_name=agent_name, user_id=user_id))
-            return _compat_document({"facts": ranked})["facts"]
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id))
         facts = [fact for fact in memory_data.get("facts", []) if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category)]
         if not facts:
             return []
         corpus_idf = build_idf([tokenize(fact["content"]) for fact in facts])
-        ranked = order_facts_for_query(facts, query, idf=corpus_idf, **weights)
+        ranked = order_facts_for_query(
+            facts,
+            query,
+            relevance_weight=self._config.retrieval_relevance_weight,
+            diversity_weight=self._config.retrieval_diversity_weight,
+            idf=corpus_idf,
+            limit=top_k,
+        )
         return _compat_document({"facts": ranked})["facts"]
 
     def _ensure_retrieval_scopes(self, scopes: list[dict[str, str | None]]) -> None:

@@ -327,6 +327,15 @@ async def test_only_a_persons_own_memory_says_which_conversation_an_item_came_fr
 
 
 @pytest.mark.asyncio
+async def test_a_reader_also_gives_the_whole_memory_as_a_run_may_see_it(instances, tmp_path, monkeypatch):
+    host = await installation(instances, tmp_path, monkeypatch)
+    monkeypatch.setattr(DeerMem, "search_memories", lambda _self, _query, names, *_args, instance_readers, **_options: [instance_readers[names[0].instance_id]()])
+    [document] = await host.ask([host.boathouse])
+    assert [(fact["id"], fact["content"]) for fact in document["facts"]] == [(item["id"], item["content"]) for item in ITEMS["boathouse"]]
+    assert all("source" not in fact for fact in document["facts"])
+
+
+@pytest.mark.asyncio
 async def test_equal_items_come_by_memory_and_id_however_they_are_stored(instances, tmp_path, monkeypatch):
     host = await installation(instances, tmp_path, monkeypatch)
     keep(host.base, "tides", [fact("c1", "Kestrel leaks")])
@@ -651,7 +660,7 @@ async def test_of_a_refusal_and_a_failure_in_the_reads_the_same_one_is_told_in_e
     def load(self, *args, **kwargs):
         raise AgentDenied("Changed since the check") if self.scope.instance.id == told_no else MemoryStorageCorruption("Damaged since the check")
 
-    monkeypatch.setattr(SqlMemoryStorage, "shown", load)
+    monkeypatch.setattr(SqlMemoryStorage, "to_rank", load)
     for order in (by_id, by_id[::-1]):
         with pytest.raises(MemorySearchRefused if refused_one == "the first read" else MemoryCorruptionError):
             await host.ask([InstanceMemoryName(instance_id) for instance_id in order])

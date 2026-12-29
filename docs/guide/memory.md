@@ -247,6 +247,8 @@ FTS5 search selects the highest combined BM25, time-decay, and confidence scores
 
 Set `memory.backend_config.retrieval_relevance_enabled: true` to opt into deterministic relevance/confidence ranking and query-aware injection. This **bypasses `retrieval_adapter` for search**, including the default FTS5/BM25 and custom adapters; indexing remains configured. `retrieval_relevance_weight` controls the blend and `retrieval_diversity_weight` enables near-duplicate penalties (default 0). Scoring uses at most the first 4096 characters and 128 tokens per query/fact. Search diversifies only up to `top_k`; injection diversifies guaranteed and regular facts independently until their token budgets are reached. Leave the feature disabled to retain the existing retrieval and injection behavior.
 
+A synth's memory is in the database and has no index. A search there always compares words, with or without this setting and without a limit of characters or tokens: the facts that hold most of what was asked come first, then the more certain ones, and accents make no difference. The setting adds the blend and the penalty.
+
 Lexical relevance measures IDF-weighted coverage of distinct query terms, so
 repeated partial matches cannot tie a complete match merely by saturating the
 score. Prefix matches require one complete token to prefix the other, not just

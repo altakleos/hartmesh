@@ -23,10 +23,11 @@ from test_memory_item_rows import with_synths as with_synths
 from test_person_memory_names import DEFAULT
 from test_synth_memory_names import pottery as pottery
 
+from deerflow.agent_instances import memory_search
 from deerflow.agents.memory.backends.deermem.deermem.core import relevance
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Room, choose, own_first, search_items
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, stored_words
-from deerflow.agents.memory.manager import current_memory_execution, memory_execution_scope
+from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName, current_memory_execution, memory_execution_scope
 from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.memory_item_fields import HAND, Origin
 from deerflow.persistence.memory_items import MemoryItemRow, add_item, change_item, clear, lock, make_room
@@ -446,6 +447,22 @@ async def test_a_search_by_relevance_reads_the_words_and_shows_none(shop, potter
     assert {text for text, _thread in cuts} == {"kiln repair"}
     assert [fact["content"] for fact in await search(shop, "cafe", top_k=1)] == ["Le café ouvre à neuf heures"]
     assert [fact["id"] for fact in await search(shop, "kiln", category="goal")] == ["goal"]
+
+
+@pytest.mark.asyncio
+async def test_a_search_cuts_no_text_of_a_synth_in_one_memory_or_several(shop, pottery, cuts):
+    shop = await shop([KILN, SHELF, "Otto repairs the kiln, the kiln door and the shelf", "Le café ouvre à neuf heures"])
+    async with shop.sf() as session, session.begin():
+        for row in (await session.scalars(select(MemoryItemRow))).all():
+            row.words, row.cutter = cut(row.text)
+    names = [PersonMemoryName(ALICE.subject_id), InstanceMemoryName(shop.synth.id)]
+    for question in ("kiln door", "cafe"):
+        cuts.clear()
+        alone = await search(shop, question)
+        several = await memory_search.search_memories(shop.agents, question, names, actor=ALICE)
+        assert alone and [fact["content"] for fact in several] == [fact["content"] for fact in alone]
+        assert several == [{**fact, "memory": names[1]} for fact in alone]
+        assert [text for text, _thread in cuts] == [question] * 2
 
 
 @pytest.mark.asyncio

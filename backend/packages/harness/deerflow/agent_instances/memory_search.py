@@ -163,7 +163,7 @@ async def _admitted(agents, actor, names):
     if not refusals:
         for instance_id in owned:
             storage = await look(instance_memory_service(agents).bind(actor=actor, instance_id=instance_id))
-            readers[instance_id] = partial(_read, base, storage)
+            readers[instance_id] = _Reader(base, storage)
     if refusals:
         raise refusals[0]
     if failures:
@@ -204,8 +204,23 @@ async def _owns(agents, actor, instance_id) -> bool:
     return True
 
 
-def _read(base, storage):
-    """What a run may see of each item: neither where it comes from nor what it said before."""
-    manager, scope = reach.bound(base, storage)
-    document = manager.get_memory(**scope)
-    return {**document, "facts": [for_run(fact) for fact in document["facts"]]}
+class _Reader:
+    """Reads an instance's memory, each time admitted anew.
+
+    It gives what a run may see of each item: neither where it comes from nor what it said before.
+    """
+
+    def __init__(self, base, storage):
+        self._base, self._storage = base, storage
+
+    def __call__(self):
+        manager, scope = reach.bound(self._base, self._storage)
+        document = manager.get_memory(**scope)
+        return {**document, "facts": [for_run(fact) for fact in document["facts"]]}
+
+    def to_rank(self):
+        """All items as ``rank_items`` takes them, with their stored words."""
+        return self._storage.to_rank(agent_name=self._storage.scope.agent_name, user_id=self._storage.scope.actor.subject_id)
+
+    def found(self, rows):
+        return [for_run(fact) for fact in self._storage.found(rows)]
