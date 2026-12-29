@@ -20,6 +20,8 @@ from test_memory_clearing_records import T1, T3, _until_one_waits, run
 from test_memory_clearing_records import clock as clock
 from test_memory_clearing_records import url as url
 
+from app.gateway.account_data import selection
+from app.gateway.account_data.register import Gone
 from deerflow.agents.memory import clearings
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 from deerflow.persistence import memory_clearings
@@ -279,6 +281,51 @@ def test_two_readers_of_two_deletions_left_unanswered_do_not_deadlock(url, clock
     run(url, work)
 
 
+@pytest.mark.parametrize("other", ["a reader of two deletions left unanswered", "a clearing of everything"])
+def test_the_removal_of_an_account_does_not_deadlock_with(url, clock, other):
+    """The other one holds the first of its rows when the removal comes, for which the later one is stored first."""
+    if url[1] != "postgresql":
+        pytest.skip("SQLite lets one connection write at a time")
+    tables = {"memory_clearings_pending", "memory_clearings"}
+
+    async def work(made):
+        async def remove():
+            async with made.sf.begin() as session:
+                # Rows are then found in the order in which they are stored.
+                await session.execute(sa.text("SET LOCAL enable_indexscan = off"))
+                await session.execute(sa.text("SET LOCAL enable_bitmapscan = off"))
+                for table, statement in selection.statements(Gone("ann"), "postgresql"):
+                    if table in tables:
+                        await session.execute(statement)
+
+        await made.clearings.names("ann", "helper")
+        await made.clearings.record("ann")  # An update stores the row anew, after the agent's.
+        removals = []
+        async with made.sf.begin() as session:
+            for token in ("b", "a"):
+                session.add(memory_clearings.MemoryClearingPendingRow(token=token, user_id="ann", agent_name="helper", started_at=T1, renews=True))
+                await session.flush()
+        async with made.sf.begin() as session:
+            execute = session.execute
+
+            async def then_the_removal(*args, **kwargs):
+                found = await execute(*args, **kwargs)
+                if not removals:
+                    removals.append(asyncio.create_task(remove()))
+                    await _until_one_waits(made)
+                return found
+
+            session.execute = then_the_removal
+            if other == "a clearing of everything":
+                await memory_clearings.renew_in(session, "ann")
+            else:
+                await memory_clearings._confirm_abandoned(session, ["b", "a"])
+        await asyncio.wait_for(removals[0], 20)
+        assert [await made.count(table) for table in sorted(tables)] == [0, 0]
+
+    run(url, work)
+
+
 # --- an agent's first name beside a clearing of the whole memory ------------------------
 
 
@@ -287,11 +334,11 @@ def test_a_first_name_shows_a_clearing_that_came_in_between(url, clock, moment, 
     async def work(made):
         read, reads = MemoryClearings._rows, []
 
-        async def between(self, *args):
+        async def between(self, *args, **kwargs):
             reads.append(args)
             if moment == "after the row is made" and len(reads) == 2:
                 await made.clearings.renew("ann")
-            found = await read(self, *args)
+            found = await read(self, *args, **kwargs)
             if moment == "before the row is made" and len(reads) == 1:
                 await made.clearings.renew("ann")
             return found
@@ -369,8 +416,8 @@ def test_two_first_reads_at_once_make_one_row(url, clock, monkeypatch):
     async def work(made):
         read, both = MemoryClearings._rows, asyncio.Barrier(2)
 
-        async def together(self, *args):
-            found = await read(self, *args)
+        async def together(self, *args, **kwargs):
+            found = await read(self, *args, **kwargs)
             if not found:
                 await both.wait()
             return found
@@ -477,3 +524,63 @@ def test_an_accounts_deletion_keeps_the_names_of_its_private_instances_until_its
             assert await left() == []
 
     asyncio.run(body())
+
+
+# --- who only reads, and who comes too late ---------------------------------------------
+
+
+def test_whoever_only_reads_leaves_no_row_and_the_first_write_makes_it(url, clock):
+    async def work(made):
+        assert (await made.clearings.names("ann", "helper", write=False)).read == (name("helper"),)
+        assert await rows(made) == {}
+        # Nothing was ever written under that name, so clearing everything has nothing to renew.
+        await made.clearings.renew("ann")
+        assert (await made.clearings.names("ann", "helper")).write == name("helper")
+        assert await rows(made) == {"": (1, True), "helper": (0, False)}
+        await made.clearings.renew("ann")
+        assert (await made.clearings.names("ann", "helper", write=False)).write == name("helper", 1)
+
+    run(url, work)
+
+
+@pytest.mark.parametrize("agent", [None, "helper"])
+def test_a_deleted_account_has_no_names_and_gets_no_row(url, agent):
+    async def work(made):
+        async with made.sf() as session, session.begin():
+            session.add(UserRow(id="ann", email="ann@example.com", released_at=T1))
+        assert await made.clearings.names("ann", agent, of_account=True) is None
+        assert await made.clearings.names("ben", agent, of_account=True) is not None
+        assert await rows(made) == {}
+
+    run(url, work)
+
+
+def test_an_account_deleted_between_the_read_and_the_first_name_gets_no_row(url, monkeypatch):
+    async def work(made):
+        hold = memory_clearings._hold_main_chat
+
+        async def deleted_first(session, user_id):
+            async with made.sf() as other, other.begin():
+                other.add(UserRow(id="ann", email="ann@example.com", released_at=T1))
+            await hold(session, user_id)
+
+        monkeypatch.setattr(memory_clearings, "_hold_main_chat", deleted_first)
+        assert await made.clearings.names("ann", "helper", of_account=True) is None
+        assert await rows(made) == {}
+
+    run(url, work)
+
+
+def test_all_names_so_far_are_those_before_the_current_one(url, clock):
+    async def work(made):
+        assert await made.clearings.names_so_far("ann") == ()
+        assert await made.clearings.names_so_far("ann", current=True) == (name(),)
+        await made.clearings.names("ann", "helper")
+        await made.clearings.renew("ann")
+        await made.clearings.renew("ann", "Helper")
+        assert await made.clearings.names_so_far("ann") == (name(), name("helper", 1), name("helper")), "the newest first"
+        assert await made.clearings.names_so_far("ann", "HELPER") == (name("helper", 1), name("helper"))
+        assert await made.clearings.names_so_far("ann", current=True) == (name(number=1), name("helper", 2), name(), name("helper", 1), name("helper"))
+        assert await made.clearings.names_so_far("ann", "clerk") == ()
+
+    run(url, work)

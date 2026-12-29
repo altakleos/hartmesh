@@ -36,16 +36,78 @@ network.
 
 ## Identity mapping
 
-| DeerFlow | mem0 |
-|---|---|
-| `user_id` | `user_id` |
-| `agent_name` | `agent_id` |
-| `thread_id` | `run_id` |
+Each memory has one name, which is mem0's `user_id`; the backend leaves
+`agent_id` alone. `run_id` carries the conversation.
+
+A manager from `bind` (the contract's [memories by name](../README.md#7-memories-by-name-optional))
+takes each name's text from `memory_text`: a person's main chat, each custom
+agent and each persistent agent instance have their own. A bound manager reads
+several memories with one `{"user_id": {"in": [...]}}` filter, shares the
+backend's HTTP client, and passes its limits (`top_k`, `max_injection_chars`) to
+all of them together. `may_write` is asked with the account's id before a write
+to a person's memory, and not at all for an instance's.
+
+A search of several memories is one request with the same `in` filter over all of
+them, `top_k` cut at 1000, ranked by mem0's score and, where scores are equal, by
+`user_id` and record id. Each result must carry the `user_id` of a memory that was
+asked for: otherwise, and whenever the request fails, the search fails, with either
+read policy. A record sent twice counts once. A result without a score ranks as 0. mem0 documents no limit on the
+number of values of `in`. mem0 hides superseded and expired memories by default,
+and the search does not ask for them.
+
+An instance's conversation arrives with who wrote before each person's text, for
+example `Person {"name": "Ana"}: ` or `Person (name not recorded): `, so these
+names are sent to mem0 as part of the text.
+
+A call without `bind` goes to the account's own `user_id`, whichever agent it
+is about: **mem0 does not keep one person's agents apart there**. Clearing
+everything works; a request to clear a single agent raises
+`NotImplementedError`. The embedded client calls the backend this way. A bound main chat starts out under that same id, so both ways read the same
+records.
+
+`remove` deletes each name with one request, eight at a time, tries every one of
+them, and reports those that are left. mem0 queues a deletion and extracts facts
+after a write has returned, so a late write can still land under a name that was
+removed. An id that is blank or `*`, which mem0 reads as every memory, is never
+sent with a deletion.
+
+Only a 2xx answer counts as success. A redirect is not followed and fails the
+call, so `base_url` has to be the address the server answers at itself. With the
+default `startup_policy: fail_fast`, a `base_url` that answers with a redirect
+keeps the backend from being built. The Gateway still starts and logs a warning
+(`... warm-up skipped (Mem0ResponseError)`). Until `base_url` is the address the
+redirect points to, a run that hands its conversation over ends in an error
+(`mem0 ... -> 308`, or another 3xx) after its reply, and the memory pages and
+tools fail.
+
+### What mem0 has to do
+
+A self-hosted server needs the `in` operator on `user_id` and deletion by
+`user_id`; the startup check tests neither. The search of several memories also
+needs `user_id` on every result.
+
+mem0's public documentation does not say the following, and the backend relies
+on it. Check it against your service:
+
+- in which order a listing comes. Run context takes the first `top_k` records
+  as they are returned, taken to be the newest; with several names in one
+  filter, one memory's records could fill all of them;
+- what the assistant said is stored under `user_id` when no other id is sent;
+- deleting by `user_id` also deletes records that have a `run_id`.
+
+### Records from earlier versions
+
+Earlier versions sent a custom agent's name as `agent_id` beside `user_id`. By
+mem0's documentation, what the person said was then stored under `user_id` alone,
+and is read as the main chat's, and what the assistant said under `agent_id`
+alone. Nothing reads or deletes those last records any more. No person's id is on
+them, only the conversation's id as `run_id`. Deleting by `agent_id` in mem0
+removes them for every person who has an agent of that name.
 
 ## Limitations
 
 - `mode: middleware` recall is query-less (the `get_context` contract carries
-  no query): the bucket's most recent `top_k` memories are injected. For
+  no query): the first `top_k` memories of mem0's listing are injected. For
   query-aware semantic recall use `mode: tool`.
 - `mode: tool` retains the passive per-turn write middleware for this backend,
   because mem0 extracts and deduplicates facts from conversations through

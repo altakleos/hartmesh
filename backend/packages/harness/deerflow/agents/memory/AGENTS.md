@@ -36,8 +36,8 @@ apply the read policy to the whole result, with value-free diagnostics.
 
 - `manager.py` defines the backend-neutral `MemoryManager` contract.
 - `reach.py` is where every host caller gets a memory: `for_run_sync` (prompt, tools),
-  `to_learn`/`to_learn_sync` (both hand-overs), `of_person` (routes, export, account
-  removal), `of_instance` (a synth's owner). Say `write=True` if you change it. Only
+  `to_learn`/`to_learn_sync` (both hand-overs), `of_person` (routes, export),
+  `backend_of_people` (clearing, account removal), `of_instance` (a synth's owner). Say `write=True` if you change it. Only
   what concerns the backend itself (start, stop, cancelling) and the embedded client call
   `get_memory_manager`. A test replaces it as `deerflow.agents.memory.get_memory_manager`.
   `tests/test_one_way_to_a_memory.py` pins threads and statements of each way and fails
@@ -327,25 +327,33 @@ The rejection counter and high-rejection warning expose this condition.
 
 #### Searching several memories in one call
 
-`MemoryManager.search_memories` takes names (`PersonMemoryName`, `InstanceMemoryName`),
-never a person and an agent apart: a missing agent name is the main chat's bucket and
-must not reach a call that reads it as all of a person's. The contract for backends is in
-`backends/README.md`. Its only caller is the host function in
-`agent_instances/memory_search.py`, which checks every name; never call it from
-elsewhere. Whoever calls that function still has to check the kind of sign-in and the
-permissions, and to be on the host's event loop: see
-[agent_instances/AGENTS.md](../../agent_instances/AGENTS.md). DeerMem reads the main
-chat's bucket before the person's others, because that read moves in what is left under
+`MemoryManager.search_memories` takes names, never a person and an agent apart: a missing
+agent name is the main chat's bucket, not all of a person's. Contract: `backends/README.md`
+(DeerMem, mem0; with names, the answer is refused if a memory was cleared or taken away
+meanwhile). Only `agent_instances/memory_search.py`, which checks every name, calls
+it; its callers' duties are in [agent_instances/AGENTS.md](../../agent_instances/AGENTS.md).
+DeerMem reads the main chat's bucket first, as that read moves in what is left under
 `lead-agent`.
-Tests: `tests/test_search_several_memories.py`.
+Tests: `tests/test_search_several_memories.py`, `tests/test_mem0_search_several_memories.py`.
 
 #### Memories by name
 
-`bind` and `remove` are optional and belong together (`takes_names`); names carry an
-optional `number`, and `names.py::memory_text` turns one into a single text. The rules
-are in `backends/README.md`. No bundled backend has the calls and the host calls
-neither. `tests/_named_memory_backend.py` is a backend with both, which can store late.
-Tests: `tests/test_memory_names.py`.
+`bind` and `remove` are optional and belong together (`takes_names`); the rules are in
+`backends/README.md`. With a database the host calls such a backend for a person only by
+name, through `reach.py`:
+
+- Bind for one use and keep neither the name nor what is bound: another process may clear.
+- Whose name cannot be read has no memory now. Never fall back to the first name.
+- One read says what may be learned and under which name; use both from the same read.
+- Clear by `clear_recorded`: it gives the new name first, then removes every earlier one.
+  Call `remove` only through `removals.py` or `reach.remove_names`, which wait 30 seconds.
+- An instance's memory is `agent_instances/admitted_memory.py`: it runs the checks before
+  each call, ends their transaction, binds to the present epoch and puts the sender before
+  each person's text. Clear it by `reach.clear_instance`; a deletion reads the names in its
+  transaction and calls `reach.remove_names` after the commit.
+- For a deleted account nothing is handed over.
+
+Details: [memory guidance](../../../../../docs/memory-guidance-details.md#memories-by-name).
 
 #### Capacity and review
 

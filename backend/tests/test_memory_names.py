@@ -136,9 +136,11 @@ class _OnlyRemoves(_Plain):
         pass
 
 
-def test_no_bundled_backend_and_none_without_the_calls_takes_names():
-    backends = [*_scan_backends().values(), _Plain]
-    assert len(backends) > 4
+def test_of_the_bundled_backends_mem0_alone_takes_names():
+    bundled = _scan_backends()
+    assert bundled.pop("mem0").takes_names()
+    backends = [*bundled.values(), _Plain]
+    assert len(backends) > 3
     assert not any(backend.takes_names() for backend in backends)
     manager = _Plain()
     with pytest.raises(NotImplementedError, match="bind not supported by _Plain"):

@@ -14,6 +14,7 @@ from sqlalchemy.orm import load_only
 from app.gateway.agent_operator_contract import CommandFailed, CommandRefused
 from deerflow.agent_instances.contract import AgentConflict, Refusal
 from deerflow.agent_instances.host_operations import require_orphaned
+from deerflow.agents.memory.names import memory_text
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
@@ -261,10 +262,14 @@ class OperatorActions:
     async def _delete(self, *, instance_id, end_running_work=False, wait_seconds=120):
         instance = await self._agent(instance_id)
         await self._require_daemon()
+        memory_left = []
+
+        def left_texts():
+            return [memory_text(name) for name in memory_left]
 
         async def remove(*, dry_run):
             try:
-                return await self.agents.host_delete(instance_id, host_id=self.adapter.host_id, dry_run=dry_run)
+                return await self.agents.host_delete(instance_id, host_id=self.adapter.host_id, dry_run=dry_run, memory_left=memory_left.extend)
             except Refusal as exc:
                 raise CommandRefused(str(exc), reason=exc.reason) from None
             except (AgentConflict, SpaceConflict) as exc:
@@ -344,6 +349,9 @@ class OperatorActions:
                 note += f"; slot {slot} could not be verified and was released without being emptied; reclaim it with: storage-init forget {slot} --discard"
             else:
                 note += f"; slot {slot} emptied and free for the next synth" if slot else "; its Space holds no slot"
+            if memory_left:
+                closure["memory_left"] = left_texts()
+                note += f"; the memory service may still hold what it remembered; remove there: {', '.join(closure['memory_left'])}"
             return self._answer(
                 "delete",
                 note,
@@ -357,7 +365,17 @@ class OperatorActions:
                 **closure,
             )
 
-        return await await_drained(_run_action(perform, effects))
+        async def deletion():
+            try:
+                return await _run_action(perform, effects)
+            except Exception as exc:
+                if not memory_left:
+                    raise
+                # Another run finds the synth deleted and can't tell these names any more.
+                told = str(exc) if isinstance(exc, CommandRefused) else f"{type(exc).__name__}: {exc}"
+                raise CommandFailed(told, **{**getattr(exc, "fields", {}), "memory_left": left_texts()}) from exc
+
+        return await await_drained(deletion())
 
     async def _export(self, *, instance_id, end_running_work=False, wait_seconds=120):
         from app.gateway.agent_operator_services import inspect_operator_volume

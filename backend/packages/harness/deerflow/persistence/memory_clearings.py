@@ -13,7 +13,8 @@ a new name. ``begin``, then ``confirm`` or ``withdraw``, is for a change that ma
 clear it, where the change and its record must be one step for whoever saves
 meanwhile; with ``renews`` it gets a new name too. ``read`` says what a memory may
 still learn, ``read_in`` the same in a session the caller has open, ``names`` that
-and what it is called. ``keep_instance_names`` is for
+and what it is called, ``names_so_far`` what it was called before.
+``instance_names_so_far`` is for an instance that is being deleted, ``keep_instance_names`` for
 the private instances an account's deletion takes.
 
 The ``_in`` forms take part in the caller's transaction. A transaction that adds
@@ -212,6 +213,18 @@ async def keep_instance_names(session: AsyncSession, account_id: str, instance_i
     await session.flush()
 
 
+def instance_names(instance_id: str, epoch: int) -> tuple[InstanceMemoryName, ...]:
+    """Every name an instance's memory has had up to this epoch, the newest first."""
+    from deerflow.agents.memory.manager import InstanceMemoryName
+
+    return tuple(InstanceMemoryName(instance_id, number) for number in range(epoch, 0, -1))
+
+
+async def instance_names_so_far(session: AsyncSession, instance_id: str) -> tuple[InstanceMemoryName, ...]:
+    """Every name the memory of an instance has had, the present one too; none if it never had a memory."""
+    return instance_names(instance_id, await session.scalar(select(AgentMemoryRow.epoch).where(AgentMemoryRow.instance_id == instance_id)) or 0)
+
+
 async def instance_names_left(session: AsyncSession, account_id: str) -> tuple[InstanceMemoryName, ...]:
     """What ``keep_instance_names`` noted for this account."""
     from deerflow.agents.memory.manager import InstanceMemoryName
@@ -266,6 +279,10 @@ def _clearing(rows: Sequence[Row], names: set[str]) -> Clearing:
     return Clearing(max(counted, default=None), under_way)
 
 
+def _numbers(rows: Sequence[Row]) -> dict[str, int]:
+    return {row.agent_name: row.number for row in rows if row.kind == "done"}
+
+
 async def read_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:
     """What holds for one memory, read in *session*; with *of_account*, ``None`` once the account was deleted."""
     names = {WHOLE, memory_name(agent_name)}
@@ -297,35 +314,55 @@ class MemoryClearings:
         async with self._sf() as session, session.begin():
             await withdraw_in(session, token)
 
-    async def read(self, user_id: str, agent_name: str | None = None) -> Clearing:
-        """What holds for the memory of *agent_name*, or of the main chat without one."""
+    async def read(self, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:
+        """What holds for the memory of *agent_name*, or of the main chat without one; with *of_account*, ``None`` once the account was deleted."""
         async with self._sf() as session, session.begin():
-            return await read_in(session, user_id, agent_name)
+            return await read_in(session, user_id, agent_name, of_account=of_account)
 
-    async def names(self, user_id: str, agent_name: str | None = None) -> MemoryState:
-        """``read``, and what the memory is called.
+    async def names(self, user_id: str, agent_name: str | None = None, *, write: bool = True, of_account: bool = False) -> MemoryState | None:
+        """``read``, and what the memory is called; with *of_account*, ``None`` once the account was deleted.
 
-        The first time for a custom agent, it gets its row and everything is read
-        again: a clearing of the whole memory may have come in between, and only
-        the second answer shows it.
+        A custom agent gets its row before anything is written under its name (*write*),
+        so that clearing the whole memory renews that name too. Whoever only reads leaves
+        no row. After the row is made everything is read again: a clearing of the whole
+        memory may have come in between, and only the second answer shows it.
         """
         from deerflow.agents.memory.manager import PersonMemoryName
 
-        user_id, name = make_safe_user_id(user_id), memory_name(agent_name)
+        person, name = make_safe_user_id(user_id), memory_name(agent_name)
         # The main chat reads what every agent is called.
         asked = {WHOLE, name} if name else None
-        rows = await self._rows(user_id, asked)
-        if name and not any(row.kind == "done" and row.agent_name == name for row in rows):
-            async with self._sf() as session, session.begin():
-                await _hold_main_chat(session, user_id)
-                statement = _insert(session)(MemoryClearingRow).values(user_id=user_id, agent_name=name)
+        rows = await self._rows(user_id, asked, of_account=of_account)
+        if rows is not None and write and name and not any(row.kind == "done" and row.agent_name == name for row in rows):
+            async with self._sf() as session, session.begin() as transaction:
+                await _hold_main_chat(session, person)
+                statement = _insert(session)(MemoryClearingRow).values(user_id=person, agent_name=name)
                 await session.execute(statement.on_conflict_do_nothing(index_elements=["user_id", "agent_name"]))
-            rows = await self._rows(user_id, asked)
-        numbers = {row.agent_name: row.number for row in rows if row.kind == "done"}
-        write = PersonMemoryName(user_id, name or None, numbers.get(name, 0))
-        others = () if name else tuple(PersonMemoryName(user_id, agent, numbers[agent]) for agent in sorted(numbers) if agent)
-        return MemoryState(*_clearing(rows, {WHOLE, name}), write, (write, *others))
+                if of_account and await session.scalar(select(UserRow.released_at).where(UserRow.id == user_id)) is not None:
+                    # Deleted since the read: a row made now might stay for good.
+                    await transaction.rollback()
+                    return None
+            rows = await self._rows(user_id, asked, of_account=of_account)
+        if rows is None:
+            return None
+        numbers = _numbers(rows)
+        own = PersonMemoryName(person, name or None, numbers.get(name, 0))
+        others = () if name else tuple(PersonMemoryName(person, agent, numbers[agent]) for agent in sorted(numbers) if agent)
+        return MemoryState(*_clearing(rows, {WHOLE, name}), own, (own, *others))
 
-    async def _rows(self, user_id: str, names: set[str] | None) -> Sequence[Row]:
+    async def names_so_far(self, user_id: str, agent_name: str | None = None, *, current: bool = False) -> tuple[PersonMemoryName, ...]:
+        """Every earlier name of one custom agent's memory, or without *agent_name* of the whole memory; with *current*, those in use too.
+
+        The newest of each memory come first: what is left is most often there, and a removal may be cut short.
+        """
+        from deerflow.agents.memory.manager import PersonMemoryName
+
+        person, name = make_safe_user_id(user_id), memory_name(agent_name)
+        rows = await self._rows(user_id, {name} if name else None)
+        numbers = {name: 0} | _numbers(rows)
+        ages = [(numbers[agent] - number, agent, number) for agent in numbers for number in range(numbers[agent] + current)]
+        return tuple(PersonMemoryName(person, agent or None, number) for _, agent, number in sorted(ages))
+
+    async def _rows(self, user_id: str, names: set[str] | None, *, of_account: bool = False) -> Sequence[Row] | None:
         async with self._sf() as session, session.begin():
-            return await _rows_in(session, user_id, names)
+            return await _rows_in(session, user_id, names, of_account=of_account)
