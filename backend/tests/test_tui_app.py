@@ -357,7 +357,7 @@ async def test_memory_command_reads_off_the_event_loop(monkeypatch):
     app = DeerFlowTUI(session, LaunchPlan(mode="tui"))
     async with app.run_test() as pilot:
         await pilot.press(*"/memory", "enter")
-        assert app.state.rows[-1].text == "Memory: 0 facts · top of mind: —"
+        assert app.state.rows[-1].text == "Memory: 0 facts"
 
 
 @pytest.mark.asyncio
