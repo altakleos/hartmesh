@@ -2665,13 +2665,12 @@ files and skills, their memory, their schedules and their custom agents, and
 their Telegram settings, their bots without tokens and what they did from
 Telegram (`telegram.json`).
 
-Personal memory in the application database includes the current facts and
-up to five older texts per corrected fact. The archive separates the main
-chat, custom agents and personal memories with synths. Deleting a fact
-removes its texts and origins. Only the request and deletion times remain
-for this purpose. The chat still holds its messages, and earlier saved
-states can contain the memory supplied at that point.
-
+A correction keeps up to five previous versions of a fact in the database,
+with each version's source, who changed it and when. The archive separates
+the main chat, custom agents and personal memories with synths. Deleting a
+fact removes its texts and origins. Only the request and deletion times remain
+for this purpose. The chat keeps the messages and replies. Earlier checkpoints
+can still contain the memory the model received at the time.
 
 Nobody can export someone else's: the routes act only for the session that
 calls them, so neither an administrator nor a personal access token can reach

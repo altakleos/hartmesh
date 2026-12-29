@@ -225,9 +225,10 @@ existing enabled behavior.
 #### A page of a memory
 
 Personal pages span agents. Preserve the agent in cursors and item addresses.
-`pages.py` handles filtering and visibility. Keep five previous texts at most.
-`remove_item` removes texts and origins, retaining deletion times. Messages
-and the memory in earlier checkpoints can survive deletion.
+`pages.py` handles filtering and visibility. On correction keep up to five old
+texts with origins, editor and time. Exclude them from recall and lookup.
+`remove_item` drops texts and origins, retaining request and deletion times.
+Chat messages and the memory in earlier checkpoints survive.
 `shows_items` says that a manager's items already hold only what their reader may see.
 
 #### Which memories a run reads

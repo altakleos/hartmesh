@@ -16,10 +16,15 @@ else's message can use only its own memory.
 - **Add a fact** writes to the main chat. Open a fact to see its source and earlier
   wording when available. Changing or deleting it affects the memory that holds it.
   A fact you enter or correct by hand is protected when the memory needs space.
+  Up to five earlier versions record where each came from, who changed it
+  and when. Learning checks them to avoid undoing your correction. Answers
+  and searches use the current text. If a correction matches an existing
+  fact, that fact takes over the history.
 - **Delete** removes the fact, its origins and up to five earlier versions.
   The system keeps the times of the request and deletion so older messages
-  cannot restore the fact. Earlier conversation states can retain the memory
-  used then. The next turn refreshes an affected conversation's memory.
+  cannot restore the fact. Your messages and the replies remain in the chat.
+  Earlier checkpoints may still include the memory the model saw. The next
+  turn refreshes an affected conversation's memory.
   A new message can teach the same fact again.
 - **Forget everything** clears the main chat, custom agents and your separate
   memories with synths. It leaves project facts and a synth's shared memory alone.
