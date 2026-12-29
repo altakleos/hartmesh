@@ -38,6 +38,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from deerflow.agents.memory.pages import MemoryPage, PageMark, page_of, summaries_of
 from deerflow.config.memory_config import get_memory_config
+from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_PERSON
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +241,11 @@ class MemoryItemAnswer:
 
 #: What a memory is to the run that may read it (``reach.readable``).
 OWN, OTHERS = "own", "others"
+
+
+def reads_others(sender_kind: Any) -> bool:
+    """Whether a run that answers a message of this kind reads the person's other memories as well: their own, or one the host starts for them."""
+    return sender_kind in (SENDER_KIND_PERSON, SENDER_KIND_HOST)
 
 
 class Readable(NamedTuple):

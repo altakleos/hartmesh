@@ -42,6 +42,7 @@ order of locks. A write that names people holds their accounts (`hold_accounts`)
 synth, and a deleted account's name is left out; removing an account takes it out of what
 is stored (`take_out_person`). `count_use` changes no revision and takes no memory's lock; hand it
 to `memory_uses.NOTES`, which writes behind the reader and may lose a note.
+`memory_learned.py` stores what a learning step read, in one change through these functions.
 
 `agents/memory/database_storage.py` puts people's memories in those rows behind
 DeerMem's storage port. What it does with items as a synth's storage does is once in

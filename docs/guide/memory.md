@@ -187,12 +187,12 @@ there, the answer is the fact that has it, which now counts as typed by the owne
 the `memory_add` tool returns `Duplicate fact`. If an edit gives a fact the text
 of a second one, only the second is left, and the answer no longer has the id of the first.
 
-A synth's memory records where a fact comes from when the owner types it, a memory tool
-writes it or a file brings it. Automatic extraction records only the conversation. The
+A synth's memory records the origin of a fact: the person, the time and the conversation,
+or the account that typed or imported it. The
 owner sees `manual` for facts that were typed or imported and `conversation` or
-`assignment` for all others, never who or which conversation. A fact that the owner or
-the `memory_update` tool corrects keeps its id and its last five texts; one that automatic
-extraction corrects does not keep the old text. The owner sees these texts, and a download
+`assignment` for all others, never who or which conversation. A corrected fact keeps its
+id and its last five texts, whoever corrects it, and so does a fact that automatic
+extraction merges from several, under a new id. The owner sees these texts, and a download
 holds them; the synth does not get them in a prompt, a search or a tool. Deleting a fact
 erases them too. Facts the owner
 typed or corrected are marked (`byHand`) in the owner's view and in a download, and
@@ -207,6 +207,19 @@ shown, or one fact in two ways, or holds a text that cannot be stored (such as o
 64 KiB), that part is not stored, and the log counts it under
 `Left out of the memory step's answer`. The Gateway adds its instructions on these
 numbers to your own `memory_update` prompt too. A synth learns no user or history summary.
+
+What automatic extraction may change in a synth's memory depends on who said what, and when:
+
+- To change or remove a fact that somebody said, typed, corrected or imported takes a later
+  message of a person. The synth's own replies, and messages without a time, do not change it.
+- A text that was corrected returns only with a person's message from after the correction.
+- After a fact is deleted, or a person has it forgotten, conversations that began before that
+  add only what a person says in them afterwards. The same holds after the memory is cleared,
+  except that a conversation started by a timed task goes on teaching from new messages. An
+  assignment counts from when it was written, not from when its work starts.
+- If a fact changes while the model is answering, what the answer says of that fact is left out.
+- A branch teaches only what is said in it, not the messages it was made with. A synth
+  learns nothing from somebody without an account, nor from its replies to them.
 
 A full synth's memory makes room for a fact that is added by its owner or a tool, but
 never by dropping one that the owner typed. When only such facts are left, nothing is

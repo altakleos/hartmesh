@@ -27,7 +27,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory.backends.deermem.deermem.core.learn import Said
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     DOCUMENT_VERSION,
@@ -42,8 +41,8 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
 )
 from deerflow.agents.memory.clearings import not_older
 from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close_pool, pool_of
-from deerflow.agents.memory.item_storage import ItemStorage, accounts_of, importing, origins_now
-from deerflow.agents.memory.manager import OTHERS, OWN, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName
+from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
+from deerflow.agents.memory.manager import OTHERS, OWN, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses
@@ -52,6 +51,7 @@ from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, read
 from deerflow.persistence.memory_item_fields import for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
 from deerflow.persistence.user.model import UserRow
+from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON
 
 logger = logging.getLogger(__name__)
 
@@ -264,7 +264,7 @@ class DatabaseMemoryStorage(ItemStorage):
     def _admitted(self, work: Callable[[Session, Held], Any], agent_name: str | None, user_id: str, *, write: bool, accounts: Collection[str] = ()) -> Any:
         memory, among_all, other = self._allowed(user_id, agent_name, write=write), self._reads_others or self._typed, self._item_of is not None
         if not write:
-            return self._people.read(lambda session: work(session, Held(memory, None)))
+            return self._people.read(lambda session: work(session, Held(memory, None, among_all=among_all)))
 
         def store(session: Session) -> Any:
             people = memory_items.hold_accounts(session, accounts)
@@ -381,17 +381,14 @@ class DatabaseMemoryStorage(ItemStorage):
         user_id: str,
         expected_manifest_revision: int | None = None,
         allow_manifest_rebase: bool = False,
-        learned: Mapping[str, Said] | None = None,
-        reviewed: Mapping[str, datetime] | None = None,
     ) -> dict[str, Any]:
-        """*learned* and *reviewed* as in ``SqlMemoryStorage``."""
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("agent_name is required for fact repository changes")
         revisions = {str(fact.get("id")): fact.get("revision") for fact in change_set.get("upserts") or []} | (change_set.get("upsertRevisions") or {})
-        imported = self._imported(user_id)
+        asked = self._imported(user_id)
 
         def store(session: Session, held: Held) -> dict[str, Any]:
-            before = held.row.revision
+            before, imported = held.row.revision, at_its_turn(asked)
             stored = memory_items.apply_changes(
                 session,
                 held,
@@ -401,10 +398,7 @@ class DatabaseMemoryStorage(ItemStorage):
                 rebase=allow_manifest_rebase,
                 take_by_hand=imported is not None,
                 imported=imported,
-                learned=origins_now(learned),
             )
-            if reviewed:
-                memory_items.review_again(session, held.memory, reviewed)
             # The memory then counts as cleared. The person's others stay as they are, also with a file for the main chat's.
             if imported and held.row.revision != before:
                 _note_cleared(session, held)
@@ -417,7 +411,7 @@ class DatabaseMemoryStorage(ItemStorage):
                 "deletedFactIds": [str(key) for key in change_set.get("deletes") or []],
             }
 
-        return self._admitted(store, agent_name, user_id, write=True, accounts=accounts_of(imported, learned))
+        return self._admitted(store, agent_name, user_id, write=True, accounts=(asked.by_id,) if asked else ())
 
     @_of_somebody
     def save(self, memory_data: dict[str, Any], agent_name: str | None = None, *, user_id: str, expected_revision: int | None = None) -> bool:
@@ -473,6 +467,28 @@ class DatabaseMemoryStorage(ItemStorage):
         self._people.empty(user_id, lambda session: memory_items.lock(session, of_person(user_id)) and None)
 
     # --- learning ------------------------------------------------------------------------
+
+    def _learner(self, user_id: str, agent_name: str | None) -> DatabaseMemoryStorage:
+        """This storage for the step that learns into one memory of the person's.
+
+        It works later than the run that handed the conversation over, and unbound. The last
+        message it learns from says who that run answered, and so which memories it read.
+        """
+        _agent, messages = _learning.get() or (None, ())
+        last = next((message.additional_kwargs for message in reversed(messages) if message.type == "human"), {})
+        own = PersonMemoryName(user_id, agent_name)
+        others = (Readable(OTHERS, own),) if reads_others(last.get(SENDER_KIND_KEY, SENDER_KIND_PERSON)) else ()
+        return self.read_by(MemoryReader(reads=(Readable(OWN, own), *others)))
+
+    def items_to_learn(self, *, agent_name: str | None = None, user_id: str) -> tuple[dict[str, Any], list[Any]]:
+        return super(DatabaseMemoryStorage, self._learner(user_id, agent_name)).items_to_learn(agent_name=agent_name, user_id=user_id)
+
+    def learn(self, lesson: Any, *, thread_id: str | None, agent_name: str | None = None, user_id: str) -> Any:
+        return super(DatabaseMemoryStorage, self._learner(user_id, agent_name)).learn(lesson, thread_id=thread_id, agent_name=agent_name, user_id=user_id)
+
+    def _placed(self, held: Held, item_id: str) -> tuple[Memory, str]:
+        item_id, named, agent = item_id.partition(_IN)
+        return (_memory(held.memory.user_id, agent) if named else held.memory), item_id
 
     def before_extraction(self, user_id: str | None = None) -> None:
         if user_id is None:

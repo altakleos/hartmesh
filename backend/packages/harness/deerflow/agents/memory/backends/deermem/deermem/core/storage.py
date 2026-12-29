@@ -622,9 +622,8 @@ class MemoryStorage(abc.ABC):
     # True for a storage that stores single items, knows for whom it is bound, and gives
     # only what that reader may see. It then has ``shown`` (the whole memory), ``as_shown``
     # (one item it loaded), ``add_item``, ``change_item``, ``remove_item``, ``read_item`` and ``page``.
-    # For the learning step (``learn.py``) it has ``items_to_learn``, and ``apply_changes``
-    # takes ``learned`` (where each new item comes from) and ``reviewed`` (when each item
-    # that was reviewed is up for review again).
+    # For the learning step (``learn.py``) it has ``items_to_learn``, and ``learn``, which
+    # stores a ``Lesson`` as far as it may and says how often each outcome came about.
     keeps_items: bool = False
 
     def keeps_items_of(self, user_id: str | None) -> bool:

@@ -28,13 +28,13 @@ from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
 from deerflow.agents.memory.clearings import installation_takes_names, messages_to_learn, names_are_taken, read_clearing, read_clearing_sync, take_out_earlier, unreadable
-from deerflow.agents.memory.manager import OTHERS, OWN, InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReader, MemoryReadError, PersonMemoryName, Readable, bound_for
+from deerflow.agents.memory.manager import OTHERS, OWN, InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReader, MemoryReadError, PersonMemoryName, Readable, bound_for, reads_others
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.memory_clearings import Clearing, MemoryState, instance_names
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
+from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ def readable(runtime: Any, *, user_id: str, agent_name: str | None) -> tuple[Rea
     if execution is not None:
         return (Readable(OWN, InstanceMemoryName(execution.instance.id)),)
     own = PersonMemoryName(user_id, agent_name)
-    if _sender_kind(runtime) in (SENDER_KIND_PERSON, SENDER_KIND_HOST):
+    if reads_others(_sender_kind(runtime)):
         return (Readable(OWN, own), Readable(OTHERS, own))
     return (Readable(OWN, own),)
 

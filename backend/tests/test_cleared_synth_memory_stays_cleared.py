@@ -341,14 +341,14 @@ async def test_a_clearing_between_the_check_of_a_save_and_its_store_refuses_the_
     synth = await Synth.start(instances, tmp_path, monkeypatch)
     chat = await synth.chat()
     owner = await synth.owner()
-    store, stores = SqlMemoryStorage.apply_changes, []
+    store, stores = SqlMemoryStorage.learn, []
 
     def cleared_first(storage, *args, **options):
         stores.append(len(synth.model.shown))
         owner.clear_memory(agent_name="analyst", user_id="alice")
         return store(storage, *args, **options)
 
-    with patch.object(SqlMemoryStorage, "apply_changes", cleared_first):
+    with patch.object(SqlMemoryStorage, "learn", cleared_first):
         await synth.run(chat, said(LABELS, 1))
     assert stores == [1] and await contents(synth) == [] and await synth.marks() == {}
 
@@ -394,13 +394,20 @@ async def test_a_message_that_a_running_run_compacts_away_after_a_clearing_is_no
 
 
 @pytest.mark.asyncio
-async def test_an_assignment_started_after_a_clearing_is_learned_from(work, instances, gateway, tmp_path, monkeypatch):
-    """Nobody writes in it: the host's own message starts the run, and admission gives it its time."""
+@pytest.mark.parametrize("written", ["after-it", "before-it"])
+async def test_an_assignment_started_after_a_clearing_is_learned_from_if_it_was_written_after_it(work, instances, gateway, tmp_path, monkeypatch, written):
+    """Nobody writes in it: the host's own message starts the run, and admission gives it its time.
+
+    Its words are as old as the assignment, and one from before the clearing can hold what was cleared.
+    """
     service, instance, _sf = work
     synth = await Synth.start(instances, tmp_path, monkeypatch)
     synth.agent = instance
+    if written == "after-it":
+        await clear(synth)
     record = await delegate(service, instance)
-    await clear(synth)
+    if written == "before-it":
+        await clear(synth)
     conversation = await synth.authority.assignment(actor=ALICE, instance_id=instance.id, work_id=record["id"])
     admitted = await synth.authority.execution(actor=ALICE, thread_id=conversation["thread_id"])
     gateway.app.state.agent_instances, gateway.app.state.agent_conversations = synth.agents, synth.authority
@@ -419,4 +426,4 @@ async def test_an_assignment_started_after_a_clearing_is_learned_from(work, inst
         await asyncio.wait_for(running.wait(), 20)
     [message] = started
     await synth.run(conversation["thread_id"], [message, AIMessage(content=LABELS, id="answer")])
-    assert await contents(synth) == [LABELS]
+    assert synth.shown() == [[LABELS]] and await contents(synth) == ([LABELS] if written == "after-it" else [])
