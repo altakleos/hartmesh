@@ -705,6 +705,8 @@ class Lesson:
     texts: dict[str, str]
     revisions: dict[str, int]
     gives_way: list[str | int]
+    #: When the items were read for the model; what had not run out then can still be said again or corrected.
+    seen_at: datetime | None = None
 
     @property
     def people(self) -> set[str]:

@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, NamedTuple
@@ -212,13 +214,31 @@ def _rows_in(memory: Memory) -> ColumnElement[bool]:
     return and_(row.instance_id == memory.instance_id, row.user_id == memory.user_id, row.agent_name == memory.agent_name)
 
 
+#: The moment by which a learning round says what has run out; None: now.
+_AS_OF: ContextVar[datetime | None] = ContextVar("memory_items_as_of", default=None)
+
+
+@contextmanager
+def as_of(moment: datetime | None) -> Iterator[None]:
+    """Within, what had not run out at *moment* is there, also if it has since. ``None``: the moment of entering."""
+    token = _AS_OF.set(moment or _now())
+    try:
+        yield
+    finally:
+        _AS_OF.reset(token)
+
+
+def _run_out_by() -> datetime:
+    return _AS_OF.get() or _now()
+
+
 def _not_run_out(now: datetime) -> ColumnElement[bool]:
     return or_(MemoryItemRow.expires_at.is_(None), MemoryItemRow.expires_at > now)
 
 
 def where(memory: Memory) -> ColumnElement[bool]:
     """The items of this memory and of no other. A short-lived one that has run out is none any more."""
-    return and_(_rows_in(memory), _not_run_out(_now()))
+    return and_(_rows_in(memory), _not_run_out(_run_out_by()))
 
 
 def takes_short_lived(memory: Memory) -> bool:
@@ -235,7 +255,7 @@ def all_of(memory: Memory) -> ColumnElement[bool]:
         raise ValueError("Only a person has several memories")
     row, pending = MemoryItemRow, MemoryClearingPendingRow
     going = select(pending.agent_name).where(pending.user_id == memory.user_id)
-    return and_(row.instance_id == "", row.user_id == memory.user_id, row.agent_name.not_in(going), _not_run_out(_now()))
+    return and_(row.instance_id == "", row.user_id == memory.user_id, row.agent_name.not_in(going), _not_run_out(_run_out_by()))
 
 
 def is_going(session: Session, memory: Memory) -> bool:
@@ -853,6 +873,14 @@ def add_item(
         elif learned:
             row.used_at = at
             session.flush()
+        elif EXPIRES_AT in whole:
+            # A tool was asked to remember it, so it stays.
+            there, scope = _where_it_is(session, held, row, scope)
+            item, host = _split(whole)
+            item.pop(EXPIRES_AT)
+            _store_one(session, there, row, item, host, scope=scope, at=at)
+            _changed(session, there.row, at)
+            return DoneElsewhere.of(held, STORED, row)
         return DoneElsewhere.of(held, THERE, row)
     if learned and not fresh and (row := once_said(session, held, key)) is not None:
         if covered:
@@ -1074,7 +1102,7 @@ def drop_run_out(session: Session, held: Held) -> None:
     """
     if takes_short_lived(held.memory):
         row = MemoryItemRow
-        session.execute(delete(row).where(row.user_id == held.memory.user_id, row.instance_id == "", row.expires_at <= _now()).execution_options(synchronize_session=False))
+        session.execute(delete(row).where(row.user_id == held.memory.user_id, row.instance_id == "", row.expires_at <= _run_out_by()).execution_options(synchronize_session=False))
 
 
 def keep_short(session: Session, held: Held) -> None:

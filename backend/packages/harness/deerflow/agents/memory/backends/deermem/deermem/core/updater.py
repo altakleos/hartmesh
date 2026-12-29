@@ -1738,6 +1738,7 @@ class MemoryUpdater:
         conversation = learn.number_messages(feed, thread_id=thread_id, label_senders=self._synth, whose=None if self._synth else user_id)
         if not conversation.text:
             return None
+        seen_at = datetime.now(UTC)
         with learning_from(feed, agent_name):
             _document, items = self._storage.items_to_learn(agent_name=agent_name, user_id=user_id)
         shown = learn.choose(items, messages, self._config, now=datetime.now(UTC))
@@ -1761,7 +1762,7 @@ class MemoryUpdater:
                 return [fact.fact_id for fact in self._capacity_decision(facts, policy=self._config.fact_eviction_policy, usage=usage, max_facts=room).evicted]
 
             lesson = learn.lesson_of(answer, shown, conversation, items, self._config, order=order, metrics=metrics, now=datetime.now(UTC), short_lived=not self._synth)
-            done = self._storage.learn(lesson, thread_id=thread_id, agent_name=agent_name, user_id=user_id)
+            done = self._storage.learn(dataclasses.replace(lesson, seen_at=seen_at), thread_id=thread_id, agent_name=agent_name, user_id=user_id)
             metrics["mutations_accepted"] = done["stored"] + done["merged"] + done["removed"]
             return True
 

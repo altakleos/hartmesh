@@ -49,6 +49,7 @@ from deerflow.persistence.memory_items import (
     _when,
     _whole,
     add_item,
+    as_of,
     change_item,
     deletions_of,
     drop_run_out,
@@ -77,25 +78,27 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
 
     *began* and *began_as* are the conversation's (``thread_meta/beginning.py``). *limit* and *notes* as in ``make_room``.
     """
-    # Also when there is nothing to learn: it goes with the next save.
-    drop_run_out(session, held)
-    save = _Save(session, held, lesson, scope, began, began_as, placed or (lambda item_id: (held.memory, item_id)))
-    # By how long each item was held before this save, which can itself make one a person's.
-    going = save.may_go()
-    for place, new in enumerate(lesson.new):
-        save.take(place, new)
-    for item_id, origin, over in going:
-        if (row := save.find(item_id)) is not None:
-            save.note(remove_item(session, save.holder(row), row.id, origin=origin, learned=True, over=over, judged=True).outcome)
-    save.review()
-    for merged in lesson.merged:
-        save.merge(merged)
-    save.done[STORED] += len(save.added) - save.give_way(limit, notes)
-    if takes_short_lived(held.memory):
-        keep_short(session, held)
-    for one, before in save.held_by.values():
-        one.row.revision = min(one.row.revision, before + 1)
-    session.flush()
+    # One moment for the whole round: an item that the model was shown is there until it is saved.
+    with as_of(lesson.seen_at):
+        # Also when there is nothing to learn: it goes with the next save.
+        drop_run_out(session, held)
+        save = _Save(session, held, lesson, scope, began, began_as, placed or (lambda item_id: (held.memory, item_id)))
+        # By how long each item was held before this save, which can itself make one a person's.
+        going = save.may_go()
+        for place, new in enumerate(lesson.new):
+            save.take(place, new)
+        for item_id, origin, over in going:
+            if (row := save.find(item_id)) is not None:
+                save.note(remove_item(session, save.holder(row), row.id, origin=origin, learned=True, over=over, judged=True).outcome)
+        save.review()
+        for merged in lesson.merged:
+            save.merge(merged)
+        save.done[STORED] += len(save.added) - save.give_way(limit, notes)
+        if takes_short_lived(held.memory):
+            keep_short(session, held)
+        for one, before in save.held_by.values():
+            one.row.revision = min(one.row.revision, before + 1)
+        session.flush()
     return save.done
 
 

@@ -22,11 +22,14 @@ from test_people_memory_in_rows import template as template
 from test_people_memory_items import base as base
 from test_people_memory_items import browser as browser
 from test_people_memory_items import page as page
+from test_person_reads_all_memories import run
 
+from deerflow.agent_instances.memory import SqlMemoryStorage
+from deerflow.agents.memory import reach
 from deerflow.agents.memory.backends.deermem.deermem.core import learn
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
 from deerflow.agents.memory.manager import MemoryReader, PersonMemoryName
-from deerflow.persistence import memory_items
+from deerflow.persistence import memory_items, memory_learned
 from deerflow.persistence.memory_item_fields import REPLY, Origin
 from deerflow.persistence.memory_items import MemoryItemRow, of_bot, of_person
 
@@ -48,7 +51,7 @@ def rows(db, memory=None):
     row = MemoryItemRow
     memory = memory or of_person(ANN)
     with db.sf() as session:
-        return {found.text: found for found in session.scalars(sa.select(row).where(row.user_id == memory.user_id, row.instance_id == memory.instance_id)).all()}
+        return {found.text: found for found in session.scalars(sa.select(row).where(row.user_id == memory.user_id, row.instance_id == memory.instance_id).order_by(row.n)).all()}
 
 
 def days_left(row):
@@ -102,6 +105,29 @@ def test_the_step_sees_which_items_end_and_never_reviews_or_merges_them():
     assert lasting.review and lasting.groups
 
 
+def test_an_item_that_ends_takes_no_part_in_the_limit_of_the_others_or_in_their_duplicates():
+    lasting = [stored(number) for number in range(1, 11)]
+    ending = stored(11, "The warehouse by the harbour closes at six", expiresAt=NOW.isoformat())
+    asked = []
+
+    def made(*entries, items, **settings):
+        settings = config(max_facts=10, staleness_review_enabled=False, **settings)
+        shown = shown_of(items, max_facts=10, staleness_review_enabled=False)
+        conversation = learn.number_messages([person("busy")], thread_id="chat", label_senders=True)
+        answer = learn.read_answer(json.dumps({"newFacts": list(entries)}), shown, conversation)
+        order = lambda facts, _room: asked.append([fact["id"] for fact in facts]) or []  # noqa: E731
+        return learn.lesson_of(answer, shown, conversation, items, settings, order=order, metrics={}, now=NOW, short_lived=True)
+
+    made(temporary("The fair is on"), items=lasting)
+    made(new("One more shelf", 1), items=[*lasting[:9], ending])
+    assert asked == []
+    made(new("One more shelf", 1), items=[*lasting, ending])
+    assert len(asked) == 1 and "f11" not in asked[0]
+    # What lasts is not taken for what ends, however near the texts are.
+    [entry] = made(new("The warehouse by the harbour closes at six daily", 1), items=[ending], fact_dedup_enabled=True).new
+    assert entry.near is None
+
+
 def test_a_lasting_item_is_never_made_one_that_ends(base, db, model):
     learned(base, db, new(HOME, 1))
     learned(base, db, temporary(HOME), at=6, thread="second")
@@ -132,12 +158,75 @@ def test_a_corrected_item_ends_only_if_the_new_text_does(base, db, model, lastin
     assert row.expires_at is None if lasting else 8 < days_left(row) <= 9
 
 
+def test_a_correction_that_holds_for_a_while_leaves_a_lasting_item_lasting(base, db, model):
+    learned(base, db, new(HOME, 1))
+
+    def answer(shown):
+        return {"newFacts": [temporary("Ann stays in Bruges")], "factsToRemove": [{"id": shown.facts[HOME], "scope": "user", "reason": "corrected", "from": [1], "replacementFactIndex": 0}]}
+
+    talk(base, db, [person("For now it is Bruges", 6)], answer, thread="second")
+    [row] = rows(db).values()
+    assert row.text == "Ann stays in Bruges" and row.expires_at is None
+
+
 def test_what_is_finished_goes_without_a_time_of_deletion(base, db, model):
     learned(base, db, temporary())
     talk(base, db, [person("The fair is over", 6)], lambda shown: {"newFacts": [], "factsToRemove": [{"id": shown.facts[BUSY], "scope": "user", "reason": "done", "why": "over", "from": [1]}]}, thread="second")
     assert rows(db) == {}
     with db.sf() as session:
         assert memory_items.deletions_of(session, memory_items.lock(session, of_person(ANN))).deleted_at is None
+
+
+def test_said_again_for_a_shorter_time_it_keeps_the_later_end(base, db, model):
+    learned(base, db, temporary(expected_valid_days=20))
+    learned(base, db, temporary(expected_valid_days=3), at=6, thread="second")
+    assert 19 < days_left(rows(db)[BUSY]) <= 20
+
+
+def ends_now(session):
+    session.execute(sa.update(MemoryItemRow).where(MemoryItemRow.text == BUSY).values(expires_at=datetime.now(UTC)))
+
+
+@pytest.mark.parametrize("when", ["while the model answers", "inside the save"])
+@pytest.mark.parametrize("corrected", [False, True], ids=["said again", "corrected"])
+def test_one_that_runs_out_after_it_was_shown_is_still_there_for_the_round(base, db, model, monkeypatch, when, corrected):
+    learned(base, db, temporary())
+    text = "The fair is in June" if corrected else BUSY
+
+    def run_out_here(session=None):
+        if session is None:
+            with db.sf.begin() as session:
+                ends_now(session)
+        else:
+            ends_now(session)
+
+    if when == "inside the save":
+        take = memory_learned._Save.take
+
+        def taken(save, *args):
+            run_out_here(save.session)
+            return take(save, *args)
+
+        monkeypatch.setattr(memory_learned._Save, "take", taken)
+
+    def answer(shown):
+        if when == "while the model answers":
+            run_out_here()
+        removed = [{"id": shown.facts[BUSY], "scope": "user", "reason": "corrected", "from": [1], "replacementFactIndex": 0}] if corrected else []
+        return {"newFacts": [new(text, 1)], "factsToRemove": removed}
+
+    talk(base, db, [person("It is in June", 6)], answer, thread="second")
+    [row] = rows(db).values()
+    assert row.text == text and row.expires_at is None
+
+
+def test_what_a_tool_is_asked_to_remember_stays(base, page, db, model):
+    learned(base, db, temporary())
+    bound = base.read_by(MemoryReader(reads=reach.readable(run(), user_id=ANN, agent_name=None)))
+    added = bound.add_item(BUSY, "context", 0.7, user_id=ANN)
+    assert added.item["content"] == BUSY and the_item(db).expires_at is None and len(rows(db)) == 1
+    with pytest.raises(ValueError, match="Duplicate"):
+        bound.add_item(BUSY, "context", 0.7, user_id=ANN)
 
 
 # --- the two limits -------------------------------------------------------------------------------
@@ -167,6 +256,22 @@ def test_items_that_end_do_not_count_toward_the_limit(process, db, monkeypatch):
     exported = page.get_memory(user_id=ANN)
     page.import_memory(exported, user_id=ANN)
     assert len(rows(db)) == 16 and sum(row.expires_at is not None for row in rows(db).values()) == 6
+
+
+def test_in_a_memory_full_of_typed_items_the_new_lasting_one_is_taken_back(process, db, monkeypatch):
+    base = process(max_facts=10)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: base)
+    base._updater._llm = Step()
+    page = base.read_by(MemoryReader(person=True))
+    for number in range(9):
+        page.add_item(f"Typed number {number}", user_id=ANN)
+
+    def filled_meanwhile(_shown):
+        page.add_item("Typed number 9", user_id=ANN)
+        return {"newFacts": [new("Ann has a dog", 1), temporary()]}
+
+    talk(base, db, [person("I am busy", 5)], filled_meanwhile, thread="desk")
+    assert BUSY in rows(db) and "Ann has a dog" not in rows(db) and len(rows(db)) == 11
 
 
 # --- running out ----------------------------------------------------------------------------------
@@ -209,11 +314,44 @@ def test_a_file_can_bring_the_id_of_one_that_has_run_out(base, page, db, model):
     assert set(rows(db)) == {HOME} and rows(db)[HOME].id == item_id
 
 
+def test_one_of_another_memory_that_has_run_out_is_in_no_search_and_no_step(base, db, model):
+    learned(base, db, temporary(), new(HOME, 1), agent="baker")
+    seen = []
+
+    def found():
+        bound = base.read_by(MemoryReader(reads=reach.readable(run(), user_id=ANN, agent_name=None)))
+        return [fact["content"] for fact in bound.search("spring fair", 10, user_id=ANN)]
+
+    def look(at, thread):
+        talk(base, db, [person("What about the spring fair?", at)], lambda shown: seen.append(set(shown.facts)) or {"newFacts": []}, thread=thread)
+
+    look(6, "first")
+    assert BUSY in found() and BUSY in seen[-1]
+    run_out(db, BUSY)
+    assert BUSY not in found()
+    look(7, "second")
+    assert BUSY not in seen[-1]
+
+
+def test_clearing_one_memory_removes_what_has_run_out_in_it(base, db, model):
+    learned(base, db, temporary(), new(HOME, 1))
+    run_out(db, BUSY)
+    base.clear_memory(user_id=ANN, agent_name=DEFAULT_AGENT_BUCKET)
+    assert rows(db) == {}
+
+
 def test_its_text_can_be_added_again_once_it_has_run_out(base, page, db, model):
     learned(base, db, temporary())
     run_out(db, BUSY)
     assert page.add_item(BUSY, user_id=ANN).item["content"] == BUSY
     assert [row.expires_at for row in rows(db).values()] == [None]
+
+
+def test_one_that_has_run_out_in_another_memory_takes_nothing_in(base, page, db, model):
+    learned(base, db, temporary(), agent="baker")
+    run_out(db, BUSY)
+    added = page.add_item(BUSY, user_id=ANN)
+    assert added.item["content"] == BUSY and BUSY in texts(page)
 
 
 def test_a_save_with_nothing_to_learn_removes_what_has_run_out_in_any_memory(base, db, model):
@@ -248,6 +386,13 @@ def test_changed_by_hand_it_lasts(base, page, db, model, change):
     assert the_item(db).expires_at is None
 
 
+def test_a_lasting_item_typed_into_one_that_ends_lasts(base, page, db, model):
+    learned(base, db, temporary(), new(HOME, 1))
+    page.change_item(rows(db)[HOME].id, BUSY, user_id=ANN)
+    [row] = rows(db).values()
+    assert row.text == BUSY and row.expires_at is None
+
+
 def test_saved_unchanged_or_changed_by_a_tool_it_still_ends(base, page, db, model):
     learned(base, db, temporary())
     page.change_item(the_item(db).id, BUSY, user_id=ANN)
@@ -271,6 +416,11 @@ def test_two_items_become_one_that_lasts_if_either_did(base, page, db, model):
 
 
 # --- a download and a file ------------------------------------------------------------------------
+
+
+def test_a_synth_takes_a_file_without_ends():
+    past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    assert [fact["content"] for fact in SqlMemoryStorage._of_file(SqlMemoryStorage, [{"content": HOME, "expiresAt": past}])] == [HOME]
 
 
 def test_a_download_says_when_an_item_ends_and_an_import_keeps_it(base, page, browser, db, model):
