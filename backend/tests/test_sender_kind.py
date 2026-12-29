@@ -13,7 +13,6 @@ from _storage_spaces_test_support import BOB
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.base import empty_checkpoint, uuid6
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.message import add_messages
 from langgraph.types import Command
@@ -745,6 +744,8 @@ async def real_state(request, tmp_path, monkeypatch):
     if store == "sqlite":
         opened = AsyncSqliteSaver.from_conn_string(str(tmp_path / "checkpoints.db"))
     elif os.getenv("TEST_POSTGRES_URI"):
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
         opened = AsyncPostgresSaver.from_conn_string(os.environ["TEST_POSTGRES_URI"])
     else:
         pytest.skip("requires TEST_POSTGRES_URI")
