@@ -41,7 +41,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
 
 from deerflow.config.paths import make_safe_user_id
-from deerflow.persistence.agent_instances.model import AgentMemoryRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingPendingRow, MemoryClearingRow, memory_name
@@ -1178,6 +1178,12 @@ def clear(session: Session, held: Held) -> int:
     held.row.dropped = None
     _changed(session, held.row, _now())
     return gone
+
+
+def hold_synth(session: Session, instance_id: str) -> bool:
+    """After the account, hold the synth until its memory with this person has changed."""
+    status = session.scalar(select(AgentInstanceRow.status).where(AgentInstanceRow.id == instance_id).with_for_update(read=True))
+    return status not in (None, "deleted")
 
 
 def clear_with_synth(session: Session, user_id: str, instance_id: str) -> Held:

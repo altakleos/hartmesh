@@ -108,10 +108,10 @@ class WithSynthStorage(ItemStorage):
             raise MemoryNotTheirs("This memory is only read here.")
 
         def clear(session: Session) -> dict[str, Any]:
-            require_account(session, self._user_id)
             held = memory_items.clear_with_synth(session, self._user_id, self._instance_id)
             return memory_items.document_without_items(held.row)
 
-        document = self._people.empty(self._user_id, clear)
+        # Clearing advances the name and may create a row. The person and synth must still exist.
+        document = self._people.write(self._user_id, clear, with_synth=self._instance_id)
         self._people.pool.checkpoint()
         return document

@@ -48,7 +48,6 @@ from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, Mem
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses, memory_words
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.engine import bring_schema_up_to_date
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingPendingRow, MemoryClearingRow, memory_name, read_now
@@ -179,10 +178,8 @@ class PeoplesMemories:
 
         def admitted(session: Session) -> T:
             require_account(session, user_id, hold=True)
-            if with_synth is not None:
-                status = session.scalar(select(AgentInstanceRow.status).where(AgentInstanceRow.id == with_synth).with_for_update(read=True))
-                if status in (None, "deleted"):
-                    raise MemoryOwnerGone("Nothing more is remembered with this synth")
+            if with_synth is not None and not memory_items.hold_synth(session, with_synth):
+                raise MemoryOwnerGone("Nothing more is remembered with this synth")
             return work(session)
 
         self._prepare()

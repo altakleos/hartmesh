@@ -368,7 +368,7 @@ async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_
 
 
 def keeps_with_synths(manager: MemoryManager) -> bool:
-    """Whether a person can have a memory with an instance in this backend."""
+    """Whether this backend keeps separate memories for pairs of people and synths."""
     return takes_names(manager) or callable(getattr(getattr(manager, "_storage", None), "with_synth", None))
 
 
@@ -436,15 +436,15 @@ async def clear_with_synth(user_id: str, instance_id: str) -> None:
             # It holds no single row, so nobody else writes from here on.
             session.execute(text("BEGIN IMMEDIATE"))
         # Held, and no row is made for one that is deleted.
-        if user_id not in memory_items.hold_accounts(session, [user_id]):
+        if user_id not in memory_items.hold_accounts(session, [user_id]) or not memory_items.hold_synth(session, instance_id):
             raise KeyError(instance_id)
         return memory_items.clear_with_synth(session, user_id, instance_id).row.number
 
     async def both() -> None:
-        async with sf() as session:
-            if instance_id not in await numbers_with(session, user_id, [instance_id]):
-                raise KeyError(instance_id)
         if not takes_names(manager):
+            async with sf() as session:
+                if instance_id not in await numbers_with(session, user_id, [instance_id]):
+                    raise KeyError(instance_id)
             await asyncio.to_thread(manager.with_storage(manager._storage.with_synth(user_id, instance_id, changes=True)).clear_memory, user_id=user_id)
             return
         async with sf() as session, session.begin():
