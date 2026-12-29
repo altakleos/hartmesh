@@ -270,6 +270,29 @@ def test_an_import_never_updates_or_deletes_a_different_item_at_the_same_row_num
         assert set(session.scalars(sa.select(MemoryItemRow.text))) == {OPEN, SHUT}
 
 
+def test_import_checks_pairs_without_growing_the_postgres_query(page, db):
+    page.add_item(OPEN, user_id=ANN)
+    page.add_item(SHUT, user_id=ANN)
+    memory = of_person(ANN)
+    with db.sf.begin() as session:
+        rows = memory_items.read_rows(session, memory, whole=True, also=(MemoryItemRow.n,))
+        origin = Origin(IMPORT, datetime.now(UTC).isoformat(), by_id=ANN)
+        plan, _ = memory_items.plan_import(memory, rows, [], scope={"userId": ANN}, imported=origin)
+        (a, first), (b, second) = plan.going
+        # Neither crossed pair should match, even with both numbers and both ids present.
+        crossed = [(a, second), (b, first)]
+        engine = session.get_bind()
+        with statements(engine) as queries:
+            for count in (1, 100):
+                memory_items.write_planned(session, plan._replace(going=crossed * count))
+        assert set(session.scalars(sa.select(MemoryItemRow.text))) == {OPEN, SHUT}
+        memory_items.write_planned(session, plan._replace(expiring=plan.going))
+        assert not session.scalars(sa.select(MemoryItemRow.n)).all()
+        if engine.dialect.name == "postgresql":
+            assert len(queries) == 2
+            assert queries[0][0] == queries[1][0]
+
+
 def test_a_file_brings_old_texts_and_what_was_typed_and_no_origin(page, db):
     typed = page.add_item(OPEN, user_id=ANN).item["id"]
     page.change_item(typed, SHUT, user_id=ANN)
