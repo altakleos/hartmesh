@@ -27,6 +27,7 @@ from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import MemoryReadError, get_memory_manager, reset_memory_manager, tools
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.mem0.client import Mem0Client, Mem0ResponseError
+from deerflow.agents.memory.manager import PersonMemoryName
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.memory_config import MemoryConfig, get_memory_config, set_memory_config
 
@@ -294,11 +295,9 @@ def test_a_kept_failure_holds_nothing_of_a_caller_and_is_new_for_each(mem0):
     assert [ref() for ref in later_callers] == [None, None]
 
 
-def test_a_search_that_fails_in_a_built_backend_gives_the_fixed_text(mem0):
-    set_memory_config(MemoryConfig(manager_class="mem0", backend_config={"failure_policy": {"read": "fail_closed"}}))
-    reset_memory_manager()
-    get_memory_manager()
+def test_a_failed_search_of_several_memories_does_not_quote_the_service(mem0):
+    backend = get_memory_manager()
     mem0.down = True
-    runtime = SimpleNamespace(context={"user_id": "alice"}, tool_call_id="c1", state={})
-    answer = tools.memory_search_tool.func(runtime=runtime, query=SAID)
-    assert json.loads(answer) == {"error": "The memory could not be read."}
+    with pytest.raises(MemoryReadError) as failed:
+        backend.search_memories(SAID, [PersonMemoryName("alice")])
+    assert str(failed.value) == "The memory could not be read."
