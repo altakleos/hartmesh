@@ -161,6 +161,9 @@ async def memory_row(shop):
 
 
 async def set_item(shop, id_, **values):
+    if "text" in values:
+        # As every write of a text: with its own words or none.
+        values = {"words": "", "cutter": "", **values}
     async with shop.sf() as session, session.begin():
         await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == id_).values(**values))
 
@@ -276,6 +279,45 @@ async def test_a_correction_says_what_was_wrong(shop):
     await rows(shop, row_of(shop.synth, "c", KILN, category="correction", data={"createdAt": "2026-01-05T08:00:00Z", "sourceError": "It is <never> fired"}), row_of(shop.synth, "n", SHELF, data={"sourceError": "no correction"}))
     chat = await Conversation(shop).turn()
     assert f"{KILN} (avoid: It is &lt;never&gt; fired)" in chat.copy and "no correction" not in chat.copy
+    assert await chat.start() is None
+
+
+@pytest.mark.parametrize("change", ["category", "another", "gone", "added"])
+async def test_what_a_correction_says_was_wrong_is_compared_too(shop, change):
+    shop = await shop([SHELF])
+    said = {"sourceError": "It is never fired"}
+    await rows(shop, row_of(shop.synth, "c", KILN, category="correction", data={} if change == "added" else said))
+    chat = await Conversation(shop).turn()
+    assert ("(avoid: It is never fired)" in chat.copy) == (change != "added")
+    now = {"category": {"category": "context"}, "another": {"data": {"sourceError": "It is fired daily"}}, "gone": {"data": {}}, "added": {"data": said}}
+    await set_item(shop, "c", **now[change])
+    await chat.start()
+    new = await Conversation(shop).turn()
+    assert chat.copy == new.copy and KILN in chat.copy
+    assert ("(avoid: It is never fired)" in chat.copy) == (change == "added") and ("daily" in chat.copy) == (change == "another")
+    chat.answer()
+    assert await chat.start() is None
+
+
+async def test_a_correction_with_what_was_wrong_is_followed_into_another_item(shop):
+    shop = await shop([f"Jar {number} stands in row {number} and holds salt" for number in range(300)], max_injection_tokens=400)
+    await rows(shop, row_of(shop.synth, "c", KILN, category="correction", data={"sourceError": "It is never fired"}))
+    chat = await Conversation(shop).turn("When is the kiln fired?")
+    now = "The kiln is fired twice a week"
+    await owner(shop, "delete_fact", "c")
+    await rows(shop, row_of(shop.synth, "both", now, earlier=[{"text": KILN, "same": same_text(KILN), "origin": None, "changed": "2026-02-01"}]))
+    await chat.start("Where may I park?")
+    assert chat.note["items"][0][1] == "both" and now in chat.copy
+
+
+async def test_a_changed_correction_comes_first_in_the_new_copy(shop):
+    """A large memory: once it is no correction any more, nothing else leads to it."""
+    shop = await shop([f"Jar {number} stands in row {number} and holds salt" for number in range(300)], max_injection_tokens=400)
+    await rows(shop, row_of(shop.synth, "c", KILN, category="correction", data={"sourceError": "It is never fired"}))
+    chat = await Conversation(shop).turn("Where may I park?")
+    await set_item(shop, "c", category="context", used_at=LONG_AGO)
+    await chat.start("Where may I park?")
+    assert chat.note["items"][0][1] == "c" and "avoid" not in chat.copy
 
 
 # ── Who writes ─────────────────────────────────────────────────────────────
@@ -757,6 +799,44 @@ async def test_a_synths_memory_in_a_service_is_renewed_by_a_clearing_alone(potte
     assert await chat.start() is None
 
 
+@pytest.mark.parametrize("whose", ["synth", "person"])
+async def test_a_backend_that_says_nothing_in_place_of_an_error_is_asked_again(pottery, monkeypatch, whose):
+    from deerflow.agent_instances.admitted_memory import AdmittedMemory
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+
+    monkeypatch.setattr(copies, "_SETTLED_AFTER", timedelta(0))
+    if whose == "synth":
+        await pottery.use(INVENTED)
+        await pottery.tell(KILN)
+        chat, owner = await Conversation(pottery).turn(), AdmittedMemory
+        await pottery.clear()
+        await pottery.tell(SHELF)
+    else:
+        await pottery.use(DEFAULT)
+        chat, owner = await with_person_memory(pottery), DeerMem
+        await clear(pottery)
+        await person_memory(pottery, "create_fact", SHELF)
+    assert KILN in chat.copy
+    with monkeypatch.context() as away:
+        away.setattr(owner, "get_context", lambda *_args, **_options: "")
+        for _ in range(2):
+            await chat.start()
+            assert chat.copy is None and chat.note["missing"] is True
+            chat.answer()
+    await chat.start()
+    assert SHELF in chat.copy and "missing" not in chat.note
+    chat.answer()
+    assert await chat.start() is None
+
+
+async def test_a_new_conversation_with_an_empty_memory_is_not_asked_about_again(pottery, monkeypatch):
+    await pottery.use(DEFAULT)
+    chat = await Conversation(pottery, synth=False).turn()
+    assert chat.copy is None and "missing" not in chat.note
+    monkeypatch.setattr(copies.ConversationCopy, "read", lambda *_args: pytest.fail("Nothing says that there is more"))
+    assert await chat.start() is None
+
+
 # ── A person's memory in rows ──────────────────────────────────────────────
 
 
@@ -835,6 +915,20 @@ async def test_a_persons_items_are_followed_as_a_synths(people, change, agent_na
     assert (SHELF in (chat.copy or "")) == (change in ("corrected", "deleted")) and not chat.thinking()
     chat.answer()
     assert await chat.start() is None, "once"
+
+
+async def test_what_a_persons_correction_says_was_wrong_is_compared_too(people, monkeypatch):
+    shop, ids = await people([KILN, SHELF])
+    async with shop.sf() as session, session.begin():
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == ids[0]).values(category="correction", data={"sourceError": "It is never fired"}))
+    chat = await turn_of(shop)
+    assert f"{KILN} (avoid: It is never fired)" in chat.copy
+    with monkeypatch.context() as unread:
+        unread.setattr(copies.ConversationCopy, "read", lambda *_args: pytest.fail("It is what it was"))
+        assert await chat.start() is None
+    await person_memory(shop, "update_fact", ids[0], None, "context")
+    await chat.start()
+    assert KILN in chat.copy and "avoid" not in chat.copy
 
 
 async def test_a_clearing_between_the_two_reads_of_a_persons_memory_is_found_by_the_next_look(people, monkeypatch):

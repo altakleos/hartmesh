@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@rstest/core";
 
 import type { WorkPolicy } from "@/core/agents/types";
+import type { ScheduledTask } from "@/core/scheduled-tasks/types";
 import {
   allowedPreset,
   blankTask,
+  copyOf,
   detailsFilled,
   problems,
   requestOf,
@@ -237,4 +239,36 @@ it("opens the details when something in them is filled in", () => {
       mine,
     ),
   ).toBe(true);
+});
+
+describe("where the words came from", () => {
+  const task = {
+    id: "task-1",
+    prompt: "Count the shelves.",
+    done_when: "All forty.",
+    title: "Count the shelves.",
+    context_mode: "fresh_thread_per_run",
+    thread_id: null,
+    status: "enabled",
+    ...schedule,
+  } as unknown as ScheduledTask;
+
+  it("is named for a copy, with the texts that were left as they were", () => {
+    const copy = copyOf({ kind: "own", task });
+    expect(requestOf(copy, null).body).toMatchObject({
+      words_from: { task_id: "task-1", unaltered: ["words", "done"] },
+    });
+    expect(
+      requestOf({ ...copy, words: "Count the crates." }, null).body,
+    ).toMatchObject({
+      words_from: { task_id: "task-1", unaltered: ["done"] },
+    });
+    expect(
+      requestOf({ ...copy, who: SYNTH_ID, when: "repeats" }, mine).body,
+    ).toMatchObject({ words_from: { task_id: "task-1" } });
+  });
+
+  it("is not named for words that were typed", () => {
+    expect(requestOf(draft(), null).body).not.toHaveProperty("words_from");
+  });
 });

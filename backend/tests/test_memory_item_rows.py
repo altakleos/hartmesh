@@ -287,7 +287,7 @@ def test_the_whole_memory_reads_as_it_was_written(db, memory):
     assert (document["user"], document["history"], document["version"]) == (empty["user"], empty["history"], empty["version"])
     [row] = [row for row in db.rows().values() if row["id"] == "fact_1"]
     assert row["made_at"] == datetime(2025, 2, 3, 4, 5, 6, 7, tzinfo=UTC)
-    assert (row["same"], row["cutter"], row["by_hand"], row["expires_at"]) == (same_text("zoë LIKES\n茶"), "", False, None)
+    assert (row["same"], row["words"], row["by_hand"], row["expires_at"]) == (same_text("zoë LIKES\n茶"), "zoe likes 茶", False, None)
 
 
 def test_a_memory_that_was_never_written_is_empty(db):

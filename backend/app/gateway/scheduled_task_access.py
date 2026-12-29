@@ -30,6 +30,8 @@ from app.gateway.scheduled_task_validation import expected_schedule_for_update, 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agents.interaction_policy import RunInteractionMode, RunInteractionPolicy
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict
+from deerflow.persistence.scheduled_tasks.sql import texts_since
+from deerflow.persistence.thread_meta.beginning import Beginning
 from deerflow.scheduler import host_notes
 from deerflow.scheduler.runtime import SchedulerCapabilityMode, SchedulerRunCapability, scheduler_tools_enabled
 from deerflow.utils.file_io import run_file_io
@@ -283,9 +285,20 @@ class _SchedulerCapability:
     async def _view(self, task: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
         task_id = task["id"]
         (task,) = await self._with_done_when([task])
+        await self._takes_their_age([task])
         used = (await self._task_repo.automatic_runs_used_for([task_id])).get(task_id, 0)
         active = await self._task_repo.get_active_run_status(task_id)
         return _task_view(task, used=used, active_run_status=active, **extra)
+
+    async def _takes_their_age(self, tasks: list[dict[str, Any]]) -> None:
+        """The chat that is shown a task's texts holds them, so it is as old as the oldest. Recorded before they are given."""
+        if self._origin_thread_id is None:
+            return
+        origins = {task["origin_thread_id"] for task in tasks if task.get("origin_thread_id")}
+        began = await self._task_repo.conversations_began(origins) if origins else {}
+        since = [moment for task in tasks if (moment := await texts_since(self._task_repo, task, task.get("done_when"), began)) is not None]
+        if since:
+            await self._thread_store.take_beginning(self._origin_thread_id, Beginning(None, at=min(since)), user_id=self._owner_id)
 
     async def _ensure_mutable(self, task: Mapping[str, Any]) -> None:
         if task.get("status") == "running":
@@ -333,6 +346,7 @@ class _SchedulerCapability:
     async def _list(self) -> dict[str, Any]:
         tasks = [task for task in await self._task_repo.list_manageable_from_thread(self._owner_id, self._origin_thread_id) if task.get("user_id") == self._owner_id]
         tasks = await self._with_done_when(tasks)
+        await self._takes_their_age(tasks)
         ids = [task["id"] for task in tasks]
         used = await self._task_repo.automatic_runs_used_for(ids) if ids else {}
         active = await self._task_repo.active_run_status_for(ids) if ids else {}

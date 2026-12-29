@@ -10,6 +10,7 @@ from support.account_installation import ISSUER, PASSWORD
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
+from support.account_installation import patient_doors as patient_doors
 
 from app.gateway.account_data.let_in import let_in_again
 from app.gateway.auth import accounts, administrators, people_page
@@ -316,6 +317,7 @@ async def test_a_change_that_can_t_be_recorded_is_not_made(installation):
     assert await _kept(installation, toni) == ("user", set())
 
 
+@pytest.mark.usefixtures("patient_doors")
 async def test_a_sign_in_beside_taking_the_role_back(installation):
     ana, toni = await _ana(installation), await _toni(installation)
     for turn in range(50):
@@ -332,6 +334,7 @@ async def test_a_sign_in_beside_taking_the_role_back(installation):
         assert await _kept(installation, toni) == ("user", set())
 
 
+@pytest.mark.usefixtures("patient_doors")
 async def test_a_sign_in_beside_a_limit(installation):
     await _ana(installation)
     toni = await _toni(installation)

@@ -80,11 +80,13 @@ async def listed(pottery, **params):
 
 async def all_pages(pottery, **params):
     found, before = [], None
-    while True:
+    # A page that does not move on fails here rather than being asked for again and again.
+    for _ in range(20):
         page = await listed(pottery, **params, **({"before": before} if before else {}))
         found += [item["content"] for item in page["items"]]
         if (before := page["next"]) is None:
             return found, page
+    pytest.fail(f"the pages do not end: {found}")
 
 
 async def put(pottery, *texts, at=LONG_AGO, **columns):
@@ -232,6 +234,25 @@ async def test_a_memory_kept_under_names_has_its_pages_too(pottery):
     item = page["items"][0]
     assert set(item) <= OWNER
     assert (await pottery.ask("GET", f"/items/{item['id']}")).json()["item"] == item
+
+
+@pytest.mark.asyncio
+async def test_a_memory_kept_under_names_tells_its_owner_no_more(pottery, monkeypatch):
+    await pottery.use(MEM0)
+    await pottery.tell("The glaze is blue", ALICE)
+    backend = type(pottery.backend())
+    real = backend.get_memory
+
+    def told_more(self, **names):
+        document = real(self, **names)
+        return {**document, "facts": [{**fact, "keptForTheHost": "host-only-value", "scope": {"userId": "somebody-else"}, "origin": {"by": {"id": "bob"}}} for fact in document["facts"]]}
+
+    monkeypatch.setattr(backend, "get_memory", told_more)
+    page = await listed(pottery)
+    told_nothing_more(page)
+    one = await pottery.ask("GET", f"/items/{page['items'][0]['id']}")
+    assert one.status_code == 200, one.text
+    told_nothing_more(one.json())
 
 
 # --- the answer with one item --------------------------------------------------------------------

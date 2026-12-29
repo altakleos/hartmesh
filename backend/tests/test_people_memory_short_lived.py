@@ -171,6 +171,35 @@ def test_a_correction_that_holds_for_a_while_leaves_a_lasting_item_lasting(base,
     assert row.text == "Ann stays in Bruges" and row.expires_at is None
 
 
+@pytest.mark.parametrize("lasting", [True, False])
+def test_a_person_who_writes_it_otherwise_says_how_long_it_holds(base, db, model, lasting):
+    learned(base, db, temporary(expected_valid_days=3))
+    text = BUSY.upper()
+    entry = new(text, 1) if lasting else temporary(text, expected_valid_days=9)
+
+    def answer(shown):
+        return {"newFacts": [entry], "factsToRemove": [{"id": shown.facts[BUSY], "scope": "user", "reason": "corrected", "from": [1], "replacementFactIndex": 0}]}
+
+    talk(base, db, [person("Write it large", 6)], answer, thread="second")
+    [row] = rows(db).values()
+    assert row.text == text
+    assert row.expires_at is None if lasting else 8 < days_left(row) <= 9
+
+
+@pytest.mark.parametrize("longer", ["the one that goes", "the one that stays"])
+def test_two_that_end_merged_into_one_keep_the_later_end(base, db, model, longer):
+    learned(base, db, temporary("The fair is in May", expected_valid_days=20 if longer == "the one that goes" else 3))
+    learned(base, db, temporary("The fair is in June", expected_valid_days=20 if longer == "the one that stays" else 3), at=6, thread="second")
+
+    def answer(shown):
+        entry = temporary("The fair is in June", expected_valid_days=1)
+        return {"newFacts": [entry], "factsToRemove": [{"id": shown.facts["The fair is in May"], "scope": "user", "reason": "corrected", "from": [1], "replacementFactIndex": 0}]}
+
+    talk(base, db, [person("It was never May", 7)], answer, thread="third")
+    [row] = rows(db).values()
+    assert row.text == "The fair is in June" and 19 < days_left(row) <= 20
+
+
 def test_what_is_finished_goes_without_a_time_of_deletion(base, db, model):
     learned(base, db, temporary())
     talk(base, db, [person("The fair is over", 6)], lambda shown: {"newFacts": [], "factsToRemove": [{"id": shown.facts[BUSY], "scope": "user", "reason": "done", "why": "over", "from": [1]}]}, thread="second")

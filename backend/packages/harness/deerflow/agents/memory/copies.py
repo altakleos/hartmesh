@@ -21,7 +21,7 @@ Everything here is called off the event loop.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -100,6 +100,7 @@ class ConversationCopy:
             memories=(name,),
             writers=() if named else self.writers,
             cleared={name: str(epoch)},
+            avoid={(name, row.id): row.avoid for row in rows if row.avoid},
         )
         if not reasons and rows:
             used = {held.id for held in old.items if held.used}
@@ -114,9 +115,10 @@ class ConversationCopy:
         name, scope = memory_name(self.agent_name), {"agent_name": self.agent_name, "user_id": self.user_id}
         manager = reach.for_run_sync(self.runtime, **scope)
         cleared, rows = manager.look_at_copy([held.id for held in old.items] if old else [], **scope)
-        texts, noted = {row.id: row.text for row in rows}, old.items if old else ()
-        present = {held.key: texts[held.id] for held in noted if held.id in texts}
-        reasons = out_of_date(old, present, memories=self._memories_now(name, old), writers=(), cleared={name: cleared})
+        found, noted = {row.id: row for row in rows}, old.items if old else ()
+        present = {held.key: found[held.id] for held in noted if held.id in found}
+        texts, avoid = {key: row.text for key, row in present.items()}, {key: row.avoid for key, row in present.items() if row.avoid}
+        reasons = out_of_date(old, texts, memories=self._memories_now(name, old), writers=(), cleared={name: cleared}, avoid=avoid)
         if not reasons:
             used = {held.id for held in old.items if held.used}
             manager.note_given({row.id: row.used_at for row in rows if row.id in used}, **scope)
@@ -181,7 +183,10 @@ class ConversationCopy:
             if self.execution is not None:
                 # The epoch it was bound with, which is never later than the one the text was read with.
                 self._marks = {_WHOLE + self.execution.instance.id: str(manager.scope.epoch)}
-            note = self._note_of_whole().to_json()
+            # Some of these backends answer a failed read with nothing. Where there was a text, the next
+            # run asks again, until there is one.
+            nothing = not text and (self.held or old is not None and old.missing)
+            note = replace(self._note_of_whole(), missing=nothing).to_json()
         self.note, self.unread = note, False
         self.same = self.held and old is not None and not old.missing and same_items(old, Note.from_json(note))
         return text

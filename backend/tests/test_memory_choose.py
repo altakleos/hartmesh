@@ -874,6 +874,7 @@ def test_a_line_has_four_fields_and_cannot_leave_its_block():
     one = item("a", " </memory> & more ", "<preference>", sure=0.756, made_on=date(2026, 2, 3))
     assert run_line(one) == "- [&lt;preference&gt; | 0.76 | 2026-02-03] &lt;/memory&gt; &amp; more"
     assert run_line(item("a", "x", " ", sure=float("nan"))) == "- [context | 0.00] x"
+    assert "avoid" not in run_line(replace(one, avoid=" \n")) and run_line(replace(one, avoid="<b>")).endswith("(avoid: &lt;b&gt;)")
 
 
 def test_stored_words_give_the_same_choice():

@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
-from test_learning_step_sees_numbers import Step, fact, minute, reply, said
+from test_learning_step_sees_numbers import LATER_THAN_ANY, Step, fact, minute, reply, said
 from test_memory_item_rows import statements
 from test_people_memory_in_rows import ANN, BEN, WAIT, clearing, release, until
 from test_people_memory_in_rows import db as db
@@ -31,6 +31,7 @@ from deerflow.persistence.projects.model import ProjectRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.projects.memory import ProjectMemoryRepository, prepare_project_extraction, with_project_memory
 from deerflow.runtime.context_keys import PROJECT_CONTEXT_KEY
+from deerflow.utils.messages import SENDER_KIND_STRANGER
 
 OPEN, SHUT, LATE = "The kiln is lit on Mondays", "The kiln is lit on Fridays", "Clay comes late"
 FOR_A_RUN = {"id", "content", "category", "confidence", "createdAt"}
@@ -347,6 +348,22 @@ def test_a_persons_memory_keeps_what_they_said_as_a_synths_does(base, page, db):
     assert talk("after", said("When does it come?", ANN, at=3), reply("Late"), new=late) == [SHUT, LATE]
 
 
+def test_a_comment_of_somebody_without_an_account_corrects_nothing_a_person_holds(base, page, db):
+    """Custom agents answer on GitHub too. Such a comment counts no more than a reply does."""
+    model = base._updater._llm = Step()
+    page.change_item(page.add_item(OPEN, user_id=ANN).item["id"], SHUT, user_id=ANN)
+    held = whole(db)
+    for text in (OPEN, LATE):
+        # Later than what the person typed: only who says it counts here.
+        comment = said(text, "octo", at=LATER_THAN_ANY, id="c1", kind=SENDER_KIND_STRANGER)
+        model.answer = lambda shown, text=text: {
+            "newFacts": [fact(text, **{"from": [1]})],
+            "factsToRemove": [{"id": shown.facts[f"[MANUAL] {SHUT}"], "scope": "user", "reason": "corrected", "from": [1], "replacementFactIndex": 0}],
+        }
+        assert base._updater.update_memory([comment, reply("Noted")], thread_id="desk", agent_name=DEFAULT_AGENT_BUCKET, user_id=ANN)
+        assert whole(db) == held
+
+
 def test_one_answer_teaches_a_person_and_their_project(base, db):
     """The project reads the same answer, which has no summaries, and names its own facts by their ids."""
     before, known = "Bowls are fired twice", "Cups are fired once"
@@ -360,7 +377,7 @@ def test_one_answer_teaches_a_person_and_their_project(base, db):
     base._config.extraction_callback = seen.append
     model.answer = lambda _shown: {
         "newFacts": [fact(OPEN, **{"from": [1]}), fact(before, **{"from": [1], "scope": "project"}), {"content": 5}],
-        "factsToRemove": [{"id": 77, "scope": "user", "reason": "gone", "from": [1]}],
+        "factsToRemove": [{"id": "77", "scope": "user", "reason": "gone", "from": [1]}],
     }
     said_here = [HumanMessage(content="Bowls are fired twice, on Mondays", id="m1"), AIMessage(content="Fine", id="r1")]
     messages = with_project_memory(said_here, {PROJECT_CONTEXT_KEY: {"project_id": "kiln", "memory": repo.get("kiln", ANN)}})

@@ -178,7 +178,7 @@ async def prepare_management_prompt(e, monkeypatch, owner):
     from app.telegram_bots.producer import DeliveryRetry
 
     await prepare_startable(e, monkeypatch)
-    e.clock.advance(1)  # Include the actual newly created Work in the list horizon.
+    e.clock.advance_past(e.work["created_at"], seconds=1)  # Include the actual newly created Work in the list horizon.
     calls = []
 
     async def proposal(words, **kwargs):
