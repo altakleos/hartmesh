@@ -8,12 +8,14 @@ from fastapi import HTTPException, Request
 
 from app.gateway.authz import require_permission
 from app.gateway.conversation_file_import import FileSource, capture_source, conversation_scope, require_scope
+from app.gateway.deps import get_thread_store
 from app.gateway.routers import uploads
 from app.gateway.routers._file_http import acting_user_id
 from app.gateway.routers.threads import ThreadCreateRequest, _create_thread_locked
 from app.gateway.routers.uploads import _get_upload_limits
 from app.gateway.upload_ingestion import ThreadUploadIngestionService
 from deerflow.files.store import SafeFileAccessUnavailable, StoreError, open_regular_source
+from deerflow.persistence.thread_meta.beginning import EARLIER
 from deerflow.runtime.goal import goal_thread_lock
 from deerflow.uploads.companions import resolve_companion
 from deerflow.uploads.manager import numbered_upload_name
@@ -140,6 +142,18 @@ async def attach_captured(request, thread_id, owner, config, captured, *, rechec
     return {key: value for key, value in info.items() if key in {"filename", "size", "virtual_path", "artifact_url", "original_filename", "markdown_file", "markdown_virtual_path", "markdown_artifact_url"}}
 
 
+async def record_source(request: Request, thread_id: str, source: FileSource) -> None:
+    """Before a file of another conversation is copied in: ``thread_id`` now began no later than that one.
+
+    One without a row counts as old. A write that fails ends the request before the copy.
+    """
+    other = getattr(source, "thread_id", None)
+    if other and other != thread_id:
+        store = get_thread_store(request)
+        if not await store.take_beginning_of(thread_id, other):
+            await store.take_beginning(thread_id, EARLIER)
+
+
 @require_permission("threads", "write", owner_check=True)
 async def import_into_chat(request: Request, thread_id: str, source: FileSource, config, *, create_destination=False, capture=None, expected_scope=None):
     owner = acting_user_id(request)
@@ -162,6 +176,7 @@ async def import_into_chat(request: Request, thread_id: str, source: FileSource,
             await require_scope(request, thread_id, scope)
 
         await recheck()
+        await record_source(request, thread_id, source)
         info = await attach_captured(request, thread_id, owner, config, captured, recheck=recheck)
         # The destination owns the finished bytes. A changed audience may not receive the receipt.
         await require_scope(request, thread_id, scope)

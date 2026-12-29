@@ -35,6 +35,8 @@ class Gateway:
         self.runs = {}
         self.calls = []
         self.fault = None
+        #: Like ``fault``, for an answer that has to be awaited.
+        self.ahead = None
         self.stream_status = None
         self.post_gate = None
         self.count = 0
@@ -74,6 +76,8 @@ class Gateway:
             response = self.fault(request)
             if response is not None:
                 return response
+        if self.ahead is not None and (response := await self.ahead(request)) is not None:
+            return response
         if (match := re.match(r"/api/threads/([^/]+)/", path)) and match.group(1) in self.deleted:
             return httpx.Response(404, json={"detail": "Thread not found"})  # No acknowledgement: the route is never reached.
         if method == "POST" and path == "/api/threads":

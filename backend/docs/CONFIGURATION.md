@@ -1059,14 +1059,14 @@ No additional configuration is required.
 
 #### Gemini via Google's OpenAI-compatible endpoint
 
-When routing Gemini through an OpenAI-compatible proxy (Vertex AI OpenAI compat endpoint, AI Studio, or third-party gateways) with thinking enabled, the API attaches a `thought_signature` to each tool-call object returned in the response.  Every subsequent request that replays those assistant messages **must** echo those signatures back on the tool-call entries or the API returns:
+With thinking enabled, Gemini signs tool calls. On OpenAI-compatible addresses the signature is found at `tool_calls[].extra_content.google.thought_signature` ([Google Cloud's Chat Completions examples](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures)) or, through some gateways, at a `thought_signature` field on the tool call. Of parallel calls in one reply only the first is signed. Every later request that replays those assistant messages **must** send each signature back on its call, or the API returns:
 
 ```
 HTTP 400 INVALID_ARGUMENT: function call `<tool>` in the N. content block is
 missing a `thought_signature`.
 ```
 
-Standard `langchain_openai:ChatOpenAI` silently drops `thought_signature` when serialising messages.  Use `deerflow.models.patched_openai:PatchedChatOpenAI` instead — it re-injects the tool-call signatures (sourced from `AIMessage.additional_kwargs["tool_calls"]`) into every outgoing payload:
+Standard `langchain_openai:ChatOpenAI` keeps neither when it reads a reply. Use `deerflow.models.patched_openai:PatchedChatOpenAI` instead: it keeps the signatures of whole and streamed replies (with the call's `id` and `index`, in `AIMessage.additional_kwargs["tool_calls"]`) and sends each one back where it was found:
 
 ```yaml
 models:

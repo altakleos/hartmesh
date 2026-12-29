@@ -39,6 +39,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from deerflow.agents.lead_agent.agent import _authorize_model_name, _resolve_model_name, build_middlewares
 from deerflow.agents.lead_agent.prompt import apply_prompt_template, get_enabled_skills_for_config, has_bash_tool
+from deerflow.agents.memory.lookups import RUN_LOOKUPS_CONTEXT_KEY, RunLookups
 from deerflow.agents.middlewares.tool_declarations import layer_one_outcome, narrow_declared_tools, verify_declared_tool_view
 from deerflow.agents.thread_state import get_thread_state_schema, normalize_middleware_state_schemas
 from deerflow.authz.principal import build_principal_from_context
@@ -1354,6 +1355,7 @@ class DeerFlowClient:
             sent.update(delta)
             return delta
 
+        context[RUN_LOOKUPS_CONTEXT_KEY] = lookups = RunLookups()
         agent_items = agent.stream(
             state,
             config=config,
@@ -1375,6 +1377,7 @@ class DeerFlowClient:
 
                 if mode == "messages":
                     # LangGraph ``messages`` mode emits ``(message_chunk, metadata)``.
+                    chunk = lookups.live(chunk)
                     if isinstance(chunk, tuple) and len(chunk) == 2:
                         msg_chunk, _metadata = chunk
                     else:

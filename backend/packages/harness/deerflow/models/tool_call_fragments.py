@@ -46,6 +46,11 @@ class ToolCallFragments:
     def __init__(self) -> None:
         self._calls: dict[int | tuple[int, str], _Call] = {}
 
+    def identity(self, index: int) -> str:
+        """The ID an earlier frame gave the call at *index*, or an empty string."""
+        call = self._calls.get(index)
+        return call.identity if call else ""
+
     def join(self, entries: Any) -> tuple[list[dict[str, Any]], StreamRejection | None]:
         """Return the joined entries and the first fault that rules the reply out."""
         if not isinstance(entries, list):

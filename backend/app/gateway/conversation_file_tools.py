@@ -196,6 +196,11 @@ async def bind_conversation_files(*, request, source_ids, reader, destination, r
             raise _unavailable()
         return row, scope
 
+    async def record_taken(ctx, thread_id):
+        # Before anything of it is given: this conversation now begins no later than that one.
+        if not await get_thread_store(ctx).take_beginning_of(destination_id, thread_id):
+            raise _unavailable()
+
     async def invoke(thread_id, fn):
         if not isinstance(thread_id, str) or thread_id not in bound or not active() or asyncio.get_running_loop() is not loop:
             return None
@@ -222,6 +227,7 @@ async def bind_conversation_files(*, request, source_ids, reader, destination, r
             if role:
                 await role.recheck()
             await admit_presented_source(ctx, thread_id, scope)
+            await record_taken(ctx, thread_id)
             return page
 
         return await invoke(thread_id, listing)
@@ -245,6 +251,7 @@ async def bind_conversation_files(*, request, source_ids, reader, destination, r
                 captured = await capture_source(req, selected, maximum_bytes=maximum_bytes)
                 return replace(captured, recheck=recheck)
 
+            await record_taken(ctx, thread_id)
             result = await import_into_chat(request=ctx, thread_id=destination_id, source=selection, config=config, capture=capture, expected_scope=expected)
             # The destination owns a committed copy. Its attribution still requires live access.
             row = await recheck()

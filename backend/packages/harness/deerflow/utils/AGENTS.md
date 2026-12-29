@@ -110,12 +110,13 @@ Regression coverage lives in `tests/test_utils_messages.py`,
 ### Removed Thinking (`thinking.py`)
 
 The one place that takes a model's thinking out of messages. Add a new
-provider's field, block or signature there. Nothing calls `without_thinking`
-yet, and a message without its mark is sent as before.
+provider's field, block or signature there. `RunLookups.take` calls
+`without_thinking` ([memory](../agents/memory/AGENTS.md)). A message without its mark
+is sent as before.
 
 - `without_thinking(value, shown=...)` returns copies and sets
   `deerflow_thinking_gone`. Do not use it on a running tool loop, where the
-  services require the thinking. Claude accepts no gap between kept blocks;
+  services require the thinking, unless the originals are put back into its requests. Claude accepts no gap between kept blocks;
   `models/preserved_thinking.py` makes it skip the ones after a gap.
 - `shown=True` keeps the text the page shows in `shown_thinking`, for a chat
   with one reader. The serializer, `hide_context` and the embedded client return

@@ -19,6 +19,7 @@ from app.gateway.agent_conversations import execution_for_run, refuse_typing
 from app.gateway.auth.config import existing_signing_key, get_auth_config
 from app.gateway.authz import require_permission
 from app.gateway.conversation_file_import import PresentedFileSelection, SharedPublicationSource, capture_source
+from app.gateway.conversation_file_upload import record_source
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.agent_instances import _service
 from app.gateway.routers.spaces import StrictRequest, _actor
@@ -281,6 +282,7 @@ async def import_into_home(*, request: Request, instance_id, thread_id, operatio
     secret_input = json.dumps(["home-file-import-v1", scoped_id, source.model_dump(mode="json")], sort_keys=True, separators=(",", ":"))
     origin = FileImport(binding=hmac.digest(secret.encode(), secret_input.encode(), "sha256").hex(), publication_id=source.publication_id if isinstance(source, SharedPublicationSource) else None)
     destination_admission = _conversation_admission(execution, scoped_id)
+    await record_source(request, thread_id, source)
 
     async def admit(session, rows):
         await destination_admission(session, rows)

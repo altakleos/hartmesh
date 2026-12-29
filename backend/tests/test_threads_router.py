@@ -67,8 +67,8 @@ class _PermissiveThreadMetaStore(MemoryThreadMetaStore):
     async def check_access(self, thread_id, user_id, *, require_existing=False):  # type: ignore[override]
         return True
 
-    async def create(self, thread_id, *, assistant_id=None, user_id=None, display_name=None, metadata=None, project_id=None):  # type: ignore[override]
-        return await super().create(thread_id, assistant_id=assistant_id, user_id=None, display_name=display_name, metadata=metadata, project_id=project_id)
+    async def create(self, thread_id, *, assistant_id=None, user_id=None, display_name=None, metadata=None, project_id=None, beginning=None):  # type: ignore[override]
+        return await super().create(thread_id, assistant_id=assistant_id, user_id=None, display_name=display_name, metadata=metadata, project_id=project_id, beginning=beginning)
 
     async def search(self, *, metadata=None, status=None, limit=100, offset=0, user_id=None, archived=None, project_id=PROJECT_FILTER_UNSET):  # type: ignore[override]
         return await super().search(metadata=metadata, status=status, limit=limit, offset=offset, user_id=None, archived=archived, project_id=project_id)
@@ -4167,6 +4167,26 @@ def test_a_written_back_answer_does_not_bring_removed_thinking_back(monkeypatch,
     kept = [message.additional_kwargs for message in stored[1:]]
     assert (kept[0][THINKING_GONE_KEY], kept[0][SHOWN_THINKING_KEY], "reasoning_content" in kept[0]) == (True, "wombat", False)
     assert kept[1]["reasoning_content"] == "badger" and THINKING_GONE_KEY not in kept[1]
+
+
+def test_a_written_back_answer_keeps_the_mark_of_its_lookup_in_memory(monkeypatch) -> None:
+    from deerflow.agents.memory.lookups import LOOKUPS_KEY
+
+    app, _store, checkpointer = _build_thread_app()
+    custom_factory = _wire_extension_agent(monkeypatch, app, checkpointer, "full")
+    call = {"name": "memory_search", "args": {"query": "0"}, "id": "c1", "type": "tool_call"}
+    answer = AIMessage(id="a1", content="", tool_calls=[call], additional_kwargs={LOOKUPS_KEY: ["c1"]})
+    with TestClient(app) as client:
+        assert client.post("/api/threads", json={"thread_id": "marked", "metadata": {}, "assistant_id": "extension-agent"}).status_code == 200
+        accessor = CheckpointStateAccessor.bind(custom_factory(), checkpointer, mode="full")
+        config = {"configurable": {"thread_id": "marked", "checkpoint_ns": ""}}
+        asyncio.run(accessor.aupdate(config, {"messages": [HumanMessage(id="h1", content="question"), answer]}, as_node="model"))
+        messages = client.get("/api/threads/marked/state").json()["values"]["messages"]
+        messages[1]["additional_kwargs"] = {}
+        written = client.post("/api/threads/marked/state", json={"values": {"messages": messages}})
+        assert written.status_code == 200, written.text
+        stored = asyncio.run(accessor.aget(config)).values["messages"]
+    assert stored[1].additional_kwargs[LOOKUPS_KEY] == ["c1"]
 
 
 def test_branch_history_seed_failure_keeps_branch_usable(monkeypatch) -> None:

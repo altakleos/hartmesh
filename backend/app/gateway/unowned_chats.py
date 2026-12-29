@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from app.gateway.account_data.chats import Proof, _folders, whose
 from app.gateway.auth_disabled import is_auth_disabled
 from deerflow.persistence.engine import get_session_factory
+from deerflow.persistence.thread_meta.beginning import EARLIER
 from deerflow.runtime.checkpointer.thread_spans import root_checkpoint_exists
 from deerflow.utils.file_io import run_file_io
 
@@ -120,7 +121,7 @@ async def _enter(app, store, record, person: str, thread_id: str) -> bool:
         await store.claim_unowned(thread_id, person)
     elif await _has_words(app, thread_id) and not await app.state.run_manager.has_inflight(thread_id):
         try:
-            await store.create(thread_id, user_id=person)
+            await store.create(thread_id, user_id=person, beginning=EARLIER)
         except Exception:
             if await store.get(thread_id, user_id=None) is None:
                 raise
