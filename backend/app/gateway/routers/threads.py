@@ -54,13 +54,13 @@ from app.gateway.hidden_context import hide_context
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.left_sessions import end_sessions_of
+from app.gateway.sender_kinds import keep_stored_sender_kinds
 from app.gateway.services import (
     abuild_checkpoint_state_accessor,
     build_checkpoint_state_mutation_accessor,
     build_thread_checkpoint_state_accessor,
     build_thread_checkpoint_state_mutation_accessor,
     custom_agent_name,
-    keep_removed_thinking,
     reserve_checkpoint_write,
     strip_server_owned_state_metadata,
 )
@@ -115,7 +115,7 @@ from deerflow.runtime.secret_context import redact_metadata_secrets
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.uploads.companions import register_companion, resolve_companion
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.thinking import without_shown_thinking
+from deerflow.utils.thinking import with_removals_kept, without_shown_thinking
 from deerflow.utils.thread_id import ThreadId, resolve_thread_id, validate_thread_id
 from deerflow.utils.time import coerce_iso, now_iso
 
@@ -2379,9 +2379,16 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
                 current = await thread_store.get(thread_id)
                 if current is None or current.get("incarnation") != incarnation:
                     raise HTTPException(409, "The conversation changed before it could be renamed")
-            if any(getattr(message, "type", None) in ("ai", "AIMessageChunk") for message in values.get("messages") or ()):
-                updates["messages"] = Overwrite(await keep_removed_thinking(accessor, read_config, values["messages"]))
-            source_metadata = await accessor.aget_metadata(read_config)
+            if isinstance(values.get("messages"), list):
+                # One read for what stays with a stored message, its sender and
+                # removed thinking, and for the metadata the write keeps.
+                before = await accessor.aget(read_config)
+                stored = (before.values or {}).get("messages") or []
+                kept = keep_stored_sender_kinds(with_removals_kept(values["messages"], stored), stored)
+                updates["messages"] = Overwrite(kept) if "messages" in reducer_fields else kept
+                source_metadata = before.metadata
+            else:
+                source_metadata = await accessor.aget_metadata(read_config)
             update_config = {
                 **read_config,
                 "configurable": dict(read_config.get("configurable", {})),

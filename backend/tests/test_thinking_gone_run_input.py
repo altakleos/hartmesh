@@ -60,8 +60,14 @@ async def test_a_run_cannot_bring_removed_thinking_back(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_an_ordinary_run_reads_nothing_for_it(monkeypatch) -> None:
-    _, read = await _run_input(monkeypatch, [{"type": "human", "id": "h2", "content": "And?"}, {"type": "ai", "content": "Earlier."}])
+    _, read = await _run_input(monkeypatch, [{"type": "human", "content": "And?"}, {"type": "ai", "content": "Earlier."}])
     read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_message_with_an_id_reads_once_for_its_sender_and_not_again_for_this(monkeypatch) -> None:
+    _, read = await _run_input(monkeypatch, [{"type": "human", "id": "h2", "content": "And?"}, BACK])
+    read.assert_awaited_once()
 
 
 @pytest.mark.asyncio
