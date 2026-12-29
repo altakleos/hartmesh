@@ -50,7 +50,7 @@ MCP API allows only its isolated launcher and credential env keys; reject arbitr
 commands and manifest-policy bypasses. No credentials in tool schemas; retain
 admin checks, masked atomic edits and MCP cache reloads.
 
-Memory shutdown (`_shutdown_runs_and_memory`): a malformed config edit must not abort teardown, host `close()`
+Memory shutdown (`_shutdown_runs_and_memory`): drain runs before flush/close. A malformed config edit must not abort teardown, host `close()`
 must be quick or internally bounded, and all hooks fit within pod grace: [details](../../docs/gateway-guidance-details.md#memory-and-extension-shutdown).
 
 Routers with persistent writes drain through
@@ -113,11 +113,11 @@ Thread→project membership and the standalone LangGraph Studio principal:
 | **Integrations** (`/api/integrations`) | `GET /lark/status`; admin-only `POST /lark/install`; `/lark/config/*` and `/lark/auth/*`, carrying a server-issued per-user generation (stale completions 409). [Details](../../docs/gateway-routes-guidance-details.md#integrations). |
 | **Memory** (`/api/memory`) | `GET /` - memory data; `POST /reload` - force reload; `GET /config` - config; `GET /status` - config + data; `GET /items[/{id}]` and `?answer=item` on fact changes - a page or one fact at a time (also under a synth's `/memory`). Whole answers are written off the loop |
 | **Uploads** (`/api/threads/{id}/uploads`) | `POST /` - upload/convert PDF/PPTX/XLS(X)/DOCX (not .doc/.ppt); upload/shelf names share `normalize_filename` before staging; non-mounted sync lease ends when its last holder exits; `GET /list`; `DELETE /{filename}` - regular files, symlinks 404, keeps converted `.md` (#5672) |
-| **Threads** (`/api/threads/{id}`) | `DELETE /`; `POST /branches`; `GET/PUT/DELETE /goal`; `POST /compact` (409 unless idle). [Branching, seeded history, goal and compaction rules](../../docs/gateway-routes-guidance-details.md#threads). |
+| **Threads** (`/api/threads/{id}`) | `DELETE /` ([deletion rules](../../docs/run-manager-guidance-details.md#thread-operations-and-checkpoint-writes)); `POST /branches`; `GET/PUT/DELETE /goal`; `POST /compact` (409 unless idle). [Branching, seeded history, goal and compaction rules](../../docs/gateway-routes-guidance-details.md#threads). |
 | **Artifacts** (`/api/threads/{id}/artifacts`) | GET streams byte ranges; HTML/XML/XSL/`+xml` and `?download=true` force attachments. PUT replaces on matching SHA-256; paths go through `resolve_outputs_confined_path`. [Details](../../docs/gateway-routes-guidance-details.md#artifacts). |
 | **Suggestions** (`/api/suggestions`) | `GET /config`; `POST /threads/{id}/suggestions`. [Details](../../docs/gateway-routes-guidance-details.md#suggestions). |
 | **Input Polish** (`/api/input-polish`) | `POST /` - rewrite a composer draft; leaves runs, messages and thread state unchanged. [Details](../../docs/gateway-routes-guidance-details.md#input-polish). |
-| **Own Words** (`/api/agent-instances/instructions`) | `POST /` - instructions from the creator's words. Stores nothing and never logs the words. [Details](../../docs/gateway-routes-guidance-details.md#own-words). |
+| **Own Words** (`/api/agent-instances/instructions`) | `POST /` - instructions from the creator's words. Behind `synth_start`; put such a route under `once_open.OnceOpen`. Stores nothing and never logs the words. [Details](../../docs/gateway-routes-guidance-details.md#own-words). |
 | **Thread Runs** (`/api/threads/{id}/runs`) | Create, stream, wait, regenerate and edit-regenerate prepare, history, cancel, join, events, workspace changes, archives, messages and token usage. [Every route and its rules](../../docs/gateway-routes-guidance-details.md#thread-runs). |
 | **Feedback** (`/api/threads/{id}/runs/{rid}/feedback`) | `PUT /` - upsert feedback; `DELETE /` - delete user feedback; `POST /` - create feedback (409 if the user already rated this run; use `PUT` to change it); `GET /` - list feedback; `GET /stats` - aggregate stats; `DELETE /{fid}` - delete specific |
 | **Runs** (`/api/runs`) | `POST /stream`, `/wait` - stateless runs requiring `runs:create`; optional body `thread_id` is owner-checked. Scheduled-task create/update/resume/trigger also require `threads:write` plus `runs:create`. `GET /{rid}/messages`, `/feedback` - run messages/feedback |
@@ -145,6 +145,7 @@ multi-worker deployments require `run_events.backend: db`: [details](../../docs/
 - `RunManager.cancel()` preserves the `CancelOutcome` enum; an accepted cancel cannot be overwritten by a later success. [Cancellation](../../docs/run-manager-guidance-details.md#cancellation-and-replacement).
 - An owner that cannot confirm its lease is fenced from further writes; recovery claims stale rows with `RunStore.claim_for_takeover()`, not `update_status()`. [Leases](../../docs/run-manager-guidance-details.md#ownership-leases-and-takeover).
 - New operation kinds go through `RunStore.create_thread_operation_atomic()` and `RunManager.reserve_thread_operation()`, never another lock or metadata marker; Gateway checkpoint mutations outside run execution use `services.reserve_checkpoint_write()`. [Thread operations](../../docs/run-manager-guidance-details.md#thread-operations-and-checkpoint-writes).
+- Thread DELETE keeps the owner row if checkpoints can't be deleted; a checkpoint's agent binding comes from the source checkpoint, never request metadata.
 - Only a confirmed disconnect or cancellation applies `on_disconnect`; keep the harness independent of Gateway. [Stream bridge and recovery](../../docs/run-manager-guidance-details.md#stream-bridge-and-recovery).
 - Never pass a raw `Idempotency-Key` to `RunManager`'s process-wide index; reuse requires matching input, assistant and conversation references. [Idempotency keys](../../docs/run-manager-guidance-details.md#idempotency-keys).
 - Run details, cancellation and stream routes recheck the scoped owner on cache hits too; both waits recheck synth access around reads. [Access](../../docs/run-manager-guidance-details.md#stream-and-wait-access).
