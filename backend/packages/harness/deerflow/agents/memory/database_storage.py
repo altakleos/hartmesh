@@ -10,7 +10,7 @@ Order of the locks of a write, as the removal of an account takes them: the pers
 account, shared; the synth, if it is about what they have with one, shared; the row of
 the main chat's memory; the memory's own.
 
-Nobody's memory is here yet: ``kept_in_database`` says where people's memories are.
+``kept_in_database`` says where people's memories are.
 """
 
 from __future__ import annotations
@@ -20,18 +20,19 @@ import functools
 import logging
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, wait
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import delete, func, select, type_coerce
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory import database_pool
+from deerflow.agents.memory import database_pool, memory_files
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import ByUse, Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
@@ -50,10 +51,10 @@ from deerflow.agents.memory.clearings import not_older
 from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, MemoryUnavailable, give_back, pool_of
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn
 from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
+from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses, memory_words
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.engine import bring_schema_up_to_date
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingPendingRow, MemoryClearingRow, memory_name, read_now
@@ -65,10 +66,11 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON
 
+if TYPE_CHECKING:
+    from deerflow.agents.memory.with_synth_storage import WithSynthStorage
+
 logger = logging.getLogger(__name__)
 
-# Not before what lies in files is moved here.
-PEOPLE_MOVED = False
 # A use is a hint for later: its note gives up its place in the pool after this.
 _USE_SECONDS = 0.5
 # Between an item's id and the name of the memory it is in; no id and no agent's name has this sign.
@@ -84,16 +86,17 @@ def kept_in_database(memory: MemoryConfig, database: DatabaseConfig) -> bool:
     """
     from deerflow.agent_instances.memory import _settings_keep_instance_memory
 
-    return PEOPLE_MOVED and database.backend in ("sqlite", "postgres") and _settings_keep_instance_memory(memory)
+    return database.backend in ("sqlite", "postgres") and _settings_keep_instance_memory(memory)
 
 
 def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
     """The host hook that gives the default backend this storage; empty where people's memories are in files."""
-    if not PEOPLE_MOVED:
-        return {}  # Without a look at the settings of the database, which a program may not have.
     from deerflow.config.app_config import get_app_config
 
-    database = get_app_config().database
+    try:
+        database = get_app_config().database
+    except FileNotFoundError:
+        return {}  # Standalone use with no installation settings.
     if not kept_in_database(memory, database):
         _say_files(database.backend)
         return {}
@@ -112,8 +115,6 @@ def people_in_database() -> bool:
 
     Without settings it is files. Settings that are there but cannot be read raise.
     """
-    if not PEOPLE_MOVED:
-        return False
     from deerflow.config.app_config import get_app_config
 
     try:
@@ -181,10 +182,8 @@ class PeoplesMemories:
 
         def admitted(session: Session) -> T:
             require_account(session, user_id, hold=True)
-            if with_synth is not None:
-                status = session.scalar(select(AgentInstanceRow.status).where(AgentInstanceRow.id == with_synth).with_for_update(read=True))
-                if status in (None, "deleted"):
-                    raise MemoryOwnerGone("Nothing more is remembered with this synth")
+            if with_synth is not None and not memory_items.hold_synth(session, with_synth):
+                raise MemoryOwnerGone("Nothing more is remembered with this synth")
             return work(session)
 
         self._prepare()
@@ -260,6 +259,23 @@ def _memory(user_id: str, agent_name: str | None) -> Memory:
     if agent_name is not None:
         validate_agent_name(agent_name)
     return of_person(user_id, agent_name)
+
+
+def clear_rows(session: Session, user_id: str, agent_name: str | None) -> None:
+    """After holding the account, give the cleared memories new names and remove their items together."""
+    if agent_name is None:
+        for row in memory_items.clear_person(session, user_id):
+            row.number += 1
+            _now(row, "cleared_at")
+            if row.agent_name == WHOLE:
+                row.files = memory_files.CLEARED_ALL
+        return
+    held = memory_items.lock(session, _memory(user_id, agent_name))
+    held.row.number += 1
+    _note_cleared(session, held)
+    if held.row.files != memory_files.CLEARED_ALL:
+        held.row.files = memory_files.MOVED
+    memory_items.clear(session, held)
 
 
 def other_memory(item_id: str) -> str | None:
@@ -355,7 +371,7 @@ class _Starts:
             if (error := batch.result.exception()) is not None:
                 raise copy.copy(error)
             result = batch.result.result()
-        return Stored(result.memory, result.items, result.cleared, dict(result.earlier), result.others, batch.turn, batch.by_use)
+        return Stored(result.memory, result.items, result.cleared, dict(result.earlier), result.others, turn=batch.turn, by_use=batch.by_use)
 
 
 class DatabaseMemoryStorage(ItemStorage):
@@ -388,6 +404,12 @@ class DatabaseMemoryStorage(ItemStorage):
         if not self._closed:
             self._closed = True
             give_back(self._people.pool)
+
+    def with_synth(self, user_id: str, instance_id: str, *, changes: bool = False) -> WithSynthStorage:
+        """What this person has with this synth, for them alone; to be read, and with *changes* changed or cleared."""
+        from deerflow.agents.memory.with_synth_storage import WithSynthStorage
+
+        return WithSynthStorage(self._config, self._people, user_id, instance_id, changes=changes)
 
     # --- what ``ItemStorage`` asks --------------------------------------------------------
 
@@ -446,7 +468,7 @@ class DatabaseMemoryStorage(ItemStorage):
         def store(session: Session) -> Any:
             people = memory_items.hold_accounts(session, accounts)
             held = memory_items.lock(session, memory)._replace(people=people, among_all=among_all)
-            if other and memory_items.is_going(session, memory):
+            if (other or self._typed and memory.agent_name) and memory_items.is_going(session, memory):
                 raise KeyError(agent_name)
             _require_not_cleared(session, user_id)
             self._require_not_deleted(session, held)
@@ -484,7 +506,7 @@ class DatabaseMemoryStorage(ItemStorage):
         memory, among_all = self._allowed(user_id, agent_name), to_learn and (self._reads_others or self._typed)
 
         def read(session: Session) -> tuple[dict[str, Any], Sequence[Any]]:
-            if _account_gone(session, user_id):
+            if _account_gone(session, user_id) or self._typed and memory.agent_name and memory_items.is_going(session, memory):
                 return create_empty_memory(), []
             # A change between these reads must leave the import with the earlier revision.
             document = memory_items.document_without_items(memory_items.read_state(session, memory))
@@ -556,15 +578,60 @@ class DatabaseMemoryStorage(ItemStorage):
             there, plain, agent_name = self._where(item_id, user_id, agent_name)
         except KeyError:
             return None
-        if there is self:
+        if there is self and not (self._typed and memory_name(agent_name)):
             return super().read_item(plain, agent_name=agent_name, user_id=user_id)
-        row, memory = memory_items.MemoryItemRow, there._item_of
+        row, memory = memory_items.MemoryItemRow, there._item_of or self._allowed(user_id, agent_name)
         this = (row.agent_name == memory.agent_name, row.id.in_(memory_items.findable(plain)))
         found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True), user_id=user_id)
         return self.as_shown(self._named_by(*found[0])) if found else None
 
     def _listed(self, agent_name: str | None, user_id: str) -> Sequence[Any]:
         return self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)
+
+    def agent_memories(self, user_id: str) -> list[str]:
+        """The custom agents with items to include in this person's account download."""
+        if not self._typed:
+            raise MemoryNotTheirs("An account download requires the person's own memory.")
+        memory = self._allowed(user_id, None)
+        agent = memory_items.MemoryItemRow.agent_name
+        asked = select(agent).where(memory_items.all_of(memory), agent != WHOLE).distinct().order_by(agent)
+        return self._people.read(lambda session: list(session.scalars(asked)), user_id=user_id)
+
+    def page(self, *, before, search, limit, agent_name=None, user_id=None):
+        """A person's page lists their main chat and custom agents together unless they name one."""
+        if not self._typed or memory_name(agent_name) != WHOLE:
+            if self._typed and self._people.read(lambda session: memory_items.is_going(session, self._allowed(user_id, agent_name)), user_id=user_id):
+                return MemoryPage(limit=self._config.max_facts)
+            return super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+        memory = self._allowed(user_id, agent_name)
+        most, query = self._config.max_facts, searched(search)
+
+        def address(row):
+            return f"{row.id}{_IN}{row.agent_name}" if row.agent_name else row.id
+
+        def read(session):
+            row = memory_items.MemoryItemRow
+            if query:
+                return [], session.execute(select(row.n, row.id, row.agent_name, row.made_at, row.text, row.expires_at, row.by_hand).where(memory_items.all_of(memory))).all()
+            return memory_items.person_page_counts(session, memory), memory_items.person_page_rows(session, memory, before=before, limit=limit + 1)
+
+        counts, rows = self._people.read(read, user_id=user_id)
+        if query:
+            total = len(rows)
+            lasting = Counter(row.agent_name for row in rows if row.expires_at is None)
+            typed = Counter(row.agent_name for row in rows if row.expires_at is None and row.by_hand)
+            full = [(agent or None, typed[agent] == number) for agent, number in sorted(lasting.items()) if number >= most]
+            entries = (Entry(row.made_at, row.n, address(row), row.text) for row in rows)
+            page, found, after = cut(entries, before=before, query=query, limit=limit)
+            numbers = [entry.order for entry in page]
+            rows = self._people.read(lambda session: memory_items.person_page_rows(session, memory, before=None, limit=limit, numbers=numbers), user_id=user_id) if numbers else []
+        else:
+            total = sum(number for _, number, _, _ in counts)
+            full = [(agent or None, manual == kept) for agent, _, kept, manual in counts if kept >= most]
+            found, more, rows = total, len(rows) > limit, rows[:limit]
+            after = mark_of(rows[-1].made_at, address(rows[-1])) if more else None
+        items = [self.as_shown(item) for item in memory_items.items_of(rows, whole=True)]
+        return MemoryPage(items=items, found=found, total=total, limit=most, full=bool(full), only_by_hand=(None, True) in full, next=after, agents=[row.agent_name or None for row in rows], full_agents=full)
 
     # --- the whole memory -----------------------------------------------------------------
 
@@ -644,10 +711,7 @@ class DatabaseMemoryStorage(ItemStorage):
         memory = _memory(user_id, agent_name)
 
         def clear(session: Session) -> dict[str, Any]:
-            held = memory_items.lock(session, memory)
-            held.row.number += 1
-            _note_cleared(session, held)
-            memory_items.clear(session, held)
+            clear_rows(session, user_id, agent_name)
             return memory_items.read_document(session, memory)
 
         return self._cleared(user_id, clear, agent_name)
@@ -657,9 +721,7 @@ class DatabaseMemoryStorage(ItemStorage):
         """Forget everything of this person's, what they have with a synth included."""
 
         def clear(session: Session) -> dict[str, Any]:
-            for row in memory_items.clear_person(session, user_id):
-                row.number += 1
-                _now(row, "cleared_at")
+            clear_rows(session, user_id, None)
             return memory_items.read_document(session, of_person(user_id))
 
         return self._cleared(user_id, clear)
@@ -671,6 +733,8 @@ class DatabaseMemoryStorage(ItemStorage):
 
         document = self._people.empty(user_id, clear, of_deleted=of_deleted)
         self._people.pool.checkpoint()
+        # Those that could not be moved, and those that are still to be.
+        memory_files.remove(self._config, user_id, agent_name)
         return document
 
     @_of_somebody

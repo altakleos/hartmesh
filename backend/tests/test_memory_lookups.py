@@ -84,6 +84,15 @@ def test_a_run_that_looks_nothing_up_is_saved_as_it_was() -> None:
     assert not lookups.apart
 
 
+def test_a_run_whose_thinking_stays_apart_needs_no_tool_for_it() -> None:
+    lookups, message = RunLookups(shown=False), _saved("claude", 1, "Bus 12.")
+    lookups.apart = True
+    saved = lookups.take(message)
+    assert without_thinking(message).content == saved.content != message.content and SHOWN_THINKING_KEY not in saved.additional_kwargs
+    # The run's own model goes on with what it thought.
+    assert lookups.restore([saved])[0].content == message.content
+
+
 def test_without_the_hosts_tools_nothing_is_a_lookup() -> None:
     @tool("memory_search")
     def theirs(query: str) -> str:

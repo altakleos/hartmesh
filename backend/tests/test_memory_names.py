@@ -11,7 +11,7 @@ from _named_memory_backend import NamedMemoryBackend
 from langchain_core.messages import AIMessage, HumanMessage
 
 from deerflow.agents.memory import MemoryManager, MemoryManagerError, MemoryNotRemoved, get_memory_manager, reset_memory_manager
-from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName, _scan_backends
+from deerflow.agents.memory.manager import InstanceMemoryName, PersonInstanceMemoryName, PersonMemoryName, _scan_backends
 from deerflow.agents.memory.names import memory_text
 from deerflow.config.memory_config import MemoryConfig, get_memory_config, set_memory_config
 
@@ -38,6 +38,8 @@ def said(*texts):
         (InstanceMemoryName(BOT), f"{BOT}.bot.1"),
         (InstanceMemoryName(BOT, 1), f"{BOT}.bot.1"),
         (InstanceMemoryName(BOT, 7), f"{BOT}.bot.7"),
+        (PersonInstanceMemoryName("alice", BOT), f"alice.with.{BOT}.0"),
+        (PersonInstanceMemoryName("A_1-b", BOT, 4), f"A_1-b.with.{BOT}.4"),
     ],
 )
 def test_the_text_of_a_name(name, text):
@@ -70,8 +72,8 @@ def test_a_subclass_of_str_gives_the_text_of_the_string_it_holds():
 
 def test_no_two_memories_have_one_text():
     # Account ids and agent names that look like the other parts of a text.
-    accounts = ["a", "A", "main", "agent", "bot", "default", "__default__", "0", "1", "-", "_", "a-main-1", "a_agent_x_0", "lead-agent", BOT]
-    agents = [None, "__default__", "a", "A", "main", "agent", "bot", "default", "0", "1", "-", "lead-agent", BOT]
+    accounts = ["a", "A", "main", "agent", "bot", "with", "default", "__default__", "0", "1", "-", "_", "a-main-1", "a_agent_x_0", "lead-agent", BOT]
+    agents = [None, "__default__", "a", "A", "main", "agent", "bot", "with", "default", "0", "1", "-", "lead-agent", BOT]
     numbers = [None, 0, 1, 2, 10, 11, 100]
     memories: dict[str, set[tuple]] = {}
     for account, agent, number in product(accounts, agents, numbers):
@@ -79,6 +81,8 @@ def test_no_two_memories_have_one_text():
         memories.setdefault(memory_text(PersonMemoryName(account, agent, number)), set()).add((account, where, number or 0))
     for number in (None, 1, 2, 10, 11, 100):
         memories.setdefault(memory_text(InstanceMemoryName(BOT, number)), set()).add((BOT, "instance", number or 1))
+    for account, number in product(accounts, numbers):
+        memories.setdefault(memory_text(PersonInstanceMemoryName(account, BOT, number)), set()).add((account, ("with", BOT), number or 0))
     assert all(len(meant) == 1 for meant in memories.values()), {text: meant for text, meant in memories.items() if len(meant) > 1}
     assert len({next(iter(meant)) for meant in memories.values()}) == len(memories)
     # A first name of a main chat is the account's id; no other text is an account's id.
@@ -94,6 +98,9 @@ def test_no_two_memories_have_one_text():
         *(PersonMemoryName("alice", agent, number) for agent in (None, "helper") for number in (-1, True, False, 1.0, "1")),
         *(InstanceMemoryName(value) for value in ("", "*", "a.b", BOT[:-1], BOT + "0", BOT + "\n", BOT.upper(), "g" * 32, None)),
         *(InstanceMemoryName(BOT, number) for number in (0, -1, True, 1.0, "1")),
+        *(PersonInstanceMemoryName(value, BOT) for value in ("", "a.b", None)),
+        *(PersonInstanceMemoryName("alice", value) for value in ("", "helper", BOT.upper(), None)),
+        *(PersonInstanceMemoryName("alice", BOT, number) for number in (-1, True, "1")),
         None,
         "alice",
         ("alice", None),

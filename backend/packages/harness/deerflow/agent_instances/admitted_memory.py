@@ -22,8 +22,9 @@ from typing import Any, ClassVar
 from langchain_core.messages import BaseMessage, HumanMessage
 from pydantic import PrivateAttr
 
+from deerflow.agent_instances import person_memory
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryReadError, context_query_kwargs
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryReadError, PersonInstanceMemoryName, context_query_kwargs
 from deerflow.utils.messages import SENDER_ID_KEY, SENDER_NAME_KEY
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,13 @@ def with_senders(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
     return [_labelled(message) if isinstance(message, HumanMessage) else message for message in messages]
 
 
+def _name(held: Any) -> InstanceMemoryName | PersonInstanceMemoryName:
+    """What the admitted memory is called now: the instance's own, or its person's with it."""
+    if held.memory.user_id:
+        return PersonInstanceMemoryName(held.memory.user_id, held.memory.instance_id, held.row.number)
+    return InstanceMemoryName(held.memory.instance_id, held.row.epoch)
+
+
 class AdmittedMemory(MemoryManager):
     """An instance's memory, for whoever it was bound for by ``InstanceMemory``. Its calls are made off the event loop."""
 
@@ -109,8 +117,7 @@ class AdmittedMemory(MemoryManager):
 
     def admitted(self, *, write: bool = False) -> MemoryManager:
         """Check everything, then give the backend's manager for one call. Raises ``AgentDenied`` if a check refuses it."""
-        epoch = self._service.admit(self._scope, write=write, operation=lambda _session, held: held.row.epoch)
-        name = InstanceMemoryName(self._scope.instance.id, epoch)
+        name = self._service.admit(self._scope, write=write, operation=lambda _session, held: _name(held))
         return self._backend.bind(write=name if write else None, read=(name,))
 
     def admitted_call(self, operation: str, *, write: bool = False) -> Callable[..., Any]:
@@ -123,8 +130,11 @@ class AdmittedMemory(MemoryManager):
         return getattr(self if operation in ("clear_memory", "import_memory") else manager, operation)
 
     def _to_read(self) -> MemoryManager:
+        return self._reading(self.admitted)
+
+    def _reading(self, admitted: Callable[[], Any]) -> Any:
         try:
-            return self.admitted()
+            return admitted()
         except AgentDenied:
             raise
         except Exception as error:  # noqa: BLE001 -- whatever it was, nothing was read
@@ -155,6 +165,39 @@ class AdmittedMemory(MemoryManager):
     def get_context(self, user_id, *, agent_name=None, thread_id=None, query=None) -> str:
         manager = self._to_read()
         return manager.get_context(user_id, agent_name=agent_name, thread_id=thread_id, **context_query_kwargs(manager.get_context, query))
+
+    def _names_to_read(self, with_person):
+        """Admit both memories together. A missing state means the run reads only its own."""
+        execution = self._scope.execution
+
+        def names(session, held):
+            state = person_memory.state_in(session, execution) if with_person else None
+            return _name(held), state
+
+        own, state = self._reading(lambda: self._service.admit(self._scope, write=False, operation=names))
+        theirs = None if state is None else PersonInstanceMemoryName(execution.requester.subject_id, execution.instance.id, state.number)
+        return own, theirs, state
+
+    def look_up_with_person(self, query, limit):
+        """The service ranks the memories in one request, identifying the source of each hit."""
+        own, theirs, _ = self._names_to_read(True)
+        if theirs is None:
+            facts = self._backend.bind(write=None, read=(own,)).look_up(query, limit)
+            return [(fact, False) for fact in facts], False
+        facts = self._backend.search_memories(query, [own, theirs], top_k=limit)
+        if any(fact.get("memory") not in (own, theirs) for fact in facts):
+            raise MemoryReadError("The memory could not be read.")
+        return [(fact, fact["memory"] == theirs) for fact in facts], False
+
+    def contexts(self, user_id, *, agent_name=None, query=None, with_person=False):
+        """The two texts and the state of the person's memory, if this run may use it."""
+        own, theirs, state = self._names_to_read(with_person)
+
+        def text_of(name):
+            manager = self._backend.bind(write=None, read=(name,))
+            return manager.get_context(user_id, agent_name=agent_name, **context_query_kwargs(manager.get_context, query))
+
+        return text_of(own), text_of(theirs) if theirs is not None else "", state
 
     async def aget_context(self, user_id, *, agent_name=None, thread_id=None, query=None) -> str:
         return await asyncio.to_thread(self.get_context, user_id, agent_name=agent_name, thread_id=thread_id, query=query)

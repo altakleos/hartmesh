@@ -23,10 +23,12 @@ from deerflow.agent_instances.memory import instance_memory_service
 from deerflow.agent_instances.owner_gate import require_owner
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agents.memory import reach
-from deerflow.agents.memory.manager import QUESTION_CHARS, InstanceMemoryName, PersonMemoryName
+from deerflow.agents.memory.manager import QUESTION_CHARS, InstanceMemoryName, PersonInstanceMemoryName, PersonMemoryName
 from deerflow.agents.memory.removals import takes_names
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.agents_config import validate_agent_name
+from deerflow.config.paths import make_safe_user_id
+from deerflow.persistence.memory_clearings import numbers_with
 from deerflow.persistence.memory_item_fields import for_run
 from deerflow.spaces.contract import InvalidPrincipal, SpaceDenied
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -56,7 +58,8 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
     """The facts that match ``query`` in the memories named, ranked across them all.
 
     ``agents`` is the host's ``AgentInstances``, ``actor`` the person who asks and
-    ``memories`` a list of ``PersonMemoryName`` and ``InstanceMemoryName``. Raises
+    ``memories`` a list of ``PersonMemoryName``, ``InstanceMemoryName`` and
+    ``PersonInstanceMemoryName``, which is always the actor's own. Raises
     ``MemorySearchRefused`` for the whole call when one of them is not the person's
     to read, and whatever went wrong when a memory cannot be read: never a part of
     the answer. Of a longer ``query`` the first ``QUESTION_CHARS`` count. Raises
@@ -109,22 +112,25 @@ async def _on_a_search_thread(call):
 async def _by_name(agents, backend, query, names, top_k, category, actor, instance_ids):
     """Ask a backend that takes names; a result's ``memory`` is again what the caller named."""
     agent_names = [_agent(name.agent_name) for name in names if isinstance(name, PersonMemoryName)]
+    with_synths = {name.instance_id for name in names if isinstance(name, PersonInstanceMemoryName)}
 
     async def now():
         """The names the memories have now. Binding an instance's admits it as the instance now is."""
         persons = await await_drained(reach.person_names(actor.subject_id, agent_names)) if agent_names else []
+        numbers = await await_drained(_numbers_with(agents, actor, with_synths)) if with_synths else {}
+        theirs = {instance_id: PersonInstanceMemoryName(make_safe_user_id(actor.subject_id), instance_id, number) for instance_id, number in numbers.items()}
         instances = {}
         for instance_id in instance_ids:
             storage = await await_drained(instance_memory_service(agents).bind(actor=actor, instance_id=instance_id))
             instances[instance_id] = InstanceMemoryName(instance_id, storage.scope.epoch)
-        return persons, instances
+        return persons, theirs, instances
 
     # Every memory is admitted before anything is sent.
-    sent = persons, instances = await now()
+    sent = persons, theirs, instances = await now()
     persons = iter(persons)
     used = {}
     for name in names:
-        used.setdefault(next(persons) if isinstance(name, PersonMemoryName) else instances[name.instance_id], name)
+        used.setdefault(next(persons) if isinstance(name, PersonMemoryName) else (theirs if isinstance(name, PersonInstanceMemoryName) else instances)[name.instance_id], name)
     # A service can be slow to answer, so not on the few threads of the searches.
     answer = await asyncio.to_thread(backend.search_memories, query, list(used), top_k, category=category)
     if await now() != sent:
@@ -150,9 +156,13 @@ async def _admitted(agents, actor, names):
             failures.append(exc)
 
     instances = set()
+    if with_synths := {name.instance_id for name in names if isinstance(name, PersonInstanceMemoryName) and _is_theirs_with(name, actor)}:
+        await look(_exist(agents, actor, with_synths))
     for name in names:
         if isinstance(name, InstanceMemoryName) and isinstance(name.instance_id, str) and _INSTANCE_ID.fullmatch(name.instance_id):
             instances.add(name.instance_id)
+        elif isinstance(name, PersonInstanceMemoryName) and _is_theirs_with(name, actor):
+            continue
         elif not _is_own(name, actor):
             refusals.append(AgentDenied("Not a memory of this person"))
 
@@ -190,6 +200,25 @@ def _is_own(name, actor) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _is_theirs_with(name, actor) -> bool:
+    """Whether this is what the person who asks has with a synth. Their access to it makes no difference, and nobody else is let in."""
+    return name.user_id == actor.subject_id and isinstance(name.instance_id, str) and _INSTANCE_ID.fullmatch(name.instance_id) is not None
+
+
+async def _numbers_with(agents, actor, instance_ids) -> dict[str, int]:
+    async with agents._sf() as session:
+        found = await numbers_with(session, actor.subject_id, instance_ids)
+    if found.keys() != set(instance_ids):
+        raise AgentDenied("No such synth any more")
+    return found
+
+
+async def _exist(agents, actor, instance_ids) -> None:
+    if not reach.keeps_with_synths(await run_file_io(reach.installation)):
+        raise AgentDenied("People have no memory with a synth under these settings")
+    await _numbers_with(agents, actor, instance_ids)
 
 
 def _instance_backend():

@@ -1667,6 +1667,13 @@ class DeerFlowClient:
         manager = self._own_memory()
         return manager.get_memory(user_id=get_effective_user_id(), **self._memory_scope_kwargs(manager))
 
+    def memory_for_display(self) -> int | dict:
+        """The count across personal memories, or the document where a summary is available."""
+        manager = self._own_memory()
+        if getattr(manager, "shows_items", False) is True:
+            return manager.page(user_id=get_effective_user_id(), limit=1).total
+        return self.get_memory()
+
     def export_memory(self) -> dict:
         """Export current memory data for backup or transfer."""
         manager = self._own_memory()

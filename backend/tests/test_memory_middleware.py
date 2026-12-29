@@ -186,3 +186,23 @@ def test_after_agent_queues_memory_under_runtime_user(monkeypatch):
     # on a Timer thread that inherits no ContextVars -- always gets a real one
     # captured at enqueue time rather than a None it would have to guard.
     assert call.kwargs["trace_id"]
+
+
+def test_where_replies_do_not_teach_only_what_people_wrote_is_handed_over():
+    from deerflow.utils.messages import own_messages_for_memory
+
+    own = _imported_then_own()[2:]
+    assert [message.type for message in own_messages_for_memory(own)] == ["human", "ai"]
+    [left] = own_messages_for_memory(own, None, False)
+    # It is no copy of somebody else's conversation, and nothing says so.
+    assert left is own[0] and FOLLOWS_IMPORTED_HISTORY_KEY not in left.additional_kwargs
+    assert len(own_messages_for_memory(_imported_then_own(), "share", False)) == 1
+
+
+def test_the_states_mark_decides_what_a_run_hands_over(monkeypatch):
+    manager = MagicMock()
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
+    middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True))
+    for mark, handed in ((True, ["human"]), (None, ["human", "ai"])):
+        middleware.after_agent({"messages": _imported_then_own()[2:], "replies_do_not_teach": mark}, Runtime(context={"thread_id": "own", "user_id": "u"}))
+        assert [message.type for message in manager.add.call_args.args[1]] == handed

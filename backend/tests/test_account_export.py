@@ -395,6 +395,37 @@ async def test_memory_schedules_and_agents_come_as_their_definitions(tmp_path, m
     assert json.loads(entries["scheduled-tasks.json"]) == [SCHEDULE]
     assert json.loads(entries["agents.json"]) == deployment.agents[A_ID]
     assert json.loads(entries["agents/analyst/memory.json"]) == deployment.memory[(A_ID, "analyst")]
+    assert "synth-memories" not in entries["README.md"].decode()
+
+
+@pytest.mark.anyio
+async def test_what_a_person_has_with_each_synth_is_a_file_of_its_own_and_a_named_synth_is_asked_for_again(tmp_path, monkeypatch) -> None:
+    deployment = _Deployment(tmp_path, monkeypatch)
+    await _two_people(deployment)
+    documents = {"kiln": {"synth_id": "kiln", "synth_name": "Kiln", "facts": [{"content": "Bakes on Fridays"}]}, "lost": {"synth_id": "lost", "facts": [{"content": "Likes red clay"}]}}
+    asked = []
+
+    async def document(user_id, synth_id):
+        if synth_id == "broken":
+            raise RuntimeError("cannot be read")
+        return documents.get(synth_id)
+
+    async def synths_with(user_id):
+        return [*documents, "broken", "empty"] if user_id == A_ID else []
+
+    async def access(job):
+        asked.append(job.telegram_synths)
+
+    monkeypatch.setattr("deerflow.agents.memory.reach.synths_with", synths_with)
+    monkeypatch.setattr(account_export, "synth_memory_export_document", document)
+    monkeypatch.setattr(deployment.service, "_validate_synth_access", access)
+    job = await deployment.export(PERSON_A)
+    entries = _archive(job)
+    assert {name: json.loads(entry) for name, entry in entries.items() if name.startswith("synth-memories/")} == {f"synth-memories/{synth}/memory.json": found for synth, found in documents.items()}
+    assert _skipped(job) == {"synth-memories/broken/memory.json": "unreadable"}
+    assert "synth-memories/<synth ID>/memory.json" in entries["README.md"].decode()
+    # Whoever loses access before the download doesn't get the name; one that isn't named needs no access.
+    assert asked[-1] == {"kiln"}
 
 
 @pytest.mark.anyio

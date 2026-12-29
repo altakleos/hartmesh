@@ -235,8 +235,21 @@ class InstanceMemoryName:
     number: int | None = None
 
 
-# Neither kind can cover a group of memories; ask with a list of names instead.
-MemoryName = PersonMemoryName | InstanceMemoryName
+@dataclass(frozen=True)
+class PersonInstanceMemoryName:
+    """The name of what one person and one persistent instance have between them alone.
+
+    It is the person's memory, whoever owns the instance, and in no answer about the
+    person's others. ``number`` as in :class:`PersonMemoryName`.
+    """
+
+    user_id: str
+    instance_id: str
+    number: int | None = None
+
+
+# No kind can cover a group of memories; ask with a list of names instead.
+MemoryName = PersonMemoryName | InstanceMemoryName | PersonInstanceMemoryName
 
 
 class MemoryNotRemoved(MemoryManagerError):
@@ -264,7 +277,7 @@ class MemoryItemAnswer:
 
 
 #: What a memory is to the run that may read it (``reach.readable``).
-OWN, OTHERS = "own", "others"
+OWN, OTHERS, WITH_PERSON = "own", "others", "with_person"
 
 
 # On the messages a run hands over to be learned, if it read its own memory only.
@@ -279,6 +292,8 @@ def reads_others(sender_kind: Any) -> bool:
 class Readable(NamedTuple):
     """What a run may read. ``OWN``: the memory *name*, which is its own. ``OTHERS``: the person's other
     memories, their main chat's and those of their custom agents, whichever there are beside *name*.
+    ``WITH_PERSON``: what the person of an instance's run has with it alone; whether that run may
+    have it is asked again at every use.
     """
 
     kind: str

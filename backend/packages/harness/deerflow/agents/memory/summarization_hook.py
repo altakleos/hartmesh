@@ -36,7 +36,7 @@ def memory_flush_hook(event: SummarizationEvent, pii_redaction_config: PiiRedact
     learning = to_learn_sync(event.runtime, event.messages_to_summarize, user_id=user_id, agent_name=event.agent_name, conversation=event.conversation, clearing_read=event.clearing)
     if learning is None:
         return
-    messages = own_messages_for_memory(learning.messages, event.imported_history)
+    messages = own_messages_for_memory(learning.messages, event.imported_history, event.replies_teach)
     if not messages:
         return
     event = dataclasses.replace(event, conversation=tuple(learning.conversation))
@@ -68,7 +68,7 @@ def _redact_in_order(messages: list, event: SummarizationEvent, pii_redaction_co
         if len(going) != len(messages):
             going = {}  # Two share an id, or one has none: by id, one could be taken for another.
         # The very messages that go: what is added to a copied conversation can differ between the two lists.
-        ordered = [going.get(message.id, message) for message in own_messages_for_memory(list(event.conversation), event.imported_history)]
+        ordered = [going.get(message.id, message) for message in own_messages_for_memory(list(event.conversation), event.imported_history, event.replies_teach)]
         conversation = redact_queued_messages(ordered, pii_redaction_config)
     except Exception:
         logger.warning("The order of a compacted conversation is not known to the memory (thread=%s)", event.thread_id, exc_info=True)

@@ -5,7 +5,9 @@ host keeps a note of what is in that message, by hashes. At each start of a run
 ``ConversationCopy.holds`` compares the note with the memory, by one small statement:
 
 - a synth's memory in rows: each item in the copy by its text, the memory's epoch, and
-  whether somebody new writes here. The same for one in a service, by its epoch alone;
+  whether somebody new writes here. The same for one in a service, by its epoch alone.
+  For a run that may use what the synth has with its person alone, that memory too, and
+  whether the run still may, in the same statement;
 - a person's memory in rows: each item in the copy, also those of the person's other
   memories, whether the run may still read these at all, and whether its own was cleared;
 - a person's memory anywhere else: only whether it was cleared.
@@ -27,8 +29,9 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage
 
+from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.conversations import AgentExecution
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Note, out_of_date, same_items
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Note, first_lines, from_working_with, out_of_date, same_items
 from deerflow.agents.memory.clearings import clearing_for_copy, installation_takes_names
 from deerflow.agents.memory.manager import OWN, MemoryManager, current_memory_execution
 from deerflow.config.memory_config import MemoryConfig
@@ -41,6 +44,8 @@ from deerflow.utils.messages import SENDER_ID_KEY, SENDER_KIND_KEY, SENDER_KIND_
 _SETTLED_AFTER = timedelta(minutes=2)
 # Before the name of a memory whose items are not in rows. Once they are, it has another name, and the copy is made anew.
 _WHOLE = "~"
+# How much a service may give of what a synth has with one person, beside the text of the synth's own memory.
+_CHARS_OF_PERSON = 1200
 
 
 def _writers(messages: Iterable[BaseMessage]) -> dict[str, str]:
@@ -79,32 +84,45 @@ class ConversationCopy:
     same: bool = False
     #: A read was begun and did not end.
     unread: bool = False
+    #: The text has something of what the synth has with the person of the run; nothing of the synth's own beside it.
+    of_person: bool = False
+    of_person_only: bool = False
     _marks: dict[str, str] = field(default_factory=dict)
 
     # ── A synth's memory ─────────────────────────────────────────────────
 
     def _look_at_synth(self, old: Note | None) -> tuple[str, ...]:
+        from deerflow.agent_instances import person_memory
         from deerflow.agent_instances.memory import instance_memory_service
+        from deerflow.agents.memory import reach
 
         named = installation_takes_names()
         if self.tool_mode and not named:
             # The run looks for the items itself, so its copy is made from no memory.
             return out_of_date(old, {}, memories=(), writers=(), cleared={})
         service, memory = instance_memory_service(self.execution.authority.instances), self.execution.instance.id
-        name = _WHOLE + memory if named else memory
-        ids = [held.id for held in old.items if held.memory == name] if old and not named else []
-        epoch, rows = service.look_at_copy(self.execution, ids)
+        name, theirs = (_WHOLE + memory, _WHOLE + person_memory.note_name(memory)) if named else (memory, person_memory.note_name(memory))
+        ids, of_theirs = ([held.id for held in old.items if held.memory == one] if old and not named else [] for one in (name, theirs))
+        if reach.may_have_persons(self.execution):
+            found = service.look_at_both(self.execution, ids, of_theirs)
+        else:
+            found = person_memory.Held(*service.look_at_copy(self.execution, ids))
+        cleared = {name: str(found.epoch), **({theirs: person_memory.mark(found.state)} if found.state else {})}
+        rows = {(one, row.id): row for one, there in ((name, found.items), (theirs, found.theirs)) for row in there}
         reasons = out_of_date(
             old,
-            {(name, row.id): row.text for row in rows},
-            memories=(name,),
+            {key: row.text for key, row in rows.items()},
+            memories=tuple(cleared),
             writers=() if named else self.writers,
-            cleared={name: str(epoch)},
-            avoid={(name, row.id): row.avoid for row in rows if row.avoid},
+            cleared=cleared,
+            avoid={key: row.avoid for key, row in rows.items() if row.avoid},
         )
-        if not reasons and rows:
-            used = {held.id for held in old.items if held.used}
-            service.note_given(self.execution, {row.id: row.used_at for row in rows if row.id in used})
+        if not reasons:
+            self.of_person = old.of_person
+            used = {held.key for held in old.items if held.used}
+            for one in (name, theirs):
+                if given := {row.id: row.used_at for key, row in rows.items() if key in used and key[0] == one}:
+                    service.note_given(self.execution, given, with_person=one == theirs)
         return reasons
 
     # ── A person's memory ────────────────────────────────────────────────
@@ -178,18 +196,38 @@ class ConversationCopy:
     def read(self, manager: MemoryManager, query: str | None) -> str:
         """The text for the conversation. Sets ``note``, and ``same`` if it holds what the present copy holds."""
         old = Note.from_json(self.noted)
-        text, note = manager.context_with_note(self.user_id, agent_name=self.agent_name, query=query, writers=self.writers, note=self.noted if old else None)
+        if isinstance(manager, AdmittedMemory):
+            text, note = self._of_service(manager, query), None
+        else:
+            text, note = manager.context_with_note(self.user_id, agent_name=self.agent_name, query=query, writers=self.writers, note=self.noted if old else None)
+            chosen = Note.from_json(note)
+            self.of_person = chosen is not None and chosen.of_person
+            self.of_person_only = self.of_person and self.execution.instance.id not in {held.memory for held in chosen.items}
         if note is None:
-            if self.execution is not None:
-                # The epoch it was bound with, which is never later than the one the text was read with.
-                self._marks = {_WHOLE + self.execution.instance.id: str(manager.scope.epoch)}
             # Some of these backends answer a failed read with nothing. Where there was a text, the next
             # run asks again, until there is one.
             nothing = not text and (self.held or old is not None and old.missing)
-            note = replace(self._note_of_whole(), missing=nothing).to_json()
+            note = replace(self._note_of_whole(), missing=nothing, of_person=self.of_person).to_json()
         self.note, self.unread = note, False
         self.same = self.held and old is not None and not old.missing and same_items(old, Note.from_json(note))
         return text
+
+    def _of_service(self, manager: AdmittedMemory, query: str | None) -> str:
+        """The text of a synth's memory in a service, and behind it a part of what the synth has with this run's person, if the run may use that."""
+        from deerflow.agent_instances import person_memory
+        from deerflow.agents.memory import reach
+
+        own, theirs, state = manager.contexts(self.user_id, agent_name=self.agent_name, query=query, with_person=reach.may_have_persons(self.execution))
+        # The epoch it was bound with, which is never later than the one the text was read with.
+        memory = self.execution.instance.id
+        self._marks = {_WHOLE + memory: str(manager.scope.epoch)}
+        if state is not None:
+            self._marks[_WHOLE + person_memory.note_name(memory)] = person_memory.mark(state)
+        theirs = first_lines(theirs, _CHARS_OF_PERSON)
+        self.of_person, self.of_person_only = bool(theirs), bool(theirs) and not own.strip()
+        if not theirs:
+            return own
+        return "\n\n".join(part for part in (own.strip(), f"{from_working_with(self.writers.get(self.user_id))}\n{theirs}") if part)
 
 
 def copy_of_run(messages: Iterable[BaseMessage], config: MemoryConfig, *, user_id: str, agent_name: str | None, noted: Any, held: bool, runtime: Any = None) -> ConversationCopy | None:

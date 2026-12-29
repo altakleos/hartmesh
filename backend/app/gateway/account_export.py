@@ -22,6 +22,8 @@ The archive::
     scheduled-tasks.json                  each schedule's definition
     agents.json                           each custom agent's definition, where the feature is on
     agents/<name>/memory.json             what each custom agent remembers
+    synth-memories/<id>/memory.json       what the person and one synth have between them, also
+                                          without access any more; it is named only with access
     projects.json                         active and archived projects, documents and conversation membership
     projects/<id>/documents/<id>/...       originals and existing converted Markdown, excluding trash
     preferences.json                      the person's saved UI preferences
@@ -156,6 +158,38 @@ async def memory_export_document(user_id: str, *, agent_name: str | None = None)
             return None
         raise
     return await asyncio.to_thread(lambda: memory_router.memory_response(memory_data).model_dump(mode="json", exclude_none=True))
+
+
+async def synth_memory_export_document(user_id: str, synth_id: str) -> dict[str, Any] | None:
+    """What this person has with this synth alone, and which synth it is; ``None`` if there is nothing.
+
+    It is the person's, so it is here also when they have lost access. Then the synth's name is not theirs to know.
+    """
+    from app.gateway.routers import memory as memory_router
+    from deerflow.agents.memory import reach
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.engine import get_session_factory
+
+    try:
+        manager = await reach.with_synth(user_id, synth_id)
+    except KeyError:
+        return None  # Deleted since it was listed, and this with it.
+    memory = await asyncio.to_thread(manager.get_memory, user_id=user_id)
+    if not memory.get("facts"):
+        return None
+    async with get_session_factory()() as session:
+        name = await session.scalar(select(AgentInstanceRow.name).where(AgentInstanceRow.id == synth_id)) if await agent_access.access(session, synth_id, user_id) else None
+    document = await asyncio.to_thread(lambda: memory_router.memory_response(memory).model_dump(mode="json", exclude_none=True))
+    return {"synth_id": synth_id, **({"synth_name": name} if name else {}), **document}
+
+
+async def _agents_with_memories(user_id: str) -> list[str]:
+    """A memory may outlive the file that defined the agent."""
+    from deerflow.agents.memory import reach
+
+    manager = await reach.of_person(user_id)
+    names = getattr(manager, "agent_memories", None)
+    return await asyncio.to_thread(names, user_id) if names else []
 
 
 async def preferences_export_document(user_id: str) -> dict[str, Any] | None:
@@ -336,6 +370,7 @@ async def _telegram_synths(session, user_id, references):
 
 MANIFEST_NAME = "manifest.json"
 README_NAME = "README.md"
+SYNTH_MEMORIES = "synth-memories"
 FORMAT = "account-export"
 FORMAT_VERSION = 1
 
@@ -782,6 +817,10 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
         lines.append("- There is no `memory.json`: this deployment keeps no memory document to download.")
     lines.append("- `scheduled-tasks.json`: your scheduled tasks." if has["schedules"] else "- There is no `scheduled-tasks.json`: scheduled tasks are not kept on this deployment.")
     lines.append("- `agents.json` and `agents/<name>/memory.json`: your custom agents and what each remembers." if has["agents"] else "- There is no `agents.json`: custom agents are turned off on this deployment.")
+    if has.get("synth_memories"):
+        lines.append(
+            "- `synth-memories/<synth ID>/memory.json`: what you and one synth have between you, from working with it alone. It is yours, not the synth's. The file says which synth it is; if you no longer have access to it, only by its ID."
+        )
     lines.append(
         "- `projects.json` and `projects/`: your active and archived project definitions, conversation membership and current document files. Deleted projects and trashed documents are excluded."
         if has["projects"]
@@ -1318,6 +1357,24 @@ class AccountExportService:
             skipped.append({"path": f"agents/{agent_name}/memory.json" if agent_name else "memory.json", "reason": "unreadable"})
             return None, True
 
+    @staticmethod
+    async def _synth_memories(user_id: str, skipped: list[dict[str, str]]) -> list[dict[str, Any]]:
+        """What the person has with each synth; one that cannot be read is named by the synth's id, and the rest still exports."""
+        from deerflow.agents.memory import reach
+
+        try:
+            synth_ids = await reach.synths_with(user_id)
+        except Exception:  # noqa: BLE001 - as in ``_memory``; which there are is not known
+            skipped.append({"path": SYNTH_MEMORIES, "reason": "unreadable"})
+            return []
+        found = []
+        for synth_id in synth_ids:
+            try:
+                found.append(await synth_memory_export_document(user_id, synth_id))
+            except Exception:  # noqa: BLE001 - as in ``_memory``
+                skipped.append({"path": f"{SYNTH_MEMORIES}/{synth_id}/memory.json", "reason": "unreadable"})
+        return [document for document in found if document is not None]
+
     async def _conversation(self, job: ExportJob, parts: _Parts, record: dict[str, Any], exported_at: datetime, written: list[dict[str, Any]], skipped: list[dict[str, str]]) -> dict[str, Any] | None:
         """Write one conversation's transcripts; its manifest entry, or ``None`` when its id cannot name a folder."""
         thread_id = str(record["thread_id"])
@@ -1480,13 +1537,24 @@ class AccountExportService:
             agents = await self._off_loop(job, owned_agent_documents, user_id)
             if agents is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "agents.json", _json(agents)))
-                for agent in agents:
-                    name = str(agent.get("name") or "")
-                    if not name or _unsafe_segment(name):
-                        continue
-                    remembered, _ = await self._memory(user_id, name, skipped)
-                    if remembered is not None:
-                        written.append(await self._off_loop(job, parts.add_bytes, f"agents/{name}/memory.json", _json(remembered)))
+            names = [str(agent.get("name") or "") for agent in agents or ()]
+            if memory is not None:
+                try:
+                    names.extend(await _agents_with_memories(user_id))
+                except Exception:  # noqa: BLE001 -- the rest of the download is still theirs
+                    skipped.append({"path": "agents/*/memory.json", "reason": "unreadable"})
+            for name in dict.fromkeys(names):
+                if not name or _unsafe_segment(name):
+                    continue
+                remembered, _ = await self._memory(user_id, name, skipped)
+                if remembered is not None:
+                    written.append(await self._off_loop(job, parts.add_bytes, f"agents/{name}/memory.json", _json(remembered)))
+            synth_memories = await self._synth_memories(user_id, skipped)
+            for remembered in synth_memories:
+                if "synth_name" in remembered:
+                    # As with ``synth_jobs``: downloaded only while they still have access to a synth that is named.
+                    job.telegram_synths |= {remembered["synth_id"]}
+                written.append(await self._off_loop(job, parts.add_bytes, f"{SYNTH_MEMORIES}/{remembered['synth_id']}/memory.json", _json(remembered)))
 
             job.stage = "writing the manifest"
             listed = {conversation["id"] for conversation in conversations}
@@ -1516,6 +1584,7 @@ class AccountExportService:
                     "memory_unreadable": memory_unreadable,
                     "schedules": schedules is not None,
                     "agents": agents is not None,
+                    "synth_memories": bool(synth_memories),
                     "projects": projects is not None,
                     "preferences": preferences is not None,
                     "telegram": telegram is not None,

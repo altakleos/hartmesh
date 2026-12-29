@@ -493,6 +493,11 @@ def merge_tool_artifacts(existing: list[ArtifactEntry] | None, new: list[Artifac
     return merged
 
 
+def _keep_private_replies(previous: bool | None, current: bool | None) -> bool:
+    """Several searches in one model step can each return a private item."""
+    return bool(previous or current)
+
+
 class ThreadState(AgentState):
     sandbox: SandboxStateField
     thread_data: ThreadDataStateField
@@ -515,6 +520,8 @@ class ThreadState(AgentState):
     background_tasks: NotRequired[list[BackgroundTaskState]]
     # Server-owned: see ``deerflow.utils.messages.IMPORTED_HISTORY_CHANNEL``.
     imported_history: NotRequired[str | None]
+    # Server-owned: see ``deerflow.utils.messages.REPLIES_DO_NOT_TEACH_CHANNEL``.
+    replies_do_not_teach: Annotated[NotRequired[bool | None], _keep_private_replies]
 
 
 def _normalize_messages(value: Any) -> list[AnyMessage]:

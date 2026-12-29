@@ -110,7 +110,7 @@ Each backend's `from_config` consumes the hooks it needs (DeerMem does; noop ign
 
 ### 6. Searching several memories in one call (optional)
 
-`manager.py` has two kinds of name: `PersonMemoryName(user_id, agent_name=None)` for a single bucket of a person, and `InstanceMemoryName(instance_id)` for what a persistent agent instance remembers. Both take an optional `number` (see 7), which a backend without the calls there ignores. No name covers more than that. Without `agent_name` it is the main chat's bucket, **not** everything the person has as in `clear_memory`, so do not unpack a name into such a call.
+`manager.py` has three kinds of name: `PersonMemoryName(user_id, agent_name=None)` for a single bucket of a person, `InstanceMemoryName(instance_id)` for what a persistent agent instance remembers, and `PersonInstanceMemoryName(user_id, instance_id)` for what one person has with one instance alone, which only a backend with the calls in 7 is given (DeerMem keeps it in the database). All take an optional `number` (see 7), which a backend without the calls there ignores. No name covers more than that. Without `agent_name` it is the main chat's bucket, **not** everything the person has as in `clear_memory`, so do not unpack a name into such a call.
 
 `search_memories(query, memories, top_k=5, *, category=None, instance_readers=None)` looks through all of `memories` and returns the best `top_k` facts of them together. The default raises `NotImplementedError`; DeerMem and mem0 override it.
 
@@ -119,7 +119,7 @@ A backend with `bind` and `remove` (7) is given names that carry their present n
 If yours does:
 
 - Return facts as `search` does, each with `memory`: the name it was asked under, or the first one where several name one memory. Only your backend knows which names are the same place; count it once.
-- Leave out `source` for a fact of an instance's memory. It can be the id of a conversation.
+- Leave out `source` for a fact of an instance's memory, also of a person's with it. It can be the id of a conversation.
 - Rank all facts by the same rule, and let only facts of `memories` influence it. Shuffling `memories` must give the same facts in the same order; only `memory` may differ, for a place named twice.
 - A backend without `bind` and `remove` reads an instance's memory with `instance_readers[instance_id]()`, which returns what `get_memory` returns. A backend that keeps rows can take `to_rank()` and `found(rows)` of the same reader instead. The host admits each read; let what it raises through. Fail when a memory cannot be read: never answer with a part.
 - Change nothing: no count of use either.
@@ -157,6 +157,7 @@ If your service keeps a memory under one id, take the id from `memory_text(name)
 | Main chat, number n >= 1 | `<account>.main.<n>` |
 | Custom agent, number n >= 0 (`None` is 0) | `<account>.agent.<agent in lower case>.<n>` |
 | Persistent instance, epoch n >= 1 (`None` is 1) | `<instance>.bot.<n>` |
+| Person with an instance, number n >= 0 (`None` is 0) | `<account>.with.<instance>.<n>` |
 
 Only these parts are allowed: an account id of `A-Z a-z 0-9 _ -`, an agent name of `A-Z a-z 0-9 -` (written in lower case; `__default__` is the main chat), an instance id of 32 characters `0-9 a-f`, and a plain whole number. It raises `ValueError` for anything else.
 

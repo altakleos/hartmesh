@@ -1,7 +1,4 @@
-"""Programs without the Gateway and people's memories in the database: they bring it up to date first and move nothing.
-
-The switch that puts people's memories there is turned on by these tests.
-"""
+"""Programs without the Gateway bring the database up to date first and move nothing."""
 
 from __future__ import annotations
 
@@ -52,7 +49,6 @@ def people_in(tmp_path, monkeypatch):
 
     def configured(database):
         memory = MemoryConfig(enabled=True, backend_config={"storage_path": str(tmp_path / "files"), "retrieval_adapter": ""})
-        monkeypatch.setattr(database_storage, "PEOPLE_MOVED", True)
         monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(database=database, memory=memory))
         monkeypatch.setattr(manager_module, "_host_default_llm", lambda: object())
         monkeypatch.setattr("deerflow.client.get_effective_user_id", lambda: ANN)
@@ -134,9 +130,8 @@ def test_a_tool_that_works_on_memory_files_says_what_to_do_instead(path, people_
 
 
 def test_in_files_the_tools_work_as_before(tmp_path, monkeypatch):
-    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: pytest.fail("not asked"))
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(memory=MemoryConfig(), database=DatabaseConfig(backend="memory")))
     assert database_storage.people_in_database() is False
-    monkeypatch.setattr(database_storage, "PEOPLE_MOVED", True)
 
     def none():
         raise FileNotFoundError("config.yaml")

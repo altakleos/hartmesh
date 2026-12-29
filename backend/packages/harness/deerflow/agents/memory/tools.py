@@ -22,19 +22,21 @@ import logging
 from collections.abc import Callable, Iterable
 from datetime import date
 from itertools import accumulate
-from typing import Any
+from typing import Any, NamedTuple
 
 from langchain.tools import tool
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
+from langgraph.types import Command
 from pydantic import ValidationError
 
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.lookups import run_lookups
-from deerflow.agents.memory.manager import OTHERS, QUESTION_CHARS, MemoryFull, MemoryManager, MemoryManagerError, MemoryReadError, backend_can_look_up, memory_read_failures_are_fatal
+from deerflow.agents.memory.manager import OTHERS, QUESTION_CHARS, WITH_PERSON, MemoryFull, MemoryManager, MemoryManagerError, MemoryReadError, backend_can_look_up, memory_read_failures_are_fatal
 from deerflow.config.memory_config import MemoryConfig, get_memory_config
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
+from deerflow.utils.messages import REPLIES_DO_NOT_TEACH_CHANNEL
 
 logger = logging.getLogger(__name__)
 
@@ -99,21 +101,32 @@ def _memory_content_key(content: str) -> str:
     return content.strip().casefold()
 
 
-def _kept_in_run(runtime: Runtime, own: BaseTool, look: Callable[..., str], **given: Any) -> str | ToolMessage:
+class _PrivateResult(NamedTuple):
+    text: str
+
+
+def _kept_in_run(runtime: Runtime, own: BaseTool, look: Callable[..., str | _PrivateResult], **given: Any) -> str | ToolMessage | Command:
     """Answer a lookup so that question and answer stay in the run (``lookups.py``), where the host keeps them there.
 
     The call then arrives without its question, which the run has by the call's id.
     """
     lookups = run_lookups(runtime)
     if lookups is None or not lookups.keeps(call_id := runtime.tool_call_id, runtime.state):
-        return look(runtime, **given)
+        result = look(runtime, **given)
+        return json.dumps({"error": _UNREADABLE}) if isinstance(result, _PrivateResult) else result
     try:
         asked = own.tool_call_schema.model_validate(lookups.question(call_id)).model_dump()
     except ValidationError as error:
         # Also for a call of a run that ended before its answer: only that run knew the question.
         return lookups.found(call_id, json.dumps({"error": str(error)}), name=own.name)
     try:
-        answer = _fitting(look(runtime, **asked))
+        result = look(runtime, **asked)
+        if isinstance(result, _PrivateResult):
+            # The empty result and the restriction on learning belong to the same checkpoint.
+            lookups.apart = True
+            saved = lookups.found(call_id, _fitting(result.text), name=own.name)
+            return Command(update={"messages": [saved], REPLIES_DO_NOT_TEACH_CHANNEL: True})
+        answer = _fitting(result)
     except MemoryReadError:
         raise  # The run must not go on; the text is ours.
     except Exception as error:  # Raised, its text would be saved as the result and logged.
@@ -201,7 +214,7 @@ def look_up_tool(runtime: Runtime, query: str) -> str:
     return _kept_in_run(runtime, look_up_tool, _look_up, query=query)
 
 
-def _look_up(runtime: Runtime, *, query: str) -> str:
+def _look_up(runtime: Runtime, *, query: str) -> str | _PrivateResult:
     """The answer for the model: what was found, that nothing was, or that the memory could not be read."""
     lookups = run_lookups(runtime)
     if lookups is not None and not lookups.may_search():
@@ -218,17 +231,35 @@ def _look_up(runtime: Runtime, *, query: str) -> str:
         return json.dumps({"error": _UNREADABLE})
 
 
-def search_for_run(runtime: Runtime, query: str, limit: int = _MOST_RESULTS) -> str:
+def search_for_run(runtime: Runtime, query: str, limit: int = _MOST_RESULTS) -> str | _PrivateResult:
     """What a run finds in the memories it may read (``reach.readable``), as it is told to the model. Raises if they cannot be read."""
     agent_name, user_id = _resolve_scope(runtime)
     manager = _of_run(runtime, user_id=user_id, agent_name=agent_name)
-    facts = manager.look_up(query[:QUESTION_CHARS], limit, user_id=user_id, agent_name=agent_name)
-    whose = _whose_in(runtime, manager)
-    results = [_told(fact, whose(fact)) for fact in facts if str(fact.get("content") or "").strip()]
+    query = query[:QUESTION_CHARS]
+    partial_read = False
+    # Only the host's protected tool result can also stop the reply from teaching the synth.
+    lookups = run_lookups(runtime)
+    if lookups is not None and lookups.offered and any(memory.kind == WITH_PERSON for memory in reach.readable(runtime, user_id=user_id, agent_name=agent_name)):
+        from deerflow.agent_instances.admitted_memory import AdmittedMemory
+        from deerflow.agents.memory.copies import _writers
+
+        source = manager if isinstance(manager, AdmittedMemory) else manager._storage
+        hits, partial_read = source.look_up_with_person(query, limit)
+        name = _writers(runtime.state.get("messages", [])).get(user_id, "the person you are answering")
+        label = f"working with {' '.join(name.split())[:100]} alone"
+        own = "this synth" if any(private for _, private in hits) else None
+        results = [(_told(fact, label if private else own), private) for fact, private in hits if str(fact.get("content") or "").strip()]
+    else:
+        facts = manager.look_up(query, limit, user_id=user_id, agent_name=agent_name)
+        whose = _whose_in(runtime, manager)
+        results = [(_told(fact, whose(fact)), False) for fact in facts if str(fact.get("content") or "").strip()]
     if not results:
+        if partial_read:
+            raise MemoryReadError(_UNREADABLE)
         return json.dumps({"results": [], "note": "Nothing found for these words."})
     kept, room = [], _RESULT_TOKENS - 30
-    for result in results:
+    personal = False
+    for result, private in results:
         size = _tokens(result)
         while size > room and not kept:  # The best one is cut, not left out.
             result = {**result, "text": result["text"][: len(result["text"]) * room // size - 2] + "…"}
@@ -236,9 +267,14 @@ def search_for_run(runtime: Runtime, query: str, limit: int = _MOST_RESULTS) -> 
         if size > room:
             break
         kept.append(result)
+        personal |= private
         room -= size
     left_out = len(results) - len(kept)
-    return json.dumps({"results": kept, **({"left_out": left_out} if left_out else {})}, ensure_ascii=False)
+    answer = {"results": kept, **({"left_out": left_out} if left_out else {})}
+    if partial_read:
+        answer["note"] = "One memory could not be read."
+    text = json.dumps(answer, ensure_ascii=False)
+    return _PrivateResult(text) if personal else text
 
 
 def _whose_in(runtime: Runtime, manager: MemoryManager) -> Callable[[dict[str, Any]], str | None]:

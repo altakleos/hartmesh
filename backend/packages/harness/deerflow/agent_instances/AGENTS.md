@@ -388,7 +388,9 @@ only an import says which facts were typed (`byHand`) and brings old texts, with
 Uses are handed to `persistence/memory_uses.py`, without another admission.
 What `admit` runs is on the host's loop: rows become facts on the caller's thread
 (`memory_items.items_of`), and a large change goes in parts of `_AT_ONCE`, in one transaction.
-The start of a conversation reads a large memory before its admission, which compares epoch and revision then (`read_then_admit`).
+For the synth alone, `read_then_admit` checks epoch and revision after a large read.
+Read a person's facts with the synth inside admission. `person_memory.may_use` checks
+the original requester, current and past participants, and prior runs on each use.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale
@@ -418,8 +420,14 @@ and has them removed after the commit, for at most 30 seconds
 In a chat and in a task a synth searches its own memory with `memory_search`
 ([rules](../agents/memory/AGENTS.md)); each search is admitted anew.
 
-`memory_search.search_memories` searches a person's own memories and those of synths
-they own in one call, under DeerMem and mem0, for the first `QUESTION_CHARS` of a question. Nothing calls it yet. A caller must itself ask for what
+What a person and a synth have between them alone (`person_memory.py`) is the person's:
+nobody else reads it, whatever happens to the synth's owner or their access. A run binds it by
+`reach.with_synth_in_run`; `may_use` is asked in `_admitted`, with the conversation held, at
+every use. The person's way is `reach.with_synth`/`clear_with_synth`, which ask no access.
+Nothing learns into it yet (`tests/test_person_memory_with_synth.py`).
+
+`memory_search.search_memories` searches a person's own memories, what they have with a synth
+and those of synths they own in one call, under DeerMem and mem0, for the first `QUESTION_CHARS` of a question. Nothing calls it yet. A caller must itself ask for what
 the owner's memory route asks for (`agents:read`, `memory:read`, no personal access
 token), pass the signed-in person as `actor`, and call on the host's event loop (from a
 run's or subagent's loop through `on_owner_loop`). Every refusal is one
