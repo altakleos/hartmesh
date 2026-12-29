@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from deerflow.agents.memory import memory_files
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
@@ -532,6 +533,8 @@ class DatabaseMemoryStorage(ItemStorage):
 
         document = self._people.empty(user_id, clear, of_deleted=of_deleted)
         self._people.pool.checkpoint()
+        # Those that could not be moved, and those that are still to be.
+        memory_files.remove(self._config, user_id, agent_name)
         return document
 
     @_of_somebody
