@@ -135,7 +135,7 @@ test("shared messages localize typed errors and name an alternate", () => {
   ).toBeTruthy();
   expect(
     screen.getByText(
-      "Copper did not accept this message. Change it and send it again.",
+      "Copper did not accept this message. Change it, choose another model, or start a new chat.",
     ),
   ).toBeTruthy();
   expect(screen.queryByText("hidden failure")).toBeNull();

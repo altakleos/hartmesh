@@ -14,7 +14,8 @@ export const chatModelsZh: ChatModelsTranslations = {
   option: (model, marks) => [model, ...marks].join(" · "),
   notAnsweringLine: (model) => `${model} 暂时无法回答，将由其他模型回答。`,
   unanswered: "现在没有 AI 模型可以回答。你的消息已保留在这里。请联系管理员。",
-  notAccepted: (model) => `${model} 没有接受这条消息。请修改后再发送。`,
+  notAccepted: (model) =>
+    `${model} 没有接受这条消息。请修改消息、选择其他模型，或开始新的对话。`,
   tooLong: (model) =>
     `这段对话对 ${model} 来说太长，无法继续。请开始新的对话。`,
   noModel: "这里尚未设置 AI 模型。请联系管理员。",
