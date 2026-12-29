@@ -63,8 +63,6 @@ from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON
 
 logger = logging.getLogger(__name__)
 
-# Not before what lies in files is moved here.
-PEOPLE_MOVED = False
 # A use is a hint for later: its note gives up its place in the pool after this.
 _USE_SECONDS = 0.5
 # Between an item's id and the name of the memory it is in; no id and no agent's name has this sign.
@@ -80,16 +78,17 @@ def kept_in_database(memory: MemoryConfig, database: DatabaseConfig) -> bool:
     """
     from deerflow.agent_instances.memory import _settings_keep_instance_memory
 
-    return PEOPLE_MOVED and database.backend in ("sqlite", "postgres") and _settings_keep_instance_memory(memory)
+    return database.backend in ("sqlite", "postgres") and _settings_keep_instance_memory(memory)
 
 
 def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
     """The host hook that gives the default backend this storage; empty where people's memories are in files."""
-    if not PEOPLE_MOVED:
-        return {}  # Without a look at the settings of the database, which a program may not have.
     from deerflow.config.app_config import get_app_config
 
-    database = get_app_config().database
+    try:
+        database = get_app_config().database
+    except FileNotFoundError:
+        return {}  # Standalone use with no installation settings.
     if not kept_in_database(memory, database):
         _say_files(database.backend)
         return {}
@@ -108,8 +107,6 @@ def people_in_database() -> bool:
 
     Without settings it is files. Settings that are there but cannot be read raise.
     """
-    if not PEOPLE_MOVED:
-        return False
     from deerflow.config.app_config import get_app_config
 
     try:

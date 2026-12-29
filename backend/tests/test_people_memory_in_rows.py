@@ -129,10 +129,10 @@ def until(true):
 # --- where people's memories are -------------------------------------------------------------
 
 
-def test_nobodys_memory_is_in_the_database_yet_and_no_setting_is_read():
-    with patch("deerflow.config.app_config.get_app_config", side_effect=AssertionError("not asked")):
+def test_a_program_without_database_settings_uses_files():
+    with patch("deerflow.config.app_config.get_app_config", side_effect=FileNotFoundError("config.yaml")):
         assert storage_hook(MemoryConfig()) == {}
-    assert not kept_in_database(MemoryConfig(), DatabaseConfig(backend="sqlite"))
+    assert kept_in_database(MemoryConfig(), DatabaseConfig(backend="sqlite"))
 
 
 @pytest.mark.parametrize(
@@ -146,7 +146,6 @@ def test_nobodys_memory_is_in_the_database_yet_and_no_setting_is_read():
     ],
 )
 def test_once_moved_the_settings_alone_say_where_they_are(monkeypatch, tmp_path, backend, settings, there):
-    monkeypatch.setattr(database_storage, "PEOPLE_MOVED", True)
     memory, database = MemoryConfig(backend_config=settings), DatabaseConfig(backend=backend, sqlite_dir=str(tmp_path))
     assert kept_in_database(memory, database) is there
     monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(database=database))
@@ -805,7 +804,6 @@ def test_an_address_or_a_driver_that_cannot_be_used_is_said_without_the_address(
                 raise ValueError(ANN * 5)
             return address % (ANN * 5)
 
-    monkeypatch.setattr(database_storage, "PEOPLE_MOVED", True)
     monkeypatch.setattr(database_storage, "kept_in_database", lambda *_: True)
     monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(database=Database()))
     with pytest.raises(MemoryManagerError) as failed:

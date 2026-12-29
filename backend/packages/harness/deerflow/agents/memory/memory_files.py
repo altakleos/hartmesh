@@ -17,7 +17,7 @@ import shutil
 import sqlite3
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -330,6 +330,30 @@ def _alone(pool: MemoryPool, root: Path) -> Iterator[None]:
             yield
         finally:
             connection.scalar(text("SELECT pg_advisory_unlock(:key)"), {"key": _LOCK_KEY})
+
+
+def file_settings(memory: Any) -> Any:
+    """The default backend's file locations, also when another backend is in use."""
+    from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
+    from deerflow.agents.memory.manager import resolve_deermem_storage_path
+
+    settings = memory.backend_config
+    keys = ("manifest_filename", "retrieval_index_path", "file_lock_timeout_seconds", "watermark_max_keys")
+    return DeerMemConfig(storage_path=resolve_deermem_storage_path(settings), retrieval_adapter="", **{key: settings[key] for key in keys if settings.get(key) is not None})
+
+
+def move_at_start(memory: Any, database: Any) -> None:
+    """Before serving, move the installation's own memory files, even if learning is off."""
+    from deerflow.agents.memory.database_storage import kept_in_database
+
+    if memory is None or not kept_in_database(memory, database):
+        return
+    try:
+        with closing(MemoryPool(database.app_sync_sqlalchemy_url)) as pool:
+            move(pool, file_settings(memory))
+    except Exception as error:  # noqa: BLE001 -- the message can hold private text or a database address
+        logger.error("People's memories could not be moved into the database (%s)", type(error).__name__)
+        raise RuntimeError("People's memories could not be moved into the database") from None
 
 
 def move(pool: MemoryPool, config: Any) -> Moved:

@@ -789,7 +789,6 @@ def database_storage_config():
 @pytest.mark.parametrize(("backend", "settings", "told"), [("memory", {}, 1), ("sqlite", {}, 0), ("sqlite", {"storage_class": "shop.OwnStorage"}, 0)])
 def test_the_log_says_once_that_the_settings_keep_people_in_files(monkeypatch, caplog, tmp_path, backend, settings, told):
     database = DatabaseConfig(backend=backend, sqlite_dir=str(tmp_path))
-    monkeypatch.setattr(database_storage, "PEOPLE_MOVED", True)
     monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(database=database))
     database_storage._say_files.cache_clear()
     with caplog.at_level(logging.WARNING):
