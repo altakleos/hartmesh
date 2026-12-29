@@ -474,7 +474,11 @@ class MemoryManager(BaseModel):
         ``instance_readers`` has, for every instance named, a call that returns its
         memory as :meth:`get_memory` does. It has to be made off the event loop.
         What it raises must reach the caller: an answer without one of the
-        memories is not allowed. Default: unsupported (raise)."""
+        memories is not allowed.
+
+        A backend that takes names is given names that carry their present numbers and
+        no readers: the host has admitted each instance's memory before the call.
+        Default: unsupported (raise)."""
         raise NotImplementedError(f"search_memories not supported by {type(self).__name__}")
 
     # ── Memories by name (optional; a backend has both calls or neither) ──

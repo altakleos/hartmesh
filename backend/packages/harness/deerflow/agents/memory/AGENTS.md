@@ -352,17 +352,13 @@ The rejection counter and high-rejection warning expose this condition.
 
 #### Searching several memories in one call
 
-`MemoryManager.search_memories` takes names (`PersonMemoryName`, `InstanceMemoryName`),
-never a person and an agent apart: a missing agent name is the main chat's bucket and
-must not reach a call that reads it as all of a person's. The contract for backends is in
-`backends/README.md`. Its only caller is the host function in
-`agent_instances/memory_search.py`, which checks every name; never call it from
-elsewhere. Whoever calls that function still has to check the kind of sign-in and the
-permissions, and to be on the host's event loop: see
-[agent_instances/AGENTS.md](../../agent_instances/AGENTS.md). DeerMem reads the main
-chat's bucket before the person's others, because that read moves in what is left under
+`MemoryManager.search_memories` takes names, never a person and an agent apart: a missing
+agent name is the main chat's bucket, not all of a person's. Contract: `backends/README.md`
+(DeerMem, mem0). Only `agent_instances/memory_search.py`, which checks every name, calls
+it; its callers' duties are in [agent_instances/AGENTS.md](../../agent_instances/AGENTS.md).
+DeerMem reads the main chat's bucket first, as that read moves in what is left under
 `lead-agent`.
-Tests: `tests/test_search_several_memories.py`.
+Tests: `tests/test_search_several_memories.py`, `tests/test_mem0_search_several_memories.py`.
 
 #### Memories by name
 

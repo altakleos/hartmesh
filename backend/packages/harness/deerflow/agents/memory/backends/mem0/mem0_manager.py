@@ -14,7 +14,7 @@ import asyncio
 import html
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from math import isfinite
 from typing import Any, ClassVar, Literal
@@ -22,7 +22,7 @@ from typing import Any, ClassVar, Literal
 from pydantic import PrivateAttr
 
 # The contract -- the only `from deerflow` imports allowed in this backend folder.
-from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReadError, PersonMemoryName
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReadError, PersonMemoryName
 from deerflow.agents.memory.names import memory_text
 
 from .client import Mem0APIError, Mem0Client, Mem0ResponseError
@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 _ROLE_MAP = {"human": "user", "ai": "assistant"}
 # mem0's deletion takes one id, so a removal is one request for each name.
 _DELETIONS_AT_A_TIME = 8
+# The most results mem0 gives for one search.
+_SEARCH_LIMIT = 1000
 
 
 def _account(user_id: str | None) -> str | None:
@@ -465,6 +467,49 @@ class Mem0Manager(MemoryManager):
             agent_name=agent_name,
             category=category,
         )
+
+    def search_memories(
+        self,
+        query: str,
+        memories: Sequence[MemoryName],
+        top_k: int = 5,
+        *,
+        category: str | None = None,
+        instance_readers: Mapping[str, Callable[[], dict[str, Any]]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """One search over all the names, ranked by mem0's score, then by memory and id.
+
+        The names carry the numbers the host read, and the host has admitted every
+        instance's memory, so ``instance_readers`` is not used. Whatever
+        ``failure_policy.read`` says, a search that fails is an error and never a
+        shorter answer.
+        """
+        named: dict[str, MemoryName] = {}
+        for name in memories:
+            named.setdefault(memory_text(name), name)
+        if not query.strip() or top_k <= 0 or not named:
+            return []
+        texts = sorted(named)
+        filters: dict[str, Any] = {"user_id": texts[0] if len(texts) == 1 else {"in": texts}}
+        if category:
+            filters = {"AND": [filters, {"categories": {"contains": category}}]}
+        found: list[tuple[float, str, str, dict[str, Any]]] = []
+        try:
+            for record in self._client.search_memories(query=query, filters=filters, top_k=min(top_k, _SEARCH_LIMIT), threshold=self._config.score_threshold):
+                owner = record.get("user_id")
+                if not isinstance(owner, str) or owner not in named:
+                    raise Mem0ResponseError("mem0 search returned a result of no memory that was asked for")
+                fact = {**_to_fact(record), "memory": named[owner]}
+                if isinstance(named[owner], InstanceMemoryName):
+                    # It can name a conversation that only its people may know of.
+                    del fact["source"]
+                found.append((-fact["confidence"], owner, fact["id"], fact))
+        except Mem0APIError as e:
+            # A transport error or what caused a bad response can quote what was sent or received.
+            diagnostic = str(e) if isinstance(e, Mem0ResponseError) else type(e).__name__
+            logger.warning("mem0 search of several memories failed (%s)", diagnostic)
+            raise MemoryReadError(f"mem0 read failed: {diagnostic}") from None
+        return [fact for *_order, fact in sorted(found, key=lambda entry: entry[:3])][:top_k]
 
     # ── Tier 2: management ───────────────────────────────────────────────
     def get_memory(

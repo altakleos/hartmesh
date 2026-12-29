@@ -26,7 +26,7 @@ from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
 from deerflow.agents.memory.clearings import installation_takes_names, messages_to_learn, names_are_taken, read_clearing, read_clearing_sync, take_out_earlier, unreadable
-from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReadError
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReadError, PersonMemoryName
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.memory_clearings import Clearing, MemoryState, instance_names
@@ -202,6 +202,20 @@ async def of_person(user_id: str, agent_name: str | None = None, *, write: bool 
     return _named(manager, await read_clearing(user_id, agent_name, named=True, write=write), write=write)
 
 
+async def person_names(user_id: str, agent_names: Sequence[str | None]) -> list[PersonMemoryName]:
+    """What these memories of a person are called now, each by its own name alone; ``None`` is the main chat's.
+
+    For a backend that takes names, on the loop, by one look at the record, which leaves no
+    row. Raises ``MemoryReadError`` if the names cannot be found out.
+    """
+    state = await read_clearing(user_id, None, named=True, write=False)
+    if not isinstance(state, MemoryState):
+        raise MemoryReadError("The memory could not be read.")
+    # The main chat's read has every agent that was ever written to or cleared.
+    numbers = {name.agent_name: name.number for name in state.read}
+    return [PersonMemoryName(state.write.user_id, agent, numbers.get(agent, 0)) for agent in agent_names]
+
+
 async def agent_deleted(user_id: str, agent_name: str) -> None:
     """Take out what is kept of a deleted custom agent's memory, once it has a new name. Never raises: the agent is gone."""
     try:
@@ -251,6 +265,12 @@ def instance_backend() -> MemoryManager | None:
     from deerflow.agent_instances.memory import instance_memory_backend
 
     return instance_memory_backend(installation)
+
+
+def instance_name(storage: SqlMemoryStorage) -> InstanceMemoryName:
+    """Check everything for a read of an instance's memory, and give what it is called now. Called off the loop."""
+    epoch = storage.service.admit(storage.scope, write=False, operation=lambda row: row.epoch)
+    return InstanceMemoryName(storage.scope.instance.id, epoch)
 
 
 def bound(base: MemoryManager, storage: SqlMemoryStorage) -> tuple[MemoryManager, dict[str, str]]:

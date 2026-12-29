@@ -47,6 +47,13 @@ backend's HTTP client, and passes its limits (`top_k`, `max_injection_chars`) to
 all of them together. `may_write` is asked with the account's id before a write
 to a person's memory, and not at all for an instance's.
 
+A search of several memories is one request with the same `in` filter over all of
+them, `top_k` cut at 1000, ranked by mem0's score and, where scores are equal, by
+`user_id` and record id. Each result must carry the `user_id` of a memory that was
+asked for: otherwise, and whenever the request fails, the search fails, with either
+read policy. A result without a score ranks as 0. mem0 documents no limit on the
+number of values of `in`.
+
 A call without `bind` goes to the account's own `user_id`, whichever agent it
 is about: **mem0 does not keep one person's agents apart there**. Clearing
 everything works; a request to clear a single agent raises
@@ -72,7 +79,8 @@ tools fail.
 ### What mem0 has to do
 
 A self-hosted server needs the `in` operator on `user_id` and deletion by
-`user_id`; the startup check tests neither.
+`user_id`; the startup check tests neither. The search of several memories also
+needs `user_id` on every result.
 
 mem0's public documentation does not say the following, and the backend relies
 on it. Check it against your service:

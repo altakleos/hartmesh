@@ -386,7 +386,7 @@ write a second copy. `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
 
 `memory_search.search_memories` searches a person's own memories and those of synths
-they own in one call. Nothing calls it yet. A caller must itself ask for what
+they own in one call, under DeerMem and mem0. Nothing calls it yet. A caller must itself ask for what
 the owner's memory route asks for (`agents:read`, `memory:read`, no personal access
 token), pass the signed-in person as `actor`, and call on the host's event loop (from a
 run's or subagent's loop through `on_owner_loop`). Every refusal is one

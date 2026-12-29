@@ -23,10 +23,10 @@ from deerflow.agent_instances.memory import instance_memory_service
 from deerflow.agent_instances.owner_gate import require_owner
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agents.memory import reach
-from deerflow.agents.memory.backends.deermem.deer_mem import _resolve_agent_name
-from deerflow.agents.memory.backends.deermem.deermem.core.paths import validate_agent_name
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
+from deerflow.agents.memory.removals import takes_names
 from deerflow.config.agents_api_config import get_agents_api_config
+from deerflow.config.agents_config import validate_agent_name
 from deerflow.spaces.contract import InvalidPrincipal, SpaceDenied
 from deerflow.utils.file_io import await_drained, run_file_io
 
@@ -61,6 +61,9 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
     the answer. Raises ``NotImplementedError`` without ``agents``, and where the
     configured backend has no ``search_memories`` of its own.
 
+    A backend that takes names is asked for the names the memories have now, whatever
+    numbers ``memories`` carry, and after its answer the instances are checked once more.
+
     A cancelled call first lets the check that is running finish: cut off in the
     middle, a check can lose its database connection to the pool for good.
     """
@@ -71,18 +74,23 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
         await await_drained(agents._human(actor))
         if not names:
             return []
-        base, readers = await _admitted(agents, actor, names)
+        base, readers, storages = await _admitted(agents, actor, names)
         if not query or not query.strip() or top_k <= 0:
             return []
 
         def ask():
             # Never the backend of a run this may be called in.
             backend = reach.installation() if base is None else base
-            return backend.search_memories(query, names, top_k, category=category, instance_readers=readers)
+            if takes_names(backend):
+                return backend, None
+            return backend, backend.search_memories(query, names, top_k, category=category, instance_readers=readers)
 
         # From here on a cancelled caller leaves at once. A search still waiting for its
         # thread is dropped then; one that runs only reads, and its answer goes nowhere.
-        return await asyncio.get_running_loop().run_in_executor(_SEARCHES, contextvars.copy_context().run, ask)
+        backend, answer = await _on_a_search_thread(ask)
+        if answer is None:
+            answer = await _by_name(backend, query, names, top_k, category, actor, storages)
+        return answer
     except _REFUSALS as exc:
         kind = type(exc).__name__
     # Raised out here so that it does not carry the host's own answer, which names the instance.
@@ -90,8 +98,32 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
     raise MemorySearchRefused
 
 
+async def _on_a_search_thread(call):
+    return await asyncio.get_running_loop().run_in_executor(_SEARCHES, contextvars.copy_context().run, call)
+
+
+async def _by_name(backend, query, names, top_k, category, actor, storages):
+    """Ask a backend that takes names; a result's ``memory`` is again what the caller named."""
+    agent_names = [_agent(name.agent_name) for name in names if isinstance(name, PersonMemoryName)]
+    persons = iter(await await_drained(reach.person_names(actor.subject_id, agent_names)) if agent_names else [])
+
+    def admit():
+        return {instance_id: reach.instance_name(storage) for instance_id, storage in storages.items()}
+
+    # Every instance's memory is admitted before anything is sent.
+    instances = await _on_a_search_thread(admit) if storages else {}
+    used = {}
+    for name in names:
+        used.setdefault(next(persons) if isinstance(name, PersonMemoryName) else instances[name.instance_id], name)
+    # A service can be slow to answer, so not on the few threads of the searches.
+    answer = await asyncio.to_thread(backend.search_memories, query, list(used), top_k, category=category)
+    if storages:
+        await _on_a_search_thread(admit)
+    return [{**result, "memory": used[result["memory"]]} for result in answer]
+
+
 async def _admitted(agents, actor, names):
-    """Check every name. Return the backend that keeps the instances' memories, and a reader of each.
+    """Check every name. Return the backend that keeps the instances' memories, and a reader and the storage of each.
 
     Every name is looked at, also after one was refused, so that a refusal goes
     before a failure. An instance's row is locked only by the host's admission,
@@ -114,7 +146,7 @@ async def _admitted(agents, actor, names):
         elif not _is_own(name, actor):
             refusals.append(AgentDenied("Not a memory of this person"))
 
-    base, owned, readers = None, [], {}
+    base, owned, readers, storages = None, [], {}, {}
     if instances:
         base = await look(run_file_io(_instance_backend))
     for instance_id in sorted(instances):
@@ -123,12 +155,20 @@ async def _admitted(agents, actor, names):
     if not refusals:
         for instance_id in owned:
             storage = await look(instance_memory_service(agents).bind(actor=actor, instance_id=instance_id))
-            readers[instance_id] = partial(_read, base, storage)
+            readers[instance_id], storages[instance_id] = partial(_read, base, storage), storage
     if refusals:
         raise refusals[0]
     if failures:
         raise failures[0]
-    return base, readers
+    return base, readers, storages
+
+
+def _agent(agent_name: str | None) -> str | None:
+    """A custom agent's one spelling, ``None`` for the main chat; ``ValueError`` for what can name neither."""
+    if agent_name is None:
+        return None
+    spelled = agent_name.lower()
+    return None if spelled == "__default__" else validate_agent_name(spelled)
 
 
 def _is_own(name, actor) -> bool:
@@ -136,7 +176,7 @@ def _is_own(name, actor) -> bool:
     if not isinstance(name, PersonMemoryName) or name.user_id != actor.subject_id or not isinstance(name.agent_name, str | None):
         return False
     try:
-        validate_agent_name(_resolve_agent_name(name.agent_name))
+        _agent(name.agent_name)
     except ValueError:
         return False
     return True
