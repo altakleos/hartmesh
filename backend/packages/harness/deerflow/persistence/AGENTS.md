@@ -80,6 +80,8 @@ When `database.postgres_schema` is configured, both async ORM connections and th
 
 Every JSON column write goes through `dumps_json_safe` (`json_compat.py`): non-finite floats normalize to `None` because PostgreSQL jsonb rejects the bare `NaN`/`Infinity` token (SQLite would silently accept it). The shared async engine, sync agent-storage engine, and sync skill-mutation engine wire it on both SQLite and PostgreSQL; keep new JSON-writing persistence entry points on it too.
 
+SQLite starts take turns on `<database>.schema-lock` (`_sqlite_file_lock`), for the schema step only; schema work outside it can stamp a second revision row. No lock file in memory; never delete it. `tests/test_sqlite_first_start.py`.
+
 Alembic stamp/upgrade workers started inside `bootstrap_schema()` remain owned by the bootstrap critical section until the worker finishes. Drain those `asyncio.to_thread()` calls across host cancellation before releasing the in-process SQLite bootstrap lock or PostgreSQL advisory lock; otherwise another bootstrap can overlap a still-running migration worker.
 
 Scheduler timeouts and completion callbacks use `complete_run(..., only_if_active=True)` under the parent-first lock: the first terminal outcome and parent accounting persist across late callbacks. Do not rely on process-local timeout memory for this fence.

@@ -327,10 +327,8 @@ async def init_engine(
     #   - empty DB        -> create_all + alembic stamp head
     #   - legacy DB       -> create_all (baseline tables only, backfill) + alembic stamp baseline + upgrade head
     #   - already managed -> alembic upgrade head
-    # Concurrency: Postgres advisory lock (true cross-process); SQLite uses an
-    # in-process asyncio.Lock plus a 30s PRAGMA busy_timeout (also set on
-    # alembic's own connections in env.py) -- multi-process SQLite bootstrap
-    # is best-effort, gated by SQLite's natural file-level write lock.
+    # Concurrency: one process at a time, by a Postgres advisory lock or by a
+    # lock file beside the SQLite database.
     # See deerflow.persistence.bootstrap for the full state machine.
     from deerflow.persistence.bootstrap import bootstrap_schema
 
