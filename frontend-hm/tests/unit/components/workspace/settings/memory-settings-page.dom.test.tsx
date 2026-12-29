@@ -313,6 +313,24 @@ it("says the sentences in Chinese", async () => {
   screen.getByRole("button", { name: "显示更多" });
 });
 
+it.each([
+  [
+    false,
+    "Delete",
+    "It is removed at once and cannot be brought back. Your conversations keep what was said in them.",
+  ],
+  [true, "删除", "它会立即删除，无法恢复。你的对话中说过的内容会保留。"],
+] as const)(
+  "deleting one fact names what chats still hold (chinese: %s)",
+  async (chinese, button, sentence) => {
+    serve(fixture(3));
+    mount(chinese);
+    fireEvent.click(await screen.findByRole("button", { name: /note 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    within(screen.getByRole("alertdialog")).getByText(sentence);
+  },
+);
+
 it("moves focus to the next entry after a removal and keeps the number", async () => {
   serve(fixture(3));
   mount();

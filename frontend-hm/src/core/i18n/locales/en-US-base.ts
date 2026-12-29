@@ -656,12 +656,22 @@ export function createEnUS(product: string): Translations {
       fact: "New fact",
       addFact: "Add fact",
       removeFact: "Remove fact",
+      removeFactTitle: "Remove this fact?",
+      removeFactDescription:
+        "It is removed at once and cannot be brought back. Conversations keep what was said in them.",
       clearMemory: "Clear memory",
       exportMemory: "Export memory",
       importMemory: "Import memory",
       replaceMemory: "Replace memory",
       confirmMemory: (name) =>
         `This changes everything ${name} remembers and cannot be undone.`,
+      clearMemoryTitle: (name) => `Clear ${name}'s memory?`,
+      clearMemoryDescription: (name, count) =>
+        `${
+          count === 0
+            ? "There are no facts here now."
+            : `This removes ${count} ${count === 1 ? "fact" : "facts"}. It cannot be undone.`
+        } ${name}'s conversations, library and tasks are not touched.`,
       operationError: "That did not work. Refresh the page, then try again.",
       memoryUnavailable: (name) =>
         `${name}'s memory cannot be shown right now.`,
@@ -3017,7 +3027,7 @@ export function createEnUS(product: string): Translations {
         clearAllSuccess: "Everything is forgotten.",
         factDeleteConfirmTitle: "Delete this fact?",
         factDeleteConfirmDescription:
-          "It is removed at once and cannot be brought back.",
+          "It is removed at once and cannot be brought back. Your conversations keep what was said in them.",
         factDeleteSuccess: "Deleted.",
         factContentLabel: `What ${product} should remember`,
         factValidationContent: `Write what ${product} should remember.`,

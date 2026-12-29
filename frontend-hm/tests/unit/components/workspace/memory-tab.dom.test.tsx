@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useContext, type ReactNode } from "react";
 
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
@@ -54,8 +55,9 @@ import * as api from "@/core/agent-instances/api";
 import * as synths from "@/core/agent-instances/synths";
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
-import { I18nProvider } from "@/core/i18n/context";
+import { I18nContext, I18nProvider } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 import type { MemoryList, UserMemory } from "@/core/memory/types";
 
 import { synthDetail } from "../../../fixtures/synth";
@@ -105,7 +107,18 @@ const made = {
 };
 const gone = { item: null, total: 0, revision: 3 };
 const clients: QueryClient[] = [];
-function show(overrides: Partial<SynthDetail> = {}) {
+/** The Chinese texts are given as they are: loading them takes too long here. */
+function InChinese({ on, children }: { on: boolean; children: ReactNode }) {
+  const value = useContext(I18nContext)!;
+  return (
+    <I18nContext.Provider
+      value={on ? { ...value, locale: "zh-CN", t: zhCN } : value}
+    >
+      {children}
+    </I18nContext.Provider>
+  );
+}
+function show(overrides: Partial<SynthDetail> = {}, chinese = false) {
   const client = new QueryClient();
   clients.push(client);
   const instance = synthDetail({
@@ -116,15 +129,17 @@ function show(overrides: Partial<SynthDetail> = {}) {
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="en-US">
-        <FileActionLifetimeProvider>
-          <LifecycleActionsProvider
-            instance={instance}
-            operations={[]}
-            refresh={rs.fn()}
-          >
-            <MemorySection instance={instance} />
-          </LifecycleActionsProvider>
-        </FileActionLifetimeProvider>
+        <InChinese on={chinese}>
+          <FileActionLifetimeProvider>
+            <LifecycleActionsProvider
+              instance={instance}
+              operations={[]}
+              refresh={rs.fn()}
+            >
+              <MemorySection instance={instance} />
+            </LifecycleActionsProvider>
+          </FileActionLifetimeProvider>
+        </InChinese>
       </I18nProvider>
     </QueryClientProvider>,
   );
@@ -183,6 +198,7 @@ test("a synth that lost its owner, or whose owner changed meanwhile, says so in 
       name: enUS.agentInstances.removeFact,
     }),
   );
+  confirmRemoval();
   await screen.findByText(
     enUS.synths.refusals["not-owner"]("Researcher", "Kim"),
   );
@@ -224,9 +240,10 @@ test("clear memory requires its own action-specific confirmation", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Clear memory" }));
   expect(api.clearInstanceMemory).not.toHaveBeenCalled();
   const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText("Clear Researcher's memory?")).toBeDefined();
   expect(
     within(dialog).getByText(
-      "This changes everything Researcher remembers and cannot be undone.",
+      "This removes 1 fact. It cannot be undone. Researcher's conversations, library and tasks are not touched.",
     ),
   ).toBeDefined();
   fireEvent.click(within(dialog).getByRole("button", { name: "Clear memory" }));
@@ -263,6 +280,17 @@ test("an import that is not a memory export is refused before anything is sent",
 const three = [1, 2, 3].map((n) => ({ id: `f${n}`, content: `Fact ${n}` }));
 const addField = () => screen.getByLabelText<HTMLInputElement>("New fact");
 const removes = () => screen.queryAllByRole("button", { name: "Remove fact" });
+const question = () => screen.getByRole("alertdialog");
+const answer = (name: string) =>
+  within(question()).getByRole<HTMLButtonElement>("button", { name });
+/** Answers the question about one fact with "Remove fact". */
+function confirmRemoval() {
+  fireEvent.click(answer("Remove fact"));
+}
+const description = () => {
+  const described = document.activeElement?.getAttribute("aria-describedby");
+  return document.getElementById(described ?? "")?.textContent;
+};
 test.each([
   [0, "Fact 2"],
   [2, "Fact 2"],
@@ -278,12 +306,9 @@ test.each([
     const button = removes()[index]!;
     button.focus();
     fireEvent.click(button);
+    confirmRemoval();
     await waitFor(() => expect(removes()).toHaveLength(2));
-    await waitFor(() => {
-      const described =
-        document.activeElement?.getAttribute("aria-describedby");
-      expect(document.getElementById(described!)?.textContent).toBe(neighbour);
-    });
+    await waitFor(() => expect(description()).toBe(neighbour));
   },
 );
 test("after removing the only entry the field for a new one has the focus", async () => {
@@ -291,6 +316,7 @@ test("after removing the only entry the field for a new one has the focus", asyn
   await screen.findByText("Use concise updates");
   rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page([]));
   fireEvent.click(removes()[0]!);
+  confirmRemoval();
   await waitFor(() => expect(document.activeElement).toBe(addField()));
 });
 test("a full memory keeps the field's text and says why nothing was added", async () => {
@@ -373,7 +399,9 @@ test("a removal that finds the entry gone says so and reads the list again", asy
     page([three[0]!, three[2]!]),
   );
   fireEvent.click(removes()[1]!);
+  confirmRemoval();
   await screen.findByText("This fact is no longer there.");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
   await waitFor(() => expect(removes()).toHaveLength(2));
   expect(screen.queryByText("Fact 2")).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(addField()));
@@ -392,4 +420,255 @@ test("after the last further page, a paused synth's first new entry takes the fo
   await waitFor(() =>
     expect(document.activeElement?.textContent).toBe("Fact 2"),
   );
+});
+const long = `${"Invented discount rule. ".repeat(60)}\nSecond line.`;
+test("removing a fact asks first, shows it in full, and Cancel and Escape keep it", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page([{ id: "long", content: long }]),
+  );
+  show();
+  await waitFor(() => expect(removes()).toHaveLength(1));
+  for (const close of [
+    () => fireEvent.click(answer("Cancel")),
+    () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }),
+  ]) {
+    removes()[0]!.focus();
+    fireEvent.click(removes()[0]!);
+    expect(within(question()).getByText("Remove this fact?")).toBeDefined();
+    expect(
+      within(question()).getByText(
+        "It is removed at once and cannot be brought back. Conversations keep what was said in them.",
+      ),
+    ).toBeDefined();
+    expect(
+      within(question()).getByText(
+        (_, element) => element?.textContent === long,
+        {
+          selector: "p",
+        },
+      ),
+    ).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(answer("Cancel")));
+    close();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(removes()[0]));
+  }
+  expect(api.deleteInstanceFact).not.toHaveBeenCalled();
+  expect(removes()).toHaveLength(1);
+});
+test("after confirming, exactly the fact that was asked about is gone", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page(three));
+  show();
+  await screen.findByText("Fact 1");
+  fireEvent.click(removes()[1]!);
+  confirmRemoval();
+  await waitFor(() => expect(removes()).toHaveLength(2));
+  expect(rs.mocked(api.deleteInstanceFact).mock.calls).toEqual([
+    ["a".repeat(32), "f2", expect.anything()],
+  ]);
+  expect(screen.queryByText("Fact 2")).toBeNull();
+});
+test("a running removal disables both buttons and is sent once", async () => {
+  rs.mocked(api.deleteInstanceFact).mockReturnValue(
+    new Promise(() => undefined),
+  );
+  show();
+  await screen.findByText("Use concise updates");
+  fireEvent.click(removes()[0]!);
+  const send = answer("Remove fact");
+  fireEvent.click(send);
+  fireEvent.click(send);
+  await waitFor(() => expect(send.disabled).toBe(true));
+  expect(answer("Cancel").disabled).toBe(true);
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  expect(question()).toBeDefined();
+  expect(api.deleteInstanceFact).toHaveBeenCalledOnce();
+});
+test("after a failed removal the dialog stays, and confirming retries", async () => {
+  rs.mocked(api.deleteInstanceFact).mockRejectedValueOnce(
+    new api.InstanceApiError(500, "DIAGNOSTIC"),
+  );
+  show();
+  await screen.findByText("Use concise updates");
+  fireEvent.click(removes()[0]!);
+  confirmRemoval();
+  await within(question()).findByText(enUS.agentInstances.operationError);
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page([]));
+  await waitFor(() => expect(answer("Remove fact").disabled).toBe(false));
+  confirmRemoval();
+  await waitFor(() => expect(removes()).toHaveLength(0));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(api.deleteInstanceFact).toHaveBeenCalledTimes(2);
+});
+test("when the memory cannot be read after a removal, Refresh has the focus", async () => {
+  // A full memory is read again after an addition; that read is still open.
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page(three, {
+      limit: 3,
+      full: [{ agent_name: null, only_by_hand: false }],
+    }),
+  );
+  show();
+  await screen.findByText("Fact 1");
+  let fail: (error: Error) => void = () => undefined;
+  rs.mocked(api.listInstanceMemoryItems)
+    .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    .mockRejectedValue(new api.InstanceApiError(503, "DIAGNOSTIC"));
+  fireEvent.change(addField(), { target: { value: "Start on Mondays" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add fact" }));
+  await screen.findByText("Start on Mondays");
+  await waitFor(() => expect(removes()[1]!).toHaveProperty("disabled", false));
+  fireEvent.click(removes()[1]!);
+  confirmRemoval();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  fail(new api.InstanceApiError(503, "DIAGNOSTIC"));
+  const refresh = await screen.findByRole("button", {
+    name: enUS.agentInstances.refresh,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(refresh));
+});
+test("a typed new fact stays after a removal", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page(three));
+  show();
+  await screen.findByText("Fact 1");
+  fireEvent.change(addField(), { target: { value: "Not added yet" } });
+  fireEvent.click(removes()[0]!);
+  confirmRemoval();
+  await waitFor(() => expect(removes()).toHaveLength(2));
+  expect(addField().value).toBe("Not added yet");
+});
+test.each(["Clear memory", "Replace memory"])(
+  "%s empties the new fact's input",
+  async (name) => {
+    show();
+    await screen.findByText("Use concise updates");
+    fireEvent.change(addField(), { target: { value: "Not added yet" } });
+    fireEvent.change(screen.getByLabelText("Import memory"), {
+      target: { value: "{}" },
+    });
+    fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(addField().value).toBe("");
+  },
+);
+test.each([
+  [
+    0,
+    0,
+    "There are no facts here now. Researcher's conversations, library and tasks are not touched.",
+  ],
+  [
+    1,
+    1,
+    "This removes 1 fact. It cannot be undone. Researcher's conversations, library and tasks are not touched.",
+  ],
+  [
+    3,
+    3,
+    "This removes 3 facts. It cannot be undone. Researcher's conversations, library and tasks are not touched.",
+  ],
+  [
+    3,
+    340,
+    "This removes 340 facts. It cannot be undone. Researcher's conversations, library and tasks are not touched.",
+  ],
+])(
+  "Clear memory with %i facts drawn and %i in all says so and is sent",
+  async (drawn, total, text) => {
+    rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+      page(three.slice(0, drawn), {
+        total,
+        found: total,
+        next: total > drawn ? "after" : null,
+      }),
+    );
+    show();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clear memory" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(text)).toBeDefined();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Clear memory" }),
+    );
+    await waitFor(() => expect(api.clearInstanceMemory).toHaveBeenCalledOnce());
+  },
+);
+test("a search does not change the number that Clear memory names", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockImplementation(async (_, query) =>
+    query.search
+      ? page(three.slice(0, 1), { total: 12, found: 1 })
+      : page(three, { total: 12, found: 12 }),
+  );
+  show();
+  fireEvent.change(
+    await screen.findByRole("searchbox", {
+      name: enUS.settings.memory.searchPlaceholder,
+    }),
+    { target: { value: "Fact 1" } },
+  );
+  await waitFor(() => expect(removes()).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Clear memory" }));
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "This removes 12 facts.",
+  );
+});
+test("a failed clearing whose read fails too keeps the number and says why", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page(three));
+  rs.mocked(api.clearInstanceMemory).mockRejectedValueOnce(
+    new api.InstanceApiError(500, "DIAGNOSTIC"),
+  );
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Clear memory" }));
+  rs.mocked(api.listInstanceMemoryItems).mockRejectedValue(
+    new api.InstanceApiError(503, "DIAGNOSTIC"),
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Clear memory" }));
+  await screen.findByRole("button", {
+    name: enUS.agentInstances.refresh,
+    hidden: true,
+  });
+  expect(dialog.textContent).toContain("This removes 3 facts.");
+  expect(
+    within(dialog).getByText(enUS.agentInstances.operationError),
+  ).toBeDefined();
+});
+test("Replace memory asks with its own text as before", async () => {
+  show();
+  fireEvent.change(await screen.findByLabelText("Import memory"), {
+    target: { value: "{}" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Replace memory" }));
+  expect(
+    within(screen.getByRole("dialog")).getByText(
+      "This changes everything Researcher remembers and cannot be undone.",
+    ),
+  ).toBeDefined();
+});
+test("both questions are in Chinese", async () => {
+  show({}, true);
+  await screen.findByText("Use concise updates");
+  fireEvent.click(screen.getByRole("button", { name: "移除事实" }));
+  expect(within(question()).getByText("移除这条事实？")).toBeDefined();
+  expect(
+    within(question()).getByText(
+      "它会立即移除，无法恢复。对话中说过的内容会保留。",
+    ),
+  ).toBeDefined();
+  fireEvent.click(answer("取消"));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "清空记忆" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText("清空 Researcher 的记忆？")).toBeDefined();
+  expect(
+    within(dialog).getByText(
+      "这将移除 1 条事实，无法撤销。Researcher 的对话、资料库和任务都不会受到影响。",
+    ),
+  ).toBeDefined();
 });

@@ -124,6 +124,77 @@ type Confirmation =
   | { action: "clear" }
   | { action: "replace"; document: unknown };
 
+/** Asks before one fact is removed; it shows the fact in full. */
+function RemoveQuestion({
+  fact,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+  onCloseAutoFocus,
+}: {
+  fact: string;
+  busy: boolean;
+  error?: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const { t } = useI18n();
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onCancel();
+      }}
+    >
+      <DialogContent
+        role="alertdialog"
+        showCloseButton={false}
+        className="wrap-anywhere"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancel.current?.focus();
+        }}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onInteractOutside={(event) => event.preventDefault()}
+      >
+        <DialogTitle>{t.agentInstances.removeFactTitle}</DialogTitle>
+        <p
+          tabIndex={0}
+          className="bg-muted max-h-48 overflow-y-auto rounded-lg p-3 text-sm whitespace-pre-wrap"
+        >
+          {fact}
+        </p>
+        <DialogDescription>
+          {t.agentInstances.removeFactDescription}
+        </DialogDescription>
+        {error && <p role="alert">{error}</p>}
+        <DialogFooter>
+          <Button
+            ref={cancel}
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {t.common.cancel}
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {t.agentInstances.removeFact}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** The refusals of the memory routes that have words of their own. */
 function memoryRefusal(failure: unknown) {
   if (!(failure instanceof api.InstanceApiError)) return undefined;
@@ -154,19 +225,27 @@ function Memory({ instance, lifecyclePending = false }: Props) {
   const [fact, setFact] = useState("");
   const [text, setText] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [removing, setRemoving] = useState<MemoryItem>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string>();
   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
   const rowElements = useRef(new Map<string, HTMLLIElement>());
   const field = useRef<HTMLInputElement>(null);
-  /** Where focus goes once a removal is done; `""` is the field. */
-  const focusAfter = useRef<string | null>(null);
+  const refresh = useRef<HTMLButtonElement>(null);
+  /** Where focus goes when the question about a fact closes; `""` is the field. */
+  const focusAfter = useRef("");
+  const removedOne = useRef(false);
+  const unread = state.failed?.kind === "reload";
+  // The memory could not be read after a removal: no list and no field are left.
   useEffect(() => {
-    if (busy || focusAfter.current === null) return;
-    (removeButtons.current.get(focusAfter.current) ?? field.current)?.focus();
-    focusAfter.current = null;
-  });
+    if (
+      unread &&
+      removedOne.current &&
+      document.activeElement === document.body
+    )
+      refresh.current?.focus();
+  }, [unread]);
   const reader = useRefusalReader(instance);
   // A synth whose owner changed, or that lost its owner, refuses in words of its own.
   const refusal = (failure: unknown) =>
@@ -198,6 +277,7 @@ function Memory({ instance, lifecyclePending = false }: Props) {
         if (gone) {
           // Removed elsewhere since it was read.
           focusAfter.current = "";
+          setRemoving(undefined);
           list.reload();
         }
         setError(
@@ -238,6 +318,8 @@ function Memory({ instance, lifecyclePending = false }: Props) {
           const index = rows.findIndex((row) => itemKey(row) === itemKey(item));
           const next = rows[index + 1] ?? rows[index - 1];
           focusAfter.current = next ? itemKey(next) : "";
+          removedOne.current = true;
+          setRemoving(undefined);
           list.removed(item);
         };
       },
@@ -284,13 +366,27 @@ function Memory({ instance, lifecyclePending = false }: Props) {
       return () => {
         if (choice.action === "clear") list.cleared();
         else list.reload();
+        setFact("");
         search.clear();
       };
     }, choice.action === "clear");
   }
-  const unavailable = !state.loaded || state.failed?.kind === "reload";
-  const confirmLabel =
-    confirmation?.action === "clear" ? copy.clearMemory : copy.replaceMemory;
+  const unavailable = !state.loaded || unread;
+  // What the dialog said stays while it closes.
+  const asked = useRef({ title: "", text: "", label: "" });
+  if (confirmation?.action === "clear")
+    asked.current = {
+      title: copy.clearMemoryTitle(instance.name),
+      // The number of the last read that succeeded, of all facts.
+      text: copy.clearMemoryDescription(instance.name, state.total),
+      label: copy.clearMemory,
+    };
+  else if (confirmation)
+    asked.current = {
+      title: copy.replaceMemory,
+      text: copy.confirmMemory(instance.name),
+      label: copy.replaceMemory,
+    };
   return (
     <div className="@container space-y-4">
       <p>{copy.memoryNotice(instance.name)}</p>
@@ -301,7 +397,12 @@ function Memory({ instance, lifecyclePending = false }: Props) {
             {refusal(state.failed.error) ??
               copy.memoryUnavailable(instance.name)}
           </p>
-          <Button type="button" variant="outline" onClick={() => list.retry()}>
+          <Button
+            ref={refresh}
+            type="button"
+            variant="outline"
+            onClick={() => list.retry()}
+          >
             {copy.refresh}
           </Button>
         </div>
@@ -340,7 +441,11 @@ function Memory({ instance, lifecyclePending = false }: Props) {
                     variant="outline"
                     disabled={busy}
                     aria-describedby={`${id}-item-${index}`}
-                    onClick={() => remove(item)}
+                    onClick={() => {
+                      setError(undefined);
+                      focusAfter.current = itemKey(item);
+                      setRemoving(item);
+                    }}
                   >
                     {copy.removeFact}
                   </Button>
@@ -425,18 +530,33 @@ function Memory({ instance, lifecyclePending = false }: Props) {
           )}
         </>
       )}
-      {error && !confirmation && <p role="alert">{error}</p>}
+      {error && !confirmation && !removing && <p role="alert">{error}</p>}
+      {removing && (
+        <RemoveQuestion
+          fact={removing.content}
+          busy={busy}
+          error={error}
+          onCancel={() => setRemoving(undefined)}
+          onConfirm={() => remove(removing)}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            (
+              removeButtons.current.get(focusAfter.current) ??
+              field.current ??
+              refresh.current
+            )?.focus();
+          }}
+        />
+      )}
       <Dialog
         open={!!confirmation}
         onOpenChange={(open) => {
           if (!open && !busy) setConfirmation(undefined);
         }}
       >
-        <DialogContent showCloseButton={!busy}>
-          <DialogTitle>{confirmLabel}</DialogTitle>
-          <DialogDescription>
-            {copy.confirmMemory(instance.name)}
-          </DialogDescription>
+        <DialogContent showCloseButton={!busy} className="wrap-anywhere">
+          <DialogTitle>{asked.current.title}</DialogTitle>
+          <DialogDescription>{asked.current.text}</DialogDescription>
           {error && <p role="alert">{error}</p>}
           <DialogFooter>
             <Button
@@ -454,7 +574,7 @@ function Memory({ instance, lifecyclePending = false }: Props) {
                 if (confirmation) confirmed(confirmation);
               }}
             >
-              {confirmLabel}
+              {asked.current.label}
             </Button>
           </DialogFooter>
         </DialogContent>

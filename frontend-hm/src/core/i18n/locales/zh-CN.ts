@@ -624,11 +624,20 @@ export function createZhCN(product: string): Translations {
       fact: "新增事实",
       addFact: "添加事实",
       removeFact: "移除事实",
+      removeFactTitle: "移除这条事实？",
+      removeFactDescription: "它会立即移除，无法恢复。对话中说过的内容会保留。",
       clearMemory: "清空记忆",
       exportMemory: "导出记忆",
       importMemory: "导入记忆",
       replaceMemory: "替换记忆",
       confirmMemory: (name) => `这将更改 ${name} 的全部记忆，且无法撤销。`,
+      clearMemoryTitle: (name) => `清空 ${name} 的记忆？`,
+      clearMemoryDescription: (name, count) =>
+        `${
+          count === 0
+            ? "目前没有事实。"
+            : `这将移除 ${count} 条事实，无法撤销。`
+        }${name} 的对话、资料库和任务都不会受到影响。`,
       operationError: "操作未成功。请刷新页面后重试。",
       memoryUnavailable: (name) => `目前无法显示 ${name} 的记忆。`,
     },
@@ -2762,7 +2771,8 @@ export function createZhCN(product: string): Translations {
         clearAllConfirmTitle: `忘记 ${product} 记得的所有关于你的信息？`,
         clearAllSuccess: "已忘记所有内容。",
         factDeleteConfirmTitle: "删除这条事实？",
-        factDeleteConfirmDescription: "它会立即删除，无法恢复。",
+        factDeleteConfirmDescription:
+          "它会立即删除，无法恢复。你的对话中说过的内容会保留。",
         factDeleteSuccess: "已删除。",
         factContentLabel: `${product} 应记住的内容`,
         factValidationContent: `请输入 ${product} 应记住的内容。`,
