@@ -12,7 +12,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
-from test_people_memory_in_rows import ANN, BEN, MAIN, add, clearing, release, texts
+from test_memory_item_rows import fact
+from test_people_memory_in_rows import ANN, BEN, MAIN, SECRET, add, clearing, release, texts
 from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
 from test_people_memory_in_rows import template as template
@@ -21,14 +22,16 @@ from app.gateway.routers import agents as agent_routes
 from app.gateway.routers import memory as memory_routes
 from deerflow.agents.lead_agent import prompt
 from deerflow.agents.memory import clearings as record
-from deerflow.agents.memory import database_pool, database_storage
-from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryCleared, MemoryOwnerGone, learning_from
+from deerflow.agents.memory import database_pool, database_storage, reach
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryCleared, MemoryOwnerGone, _normalize_fact, learning_from
 from deerflow.agents.memory.database_pool import MemoryUnavailable, pool_of
-from deerflow.agents.memory.manager import MemoryReader
+from deerflow.agents.memory.manager import OTHERS, OWN, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
+from deerflow.persistence import memory_clearings
 from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings
-from deerflow.persistence.memory_items import MemoryItemRow
+from deerflow.persistence.memory_items import MemoryItemRow, _columns
+from deerflow.persistence.run.model import RunRow
 from deerflow.tools.builtins.setup_agent_tool import setup_agent
 from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_KEY
 
@@ -142,6 +145,33 @@ def test_if_nobody_can_say_whether_the_agent_is_there_nothing_is_decided(filled,
     assert pending(db) == 1 and texts(filled, BAKER) == [RYE]
 
 
+@pytest.mark.parametrize("ends", ["made", "refused", "made and there is a new one"])
+def test_a_deletion_that_a_reader_answered_for_still_does_its_work(filled, db, agents, monkeypatch, ends):
+    agents.add((ANN, BAKER))
+
+    async def body():
+        async with on_loop(db) as sf:
+            monkeypatch.setattr(record, "open_session_factory", lambda: sf)
+
+            async def delete():
+                async with sf.begin() as session:
+                    await session.execute(sa.update(MemoryClearingPendingRow).values(started_at=datetime.now(UTC) - timedelta(minutes=11)))
+                await MemoryClearings(sf).read(ANN, BAKER)
+                if ends == "made":
+                    agents.clear()
+                return ends != "refused"
+
+            async def was_made(outcome):
+                return outcome
+
+            await record.change_recorded(ANN, BAKER, delete, was_made, renews=True)
+
+    asyncio.run(body())
+    assert pending(db) == 0 and texts(filled, BAKER) == ([] if ends == "made" else [RYE])
+    assert (clearing(db, BAKER).one_cleared_at is not None) is (ends == "made")
+    assert texts(filled) == [TRAM] and texts(filled, BAKER, BEN) == [RYE]
+
+
 def test_without_items_in_the_database_the_agents_are_not_asked_about(db, monkeypatch):
     monkeypatch.setattr("deerflow.persistence.agents.get_agent_store", lambda: pytest.fail("asked"))
     left_behind(db)
@@ -188,7 +218,197 @@ def test_a_new_agent_of_that_name_starts_with_nothing(filled, db, monkeypatch, s
     assert made == [[]] and texts(filled) == [TRAM] and pending(db) == 0
 
 
+def a_run(memory, *, run=None, agent_name=BAKER, **more):
+    own = PersonMemoryName(ANN, agent_name)
+    return memory.read_by(MemoryReader(reads=(Readable(OWN, own), Readable(OTHERS, own)), run=run, **more))
+
+
+def accepted(db, run, ahead=timedelta(0)):
+    with db.sf.begin() as session:
+        session.add(RunRow(run_id=run, thread_id=run, user_id=ANN, created_at=datetime.now(UTC) + ahead))
+
+
+def delete_agent(db):
+    async def deleted(clearings):
+        await clearings.confirm(await clearings.begin(ANN, BAKER, renews=True))
+
+    with_record(db, deleted)
+
+
+WRITES = {
+    "adds": lambda run, _id: run.add_item(SECRET, agent_name=BAKER, user_id=ANN),
+    "changes": lambda run, id_: run.change_item(id_, SECRET, agent_name=BAKER, user_id=ANN),
+    "removes": lambda run, id_: run.remove_item(id_, agent_name=BAKER, user_id=ANN),
+}
+
+
+@pytest.mark.parametrize("writes", WRITES)
+@pytest.mark.parametrize("items", [True, False], ids=["with items", "without"])
+def test_a_run_of_a_deleted_agent_writes_nothing_that_a_new_agent_of_that_name_finds(filled, db, writes, items):
+    accepted(db, "old")
+    id_ = filled.get_memory(user_id=ANN, agent_name=BAKER)["facts"][0]["id"]
+    if not items:
+        filled.delete_fact(id_, user_id=ANN, agent_name=BAKER)
+    old = a_run(filled, run="old")
+    delete_agent(db)
+    with pytest.raises(MemoryNotTheirs, match="its agent was deleted"):
+        WRITES[writes](old, id_)
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER))
+    assert texts(filled, BAKER) == [] and texts(filled) == [TRAM]
+    # What the new agent's runs learn is its own.
+    accepted(db, "new")
+    a_run(filled, run="new").add_item(RYE, agent_name=BAKER, user_id=ANN)
+    assert texts(filled, BAKER) == [RYE]
+    with pytest.raises(MemoryNotTheirs):
+        WRITES["adds"](old, id_)
+
+
+def test_what_a_deleted_agents_run_learned_late_is_not_stored_either(filled, db):
+    said = [HumanMessage("I keep bees", additional_kwargs={ACCEPTED_AT_KEY: datetime.now(UTC).isoformat()}), AIMessage("Noted")]
+    delete_agent(db)
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER))
+    with learning_from(said, BAKER), pytest.raises(MemoryCleared):
+        filled.create_fact(SECRET, user_id=ANN, agent_name=BAKER)
+    assert texts(filled, BAKER) == []
+
+
+def test_nothing_is_learned_while_a_deletion_is_under_way(filled, db):
+    left_behind(db, since=timedelta(0))
+    said = [HumanMessage("I keep bees", additional_kwargs={ACCEPTED_AT_KEY: datetime.now(UTC).isoformat()})]
+    with learning_from(said, BAKER), pytest.raises(MemoryCleared):
+        filled._storage._learner(ANN, BAKER).add_item(SECRET, "context", 0.9, agent_name=BAKER, user_id=ANN)
+    assert pending(db) == 1 and texts(filled, BAKER) == [RYE]
+
+
+def test_a_new_agent_of_that_name_learns_and_its_owner_adds_to_it(filled, db):
+    delete_agent(db)
+    add(filled, RYE, agent_name=BAKER)
+    said = [HumanMessage("I keep bees", additional_kwargs={ACCEPTED_AT_KEY: datetime.now(UTC).isoformat()})]
+    with learning_from(said, BAKER):
+        filled._storage._learner(ANN, BAKER).add_item(SECRET, "context", 0.9, agent_name=BAKER, user_id=ANN)
+    assert sorted(texts(filled, BAKER)) == sorted([RYE, SECRET])
+
+
+def test_a_run_that_waited_goes_by_when_it_was_accepted(filled, db):
+    accepted(db, "waiting")
+    delete_agent(db)
+    with pytest.raises(MemoryNotTheirs):
+        WRITES["adds"](a_run(filled, run="waiting"), None)
+
+
+def test_a_message_from_before_the_deletion_counts_also_if_its_run_was_accepted_later(filled, db):
+    sent = datetime.now(UTC)
+    delete_agent(db)
+    accepted(db, "late")
+    with pytest.raises(MemoryNotTheirs):
+        WRITES["adds"](a_run(filled, run="late", asked_at=sent), None)
+
+
+def test_a_run_accepted_by_a_clock_that_is_ahead_is_no_later_than_the_deletion(filled, db):
+    accepted(db, "old", ahead=timedelta(seconds=30))
+    delete_agent(db)
+    with pytest.raises(MemoryNotTheirs):
+        WRITES["adds"](a_run(filled, run="old"), None)
+
+
+def test_a_run_goes_on_with_a_memory_that_was_only_cleared(filled, db):
+    accepted(db, "old")
+    run = a_run(filled, run="old")
+    filled._storage.clear_one(agent_name=BAKER, user_id=ANN)
+    WRITES["adds"](run, None)
+    assert texts(filled, BAKER) == [SECRET]
+
+
+def test_the_main_chats_run_goes_on_when_an_agent_is_deleted(filled, db):
+    accepted(db, "main")
+    run = a_run(filled, run="main", agent_name=None)
+    delete_agent(db)
+    run.add_item(SECRET, agent_name=None, user_id=ANN)
+    assert sorted(texts(filled)) == sorted([TRAM, SECRET])
+
+
+@pytest.mark.parametrize(("asked", "stored"), [(None, False), (timedelta(minutes=-1), False), (timedelta(minutes=1), True)], ids=["unknown", "before", "after"])
+def test_a_run_without_a_record_goes_by_its_message(filled, db, asked, stored):
+    delete_agent(db)
+    run = a_run(filled, run="unrecorded", asked_at=asked and datetime.now(UTC) + asked)
+    if stored:
+        WRITES["adds"](run, None)
+    else:
+        with pytest.raises(MemoryNotTheirs):
+            WRITES["adds"](run, None)
+    assert texts(filled, BAKER) == ([SECRET] if stored else [])
+
+
+def test_a_run_says_which_one_it_is_and_when_it_was_asked(filled, monkeypatch):
+    monkeypatch.setattr(reach.memory, "get_memory_manager", lambda: filled)
+    sent = datetime(2026, 5, 4, tzinfo=UTC)
+    messages = [HumanMessage("Hello", additional_kwargs={ACCEPTED_AT_KEY: sent.isoformat()}), AIMessage("Yes?")]
+    reader = reach.for_run_sync(SimpleNamespace(context={"thread_id": "t", "run_id": "r"}, state={"messages": messages}), user_id=ANN, agent_name=BAKER)._storage._reader
+    assert (reader.run, reader.asked_at) == ("r", sent)
+    reader = reach.for_run_sync(SimpleNamespace(context={}), user_id=ANN, agent_name=BAKER)._storage._reader
+    assert (reader.run, reader.asked_at) == (None, None)
+
+
+def test_a_new_agent_finds_nothing_that_was_left_there_in_any_other_way(filled, db):
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER))
+    assert texts(filled, BAKER) == [] and texts(filled) == [TRAM] and texts(filled, BAKER, BEN) == [RYE]
+    assert clearing(db, BAKER).number == 1 and clearing(db).one_cleared_at is not None
+
+
+def test_what_a_synth_of_that_name_remembers_stays(filled, db):
+    with db.sf.begin() as session:
+        session.add(MemoryItemRow(instance_id=BAKER, user_id="", agent_name="", **_columns(_normalize_fact(fact(1), scope={}), datetime.now(UTC), {})))
+        session.add(MemoryItemRow(instance_id=BAKER, user_id=ANN, agent_name="", **_columns(_normalize_fact(fact(2), scope={}), datetime.now(UTC), {})))
+    delete_agent(db)
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER))
+    with db.sf() as session:
+        assert session.scalar(sa.select(sa.func.count()).select_from(MemoryItemRow).where(MemoryItemRow.instance_id == BAKER)) == 2
+
+
+def test_the_end_of_a_deletion_is_recorded_although_nobody_waits_for_the_new_agent_any_more(monkeypatch):
+    done, started = [], asyncio.Event()
+
+    async def ended(_user_id, name):
+        started.set()
+        await asyncio.sleep(0.05)
+        done.append(name)
+
+    async def body():
+        body = agent_routes.AgentCreateRequest(name=BAKER, soul="Bakes")
+        making = asyncio.create_task(agent_routes._persist_new_agent(body, BAKER, ANN))
+        await started.wait()
+        making.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await making
+
+    monkeypatch.setattr(agent_routes, "get_agent_store", lambda: SimpleNamespace(owns=lambda name, *, user_id: False))
+    monkeypatch.setattr(agent_routes, "deletion_ended", ended)
+    asyncio.run(body())
+    assert done == [BAKER]
+
+
 # --- an account -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("act", ["begin", "record", "renew"])
+def test_an_account_is_not_deleted_between_the_look_at_it_and_the_row(filled, db, monkeypatch, act):
+    if db.dialect != "sqlite":
+        pytest.skip("PostgreSQL holds the account's row")
+    look, refused = memory_clearings._account_gone, []
+
+    async def looked(session, user_id):
+        gone = await look(session, user_id)
+        with db.engine.connect() as other:
+            other.exec_driver_sql("PRAGMA busy_timeout=50")
+            try:
+                other.exec_driver_sql("UPDATE users SET released_at = '2026-01-01 00:00:00' WHERE id = 'ann'")
+            except sa.exc.OperationalError:
+                refused.append(user_id)
+        return gone
+
+    monkeypatch.setattr(memory_clearings, "_account_gone", looked)
+    with_record(db, lambda clearings: getattr(clearings, act)(ANN, BAKER))
+    assert refused == [ANN]
 
 
 def rows_of(db, user_id=ANN):
@@ -325,6 +545,14 @@ def test_a_backup_brings_back_old_texts_and_what_was_typed_by_hand(process, db):
     assert [old["content"] for old in back["The till is green"]["earlier"]] == ["The till is grey"]
     # Who typed it is not taken from the file.
     assert back["The till is green"]["origin"]["kind"] == "import"
+
+
+def test_an_imported_item_is_from_no_time_to_come(process):
+    page, before = process().read_by(MemoryReader(person=True)), datetime.now(UTC)
+    times = {"old": "2024-03-01T00:00:00Z", "new": "2999-03-01T00:00:00Z"}
+    page.import_memory({"facts": [{"id": key, "content": key, "createdAt": time, "updatedAt": time} for key, time in times.items()]}, user_id=ANN)
+    made = {fact["content"]: fact["createdAt"] for fact in page.get_memory(user_id=ANN)["facts"]}
+    assert made["old"] == times["old"] and before <= datetime.fromisoformat(made["new"]) <= datetime.now(UTC)
 
 
 def test_files_are_given_nothing_they_have_no_place_for():

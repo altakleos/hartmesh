@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, false, func, insert, or_, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, false, func, insert, or_, select, text, type_coerce, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -43,6 +43,7 @@ from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingPendingRow, MemoryClearingRow, memory_name
 from deerflow.persistence.memory_item_fields import BY_HAND, HAND, HOST_FIELDS, IMPORT, OLD_TEXTS, OTHER_ORIGINS, PERSON, Origin, known_origin, same_text, stored_origin, texts_of_file, without_person
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.storable_text import without_nul
@@ -550,6 +551,9 @@ def apply_changes(
     brought: dict[str, list[dict[str, Any]]] = {}
     for given in upserts:
         item = {key: value for key, value in given.items() if key not in HOST_FIELDS}
+        if imported is not None:
+            # A file can say anything, and an item from a time to come would be the newest for good.
+            item.update({key: imported.at for key in ("createdAt", "updatedAt") if isinstance(item.get(key), str) and _when(item[key]) > _when(imported.at)})
         item["id"] = str(item.get("id") or f"fact_{uuid.uuid4().hex}")
         if "\0" in item["id"] or not item["id"].isascii():
             # ``_normalize_fact`` says the same, but PostgreSQL cannot even look for some of these.
@@ -1016,11 +1020,16 @@ def forget_agent(session: Session, user_id: str, agent_name: str) -> None:
 
     For ``memory_clearings``, which holds the main chat's row and has set the time and the number of this one.
     """
-    memory = of_person(user_id, agent_name)
+    memory, row, now = of_person(user_id, agent_name), MemoryClearingRow, _now()
+    # What it still has running or waiting writes nothing more from here on. Each of these runs has
+    # a record already, whose time counts too: another Gateway's clock may be ahead of this one's.
+    latest = session.scalar(select(type_coerce(func.max(RunRow.created_at), UtcDateTime)).where(RunRow.user_id == user_id))
+    now = max(now, latest or now)
+    session.execute(update(row).where(row.user_id == memory.user_id, row.agent_name == memory.agent_name).values(one_cleared_at=now))
     if not agents_with_items(session, user_id, [memory.agent_name]):
         return
     clear(session, lock(session, memory))
-    main, now = session.get_one(MemoryClearingRow, (memory.user_id, WHOLE)), _now()
+    main = session.get_one(row, (memory.user_id, WHOLE))
     main.one_cleared_at = max(main.one_cleared_at or now, now)
     session.flush()
 

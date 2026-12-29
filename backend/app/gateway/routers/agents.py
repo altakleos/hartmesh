@@ -33,6 +33,7 @@ from deerflow.knowledge_scope import KnowledgeScope, canonicalize_knowledge_scop
 from deerflow.persistence.agents import AgentDeleteOutcome, AgentExistsError, get_agent_store
 from deerflow.persistence.agents.file import FileAgentStore
 from deerflow.runtime.user_context import get_effective_user_id
+from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["agents"], dependencies=[Depends(storable_text("description", "soul", "content", "label"))])
@@ -298,7 +299,7 @@ async def _persist_new_agent(body: AgentCreateRequest, normalized_name: str, use
     """Atomically create and reload one user-scoped agent."""
     config_data = _build_agent_config(body, normalized_name, memory_enabled=memory_enabled)
     if not await asyncio.to_thread(lambda: get_agent_store().owns(normalized_name, user_id=user_id)):
-        await deletion_ended(user_id, normalized_name)
+        await await_drained(deletion_ended(user_id, normalized_name))
 
     def _create_agent() -> AgentResponse:
         store = get_agent_store()

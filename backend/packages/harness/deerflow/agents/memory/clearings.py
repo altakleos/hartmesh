@@ -303,7 +303,11 @@ async def change_recorded[T](
     async def finish(clearings: MemoryClearings, token: str, outcome: T | Exception) -> None:
         made = await counts(outcome)
         try:
-            await (clearings.withdraw if made is False else clearings.confirm)(token)
+            if made is False:
+                await clearings.withdraw(token)
+            elif await clearings.confirm(token) is False and made and renews and agent_name is not None:
+                # It took so long that a reader answered for it.
+                await clearings.deletion_made(user_id, agent_name)
         except Exception as error:  # noqa: BLE001 -- the change is made or refused, and that is the answer
             logger.warning("The end of a change of a memory could not be recorded (%s). It learns nothing for ten minutes, and then counts as cleared", type(error).__name__)
             return

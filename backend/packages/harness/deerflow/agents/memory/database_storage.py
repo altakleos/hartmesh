@@ -22,7 +22,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, type_coerce
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -48,9 +48,11 @@ from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, memory_name, read_now
 from deerflow.persistence.memory_item_fields import for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta.beginning import beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
@@ -305,9 +307,25 @@ class DatabaseMemoryStorage(ItemStorage):
             if other and memory_items.is_going(session, memory):
                 raise KeyError(agent_name)
             _require_not_cleared(session, user_id)
+            self._require_not_deleted(session, held)
             return work(session, held)
 
         return self._people.write(user_id, store)
+
+    def _require_not_deleted(self, session: Session, held: Held) -> None:
+        """Refuse what a run of a deleted custom agent still writes: an agent made under that name since would find it.
+
+        Asked with the memory's row held. What counts is when the run was accepted, not when it
+        started: by its record and by the message it answers, whichever is earlier. If neither is
+        known, it is refused. A learning step goes by its messages (``_require_not_cleared``).
+        """
+        deleted_at = held.row.one_cleared_at if held.memory.agent_name != WHOLE else None
+        if deleted_at is None or held.memory != self._own or _learning.get() is not None:
+            return
+        run = RunRow
+        accepted = [session.scalar(select(type_coerce(run.created_at, UtcDateTime)).where(run.run_id == self._reader.run)), self._reader.asked_at]
+        if min(filter(None, accepted), default=deleted_at) <= deleted_at:
+            raise MemoryNotTheirs("This run changes nothing in a memory: its agent was deleted.")
 
     def _read(self, agent_name: str | None, user_id: str, *, whole: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         memory = self._allowed(user_id, agent_name)
