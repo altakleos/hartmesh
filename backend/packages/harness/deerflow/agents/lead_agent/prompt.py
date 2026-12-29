@@ -946,7 +946,7 @@ def _get_memory_context(
         user_id = user_id or resolve_runtime_user_id(None)
         if copy is not None:
             copy.before_reading()
-        manager = reach.for_run_sync(copy.runtime if copy is not None else None, user_id=user_id, agent_name=agent_name)
+        manager = reach.for_run_sync(runtime=copy.runtime if copy is not None else None, user_id=user_id, agent_name=agent_name)
         if copy is not None:
             memory_content = copy.read(manager, query)
         else:

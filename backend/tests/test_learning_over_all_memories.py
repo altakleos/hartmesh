@@ -211,6 +211,8 @@ def test_one_save_raises_the_number_of_each_memory_it_changes_once(filled, db, m
     talk(filled, db, [person("All of it"), reply("Fine")], answer)
     assert there(db, of_person(ANN)) == [TRAM, "Ann is away", "Ann is back soon"]
     assert (there(db, of_person(ANN, BAKER)), there(db, of_person(ANN, GARDENER))) == ([STEAM], ["The hedge wants nothing"])
+    # Each stays an item of the memory it is in.
+    assert [item["scope"] for agent in (BAKER, GARDENER) for item in whole(db, of_person(ANN, agent))] == [{"of": "test"}] * 2
     assert [clearing(db, agent).revision for agent in ("", BAKER, GARDENER)] == [2, 2, 2]
 
 
