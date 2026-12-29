@@ -243,6 +243,10 @@ class MemoryItemAnswer:
 OWN, OTHERS = "own", "others"
 
 
+# On the messages a run hands over to be learned, if it read its own memory only.
+OWN_MEMORY_ONLY_KEY = "own_memory_only"
+
+
 def reads_others(sender_kind: Any) -> bool:
     """Whether a run that answers a message of this kind reads the person's other memories as well: their own, or one the host starts for them."""
     return sender_kind in (SENDER_KIND_PERSON, SENDER_KIND_HOST)

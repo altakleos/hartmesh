@@ -60,7 +60,7 @@ def _writers(messages: Iterable[BaseMessage]) -> dict[str, str]:
 class ConversationCopy:
     """One conversation's copy at one start of a run. *noted* is the note it has, *held* whether it has a text.
 
-    *in_rows*: a person's memory whose items are in the database.
+    *in_rows*: a person's memory whose items are in the database. *tool_mode* counts for a synth alone.
     """
 
     execution: AgentExecution | None
@@ -109,8 +109,6 @@ class ConversationCopy:
     # ── A person's memory ────────────────────────────────────────────────
 
     def _look_at_persons_rows(self, old: Note | None) -> tuple[str, ...]:
-        if self.tool_mode:
-            return out_of_date(old, {}, memories=(), writers=(), cleared={})
         from deerflow.agents.memory import reach
 
         name, scope = memory_name(self.agent_name), {"agent_name": self.agent_name, "user_id": self.user_id}

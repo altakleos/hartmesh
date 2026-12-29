@@ -448,13 +448,13 @@ def _still_there(ids: Collection[str], now: datetime) -> ColumnElement[bool]:
     return and_(row.id.in_(ids), or_(row.expires_at.is_(None), row.expires_at > now))
 
 
-def still_there(memory: Memory, ids: Collection[str], *, now: datetime, among_all: bool = False) -> Select:
+def still_there(memory: Memory, ids: Collection[str], *, now: datetime, agents: Collection[str] | None = None) -> Select:
     """Those of *ids* that this memory still has and that have not run out.
 
-    *among_all*: of all memories of this person. An id says nothing about the memory there, so the caller looks at the agent's name.
+    *agents*: in the memories of the person's with these names (``all_of``). Which id is of which the caller sees by the name in each row.
     """
     row = MemoryItemRow
-    return select(row.id, row.text, row.used_at, row.agent_name).where(all_of(memory) if among_all else where(memory), _still_there(ids, now))
+    return select(row.id, row.text, row.used_at, row.agent_name).where(where(memory) if agents is None else and_(all_of(memory), row.agent_name.in_(agents)), _still_there(ids, now))
 
 
 def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Select:

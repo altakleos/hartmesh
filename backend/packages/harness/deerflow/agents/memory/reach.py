@@ -29,7 +29,22 @@ from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
 from deerflow.agents.memory.clearings import installation_takes_names, messages_to_learn, names_are_taken, read_clearing, read_clearing_sync, take_out_earlier, unreadable
-from deerflow.agents.memory.manager import OTHERS, OWN, InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReader, MemoryReadError, PersonMemoryName, Readable, bound_for, reads_others
+from deerflow.agents.memory.manager import (
+    OTHERS,
+    OWN,
+    OWN_MEMORY_ONLY_KEY,
+    InstanceMemoryName,
+    MemoryManager,
+    MemoryManagerError,
+    MemoryName,
+    MemoryNotRemoved,
+    MemoryReader,
+    MemoryReadError,
+    PersonMemoryName,
+    Readable,
+    bound_for,
+    reads_others,
+)
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.memory_clearings import Clearing, MemoryState, SynthClearing, instance_names
@@ -125,7 +140,7 @@ def _of_run(runtime: Any, user_id: str, agent_name: str | None) -> MemoryManager
         return get_instance_memory_manager(execution, installation)
     context = getattr(runtime, "context", None)
     thread = context.get("thread_id") if isinstance(context, dict) else None
-    # What was remembered before there were accounts belongs to nobody, and stands alone.
+    # Without an account it is nobody's memory, which stands alone.
     reads = readable(runtime, user_id=user_id, agent_name=agent_name) if user_id is not None else ()
     return bound_for(memory.get_memory_manager(), MemoryReader(thread=thread if isinstance(thread, str) else None, reads=reads, changes=_changes(runtime)))
 
@@ -215,14 +230,22 @@ def _memory_of_run(runtime: Any, user_id: str, agent_name: str | None) -> tuple[
     return manager, synth_clearing(manager), as_read
 
 
-def _learning(manager: MemoryManager, clearing: Clearing | MemoryState | SynthClearing | None, messages: Sequence[BaseMessage], conversation: Sequence[BaseMessage] = ()) -> Learning | None:
+def _own_only(manager: MemoryManager, runtime: Any) -> bool:
+    """Whether what this run hands over is learned into its own memory without a look at the person's others, which it did not read either."""
+    return execution_of(runtime) is None and getattr(manager, "shows_items", False) is True and not reads_others(sender_of_run(runtime))
+
+
+def _learning(manager: MemoryManager, clearing: Clearing | MemoryState | SynthClearing | None, messages: Sequence[BaseMessage], conversation: Sequence[BaseMessage] = (), own_only: bool = False) -> Learning | None:
     if takes_names(manager):
         try:
             manager = _named(manager, clearing, write=True)
         except MemoryReadError:
             return None
     going = messages_to_learn(messages, clearing, conversation=conversation)
-    return Learning(manager, going, messages_to_learn(conversation, clearing) if going else [])
+    whole = messages_to_learn(conversation, clearing) if going else []
+    if own_only:
+        going, whole = ([message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, OWN_MEMORY_ONLY_KEY: True}}) for message in some] for some in (going, whole))
+    return Learning(manager, going, whole)
 
 
 async def to_learn(runtime: Any, messages: Sequence[BaseMessage], *, user_id: str, agent_name: str | None) -> Learning | None:
@@ -232,7 +255,7 @@ async def to_learn(runtime: Any, messages: Sequence[BaseMessage], *, user_id: st
         return None
     if clearing is None:
         clearing = as_read(await read_clearing(user_id, agent_name, named=takes_names(manager)))
-    return _learning(manager, clearing, messages)
+    return _learning(manager, clearing, messages, (), _own_only(manager, runtime))
 
 
 def to_learn_sync(
@@ -253,7 +276,7 @@ def to_learn_sync(
         return None
     if clearing is None:
         clearing = as_read(clearing_read() if clearing_read is not None else read_clearing_sync(user_id, agent_name, named=takes_names(manager)))
-    return _learning(manager, clearing, messages, conversation)
+    return _learning(manager, clearing, messages, conversation, _own_only(manager, runtime))
 
 
 # ── A person's memory ─────────────────────────────────────────────────────
