@@ -265,6 +265,147 @@ def test_two_processes_change_different_items_and_both_stay_and_one_item_once(pr
         here.apply_changes({"upserts": [{**seen["facts"][0], "content": "Four"}]}, **MAIN)
 
 
+def test_starts_waiting_for_one_memory_take_a_fresh_read_together(memory, monkeypatch):
+    add(memory)
+    storage = memory._storage
+    original = storage._stored
+    taken, finish = threading.Event(), threading.Event()
+    reads = []
+
+    def pause(*args, **kwargs):
+        found = original(*args, **kwargs)
+        reads.append(found)
+        if len(reads) == 1:
+            taken.set()
+            assert finish.wait(WAIT)
+        return found
+
+    monkeypatch.setattr(storage, "_stored", pause)
+    with ThreadPoolExecutor(4) as calls:
+        first = calls.submit(storage.to_choose, **MAIN)
+        try:
+            assert taken.wait(WAIT)
+            memory.clear_memory(user_id=ANN)
+            add(memory, "The door opens easily")
+            waiting = [calls.submit(storage.to_choose, **MAIN) for _ in range(3)]
+            until(lambda: len(reads) > 1 or any(batch.size == 3 for batch in storage._starts.pending.values()))
+        finally:
+            finish.set()
+        assert first.result(WAIT).items[0].text == SECRET
+        results = [future.result(WAIT) for future in waiting]
+    assert len(reads) == 2
+    assert [result.items[0].text for result in results] == ["The door opens easily"] * 3
+    with pytest.raises(AttributeError):
+        results[0].items[0].text = "Changed"
+    assert len({id(result.earlier) for result in results}) == 3
+    assert len({id(result.turn) for result in results}) == 1
+    assert len({id(result.by_use) for result in results}) == 1
+    assert results[0].by_use == results[0].items
+    assert results[0].turn is not first.result().turn
+    assert storage.to_choose(**MAIN).items and len(reads) == 3
+
+
+def test_different_readers_need_not_wait_on_one_memory(memory, monkeypatch):
+    add(memory)
+    add(memory, "The other door", agent_name="other")
+    add(memory, "A spare key", user_id=BEN)
+    storage = memory._storage
+    reader = manager_module.MemoryReader
+    own = manager_module.PersonMemoryName(ANN)
+    reads = (manager_module.Readable(manager_module.OWN, own), manager_module.Readable(manager_module.OTHERS, own))
+    all_memories = storage.read_by(reader(reads=reads))
+    original = storage._stored
+    taken, finish = threading.Event(), threading.Event()
+
+    def pause(*args, **kwargs):
+        taken.set()
+        assert finish.wait(WAIT)
+        return original(*args, **kwargs)
+
+    # A run on the same storage is still reading all of Ann's memories.
+    monkeypatch.setattr(all_memories, "_stored", pause)
+    with ThreadPoolExecutor(1) as calls:
+        first = calls.submit(all_memories.to_choose, **MAIN)
+        try:
+            assert taken.wait(WAIT)
+            assert [item.text for item in storage.to_choose(**MAIN).items] == [SECRET]
+            assert [item.text for item in storage.to_choose(user_id=BEN).items] == ["A spare key"]
+            assert [item.text for item in storage.to_choose(user_id=ANN, agent_name="other").items] == ["The other door"]
+            assert len(storage.read_by(reader(reads=reads)).to_choose(**MAIN, earlier=True).items) == 2
+            assert len(storage.read_by(reader(reads=reads, changes=False)).to_choose(**MAIN).items) == 2
+            with database_storage.memory_items.as_of(datetime.now(UTC)):
+                assert len(storage.read_by(reader(reads=reads)).to_choose(**MAIN).items) == 2
+        finally:
+            finish.set()
+        assert len(first.result(WAIT).items) == 2
+
+
+def test_waiting_starts_recheck_the_account_and_leave_no_result_on_failure(memory, db, monkeypatch):
+    add(memory)
+    storage = memory._storage
+    original = storage._stored
+    taken, finish = threading.Event(), threading.Event()
+
+    def pause(*args, **kwargs):
+        result = original(*args, **kwargs)
+        taken.set()
+        assert finish.wait(WAIT)
+        return result
+
+    monkeypatch.setattr(storage, "_stored", pause)
+    with ThreadPoolExecutor(3) as calls:
+        first = calls.submit(storage.to_choose, **MAIN)
+        try:
+            assert taken.wait(WAIT)
+            release(db)
+            waiting = [calls.submit(storage.to_choose, **MAIN) for _ in range(2)]
+            until(lambda: any(batch.size == 2 for batch in storage._starts.pending.values()))
+        finally:
+            finish.set()
+        assert first.result(WAIT).items
+        for future in waiting:
+            with pytest.raises(MemoryOwnerGone):
+                future.result(WAIT)
+    assert not storage._starts.pending
+    with pytest.raises(MemoryOwnerGone):
+        storage.to_choose(**MAIN)
+
+
+def test_a_stalled_choice_can_only_delay_its_neighbours_for_so_long(monkeypatch):
+    batch = database_storage._Batch()
+    monkeypatch.setattr(database_pool, "READ_SECONDS", 0.05)
+    with batch.turn():
+        with batch.turn():
+            pass
+
+
+def test_queued_starts_have_the_original_deadline_and_never_wait_on_the_loop(monkeypatch):
+    starts = database_storage._Starts()
+    taken, finish = threading.Event(), threading.Event()
+
+    def pause(seconds):
+        taken.set()
+        assert finish.wait(WAIT)
+
+    async def on_loop():
+        with pytest.raises(RuntimeError, match="off the event loop"):
+            starts.read(("one",), pause)
+
+    with ThreadPoolExecutor(1) as calls:
+        first = calls.submit(starts.read, ("one",), pause)
+        try:
+            assert taken.wait(WAIT)
+            monkeypatch.setattr(database_pool, "READ_SECONDS", 0.05)
+            asyncio.run(on_loop())
+            with pytest.raises(MemoryUnavailable):
+                starts.read(("one",), lambda _: pytest.fail("Too late to begin"))
+            assert starts.read(("other",), lambda _: "another") == "another"
+        finally:
+            finish.set()
+        first.result(WAIT)
+    assert not starts.pending
+
+
 def test_what_many_threads_of_two_processes_add_at_once_is_all_there(process):
     processes = [process(), process()]
 

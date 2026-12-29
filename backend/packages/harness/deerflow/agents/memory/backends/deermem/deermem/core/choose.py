@@ -20,10 +20,11 @@ import heapq
 import html
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from itertools import islice, tee
-from typing import Any
+from typing import Any, NamedTuple
 
 from .common_words import is_common_word
 from .prompt import _coerce_confidence, _count_tokens
@@ -57,11 +58,10 @@ OTHERS_TOO = "*"
 Key = tuple[str, str]
 
 
-@dataclass(slots=True)
-class Item:
+class Item(NamedTuple):
     """One item as the choice needs it. ``relevance.rank_items`` reads it too.
 
-    Nobody changes one. It isn't frozen, since making thousands would take three times as long.
+    Concurrent starts may choose from the same items.
     """
 
     memory: str
@@ -83,6 +83,17 @@ class Item:
     @property
     def key(self) -> Key:
         return (self.memory, self.id)
+
+
+def _by_use(item: Item) -> tuple[float, Key]:
+    return -item.used_at.timestamp(), item.key
+
+
+class ByUse(tuple[Item, ...]):
+    """The order for filling a copy, shared where several runs choose from one read."""
+
+    def __new__(cls, items: Iterable[Item]):
+        return super().__new__(cls, sorted(items, key=_by_use))
 
 
 @dataclass(frozen=True)
@@ -150,6 +161,9 @@ class Stored:
     earlier: Mapping[Key, tuple[str, ...]]
     #: The person's other memories with an item here, after ``OTHERS_TOO``; empty if the run reads only its own.
     others: tuple[str, ...] = ()
+    #: Runs given the same read can take turns ranking their items.
+    turn: Callable[[], AbstractContextManager] = field(default=nullcontext, compare=False, repr=False)
+    by_use: ByUse | None = field(default=None, compare=False, repr=False)
 
 
 # --- what a copy holds -------------------------------------------------------------------------
@@ -379,6 +393,8 @@ class _Copy:
         return self._costs[item.key]
 
     def spent(self, items: Iterable[Item]) -> int:
+        if not self._taken:
+            return 0
         return sum(self.cost(item) for item in items if item in self)
 
     def _heading_cost(self, item: Item) -> int:
@@ -569,7 +585,8 @@ def choose(
     """
     memories = tuple(memory for share in shares for memory in share.memories)
     present = readable(items, shares=shares, now=now)
-    present.sort(key=lambda item: (-item.used_at.timestamp(), item.key))
+    if not isinstance(items, ByUse):
+        present.sort(key=_by_use)
     before = dict(old.writers) if old else {}
     # Who wrote last is at the end.
     everybody = {**{id: name for id, name in before.items() if id not in (writers or {})}, **(writers or {})}
@@ -582,10 +599,15 @@ def choose(
     def guaranteed_first(item: Item) -> tuple[bool, bool]:
         return (not item.by_hand, not (names and names.in_item(item)))
 
-    guaranteed = {category: sorted((item for item in present if item.category.strip() == category), key=guaranteed_first) for category in dict.fromkeys(room.guaranteed)}
+    guaranteed: dict[str, list[Item]] = {category: [] for category in room.guaranteed}
+    rest: list[Item] = []
+    for item in present:
+        guaranteed.get(item.category.strip(), rest).append(item)
+    for group in guaranteed.values():
+        group.sort(key=guaranteed_first)
     copy = _Copy(room, shares)
     first = [item for group in guaranteed.values() for item in group]
-    if not copy.take_all(first, [item for item in present if not _is_guaranteed(item, room)]):
+    if not copy.take_all(first, rest):
         copy = _Copy(room, shares)
         by_key = {item.key: item for item in present} if old else {}
         kept = [by_key[key] for key in held if key in by_key]
@@ -620,7 +642,7 @@ def _fill_shares(copy: _Copy, shares: Sequence[Share], present: Sequence[Item], 
     for item in present:
         pools[copy.share_of(item)].append(item)
 
-    kept = [max(0, share.kept - copy.spent(item for item in pool if not _is_guaranteed(item, room))) for share, pool in zip(shares, pools)]
+    kept = [max(0, share.kept - copy.spent(item for item in pool if not _is_guaranteed(item, room))) if share.kept else 0 for share, pool in zip(shares, pools)]
     # In a small limit the guaranteed items leave little: half of that stays with the earlier shares.
     part = min(1.0, copy.left / 2 / sum(kept)) if sum(kept) else 0.0
 

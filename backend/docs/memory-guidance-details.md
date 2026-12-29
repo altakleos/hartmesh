@@ -350,6 +350,13 @@ whatever a call names. The person comes from the runtime, never from an argument
 saved state. A run that a stranger's message started changes nothing, notes no use and
 teaches nothing.
 
+When a person's memories are items, the first run reads at once. Runs waiting on that
+read can share the **next** one if they ask for the same items with the same rights,
+time and need for earlier texts. The wait counts against the read's time limit.
+The storage keeps no result for a later call. Runs take turns choosing from the
+immutable items in a shared read to leave time for the event loop. Each ranks them
+for its own message and writers, then makes and notes its own choice.
+
 `memory_items.read_all` reads all of a person's memories in one statement and leaves out an
 agent whose deletion is under way. Ids are unique in one memory only, so a run knows an item
 of another memory as `<id>@<agent>` (`@__default__` for the main chat). A change is made in the

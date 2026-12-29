@@ -228,8 +228,8 @@ a search their texts in slices; other backends cut their whole `get_memory`.
 
 #### Which memories a run reads
 
-Only `reach.readable` says it; never widen it at a caller. It has effect where people's memories
-are items: [details](../../../../../docs/memory-guidance-details.md#several-memories-of-one-person).
+Only `reach.readable` says it. Never widen it, even for
+[shared reads](../../../../../docs/memory-guidance-details.md#several-memories-of-one-person).
 
 #### DeerMem storage contract
 

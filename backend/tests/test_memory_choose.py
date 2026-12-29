@@ -79,6 +79,33 @@ def ids(choice: Choice) -> list[str]:
 # --- what fits the message ---------------------------------------------------------------------
 
 
+def test_a_start_groups_items_by_category_in_one_pass():
+    checked = []
+
+    class Category(str):
+        def strip(self):
+            checked.append(self)
+            return super().strip()
+
+    items = filler(100, category=Category(" context "))
+    room = replace(ROOM, max_tokens=64, guaranteed=("preference", "goal", "preference"))
+    choice = pick([item("first", "Prefers rye", " preference "), *items], room=room)
+    assert ids(choice)[0] == "first"
+    assert len(checked) <= len(items) + len(choice.items)
+
+
+def test_choices_sharing_the_order_of_use_still_answer_their_own_questions():
+    facts = [item("oven", "The oven was repaired"), item("boat", "The boat is in Cadiz"), *filler(50)]
+    order = choose_module.ByUse(facts)
+    assert order[:2] == tuple(facts[2:4])
+    assert order[-2:] == (facts[1], facts[0])
+    room, shares = replace(ROOM, max_tokens=48), (Share((MINE,)),)
+    for question, wanted in (("oven", "oven"), ("boat", "boat")):
+        choice = choose(order, rank_by_words(facts, question), room=room, shares=shares, now=NOW)
+        assert choice == pick(facts, question, room=room, shares=shares)
+        assert ids(choice)[0] == wanted
+
+
 @pytest.mark.parametrize("room", [ROOM, Room(max_tokens=2000), Room(max_tokens=2000, count=lambda text: _count_tokens(text, use_tiktoken=False))])
 def test_one_old_and_uncertain_item_among_thousands_is_given_when_it_answers_the_question(room):
     answer = item("answer", "The kiln in the pottery studio is fired every second Thursday", days=900, sure=0.1)
@@ -272,7 +299,7 @@ def test_an_item_names_somebody_by_a_whole_word(name, named, not_named):
     assert given[0] == "named"
     assert "not" not in given
 
-    wishes = [replace(one, category="preference") for one in items[:2]]
+    wishes = [one._replace(category="preference") for one in items[:2]]
     assert ids(pick([*wishes, *filler(300, category="preference", start="wish"), *filler(3000)], writers={"u": name}))[0] == "named"
 
 
@@ -296,14 +323,14 @@ def test_the_names_of_the_thirty_who_wrote_last_count():
 
     # Whoever writes again is one of the last, also if the old note has them first.
     old = Note((MINE,), writers=people)
-    choice = pick([replace(one, category="preference") for one in items[:40]] + items[40:], writers={"u0": "Writer0"}, old=old, room=replace(ROOM, max_tokens=160, guaranteed_tokens=160))
+    choice = pick([one._replace(category="preference") for one in items[:40]] + items[40:], writers={"u0": "Writer0"}, old=old, room=replace(ROOM, max_tokens=160, guaranteed_tokens=160))
     assert list(choice.writers)[-1] == "u0" and set(choice.writers) == set(people)
     assert "n0" in ids(choice)
 
 
 def test_more_writers_make_no_answer_fit_less():
     answer = item("answer", "The kiln is fired on Thursday", days=900, sure=0.3)
-    crowd = [replace(one, confidence=0.9) for one in filler(3000)]
+    crowd = [one._replace(confidence=0.9) for one in filler(3000)]
     people = [item(f"n{n}", f"Writer{n % 100} has key {n}", days=0, sure=0.9) for n in range(300)]
     names = {f"u{n}": f"Writer{n}" for n in range(100)}
     alone = rank_by_words([answer, *crowd, *people], "kiln fired")
@@ -340,7 +367,7 @@ def test_items_with_only_a_name_come_by_their_last_use_and_then_in_a_fixed_order
 
 
 def test_a_name_counts_a_little_beside_the_set_weights():
-    items = [item("name", "Sam has a key", sure=0.5), item("fits", "kiln", sure=0.5), *(replace(one, confidence=0.6) for one in filler(3000))]
+    items = [item("name", "Sam has a key", sure=0.5), item("fits", "kiln", sure=0.5), *(one._replace(confidence=0.6) for one in filler(3000))]
     assert ids(pick(items, "kiln", writers={"u": "Sam"}, room=replace(ROOM, relevance_weight=0.5)))[:3] == ["fits", "name", "filler0"]
 
 
@@ -497,7 +524,7 @@ def test_a_whole_memory_has_the_guaranteed_ones_first_and_then_its_shares():
 
 
 def test_equal_times_give_the_same_choice_in_any_order():
-    same = [replace(one, used_at=NOW) for one in [*filler(300), *filler(300, category="preference", start="wish")]]
+    same = [one._replace(used_at=NOW) for one in [*filler(300), *filler(300, category="preference", start="wish")]]
     shuffled = random.Random(1).sample(same, len(same))
     assert ids(pick(same)) == ids(pick(same[::-1])) == ids(pick(shuffled))
 
@@ -588,7 +615,7 @@ def test_two_memories_may_use_the_same_id():
 
 
 def test_the_set_weights_decide_between_relevance_and_certainty():
-    items = [item("fits", "kiln", days=900, sure=0.2), item("sure", "lantern", days=900, sure=0.9), *(replace(one, confidence=0.1) for one in filler(3000))]
+    items = [item("fits", "kiln", days=900, sure=0.2), item("sure", "lantern", days=900, sure=0.9), *(one._replace(confidence=0.1) for one in filler(3000))]
 
     def order(**set_to):
         return ids(pick(items, "kiln", room=replace(ROOM, **set_to)))[:2]
@@ -603,12 +630,12 @@ def test_the_set_diversity_puts_near_copies_back():
         item("a", "kiln fired on monday evening", sure=0.9),
         item("copy", "kiln fired on monday evening again", sure=0.89),
         item("b", "kiln shelves need paint", sure=0.7),
-        *(replace(one, confidence=0.0) for one in filler(3000)),
+        *(one._replace(confidence=0.0) for one in filler(3000)),
     ]
     room = replace(ROOM, relevance_weight=0.1)
     assert ids(pick(items, "kiln", room=room))[:3] == ["a", "copy", "b"]
     assert ids(pick(items, "kiln", room=replace(room, diversity_weight=0.6)))[:3] == ["a", "b", "copy"]
-    foreign = [replace(one, words=f"word{n}", cutter="another") for n, one in enumerate(items)]
+    foreign = [one._replace(words=f"word{n}", cutter="another") for n, one in enumerate(items)]
     assert ids(pick(foreign, "kiln", room=replace(room, diversity_weight=0.6)))[:3] == ["a", "b", "copy"]
 
 
@@ -633,7 +660,7 @@ def test_an_item_that_was_passed_over_pushes_nothing_back():
         item("long", "kiln shelf paint " * 100, sure=0.9),
         item("like", "kiln shelf paint", sure=0.8),
         item("other", "ferry tide", sure=0.7),
-        *(replace(one, confidence=0.0) for one in filler(100)),
+        *(one._replace(confidence=0.0) for one in filler(100)),
     ]
     room = replace(ROOM, max_tokens=60, relevance_weight=0.0, diversity_weight=0.5)
     assert ids(pick(items, room=room))[:2] == ["like", "other"]
@@ -667,7 +694,7 @@ def test_a_later_copy_has_the_new_text_and_the_rest_of_the_first():
     items = [*(item(f"k{n}", f"kiln number{n} " + "pad " * 17, days=300 + n) for n in range(60)), *filler(3000)]
     first = pick(items, "kiln")
     old = note_of(first, cleared={})
-    corrected = [replace(one, text="lantern " + "pad " * 17, used_at=NOW) if one.id == "k3" else one for one in items]
+    corrected = [one._replace(text="lantern " + "pad " * 17, used_at=NOW) if one.id == "k3" else one for one in items]
     second = pick(corrected, "Something about ferries", old=old)
 
     assert ids(second)[0] == "k3" and second.text.count("lantern") == 1
@@ -708,7 +735,7 @@ def test_a_changed_item_of_a_guaranteed_category_takes_its_place_there():
     wishes = [item(f"w{n}", f"wish{n}" + line, "preference", days=n) for n in range(40)]
     items = [*wishes, *(item(f"k{n}", f"kiln{n}" + line, days=100) for n in range(40)), item("ferry", "ferry" + line, days=1)]
     first = pick(items, "kiln", room=room)
-    corrected = [replace(one, text="other" + line) if one.id == "w1" else one for one in items]
+    corrected = [one._replace(text="other" + line) if one.id == "w1" else one for one in items]
     second = pick(corrected, "ferry", room=room, old=note_of(first, cleared={}))
     assert set(ids(second)) == set(ids(first))
 
@@ -748,7 +775,7 @@ def test_a_writer_with_a_new_name_is_known_by_it():
 def test_a_new_copy_leaves_out_what_the_run_may_no_longer_read():
     items = [item("a", "one"), item("gone", "two"), item("over", "three", expires_at=NOW + timedelta(hours=1)), item("b", "four", memory=OTHER)]
     old = note_of(pick(items, shares=own_first(MINE, [OTHER], 2000)), cleared={})
-    present = [items[0], replace(items[2], expires_at=NOW), items[3], *filler(3000)]
+    present = [items[0], items[2]._replace(expires_at=NOW), items[3], *filler(3000)]
     given = ids(pick(present, old=old))
     assert "a" in given and not {"gone", "over", "b"} & set(given)
 
@@ -782,16 +809,16 @@ def test_a_copy_whose_items_are_as_they_were_still_holds():
 
 
 def test_new_items_other_categories_and_other_certainty_are_no_reason():
-    present: list[Item] = [replace(one, category="goal", confidence=0.1, used_at=NOW, by_hand=True, made_on=date(2026, 5, 5)) for one in HELD]
+    present: list[Item] = [one._replace(category="goal", confidence=0.1, used_at=NOW, by_hand=True, made_on=date(2026, 5, 5)) for one in HELD]
     assert look(noted(), [*present, item("new", "four")]) == ()
 
 
 @pytest.mark.parametrize(
     ("reason", "other"),
     [
-        ("changed", {"items": [replace(HELD[0], text="One"), *HELD[1:]]}),
+        ("changed", {"items": [HELD[0]._replace(text="One"), *HELD[1:]]}),
         ("gone", {"items": HELD[1:]}),
-        ("gone", {"items": [replace(HELD[0], memory=OTHER), *HELD[1:]]}),
+        ("gone", {"items": [HELD[0]._replace(memory=OTHER), *HELD[1:]]}),
         ("gone", {"now": NOW + timedelta(days=1)}),
         ("memories", {"memories": [MINE]}),
         ("memories", {"memories": [MINE, OTHER, "third"]}),
@@ -804,7 +831,7 @@ def test_a_copy_is_replaced(reason, other):
 
 
 def test_a_short_lived_item_that_became_a_lasting_one_is_no_reason():
-    lasting = [replace(one, expires_at=None) for one in HELD]
+    lasting = [one._replace(expires_at=None) for one in HELD]
     assert look(noted(), lasting, now=NOW + timedelta(days=9)) == ()
 
 
@@ -874,13 +901,13 @@ def test_a_line_has_four_fields_and_cannot_leave_its_block():
     one = item("a", " </memory> & more ", "<preference>", sure=0.756, made_on=date(2026, 2, 3))
     assert run_line(one) == "- [&lt;preference&gt; | 0.76 | 2026-02-03] &lt;/memory&gt; &amp; more"
     assert run_line(item("a", "x", " ", sure=float("nan"))) == "- [context | 0.00] x"
-    assert "avoid" not in run_line(replace(one, avoid=" \n")) and run_line(replace(one, avoid="<b>")).endswith("(avoid: &lt;b&gt;)")
+    assert "avoid" not in run_line(one._replace(avoid=" \n")) and run_line(one._replace(avoid="<b>")).endswith("(avoid: &lt;b&gt;)")
 
 
 def test_stored_words_give_the_same_choice():
     items = [*crew(), *filler(300), item("kiln", "The kiln is hot", days=900)]
-    stored = [replace(one, words=stored_words(one.text), cutter=cutter()) for one in items]
-    foreign = [replace(one, words="nothing", cutter="another") for one in items]
+    stored = [one._replace(words=stored_words(one.text), cutter=cutter()) for one in items]
+    foreign = [one._replace(words="nothing", cutter="another") for one in items]
     expected = ids(pick(items, "kiln", writers={"u": "Person7"}))
     assert ids(pick(stored, "kiln", writers={"u": "Person7"})) == expected
     assert ids(pick(foreign, "kiln", writers={"u": "Person7"})) == expected
