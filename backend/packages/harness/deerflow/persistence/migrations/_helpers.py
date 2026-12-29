@@ -41,6 +41,8 @@ a warning is enough for operators to notice and decide.
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -244,3 +246,43 @@ def safe_drop_column(table: str, column_name: str) -> None:
         return
     with op.batch_alter_table(table) as batch:
         batch.drop_column(column_name)
+
+
+LOCK_ATTEMPTS = 150
+LOCK_PAUSE_SECONDS = 0.2
+
+
+def lock_tables(connection: sa.Connection, revision: str, tables: Sequence[str]) -> None:
+    """PostgreSQL: take those of these tables that exist for this revision alone, all at once or none.
+
+    A Gateway of the release before may still be working, and removing an account there
+    uses such tables in more than one order. Waiting for one while holding another
+    would make a circle with it. So a try that fails gives back what it took, and the
+    next one starts with nothing.
+
+    That holds only while the upgrade has locked nothing before: one upgrade is one
+    transaction, and trying again hides a circle from PostgreSQL. So the first
+    revision after a release takes the tables of all that follow it, and those then
+    find them taken. Only after about half a minute does the revision wait in line,
+    table by table; PostgreSQL then ends a circle, and an upgrade ended so is rolled
+    back whole. Name the tables in the order most sessions use them: few circles arise.
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    there = set(sa.inspect(connection).get_table_names())
+    present = [table for table in tables if table in there]
+    if not present:
+        return
+    statement = f"LOCK TABLE {', '.join(present)} IN ACCESS EXCLUSIVE MODE"
+    for attempt in range(LOCK_ATTEMPTS):
+        try:
+            with connection.begin_nested():
+                connection.exec_driver_sql(f"{statement} NOWAIT")
+            return
+        except sa.exc.DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) != "55P03":  # lock_not_available
+                raise
+        if attempt == 0:
+            logger.info("%s: waiting for other database sessions to finish", revision)
+        time.sleep(LOCK_PAUSE_SECONDS)
+    connection.exec_driver_sql(statement)

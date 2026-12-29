@@ -4,6 +4,7 @@ Decide new tables and columns in `app/gateway/account_data/register.py`.
 A stored item or mark, or a note of what was deleted, dropped or moved, blocks downgrade.
 
 `0102_conversations_begun_alone`: how a conversation with a synth began, empty for earlier ones.
+It locks (`lock_tables`) all tables that revisions of the same release change: add a later one's to its list.
 Downgrade drops it; empty never counts as alone.
 
 `0101_memory_numbers`: the numbers of memories' names and the names of deleted private instances.
