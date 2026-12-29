@@ -464,12 +464,24 @@ def states(monkeypatch, **held):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scoped", [False, True])
-async def test_an_edit_from_a_checkpoint_reads_the_head_once(kinds, monkeypatch, scoped):
+@pytest.mark.parametrize(("earlier", "read_there"), [(False, ["head"]), (True, ["head", "earlier"])], ids=["no-checkpoint", "a-checkpoint"])
+async def test_what_an_edit_reads(kinds, monkeypatch, scoped, earlier, read_there):
     monkeypatch.setattr("app.gateway.services.admit_message_knowledge_scope", lambda *_args, **_kwargs: None)
     read = states(monkeypatch, head=[stored_message("q", "stranger"), AIMessage(id="answer", content="y")])
+    if not earlier:
+        monkeypatch.setattr("app.gateway.services.apply_checkpoint_to_run_config", AsyncMock())
     extra = {KNOWLEDGE_SCOPE_KEY: {"version": 1, "mode": "disabled"}} if scoped else {}
     [sent] = await kinds.send({**human("x", **extra), "id": "q2"}, metadata={"regenerate_from_message_id": "answer", "replay_kind": "edit"})
-    assert (kind_of(sent), kinds.context, read) == ("stranger", "stranger", ["head"])
+    assert (kind_of(sent), kinds.context, read) == ("stranger", "stranger", read_there)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", ["x", "other words"])
+async def test_an_edit_cannot_replace_a_message_that_is_only_where_the_run_starts(kinds, monkeypatch, content):
+    head = [stored_message("p", "person", "asked"), AIMessage(id="answer", content="y")]
+    states(monkeypatch, head=head, earlier=[stored_message("s", "stranger")])
+    [sent] = await kinds.send(given("s", content), metadata={"regenerate_from_message_id": "answer", "replay_kind": "edit"})
+    assert (kind_of(sent), kinds.context) == ("stranger", "stranger")
 
 
 @pytest.mark.asyncio
