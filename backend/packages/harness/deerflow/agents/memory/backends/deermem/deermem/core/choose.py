@@ -18,15 +18,16 @@ from __future__ import annotations
 import hashlib
 import heapq
 import html
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime
-from itertools import tee
+from itertools import islice, tee
 from typing import Any
 
 from .common_words import is_common_word
 from .prompt import _coerce_confidence, _count_tokens
-from .relevance import cutter, fold, rank_items, stored_words
+from .relevance import cut_words, cutter, fold, rank_items, stored_words
 from .word_runs import iter_word_runs
 
 #: How much of a long message is compared with the items: its first and its last characters.
@@ -37,6 +38,17 @@ _LEAST_TOKENS = 12
 _MISSES = 50
 #: A text of more characters for each token left cannot fit. Ordinary text has four to six.
 _CHARS_PER_TOKEN = 16
+
+#: Names are looked for of so many people who wrote last.
+_WRITERS = 30
+#: After so many items that fit the message comes one that only has a writer's name.
+_NAMED_AFTER = 3
+#: What a writer's name in an item is worth beside the words of the message, which give up to 1.
+_NAME_SCORE = 0.25
+#: So many of the best items are compared with each other where like ones are to be kept apart.
+_COMPARED = 300
+#: A sign that goes on with a word in Latin letters.
+_LATIN = "[0-9A-Za-z_\u00c0-\u024f]"
 
 #: The memory an item is in and its id there.
 Key = tuple[str, str]
@@ -81,10 +93,10 @@ def own_first(own: str, others: Iterable[str], max_tokens: int) -> tuple[Share, 
 
 
 def run_line(item: Item) -> str:
-    """What the model reads of an item. A text cannot close the block it stands in."""
+    """What the model reads of an item: one line, so that a text cannot pass for another item or a heading, or close the block."""
     made = f" | {item.made_on.isoformat()}" if item.made_on else ""
     label = f"{item.category.strip() or 'context'} | {_coerce_confidence(item.confidence):.2f}{made}"
-    return f"- [{html.escape(label, quote=False)}] {html.escape(item.text.strip(), quote=False)}"
+    return html.escape(" ".join(f"- [{label}] {item.text}".split()), quote=False)
 
 
 @dataclass(frozen=True)
@@ -220,37 +232,54 @@ def out_of_date(
 # --- the names of those who write --------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _NamePart:
-    #: Stands for the name in the ranking. No text holds it, and none is the beginning of another.
-    mark: str
-    #: It is a common word as well ("An"), so it counts only where it has a capital.
-    capital: bool
-    #: Chinese has no gaps between words, so a piece of the text is enough.
-    piece: bool
+class _Names:
+    """The names of the writers, prepared once and looked for in many items.
 
+    A name counts by its parts of two letters or more, as whole words; in Chinese, which
+    has no gaps between words, as a piece of the text. "de" in "Lena de Boer" and
+    "The" in "The Sales Desk" would be in most items, so parts that are common words or
+    that the person writes in lower case count only if nothing else is left of the name.
+    """
 
-def _name_parts(names: Iterable[str]) -> dict[str, _NamePart]:
-    parts: dict[str, _NamePart] = {}
-    for name in names:
-        for is_cjk, run in iter_word_runs(name):
-            part = fold(run)
-            if len(part) >= 2 and part not in parts and any(char.isalpha() for char in part):
-                parts[part] = _NamePart(f"zqx{len(parts):05d}", is_common_word(part), is_cjk)
-    return parts
+    def __init__(self, names: Iterable[str]) -> None:
+        #: Parts to look for among the words of an item.
+        self._words: set[str] = set()
+        #: Chinese parts.
+        self._pieces: set[str] = set()
+        #: Parts that are a common word as well ("An"): only with a capital.
+        self._capitals: dict[str, re.Pattern[str]] = {}
+        #: Parts that this process cuts into several words, so that no single word can be looked for.
+        self._scanned: set[str] = set()
+        for name in list(names)[-_WRITERS:]:
+            for is_cjk, run in self._parts(name):
+                part = fold(run)
+                if is_cjk:
+                    self._pieces.add(run)
+                elif is_common_word(part):
+                    self._capitals[part] = re.compile(f"(?<!{_LATIN}){re.escape(part[0].upper())}(?i:{re.escape(part[1:])})(?!{_LATIN})")
+                elif cut_words(part) == [part]:
+                    self._words.add(part)
+                else:
+                    self._scanned.add(part)
 
+    @staticmethod
+    def _parts(name: str) -> list[tuple[bool, str]]:
+        parts = [(is_cjk, run) for is_cjk, run in iter_word_runs(name) if len(fold(run)) >= 2 and any(char.isalpha() for char in run)]
+        telling = [(is_cjk, run) for is_cjk, run in parts if not is_common_word(fold(run))]
+        return [(is_cjk, run) for is_cjk, run in telling if not run[0].islower()] or telling or parts
 
-def _named_in(text: str, parts: Mapping[str, _NamePart]) -> set[str]:
-    """Which of the names ``text`` has, as whole words."""
-    folded = fold(text)
-    near = {part for part in parts if part in folded}
-    found = {part for part in near if parts[part].piece and not parts[part].capital}
-    if near - found:
-        for _, run in iter_word_runs(text):
-            part = fold(run)
-            if part in near and (run[0].isupper() or not parts[part].capital):
-                found.add(part)
-    return found
+    def __bool__(self) -> bool:
+        return bool(self._words or self._pieces or self._capitals or self._scanned)
+
+    def in_item(self, item: Item) -> int:
+        """How many parts of the names the item has."""
+        found = sum(piece in item.text for piece in self._pieces)
+        if self._words:
+            found += len(self._words.intersection(_words(item).split(" ")))
+        found += sum(pattern.search(item.text) is not None for pattern in self._capitals.values())
+        if self._scanned:
+            found += len(self._scanned.intersection(fold(run) for _, run in iter_word_runs(item.text)))
+        return found
 
 
 # --- the choice --------------------------------------------------------------------------------
@@ -351,23 +380,15 @@ class _Copy:
             self._taken.popitem()
 
 
-def _question(message: str, parts: Mapping[str, _NamePart]) -> str:
-    """What the items are compared with: the message, and the names of those who write."""
-    if len(message) > 2 * _MESSAGE_ENDS:
-        message = f"{message[:_MESSAGE_ENDS]} {message[-_MESSAGE_ENDS:]}"
-    return " ".join([message, *(part.mark for part in parts.values())])
+def _question(message: str) -> str:
+    """The part of the message that the items are compared with."""
+    if len(message) <= 2 * _MESSAGE_ENDS:
+        return message
+    return f"{message[:_MESSAGE_ENDS]} {message[-_MESSAGE_ENDS:]}"
 
 
 def _words(item: Item) -> str:
     return item.words if item.words and item.cutter == cutter() else stored_words(item.text)
-
-
-def _with_marks(item: Item, parts: Mapping[str, _NamePart]) -> Item:
-    """The item with the marks of the names in it among its words."""
-    named = _named_in(item.text, parts) if parts else ()
-    if not named:
-        return item
-    return replace(item, words=" ".join([_words(item), *(parts[part].mark for part in named)]), cutter=cutter())
 
 
 def readable(items: Iterable[Item], *, shares: Sequence[Share], now: datetime) -> list[Item]:
@@ -380,39 +401,62 @@ def rank_by_words(items: Iterable[Item], message: str, *, names: Iterable[str] =
     """The items that fit ``message`` by their words, the best first, each with its score.
 
     Give exactly the ``readable`` items: the weight of a word depends on how many hold it.
-    ``names`` (of the writers) are compared like words of the message.
-    Between equal ones certainty decides, then the last use.
+    Between equal ones the one with a name in it comes first, then certainty decides,
+    then the last use.
+
+    ``names`` are those of the writers, who wrote last at the end. An item with one of
+    them fits too, but is ranked apart, so however many people write, no item fits the
+    message less for it: after every ``_NAMED_AFTER`` items that fit the message comes
+    one that only has a name, and its score is low.
     """
-    parts = _name_parts(names)
-    ranked = rank_items([[_with_marks(item, parts) for item in items]], _question(message, parts), without_common=True)
-    ranked.sort(key=lambda entry: (-entry[0], -_coerce_confidence(entry[1].confidence), -entry[1].used_at.timestamp()))
-    return {item.key: score for score, item in ranked}
+    items = list(items)
+    writers = _Names(names)
+    named = {item.key: found for item in items if (found := writers.in_item(item))} if writers else {}
+
+    ranked = rank_items([items], _question(message), without_common=True)
+    ranked.sort(key=lambda entry: (-entry[0], entry[1].key not in named, -_coerce_confidence(entry[1].confidence), -entry[1].used_at.timestamp()))
+    scores = {item.key: score for score, item in ranked}
+    only_named = [item for item in items if item.key in named and item.key not in scores]
+    only_named.sort(key=lambda item: (-named[item.key], -item.used_at.timestamp(), item.key))
+
+    fitting: dict[Key, float] = {}
+    waiting = iter(only_named)
+    for place, (key, score) in enumerate(scores.items(), 1):
+        fitting[key] = max(score, _NAME_SCORE) if key in named else score
+        if place % _NAMED_AFTER == 0:
+            fitting.update((item.key, _NAME_SCORE) for item in islice(waiting, 1))
+    fitting.update((item.key, _NAME_SCORE) for item in waiting)
+    return fitting
 
 
-def _apart(scored: list[tuple[float, Item]], weight: float) -> Iterator[Item]:
-    """``relevance.iter_diversify`` for many items: it looks only at those whose turn may have come.
+def _apart(scored: list[tuple[float, Item]], weight: float, given: Callable[[Item], bool] = lambda item: True) -> Iterator[Item]:
+    """The best first, but what is like an item that was already ``given`` further back.
 
-    ``scored`` has the best first. An item only loses by what is picked, so its last
-    value is never too low, and the best value that is up to date is the next pick.
+    The order is that of ``relevance.iter_diversify``, except that an item that was
+    passed over pushes nothing back, and that only the best ``_COMPARED`` are compared.
+    An item only loses by what is given, so its last value is never too low, and the
+    best value that is up to date is the next one.
     """
     if weight <= 0.0:
         yield from (item for _, item in scored)
         return
-    waiting = [(-score, place, 0, 0.0) for place, (score, _) in enumerate(scored)]
+    waiting = [(-score, place, 0, 0.0) for place, (score, _) in enumerate(scored[:_COMPARED])]
     words: dict[int, frozenset[str]] = {}
-    picked: list[frozenset[str]] = []
+    others: list[frozenset[str]] = []
     while waiting:
         _, place, seen, likeness = heapq.heappop(waiting)
         score, item = scored[place]
         if place not in words:
             words[place] = frozenset(_words(item).split())
         own = words[place]
-        if seen < len(picked):
-            likeness = max(likeness, *(len(own & other) / len(own | other) if own and other else 0.0 for other in picked[seen:]))
-            heapq.heappush(waiting, (weight * likeness - score, place, len(picked), likeness))
+        if seen < len(others):
+            likeness = max(likeness, *(len(own & other) / len(own | other) if own and other else 0.0 for other in others[seen:]))
+            heapq.heappush(waiting, (weight * likeness - score, place, len(others), likeness))
             continue
-        picked.append(own)
         yield item
+        if given(item):
+            others.append(own)
+    yield from (item for _, item in scored[_COMPARED:])
 
 
 def _is_guaranteed(item: Item, room: Room) -> bool:
@@ -439,27 +483,30 @@ def choose(
     1. with ``old``, the items whose text differs from what it notes;
     2. the guaranteed categories, whatever ``fitting`` says: typed by hand first, those
        with a writer's name second, and by last use within each;
-    3. with ``old``, items with the name of a writer it does not know, and then
+    3. with ``old``, items with the name of a writer it does not know, in a quarter of
+       the room at most, and then
        everything else it lists;
     4. the rest by shares: ``fitting``, then by last use, or the
        order of ``retrieval_relevance_enabled`` where that is on.
 
     A text longer than the remaining space is skipped, not cut.
-    ``writers`` has id and name of who has written, only where many people write.
+    ``writers`` has id and name of who has written, who wrote last at the end, only where
+    many people write. The names of the last 30 count.
     """
     memories = tuple(memory for share in shares for memory in share.memories)
     present = readable(items, shares=shares, now=now)
     present.sort(key=lambda item: (-item.used_at.timestamp(), item.key))
     before = dict(old.writers) if old else {}
-    everybody = {**before, **(writers or {})}
-    parts = _name_parts(everybody.values())
+    # Who wrote last is at the end.
+    everybody = {**{id: name for id, name in before.items() if id not in (writers or {})}, **(writers or {})}
+    names = _Names(everybody.values())
     held = {one.key: one for one in old.items} if old else {}
 
     def was_used(item: Item) -> bool:
         return _is_guaranteed(item, room) or item.key in fitting or (item.key in held and held[item.key].used)
 
     def guaranteed_first(item: Item) -> tuple[bool, bool]:
-        return (not item.by_hand, not (parts and _named_in(item.text, parts)))
+        return (not item.by_hand, not (names and names.in_item(item)))
 
     guaranteed = {category: sorted((item for item in present if item.category.strip() == category), key=guaranteed_first) for category in dict.fromkeys(room.guaranteed)}
     copy = _Copy(room, shares)
@@ -473,9 +520,9 @@ def choose(
         _fill_guaranteed(copy, guaranteed, min(room.guaranteed_tokens, room.max_tokens))
 
         if old:
-            joined = _name_parts(name for id, name in everybody.items() if id not in before)
+            joined = _Names(name for id, name in everybody.items() if id not in before)
             if joined:
-                copy.fill((item for item in present if _named_in(item.text, joined)), copy.left)
+                copy.fill((item for item in present if joined.in_item(item)), room.max_tokens // 4)
             copy.fill(kept, copy.left)
 
         _fill_shares(copy, shares, present, fitting, room)
@@ -503,14 +550,14 @@ def _fill_shares(copy: _Copy, shares: Sequence[Share], present: Sequence[Item], 
     # In a small limit the guaranteed items leave little: half of that stays with the earlier shares.
     part = min(1.0, copy.left / 2 / sum(kept)) if sum(kept) else 0.0
 
-    orders = [tee(_order(pool, fitting, room)) for pool in pools]
+    orders = [tee(_order(pool, fitting, room, copy.__contains__)) for pool in pools]
     for (order, _), tokens in zip(orders, kept):
         copy.fill(order, int(tokens * part), by_share=True)
     for _, order in orders:
         copy.fill(order, copy.left, by_share=True)
 
 
-def _order(pool: Sequence[Item], fitting: Mapping[Key, float], room: Room) -> Iterator[Item]:
+def _order(pool: Sequence[Item], fitting: Mapping[Key, float], room: Room, given: Callable[[Item], bool]) -> Iterator[Item]:
     """The items of one share, the first to be given first. ``pool`` has the last used first."""
     if room.relevance_weight is None:
         here = {item.key: item for item in pool if item.key in fitting}
@@ -520,4 +567,4 @@ def _order(pool: Sequence[Item], fitting: Mapping[Key, float], room: Room) -> It
     weight = room.relevance_weight
     scored = [(weight * fitting.get(item.key, 0.0) + (1.0 - weight) * _coerce_confidence(item.confidence), item) for item in pool]
     scored.sort(key=lambda entry: entry[0], reverse=True)
-    yield from _apart(scored, room.diversity_weight)
+    yield from _apart(scored, room.diversity_weight, given)

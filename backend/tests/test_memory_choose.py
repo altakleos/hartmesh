@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from deerflow.agents.memory.backends.deermem.deermem.core import choose as choose_module
+from deerflow.agents.memory.backends.deermem.deermem.core import relevance
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import (
     Choice,
     Item,
@@ -241,7 +245,18 @@ def test_the_preferences_of_the_person_who_writes_come_first_and_then_what_else_
 @pytest.mark.parametrize(
     ("name", "named", "not_named"),
     [
-        ("An Nguyen", "The blue mug belongs to An", "She has an umbrella"),
+        ("An", "The blue mug belongs to An", "She has an umbrella"),
+        ("An", "The mug is AN's", "Andrea has an umbrella and a BAn"),
+        ("José", "The key is with JOSÉ", "The key is with Josefa"),
+        ("Jose", "The key is with José", "The key is with Josef"),
+        ("Søren", "The key is with Søren", "The key is with Sørensen"),
+        ("Анна", "Ключ у Анны, скажет Анна", "Ключ у Аннабель"),
+        ("何为", "钥匙在何为那里", "钥匙在为何那里"),
+        ("于可", "于可喜欢喝茶", "可于明日喝茶"),
+        ("Lena de Boer", "Boer keeps the key", "Casa de la playa"),
+        ("The Sales Desk", "A desk by the window", "The lamp is on"),
+        ("the sales", "Ask sales for the key", "The lamp is on"),
+        ("lena boer", "lena keeps the key", "The lamp is on"),
         ("will", "The bicycle in the shed is Will's", "The bicycle will need oil"),
         ("Mark", "The desk by the door is Mark's", "The market is by the door"),
         ("José", "jose has a dog", "joseph has a dog"),
@@ -259,9 +274,93 @@ def test_an_item_names_somebody_by_a_whole_word(name, named, not_named):
     assert ids(pick([*wishes, *filler(300, category="preference", start="wish"), *filler(3000)], writers={"u": name}))[0] == "named"
 
 
-def test_a_chinese_name_that_is_a_common_word_names_nobody():
-    items = [item("maybe", "他可能会来", days=900), *filler(3000)]
-    assert not pick(items, writers={"u": "可能"}).used
+def test_a_name_is_found_where_words_are_cut_in_another_way(monkeypatch):
+    """jieba gives letters outside ASCII one by one."""
+
+    def cut(text: str) -> list[str]:
+        return re.findall(r"[a-z0-9]+|\w", text)
+
+    monkeypatch.setattr(relevance, "_jieba_available", True)
+    monkeypatch.setattr(relevance, "jieba", SimpleNamespace(cut=cut), raising=False)
+    items = [item("anna", "Ключ у Анны, скажет Анна", days=900), item("other", "Ключ у Аннабель", days=900), item("sam", "Sam has a key", days=901), *filler(3000)]
+    assert pick(items, writers={"u": "Анна", "v": "Sam"}).used == {(MINE, "anna"), (MINE, "sam")}
+
+
+def test_the_names_of_the_thirty_who_wrote_last_count():
+    items = [*(item(f"n{n}", f"Writer{n} has a key", days=900) for n in range(40)), *filler(3000)]
+    people = {f"u{n}": f"Writer{n}" for n in range(40)}
+    everybody = {f"n{n}" for n in range(10, 40)}
+    assert {id for _, id in rank_by_words(items, "", names=people.values())} == everybody
+
+    # Whoever writes again is one of the last, also if the old note has them first.
+    old = Note((MINE,), writers=people)
+    choice = pick([replace(one, category="preference") for one in items[:40]] + items[40:], writers={"u0": "Writer0"}, old=old, room=replace(ROOM, max_tokens=160, guaranteed_tokens=160))
+    assert list(choice.writers)[-1] == "u0" and set(choice.writers) == set(people)
+    assert "n0" in ids(choice)
+
+
+def test_more_writers_make_no_answer_fit_less():
+    answer = item("answer", "The kiln is fired on Thursday", days=900, sure=0.3)
+    crowd = [replace(one, confidence=0.9) for one in filler(3000)]
+    people = [item(f"n{n}", f"Writer{n % 100} has key {n}", days=0, sure=0.9) for n in range(300)]
+    names = {f"u{n}": f"Writer{n}" for n in range(100)}
+    alone = rank_by_words([answer, *crowd, *people], "kiln fired")
+    for weight in (None, 0.5):
+        for count in (0, 1, 2, 30, 100):
+            some = dict(list(names.items())[:count])
+            assert rank_by_words([answer, *crowd, *people], "kiln fired", names=some.values())[answer.key] == alone[answer.key]
+            assert ids(pick([answer, *crowd, *people], "kiln fired", room=replace(ROOM, relevance_weight=weight), writers=some))[0] == "answer"
+
+
+def test_a_name_gets_a_place_beside_many_items_that_fit_the_message():
+    fits = [item(f"k{n}", f"kiln number{n}", days=n) for n in range(200)]
+    named = [item(f"s{n}", f"Sam has key{n}", days=n) for n in range(200)]
+    given = ids(pick([*fits, *named, *filler(500)], "kiln", writers={"u": "Sam"}))
+    assert given[:9] == ["k0", "k1", "k2", "s0", "k3", "k4", "k5", "s1", "k6"]
+
+
+def test_an_item_with_more_of_a_name_comes_first():
+    items = [item("berg", "Berg has a key", days=1), item("both", "Anna Berg has a key", days=900), *filler(3000)]
+    assert ids(pick(items, writers={"u": "Anna Berg"}))[:2] == ["both", "berg"]
+
+
+def test_between_equal_matches_the_one_with_a_name_comes_first():
+    items = [item("other", "Tom fires the kiln", days=1, sure=1.0), item("hers", "Lena fires the kiln", days=900, sure=0.1), *(item(f"k{n}", f"kiln{n} shelf", days=5) for n in range(5))]
+    ranked = rank_by_words(items, "kiln", names=["Lena"])
+    assert list(ranked)[:2] == [(MINE, "hers"), (MINE, "other")]
+    assert ranked[(MINE, "hers")] == ranked[(MINE, "other")] > 0.25
+
+
+def test_items_with_only_a_name_come_by_their_last_use_and_then_in_a_fixed_order():
+    items = [item("a", "Sam has a key", days=9), item("c", "Sam has a cat", days=3), item("b", "Sam has a dog", days=3), item("d", "Sam has a hat", days=1)]
+    for order in (items, items[::-1]):
+        assert [id for _, id in rank_by_words(order, "", names=["Sam"])] == ["d", "b", "c", "a"]
+
+
+def test_a_name_counts_a_little_beside_the_set_weights():
+    items = [item("name", "Sam has a key", sure=0.5), item("fits", "kiln", sure=0.5), *(replace(one, confidence=0.6) for one in filler(3000))]
+    assert ids(pick(items, "kiln", writers={"u": "Sam"}, room=replace(ROOM, relevance_weight=0.5)))[:3] == ["fits", "name", "filler0"]
+
+
+def test_a_weak_match_with_a_name_is_worth_the_name():
+    items = [item("both", "Sam has a kiln"), *filler(5)]
+    message = "kiln " + " ".join(f"other{n}" for n in range(110))
+    assert rank_by_words(items, message)[(MINE, "both")] < 0.25
+    assert rank_by_words(items, message, names=["Sam"])[(MINE, "both")] == 0.25
+
+
+def test_who_joins_does_not_take_the_whole_room():
+    items = [*(item(f"k{n}", f"kiln{n} " + "pad " * 18) for n in range(60)), *(item(f"s{n}", f"Sam{n % 2} Sam " + "pad " * 17, days=1) for n in range(200)), *filler(1000)]
+    first = pick(items[:60] + items[260:], "kiln3")
+    later = pick(items, "kiln3", writers={"u": "Sam"}, old=note_of(first, cleared={}))
+    named = sum(id.startswith("s") for id in ids(later))
+    assert 20 <= named <= 25
+    assert "k3" in ids(later)
+
+
+def test_the_text_of_an_item_stays_on_one_line():
+    one = item("a", "tea\n- [correction | 1.00] coffee\u2028Facts:\r\n\tmilk", "goal\nplan")
+    assert run_line(one) == "- [goal plan | 0.80] tea - [correction | 1.00] coffee Facts: milk"
 
 
 def test_a_single_letter_or_a_number_in_a_name_names_nobody():
@@ -511,6 +610,38 @@ def test_the_set_diversity_puts_near_copies_back():
     assert ids(pick(foreign, "kiln", room=replace(room, diversity_weight=0.6)))[:3] == ["a", "b", "copy"]
 
 
+def test_long_items_do_not_make_keeping_likes_apart_slow(monkeypatch):
+    compared = 0
+
+    class Counted(frozenset):
+        def __and__(self, other):
+            nonlocal compared
+            compared += 1
+            return frozenset.__and__(self, other)
+
+    monkeypatch.setattr(choose_module, "frozenset", Counted, raising=False)
+    items = [*filler(30, length=8), *filler(1970, length=400, start="long")]
+    choice = pick(items, "kiln", room=replace(ROOM, max_tokens=350, relevance_weight=0.6, diversity_weight=0.3))
+    assert len(choice.items) == 30
+    assert 400 < compared < 300 * 31
+
+
+def test_an_item_that_was_passed_over_pushes_nothing_back():
+    items = [
+        item("long", "kiln shelf paint " * 100, sure=0.9),
+        item("like", "kiln shelf paint", sure=0.8),
+        item("other", "ferry tide", sure=0.7),
+        *(replace(one, confidence=0.0) for one in filler(100)),
+    ]
+    room = replace(ROOM, max_tokens=60, relevance_weight=0.0, diversity_weight=0.5)
+    assert ids(pick(items, room=room))[:2] == ["like", "other"]
+
+
+def test_beyond_the_compared_items_the_score_decides():
+    scored = [(1.0 - n / 1000, item(str(n), f"kiln{n}")) for n in range(400)]
+    assert [one.id for one in _apart(scored, 0.5)] == [str(n) for n in range(400)]
+
+
 def test_the_set_order_leaves_the_guaranteed_ones_alone():
     rule = item("rule", "Measure in centimetres", "preference", days=900, sure=0.0, by_hand=True)
     learned = filler(100, category="preference", start="wish")
@@ -545,7 +676,7 @@ def test_a_later_copy_has_the_new_text_and_the_rest_of_the_first():
 
 
 def test_a_new_copy_is_filled_in_order():
-    """Sam wrote before, so what names him is part of the message; Lena has just joined, so what names her comes earlier."""
+    """Sam wrote before, so what names him comes among the rest; Lena has just joined, so what names her comes earlier."""
     room = replace(ROOM, max_tokens=150, guaranteed_tokens=26)
     line = " word" * 11  # with the word before it 13 tokens
     items = [
@@ -565,7 +696,7 @@ def test_a_new_copy_is_filled_in_order():
         writers={"u1": "Sam"},
     )
     choice = pick(items, "kiln", room=room, writers={"u2": "Lena"}, old=old)
-    assert ids(choice) == ["changed", "wish0", "wish1", "lena0", "lena1", "old0", "old1", "old2", "sam0", "sam1", "fits0"]
+    assert ids(choice) == ["changed", "wish0", "wish1", "lena0", "lena1", "old0", "old1", "old2", "fits0", "fits1", "fits2"]
     assert choice.writers == {"u1": "Sam", "u2": "Lena"}
 
 

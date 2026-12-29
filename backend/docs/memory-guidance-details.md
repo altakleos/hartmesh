@@ -128,10 +128,15 @@ Nothing calls them yet: `get_context` still formats through `core/prompt.py`.
 - A text longer than the remaining space is skipped. The search ends below 12 tokens or after
   50 counted items that did not fit: counting is the dear part, so each line is
   counted once, with its line end.
-- Pass `writers` only where several people write, and their `names`, with those of
-  the old note, to `rank_by_words`. Each part of a name becomes a mark in the
-  ranking, so a name matches whole words only, and one that is also a common word
-  needs a capital in the item.
+- Pass `writers` only where several people write, who wrote last at the end, and their
+  `names`, with those of the old note, to `rank_by_words`. The last 30 count. Names are
+  ranked apart from the message, so more writers never make an item fit it less: one
+  item with only a name follows every third that fits the message, and with
+  `relevance_weight` a name is worth 0.25. A name matches whole words (in Chinese a
+  piece of the text). Parts such as "de" or "The" count only if nothing else is left
+  of the name, and a common word only with a capital.
+- The diversity penalty compares the best 300 items of a share, and only with items
+  that were given.
 - With `old`, the note of the last copy, changed items come first, then the
   guaranteed ones, what names somebody who joined, and what else the note lists.
 - `Choice.used` has the items that count as used: those that fit the message or are
