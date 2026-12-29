@@ -4,6 +4,12 @@ DeerFlow 内置了认证模块。本文档面向从无认证版本升级的用�
 
 完整设计见 [AUTH_DESIGN.md](AUTH_DESIGN.md)。
 
+## 升级个人记忆
+
+使用 SQLite 或 PostgreSQL 和内置 DeerMem 存储时，升级前请停掉所有 Gateway，同时备份数据库、主数据卷和单独配置的记忆目录。新 Gateway 启动时将个人和自定义智能体的事实迁入数据库，丢弃旧摘要，并在提交后删除已迁移的文件。无法读取的记忆从空白开始，原文件保留。回退时需同时恢复数据库和数据卷。
+
+数据库存储模式下，`migrate_memory_markdown.py` 和 `load_memory_sample.py --target` 拒绝操作文件。详见[迁移指南](../../docs/guide/memory.md#upgrading-to-database-storage)。
+
 ## 核心概念
 
 认证模块采用**始终强制**策略：
@@ -72,7 +78,7 @@ PYTHONPATH=. python -m app.gateway.ownerless_chats assign <chat> <账号 id 或�
 | bcrypt 密码哈希 | 密码不以明文存储 |
 | Thread owner filter | `threads_meta.user_id` 由服务端认证上下文写入，搜索、读取、更新、删除默认按当前用户过滤 |
 | 文件系统隔离 | 线程数据写入 `{base_dir}/users/{user_id}/threads/{thread_id}/user-data/`，sandbox 内统一映射为 `/mnt/user-data/` |
-| Memory / agent 隔离 | 用户 memory 和自定义 agent 写入 `{base_dir}/users/{user_id}/...`；旧共享 agent 只作为只读兼容回退 |
+| Memory / agent 隔离 | 默认按用户在数据库中隔离记忆；自定义 agent 的文件位于 `{base_dir}/users/{user_id}/`，旧共享 agent 仅供兼容读取 |
 | HTTPS 自适应 | 检测 `x-forwarded-proto`，自动设置 `Secure` cookie 标志 |
 
 ## 常见操作
@@ -106,8 +112,8 @@ rm -f backend/.deer-flow/data/deerflow.db
 |------|------|
 | `.deer-flow/data/deerflow.db` | 统一 SQLite 数据库（users、threads_meta、runs、feedback 等应用数据） |
 | `.deer-flow/users/{user_id}/threads/{thread_id}/user-data/` | 用户线程的 workspace、uploads、outputs |
-| `.deer-flow/users/{user_id}/memory.json` | 用户级 memory |
-| `.deer-flow/users/{user_id}/agents/{agent_name}/` | 用户自定义 agent 配置、SOUL 和 agent memory |
+| `.deer-flow/users/{user_id}/memory.json` | 仅文件存储或升级前的用户记忆 |
+| `.deer-flow/users/{user_id}/agents/{agent_name}/` | 用户自定义 agent 配置、SOUL 和旧版记忆文件 |
 | `.deer-flow/admin_initial_credentials.txt` | `reset_admin` 生成的新凭据文件（0600，读完应删除） |
 | `.env` 中的 `AUTH_JWT_SECRET` | JWT 签名密钥（未设置时自动生成并持久化到 `.deer-flow/.jwt_secret`，重启后 session 保持） |
 

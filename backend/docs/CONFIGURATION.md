@@ -2,6 +2,22 @@
 
 This guide explains how to configure DeerFlow for your environment.
 
+## Personal memory storage
+
+With SQLite or PostgreSQL, DeerMem stores facts in the application database.
+Built-in `storage_class` values (`file`, `markdown` or empty) and
+`retrieval_adapter` values (`fts5` or empty) select this behavior together.
+The names still describe how files are handled where file storage applies.
+An installation with custom adapters retains its own storage path. Reserve
+up to five additional PostgreSQL connections per process using personal memory.
+
+Read the [upgrade steps](../../docs/guide/memory.md#upgrading-to-database-storage)
+before starting the new Gateway. An explicit `memory.backend_config.max_facts`
+continues to apply. Omit it for 5,000 facts per database memory or 100 per
+file memory. Remove older explicit `guaranteed_categories` and
+`guaranteed_token_budget` values to use the database defaults of corrections
+and preferences sharing 800 tokens.
+
 ## Prompt overlays
 
 Operators can add instructions around existing system prompts in `config.yaml`.
@@ -40,8 +56,8 @@ support configured custom subagents and never mutate the shared built-in
 registry. Explicit application snapshots remain isolated; subsequent assemblies
 use new settings, while already-built graphs retain their prompt.
 
-DeerMem's current `memory_update` chat prompt handles both summary updates and
-fact extraction; the historical `FACT_EXTRACTION_PROMPT` constant is not a
+DeerMem's `memory_update` prompt extracts facts. File-backed memories also
+update summaries. The historical `FACT_EXTRACTION_PROMPT` constant is not a
 separate live extraction call. Its extensions wrap the first system message
 after template rendering, leaving memory and conversation data in their original
 human message. They also work with `prompts_dir` templates, which must include

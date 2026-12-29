@@ -5,6 +5,19 @@
 
 # API Access and Python Client
 
+## Personal memory
+
+With default database storage, `GET /api/memory/items?limit=100` lists facts
+from the main chat and custom agents. Follow `next` as the next request's
+`before` value. Preserve each item's `agent_name` when fetching, changing or
+deleting it. IDs are unique within a memory. The main chat has no agent name.
+The response's `total` includes all these memories unless you specify an agent.
+
+`GET /api/memory/export` and import each cover one memory. An unnamed
+`DeerFlowClient` reads the main chat document with `get_memory()`. Specify
+`agent_name` to read an agent's document. The terminal and embedded client
+do not move old files. [Start the upgraded Gateway first](memory.md#upgrading-to-database-storage).
+
 ## Existing-Run Stream Actions
 
 Existing-run SSE joins are observation-only on `GET`: supplying

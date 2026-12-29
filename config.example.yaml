@@ -2610,6 +2610,10 @@ summarization:
 # Memory Configuration
 # ============================================================================
 # Global memory mechanism (pluggable + self-contained).
+# With SQLite or PostgreSQL, the built-in storage and search adapters keep
+# personal facts in the database. Before upgrading, stop every Gateway and
+# back up the database and home volume together. See docs/guide/memory.md.
+# Only file-backed memory keeps summaries. The Gateway moves facts at startup.
 #
 # Shared fields (host level, backend-agnostic):
 #   enabled             - Master switch for the memory mechanism (call-site gate)
@@ -2620,7 +2624,7 @@ summarization:
 #
 # DeerMem-private fields live under ``backend_config`` (NOT at the memory: top level):
 #   storage_path        - Data root. Empty = deer-flow base_dir (factory injects absolute
-#                         runtime_home). Absolute path = that root. Relative = CWD-relative.
+#                         runtime_home). Relative paths resolve under that home.
 #   retrieval_index_path - Directory of the derived SQLite FTS5 retrieval index. Empty =
 #                         {storage_path}/.retrieval. Relative = below storage_path. Absolute =
 #                         as-is. Point it at instance-local disk when several Gateway
@@ -2636,7 +2640,7 @@ summarization:
 #   fact_confidence_threshold - Minimum confidence for storing facts (default: 0.7)
 #   max_injection_tokens     - Token budget for memory injection (default: 2000)
 #   token_counting          - tiktoken (accurate, network on first use) or char (network-free)
-#   guaranteed_categories   - Fact categories always injected (default: ["correction", "preference"]
+#   guaranteed_categories   - Fact categories given priority (default: ["correction", "preference"]
 #                             in the database, ["correction"] in files)
 #   guaranteed_token_budget - Token ceiling for guaranteed categories (default: 800 in the
 #                             database, 500 in files)
@@ -2674,8 +2678,11 @@ memory:
   #     search the memory with memory_search and nothing else, if the backend searches
   #     several memories (deermem, mem0).
   #   tool - experimental opt-in; the model calls memory_search/memory_get/memory_add/
-  #     memory_update/memory_delete directly. This gives the model agency over
-  #     memory writes, but effectiveness depends on model tool-use behavior.
+  #     memory_update/memory_delete directly. The model decides what to write.
+  # Database-backed personal chats receive selected facts in both modes.
+  # A synth in tool mode looks up facts itself. Its separate memory with a
+  # person is available only in middleware mode in a conversation always
+  # limited to that person. Middleware search requires search_memories.
   # In both modes a search and its result are kept out of the saved chat, its events and
   # logs. If you turn tracing on (LangSmith, Langfuse), it still records every request
   # to a model in full, and with it what was searched for and found.
@@ -2803,10 +2810,10 @@ memory:
   #   # user_peer_overrides: {}    # map specific user ids to custom peer names
   #   assistant_peer: deerflow
   backend_config:
-    storage_path: ""            # empty = deer-flow base_dir (factory injects absolute runtime_home); a non-empty path is the root DIRECTORY (per-user memory under {storage_path}/users/{uid}/memory.json)
+    storage_path: ""            # Root directory for file storage and upgrades. Empty uses runtime_home.
     storage_class: file         # file (default) or a dotted MemoryStorage class path; invalid persistent backends fail fast
     strict_user_scope: false    # set true in authenticated deployments after all callers propagate user_id
-    manifest_filename: memory.json # user-global JSON: version/revision/time + user/history only; no facts or fact index
+    manifest_filename: memory.json # File storage only. Includes summaries and revision data.
     file_lock_timeout_seconds: 10 # per-scope cross-process advisory lock timeout (single-machine local filesystem)
     retrieval_adapter: fts5     # fts5 (default), empty to disable, or a dotted RetrievalPort factory(config)
     retrieval_index_path: ""    # empty = {storage_path}/.retrieval; relative = below storage_path; absolute as-is. Rebuildable derived data: keep it instance-local when Gateway instances share storage_path (the Helm chart uses an emptyDir)

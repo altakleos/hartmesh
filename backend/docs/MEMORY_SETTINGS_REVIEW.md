@@ -30,7 +30,12 @@ Use this when reviewing the Memory Settings add/edit flow locally with the fewes
 
 ## Bulk Local Review
 
-To replace memory for every registered user in a disposable review environment:
+For a database-backed installation, start the upgraded Gateway once before
+loading samples. It migrates existing facts. The sample loader does not.
+`migrate_memory_markdown.py` and `load_memory_sample.py --target` refuse
+file operations when personal memories are in the database.
+
+To replace the main chat memory for every registered user in a disposable review environment:
 
 ```bash
 cd backend
@@ -44,7 +49,7 @@ This command:
 - imports through the configured memory storage provider; and
 - rejects `database.backend: memory`, which has no persistent user registry.
 
-Bulk loading replaces every registered user's memory. Do not run it against an environment containing memory you need to preserve. Backups accumulate until removed manually. On POSIX, each new backup directory is private to the creating OS user (mode 0700); restoring as another user may require adjusting permissions. Pass `--no-backup` only when losing the existing memory is acceptable.
+Bulk loading replaces every registered user's main chat memory. Do not run it against an environment containing memory you need to preserve. Backups accumulate until removed manually. On POSIX, each new backup directory is private to the creating OS user (mode 0700); restoring as another user may require adjusting permissions. Pass `--no-backup` only when losing the existing memory is acceptable.
 
 ## Minimal Manual Test
 
@@ -59,7 +64,8 @@ When there are at least ten facts, try searching for part of a fact's text.
 ## Fixture Files
 
 - Sample fixture: `backend/docs/memory-settings-sample.json`
-- Per-user file-storage target: `backend/.deer-flow/users/{user_id}/memory.json`
+- Default storage with SQLite or PostgreSQL: the application's `memory_items` table
+- File-backed installations only: `backend/.deer-flow/users/{user_id}/memory.json` and the associated fact files
 - Bulk backups: `backend/.deer-flow/memory-sample-backups/{timestamp}-{unique-suffix}/{user_id}.json`
 
-For an explicit one-file copy, pass `--target PATH` to the loader. Its sidecar backup is `{target.name}.bak-{timestamp}-{unique-suffix}` beside the target; repeated imports never reuse a backup path. There is no implicit target because authenticated sessions use different per-user paths.
+On file-backed installations, for an explicit one-file copy, pass `--target PATH` to the loader. Its sidecar backup is `{target.name}.bak-{timestamp}-{unique-suffix}` beside the target; repeated imports never reuse a backup path. There is no implicit target because authenticated sessions use different per-user paths.

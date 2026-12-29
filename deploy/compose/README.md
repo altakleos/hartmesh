@@ -1,5 +1,18 @@
 # HartMesh tenant VM compose profile
 
+## First upgrade to database memory
+
+Stop all Gateway containers and other writers before the upgrade. Back up
+PostgreSQL and the persistent home volume together, including any separate
+memory root. Start only the new version. Allow up to five additional PostgreSQL
+connections per process that uses personal memory.
+
+The Gateway moves facts and learning progress before serving. Summaries go
+away. Source files are removed after commit. Check startup logs for unreadable
+memories, which start empty and retain their original files. To roll back,
+stop writers and restore both backups with the old version.
+See [memory upgrades](../../docs/guide/memory.md#upgrading-to-database-storage).
+
 The `frontend` image is built from `frontend-hm/Dockerfile`, with the app still
 installed at `/app/frontend`. Service names and cache mounts remain stable.
 The sibling `frontend/` source is an upstream reference. Source changes take
@@ -2651,6 +2664,15 @@ page shows it, every file in its uploads, outputs and workspace, their own
 files and skills, their memory, their schedules and their custom agents, and
 their Telegram settings, their bots without tokens and what they did from
 Telegram (`telegram.json`).
+
+Personal memory in the application database includes the current facts and
+up to five older texts per corrected fact. The archive separates the main
+chat, custom agents and personal memories with synths. Deleting a fact
+removes its texts and origins. Only the request and deletion times remain
+for this purpose. The chat still holds its messages, and earlier saved
+states can contain the memory supplied at that point.
+
+
 Nobody can export someone else's: the routes act only for the session that
 calls them, so neither an administrator nor a personal access token can reach
 another person's.

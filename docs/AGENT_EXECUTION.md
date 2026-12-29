@@ -349,8 +349,8 @@ it. That removal reads no lease, so it rests on one Gateway per Docker daemon.
 Default DeerMem instances keep their facts in the application database under
 stable instance identity, one row for each fact (`memory_items`), and no summary.
 A change writes the rows of the facts that differ and the memory's own. They
-start empty, including company instances; no user/global bucket is read. Legacy
-chats keep their existing file-backed memory. General wiki/knowledge files still
+start empty, including company instances. Personal chats and custom agents
+also use database rows by default. General wiki and knowledge files still
 belong to Space and keep their ordinary Storage Spaces behavior. SQL platform
 memory checks Space audience/lifecycle through READ admission; it does not claim
 an exclusive filesystem-edit window over a live native attachment.
@@ -359,7 +359,13 @@ Current access admits memory for execution, without a Space grant. Losing access
 stops further model/tool dispatch. Definition `memory_enabled: false` and global memory
 disabling prevent execution reads and capture. Manual reading and editing is the
 owner's, under provider memory/agent ceilings.
-Conversation-derived memories are shared instance data for everyone with access.
+Facts in the shared memory can inform replies to anyone with access.
+
+In middleware mode a synth can separately use a person's facts with that
+synth in a conversation known to have always been theirs alone. This excludes
+assignments and histories involving another person. The check runs again
+for lookups. The shared memory page does not expose these personal facts.
+See [private use and sharing](guide/memory.md#what-a-synth-can-use).
 
 Memory execution also requires compatible conversation and writable Space readers.
 References and branches check destination readers against source readers.
@@ -372,10 +378,9 @@ lost. Each run first compares the copy of the memory in its conversation with th
 and makes it anew once one of them has changed or gone. The ids of
 facts dropped at the limit stay with the memory's row. Instance data/retrieval uses no private file/index fallback. Normal
 host singleton initialization for legacy memory remains unchanged. Instance search currently uses
-bounded lexical/relevance ranking, rather than a disk FTS5 index. Remote backends,
-custom storage providers and custom retrieval factories have no qualified instance
-adapter: execution memory is disabled and management returns 501. Legacy usage
-of those backends is unchanged.
+bounded lexical ranking. Named services such as mem0 can provide instance
+memory too. Unsupported adapters disable execution memory and return 501
+for management operations.
 
 `GET /api/agent-instances/{id}/memory` and `/memory/export` return the admitted
 document. `/memory/facts` supports POST and PATCH/DELETE by fact ID. DELETE

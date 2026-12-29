@@ -417,8 +417,9 @@ and has them removed after the commit, for at most 30 seconds
 (`tests/test_synth_memory_names.py`). `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
 
-In a chat and in a task a synth searches its own memory with `memory_search`
-([rules](../agents/memory/AGENTS.md)); each search is admitted anew.
+A synth's `memory_search` rechecks access on each call. In middleware mode,
+a solo conversation may also search facts for the requester with that synth.
+Tasks search the synth's own memory. [Lookup rules](../agents/memory/AGENTS.md).
 
 What a person and a synth have between them alone (`person_memory.py`) is the person's:
 nobody else reads it, whatever happens to the synth's owner or their access. A run binds it by

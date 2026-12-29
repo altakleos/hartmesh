@@ -76,12 +76,16 @@ Other requests use `get_effective_user_id()`.
 Only `AuthMiddleware` can authorize the internal owner header.
 
 No-auth mode uses `DEFAULT_USER_ID`, which is `"default"`.
-An absolute `storage_path` opts out of the default per-user root.
+`storage_path` sets the root for files, including the source for upgrades.
 `UserRepository.list_user_ids()` returns registered IDs in creation order for
 administrative workflows such as `scripts/load_memory_sample.py --all-users`.
 The bulk loader requires persistent database mode and backs up each user's memory by default.
 
-DeerMem uses this layout:
+With SQLite or PostgreSQL and built-in adapters, `storage_hook` uses database
+rows. Only Gateway startup calls `memory_files.move_at_start`, after schema
+initialization and before serving. See [migration](../../../../../docs/memory-guidance-details.md#migration-commands).
+
+File-backed DeerMem uses this layout:
 
 ```text
 {base_dir}/users/{user_id}/memory.json
@@ -166,9 +170,9 @@ aligned; preserve original messages and detector policy.
 The model chooses when to search or change facts.
 Tool mode still uses `MemoryMiddleware` for passive writes on supported remote backends.
 
-Middleware injection includes shared summaries and the selected agent's facts.
-Tool-mode injection includes only shared summaries.
-Tool mode leaves agent facts behind `memory_search` and `memory_get`.
+Personal database memories supply selected facts in both modes. A synth in tool
+mode gets no initial facts. For files, middleware injects summaries and agent
+facts while tool mode injects summaries alone.
 `memory_get` matches an exact fact ID inside `MemoryManager.get_memory()` for
 the runtime user and agent. Named-agent reads require
 `supports_agent_scoped_management`; unsupported reads return JSON errors.
@@ -220,10 +224,10 @@ existing enabled behavior.
 
 #### A page of a memory
 
-`page()` lists items newest first from a cursor of (made at, id); `pages.py` holds the one
-cut, its search (a piece of the text, folded) and `seen_by`, which passes items of a memory
-without origins through `for_owner` or `for_person`. Rows are read a page at a time, or for
-a search their texts in slices; other backends cut their whole `get_memory`.
+Personal pages span agents. Preserve the agent in cursors and item addresses.
+`pages.py` handles filtering and visibility. Keep five previous texts at most.
+`remove_item` removes texts and origins, retaining deletion times. Messages
+and the memory in earlier checkpoints can survive deletion.
 `shows_items` says that a manager's items already hold only what their reader may see.
 
 #### Which memories a run reads
