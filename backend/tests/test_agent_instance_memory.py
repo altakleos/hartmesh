@@ -17,7 +17,7 @@ from test_agent_instances import instances as instances
 from deerflow.agent_instances.contract import AgentDenied, NotOwner
 from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryMarkRow, AgentMemoryRow
 
 
 @pytest.mark.asyncio
@@ -160,7 +160,8 @@ async def test_instance_prompt_and_model_dispatch_recheck_whole_memory_audience(
 async def setup_memory(instances):
     agents, authority, threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(lambda c: AgentMemoryRow.__table__.create(c, checkfirst=True))
+        for row in (AgentMemoryRow, AgentMemoryMarkRow):
+            await connection.run_sync(row.__table__.create, checkfirst=True)
     return agents, authority, threads, sf, InstanceMemory(agents)
 
 

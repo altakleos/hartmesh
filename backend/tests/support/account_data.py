@@ -162,6 +162,8 @@ class Company:
             kind = "assignment" if chat == "t-job" else "conversation"
             synth = "s-ben" if chat == "t-ben" else "s-team"
             add("agent_conversations", users, begun_by, thread_id=chat, instance_id=synth, requester_id=begun_by, kind=kind, creation_id=chat, work_id="w-open-s-team" if kind == "assignment" else None)
+            # A synth learns from its own conversations only.
+            add("agent_instance_memory_marks", users, instance_id=synth, thread_id=chat)
             for person in {begun_by} if chat == "t-job" else users | {begun_by}:
                 add("agent_conversation_participants", users, person, thread_id=chat, user_id=person, left_at=NOW if chat == "t-last" and person == "ben" else None)
 
