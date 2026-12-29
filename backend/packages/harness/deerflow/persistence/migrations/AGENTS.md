@@ -3,6 +3,9 @@ Decide new tables and columns in `app/gateway/account_data/register.py`.
 `0104_memory_items`: memories' items and a person's marks as rows, and a revision for each memory; all start empty.
 A stored item or mark, or a note of what was deleted, dropped or moved, blocks downgrade.
 
+`0103_where_conversations_begin`: when conversations and task texts began; only
+`prompt_changed_at` is filled. Downgrade drops it all.
+
 `0102_conversations_begun_alone`: how a conversation with a synth began, empty for earlier ones.
 It locks (`lock_tables`) all tables that revisions of the same release change: add a later one's to its list.
 Downgrade drops it; empty never counts as alone.

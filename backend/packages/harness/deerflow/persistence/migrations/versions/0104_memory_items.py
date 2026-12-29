@@ -1,6 +1,6 @@
 """Make room for the items of memories as rows of their own.
 
-`0104_memory_items` follows `0102_conversations_begun_alone`. ``memory_items``
+`0104_memory_items` follows `0103_where_conversations_begin`. ``memory_items``
 and ``person_memory_marks`` start empty. The row of each memory gets a revision,
 which starts at 0, and empty columns for when it was changed, what was deleted or
 dropped, and what became of its files. No memory is read or changed.
@@ -16,7 +16,7 @@ from alembic import op
 from deerflow.persistence.migrations._helpers import lock_tables, safe_add_column
 
 revision = "0104_memory_items"
-down_revision = "0102_conversations_begun_alone"
+down_revision = "0103_where_conversations_begin"
 branch_labels = None
 depends_on = None
 

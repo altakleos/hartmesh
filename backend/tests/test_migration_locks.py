@@ -13,7 +13,9 @@ from deerflow.persistence.migrations import _helpers
 
 RELEASED = "0101_memory_numbers"
 HEAD = "0104_memory_items"
-STARTS = [RELEASED, "0102_conversations_begun_alone"]
+STARTS = [RELEASED, "0102_conversations_begun_alone", "0103_where_conversations_begin"]
+# The release before that. The first steps from there change a table before the others are asked for.
+EARLIER = "0099_sign_in_synth"
 CHATS, CONVERSATIONS, TASKS, WORK, PERSON, SYNTH = "threads_meta", "agent_conversations", "scheduled_tasks", "agent_work", "memory_clearings", "agent_instance_memory"
 
 
@@ -37,14 +39,14 @@ def released(template):
     seed.synth("helper")
     seed.conversation("thread", "helper", "ann")
     seed.flush()
-    database.upgrade(RELEASED)
+    database.upgrade(EARLIER)
     return database
 
 
 @pytest.fixture
 def before(template, released, request):
     database = template.copy(released)
-    if request.param != RELEASED:
+    if request.param != EARLIER:
         database.upgrade(request.param)
     return database
 
@@ -134,6 +136,31 @@ def test_once_the_upgrade_waits_in_line_postgresql_ends_a_circle(before, monkeyp
     assert [error for error in (failed, ended) if error is not None and "deadlock detected" in str(error)]
     assert (failed is None) != (ended is None), "one of them goes on"
     assert before.version() == [(HEAD if ended is None else RELEASED,)]
+
+
+@pytest.mark.parametrize("before", [EARLIER], indirect=True)
+def test_an_upgrade_that_holds_a_table_already_lets_postgresql_end_a_circle(before):
+    """A save of a synth's memory: the conversation's row, and then the memory's, whose table an earlier step has changed."""
+    going, failed = [], None
+
+    def work(connection):
+        _use(connection, CHATS)
+        going.append(Going(lambda: before.upgrade(HEAD)))
+        going[0].has_to_wait(connection, lines)
+        connection.execute(sa.text(f"SELECT 1 FROM {SYNTH} FOR UPDATE"))
+
+    began = time.monotonic()
+    with operator_lines() as lines:
+        try:
+            before.run(work)
+        except sa.exc.DBAPIError as error:
+            failed = error
+        waited = time.monotonic() - began
+        ended = going[0].ends()
+    assert waited < 10
+    assert (failed is None) != (ended is None), "one of them goes on"
+    assert "deadlock detected" in str(failed or ended)
+    assert before.version() == [(HEAD if ended is None else EARLIER,)]
 
 
 @pytest.mark.parametrize("before", [RELEASED], indirect=True)
