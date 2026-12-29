@@ -131,6 +131,8 @@ async def test_continue_seeds_its_own_conversation_under_strict_fencing(instance
                 binding = (await session.scalars(select(AgentConversationRow))).one()
                 assert binding.thread_id == target and binding.instance_id == agent.id and binding.requester_id == ALICE.subject_id
                 assert binding.kind == "conversation"
+                # It starts with what somebody else may have written.
+                assert binding.begun_alone is False
                 assert (await session.scalars(select(AgentConversationParticipantRow.user_id).where(AgentConversationParticipantRow.thread_id == target))).all() == [ALICE.subject_id]
             events = await app.state.run_event_store.list_messages(target, user_id=None)
             assert [e["content"]["content"] for e in events] == ["Earlier question", "Earlier answer"]

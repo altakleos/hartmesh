@@ -44,11 +44,11 @@ async def conversation_for(authority, link, topic=None) -> str:
         identity = hashlib.sha256(basis.encode()).hexdigest()[:32]
         metadata = {"channel_source": {"type": "im_channel", "provider": "telegram", "connection_id": link.connection_id}}
         try:
-            await conversations.create(actor=person, instance_id=link.agent_ref, kind="telegram", thread_id=identity, creation_id=identity, metadata=metadata)
+            await conversations.create(actor=person, instance_id=link.agent_ref, kind="telegram", thread_id=identity, creation_id=identity, metadata=metadata, starts_empty=True)
         except AgentDenied:
             # The one this chat would start was started and deleted before.
             identity = uuid4().hex
-            await conversations.create(actor=person, instance_id=link.agent_ref, kind="telegram", thread_id=identity, creation_id=identity, metadata=metadata)
+            await conversations.create(actor=person, instance_id=link.agent_ref, kind="telegram", thread_id=identity, creation_id=identity, metadata=metadata, starts_empty=True)
         async with sessions.begin() as session:
             row = await session.scalar(select(ChannelConversationRow).where(*_chat(link, topic)).with_for_update())
             if row is None:

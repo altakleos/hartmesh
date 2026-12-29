@@ -306,7 +306,7 @@ TABLES: tuple[Table, ...] = (
         people="thread_id user_id added_by added_at left_at pinned archived",
         after=("threads_meta",),
     ),
-    Table("agent_conversations", STAYS, "Only ids. It keeps a deleted conversation's id from being used again.", people="thread_id requester_id", plain="instance_id creation_id kind work_id"),
+    Table("agent_conversations", STAYS, "Only ids and how it began. It keeps a deleted conversation's id from being used again.", people="thread_id requester_id", plain="instance_id creation_id kind work_id begun_alone"),
     Table(
         "thread_shares",
         GOES,

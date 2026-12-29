@@ -622,7 +622,7 @@ async def create_conversation(instance_id: str, body: CreateConversation, reques
     if authority is None:
         raise HTTPException(501, "Agent conversation runtime is unavailable")
     try:
-        return await authority.create(actor=actor, instance_id=instance_id, creation_id=body.creation_id)
+        return await authority.create(actor=actor, instance_id=instance_id, creation_id=body.creation_id, starts_empty=True)
     except AgentDenied:
         synth = await service.get(actor=actor, instance_id=instance_id)
         if synth.status == "suspended":
