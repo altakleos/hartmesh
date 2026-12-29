@@ -32,6 +32,11 @@ class SpokenText(TypeDecorator):
 BRANCH_BEING_MADE = "branch_being_made"
 
 
+def is_branch_being_made(metadata: dict | None) -> bool:
+    """Whether a reservation with this metadata is held by a branch on the conversation it is making."""
+    return bool((metadata or {}).get(BRANCH_BEING_MADE))
+
+
 class RunRow(Base):
     __tablename__ = "runs"
 

@@ -19,7 +19,7 @@ from test_synth_branch import surface as surface
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
-from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunProducerPolicyRow, RunRow
+from deerflow.persistence.run.model import BRANCH_BEING_MADE, CompletedRunSnapshotRow, RunChangeClockRow, RunProducerPolicyRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
 from deerflow.runtime import RunManager, ThreadOperationKind
 
