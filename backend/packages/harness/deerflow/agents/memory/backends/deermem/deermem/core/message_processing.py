@@ -177,6 +177,33 @@ def _is_human_clarification_response(additional_kwargs: Any) -> bool:
     return False
 
 
+# The host's stamp of who sent a message of a run's input (``SENDER_KIND_KEY``).
+# Spelled here because this package imports nothing of the host. Without the stamp
+# a message is from before it, or from a host that does not stamp.
+_SENDER_KIND_KEY = "sender_kind"
+_SENDER_KIND_PERSON = "person"
+
+
+def what_teaches(messages: list[Any]) -> list[Any]:
+    """Of filtered messages, those a model may learn from.
+
+    A copied conversation hands over no reply, and neither does a run that failed
+    or waits for an answer. Everything up to the last reply is kept. After it, only
+    words of a person are: not what the host, a stranger or somebody unknown sent,
+    a summary marker, or a turn without text. Ask it of what is really fed: what
+    was learned before is not there anymore.
+    """
+    last_reply = max((index for index, message in enumerate(messages) if getattr(message, "type", None) == "ai"), default=-1)
+    return [message for index, message in enumerate(messages) if index <= last_reply or _said_by_a_person(message)]
+
+
+def _said_by_a_person(message: Any) -> bool:
+    kwargs = getattr(message, "additional_kwargs", None) or {}
+    if getattr(message, "name", None) == "summary" or kwargs.get(_SENDER_KIND_KEY, _SENDER_KIND_PERSON) != _SENDER_KIND_PERSON:
+        return False
+    return bool(extract_message_text(message).strip())
+
+
 def filter_messages_for_memory(messages: list[Any], *, should_keep_hidden_message: Any = None) -> list[Any]:
     """Keep only user inputs and final assistant responses for memory updates.
 

@@ -25,6 +25,18 @@ SENDER_NAME_KEY = "sender_name"
 #: the message into the conversation beside a run's input, a client wrote it with a
 #: state, or it is from before messages carried a time.
 ACCEPTED_AT_KEY = "accepted_at"
+
+#: Server-owned stamp of who sent a human message of a run's input, and under the
+#: same key in the run's context. Only ``person`` marks a person's own words:
+#: ``host`` is what the host or an extension wrote and started, ``stranger`` a
+#: comment from GitHub, and ``unknown`` what cannot be told. Without the key: a
+#: note the host put beside the input, or a message from before the stamp.
+SENDER_KIND_KEY = "sender_kind"
+SENDER_KIND_PERSON = "person"
+SENDER_KIND_HOST = "host"
+SENDER_KIND_STRANGER = "stranger"
+SENDER_KIND_UNKNOWN = "unknown"
+SENDER_KINDS = frozenset({SENDER_KIND_PERSON, SENDER_KIND_HOST, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN})
 SUBAGENT_RESULT_MESSAGE_NAME = "subagent-result"
 SUBTASK_INSTRUCTION_KEY = "subtask_instruction"
 
