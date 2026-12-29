@@ -168,11 +168,13 @@ async def set_up(browser, email="owner@example.com"):
 
 
 @pytest.fixture
-def patient_doors(installation, monkeypatch):
+def patient_doors(monkeypatch):
     """A sign-in gives up on a lock after about a second and its route answers for that (test_sign_in_not_recorded.py).
 
     The cases that use this ask who wins and whether two wait for each other in
     a circle, so here a sign-in waits as long as every other change: how long
     somebody else holds the lock is neither.
     """
-    monkeypatch.setattr(installation.users, "_impatient_session", lambda wait_ms=None: installation.users._sf())
+    from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+
+    monkeypatch.setattr(SQLiteUserRepository, "_impatient_session", lambda users, wait_ms=None: users._sf())

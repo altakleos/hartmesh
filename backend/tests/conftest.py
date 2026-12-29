@@ -201,6 +201,17 @@ def _forget_closed_database():
 
 
 @pytest.fixture(autouse=True)
+def _forget_user_store():
+    """``app.gateway.deps`` keeps the user store of the first database it saw, for the whole process: no test leaves its own behind.
+
+    Afterwards, not before: a fixture that a whole file shares is set up before this one, and may have one of its own.
+    """
+    yield
+    if (deps := sys.modules.get("app.gateway.deps")) is not None:
+        deps._cached_repo = deps._cached_local_provider = None
+
+
+@pytest.fixture(autouse=True)
 def _forget_company_keys():
     """The held company keys, states and choices are process-global: no test sees another's."""
     from deerflow.config import company_keys, key_states, model_choices

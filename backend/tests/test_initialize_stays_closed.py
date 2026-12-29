@@ -9,6 +9,7 @@ from support.account_installation import ISSUER, PASSWORD, set_up
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
+from support.account_installation import patient_doors as patient_doors
 
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
@@ -110,6 +111,7 @@ async def test_people_without_an_administrator_leave_it_open(installation):
         assert (await set_up(browser)).status_code == 201
 
 
+@pytest.mark.usefixtures("patient_doors")
 async def test_of_set_ups_at_the_same_moment_one_wins(installation):
     async with installation.browser() as browser:
         answers = await asyncio.gather(*(set_up(browser, f"visitor{number}@example.com") for number in range(6)))
@@ -118,6 +120,7 @@ async def test_of_set_ups_at_the_same_moment_one_wins(installation):
     assert [row["name"] for row in await installation.rows("installation_facts")] == ["administrator_existed"]
 
 
+@pytest.mark.usefixtures("patient_doors")
 @pytest.mark.parametrize("committed", [True, False])
 async def test_a_set_up_waits_for_an_administrator_who_is_just_signing_in(installation, committed):
     async with installation.sf() as session:
