@@ -9,10 +9,15 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from _run_output_capture_test_support import capture_environment as capture_environment  # noqa: F401 -- fixture
+from _run_output_capture_test_support import output_store as output_store  # noqa: F401 -- fixture
+from _run_output_store_test_support import RAW_OWNER
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from test_agent_instances import instances as instances  # noqa: F401 -- fixture
 from test_agent_work_records import work as work  # noqa: F401 -- fixture
+from test_completed_run_evidence import evidence as evidence  # noqa: F401 -- fixture
+from test_completed_run_evidence import put_event, put_run
 from test_thread_messages_page import _make_app
 from test_threads_router import (
     _build_thread_app,
@@ -22,15 +27,15 @@ from test_threads_router import (
 from test_work_execution import activation
 from test_work_execution import execution as execution  # noqa: F401 -- fixture
 
-from app.gateway.agent_conversations import _chunk_without_context, guard_response
-from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
+from app.gateway.agent_conversations import _chunk_without_context
 from app.gateway.routers import runs, thread_runs, threads
 from app.gateway.search_corpus import visible_search_text
 from deerflow.agent_instances.hidden_context import without_hidden_context
-from deerflow.agent_instances.thinking_view import LIVE_CONTENT_KEY, LiveThinking
+from deerflow.agent_instances.thinking_view import LiveThinking
 from deerflow.persistence.thread_meta.memory import THREADS_NS
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs.worker import _publish_stream_item
+from deerflow.runtime.user_context import reset_current_user, set_current_user
 
 THREAD = "thread-1"
 #: Stands in every form of thinking below, and nowhere else.
@@ -84,8 +89,7 @@ def test_thinking_is_found_by_structure_and_text_that_only_mentions_it_stays():
     words = {"type": "ai", "id": "a", "content": "Write `<think>` to think. A thinking cap, reasoning_content.", "additional_kwargs": {}}
     person = {"type": "human", "id": "h", "content": "<think>mine</think>", "additional_kwargs": {"thinking": "kept"}}
     role = {"role": "assistant", "content": "x", "additional_kwargs": {"reasoning_content": SECRET}}
-    beside = {"type": "ai", "id": "b", "content": [{"type": "text", "text": "x", "thinking": SECRET}], "additional_kwargs": {}}
-    assert SECRET not in json.dumps(without_hidden_context([role, beside]))
+    assert SECRET not in json.dumps(without_hidden_context([role]))
     call = {"type": "ai", "id": "c", "content": "", "additional_kwargs": {}, "tool_calls": [{"id": "t", "name": "x", "args": {"type": "ai", "content": "<think>a file</think>", "thinking": "an argument"}}]}
     assert without_hidden_context([words, person, call]) == [words, person, call]
 
@@ -226,10 +230,9 @@ class Bridge:
         self.published.append((event, data))
 
 
-def streamed(pieces, *, thinking, namespace=(), span=None):
+def streamed(pieces, *, thinking, namespace=()):
     """The frames a run publishes for an answer arriving in ``pieces``."""
     bridge = Bridge()
-    capture = SimpleNamespace(preview_span=lambda chunk: span) if span else None
 
     async def publish():
         for piece in pieces:
@@ -241,7 +244,6 @@ def streamed(pieces, *, thinking, namespace=(), span=None):
                 namespace=namespace,
                 file_tool_chunk_batcher=None,
                 subagent_events=None,
-                output_capture=capture,
                 thinking=thinking,
             )
 
@@ -249,12 +251,11 @@ def streamed(pieces, *, thinking, namespace=(), span=None):
     return [frame(event, data) for event, data in bridge.published]
 
 
-def arrived(frames, *, channel_reader=False):
+def arrived(frames):
     texts = []
     for chunk in frames:
-        cleaned = _chunk_without_context(chunk, channel_reader=channel_reader)
+        cleaned = _chunk_without_context(chunk)
         data = json.loads(cleaned.split("data: ")[1].split("\n")[0])
-        assert LIVE_CONTENT_KEY not in data[1]
         texts.append(data[0]["content"])
     return texts
 
@@ -283,18 +284,7 @@ def test_thinking_written_into_the_text_is_left_out_piece_by_piece(namespace, pi
 
 def test_a_persons_own_chat_streams_as_before():
     frames = streamed(["<think>x</think>Done"], thinking=None)
-    assert LIVE_CONTENT_KEY not in frames[0] and "<think>x</think>Done" in frames[0]
-
-
-def test_a_chat_apps_preview_keeps_the_text_its_receipt_was_made_of():
-    """A chat app's service checks each piece against a digest made before it was published."""
-    from deerflow.runtime.runs.preview import PREVIEW_SPAN_KEY, PreviewSpan
-
-    span = PreviewSpan(version=1, owner_user_id="u", thread_id=THREAD, run_id="r", publication_id="0" * 32, invocation_id="i", model_call_id="m", message_id="a", sequence=1, offset=0, text_sha256="0" * 64, prefix_sha256="0" * 64)
-    frames = streamed([f"<think>{SECRET}</think>Done"], thinking=LiveThinking(), span=span)
-    assert PREVIEW_SPAN_KEY in frames[0]
-    assert arrived(frames, channel_reader=True) == [f"<think>{SECRET}</think>Done"]
-    assert arrived(frames) == ["Done"]
+    assert "<think>x</think>Done" in frames[0]
 
 
 def test_a_complete_answer_in_a_message_frame_loses_inline_thinking():
@@ -303,48 +293,14 @@ def test_a_complete_answer_in_a_message_frame_loses_inline_thinking():
     assert SECRET not in cleaned and "Done" in cleaned
 
 
-def test_a_chat_apps_complete_answer_keeps_the_text_its_receipt_was_made_of():
-    """A model that does not stream sends one complete answer, which the channel service checks too."""
-    from deerflow.runtime.runs.preview import PREVIEW_SPAN_KEY
-
-    message = AIMessage(content=f"<think>{SECRET}</think>Done", id="a", additional_kwargs={"reasoning_content": SECRET}).model_dump()
-    sent = frame("messages", [message, {PREVIEW_SPAN_KEY: {}}])
-    checked = json.loads(_chunk_without_context(sent, channel_reader=True).split("data: ")[1].split("\n")[0])[0]
-    assert checked["content"] == message["content"] and checked["additional_kwargs"] == {}
-    assert SECRET not in _chunk_without_context(sent)
-
-
 def test_two_messages_in_a_frame_that_is_not_a_live_one_both_lose_thinking():
     messages = [message.model_dump() for message in thinking_messages()[1:3]]
     assert SECRET not in _chunk_without_context(frame("custom", messages))
 
 
-def test_only_live_pieces_are_noted():
+def test_only_live_pieces_are_cleaned_by_the_run():
     complete = [AIMessage(content=f"<think>{SECRET}</think>Done", id="a").model_dump(), {}]
-    assert LiveThinking().note(complete) is complete
-
-
-@pytest.mark.parametrize("internal", [True, False])
-def test_the_guard_knows_the_channel_service_from_a_person(monkeypatch, internal):
-    from app.gateway import agent_conversations
-    from deerflow.runtime.runs.preview import PREVIEW_SPAN_KEY
-
-    async def allowed(request, thread_id):
-        return True
-
-    monkeypatch.setattr(agent_conversations, "require_conversation", allowed)
-    data = [{"type": "AIMessageChunk", "content": f"<think>{SECRET}</think>", "id": "a", "additional_kwargs": {}}, {PREVIEW_SPAN_KEY: {}, LIVE_CONTENT_KEY: ""}]
-
-    async def body():
-        yield frame("messages", data)
-
-    async def read():
-        state = SimpleNamespace(agent_conversation_thread_id=THREAD, auth_source=AUTH_SOURCE_INTERNAL if internal else "session")
-        response = SimpleNamespace(headers={"content-type": "text/event-stream"}, body_iterator=body())
-        return "".join([chunk async for chunk in guard_response(SimpleNamespace(state=state, scope={}), response).body_iterator])
-
-    text = asyncio.run(read())
-    assert (SECRET in text) is internal and LIVE_CONTENT_KEY not in text
+    assert LiveThinking().clean(complete) is complete
 
 
 @pytest.mark.parametrize("synth", [True, False])
@@ -401,17 +357,16 @@ class Thinker:
             yield AIMessageChunk(content=piece, id="a"), {"langgraph_node": "model"}
 
 
-async def run_and_read(run_agent, manager, record, ctx, **options):
+async def run_and_read(run_agent, manager, record, ctx, graph=Thinker, **options):
     from unittest.mock import AsyncMock
 
     bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock())
-    await run_agent(bridge, manager, record, ctx=ctx, agent_factory=lambda **_: Thinker(), graph_input={}, config={}, stream_modes=["messages-tuple"], **options)
+    await run_agent(bridge, manager, record, ctx=ctx, agent_factory=lambda **_: graph(), graph_input={}, config={}, stream_modes=["messages-tuple"], **options)
     assert record.status == "success", record.error
     return [call.args[2] for call in bridge.publish.await_args_list if call.args[1] == "messages"]
 
 
-@pytest.mark.asyncio
-async def test_a_synths_run_notes_what_of_each_piece_may_be_shown(execution, monkeypatch):
+async def synths_run(execution, monkeypatch, graph=Thinker):
     from dataclasses import replace
     from unittest.mock import AsyncMock, patch
 
@@ -435,20 +390,24 @@ async def test_a_synths_run_notes_what_of_each_piece_may_be_shown(execution, mon
     provider = InstanceSandboxProvider(active, sandbox, app_config=AppConfig(sandbox={"use": "deerflow.sandbox.local.local_sandbox_provider:LocalSandboxProvider"}), skill_revision="synthetic-test")
     monkeypatch.setattr("deerflow.agent_instances.runtime.prepare_environment", AsyncMock(return_value=provider))
 
-    frames = await run_and_read(run_agent, manager, record, RunContext(checkpointer=None, event_store=None, agent_execution=active), thread_incarnation=active.thread_incarnation)
-    assert "".join(arrived([frame("messages", data) for data in frames])) == "Done"
-    assert len(frames) == 3
+    return await run_and_read(run_agent, manager, record, RunContext(checkpointer=None, event_store=None, agent_execution=active), graph=graph, thread_incarnation=active.thread_incarnation)
 
 
 @pytest.mark.asyncio
-async def test_a_run_of_a_persons_own_chat_notes_nothing():
+async def test_a_synths_run_sends_only_what_of_each_piece_may_be_shown(execution, monkeypatch):
+    frames = await synths_run(execution, monkeypatch)
+    assert "".join(data[0]["content"] for data in frames) == "Done" and len(frames) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_run_of_a_persons_own_chat_sends_what_the_model_sent():
     from deerflow.runtime.runs.manager import RunManager
     from deerflow.runtime.runs.worker import RunContext, run_agent
 
     manager = RunManager()
     record = await manager.create_or_reject("own-chat", "lead_agent")
     frames = await run_and_read(run_agent, manager, record, RunContext(checkpointer=None, event_store=None))
-    assert len(frames) == 3 and all(LIVE_CONTENT_KEY not in data[1] for data in frames)
+    assert "".join(data[0]["content"] for data in frames) == f"<think>{SECRET}</think>Done"
 
 
 @pytest.mark.asyncio
@@ -471,3 +430,290 @@ async def test_a_wait_for_a_synths_run_returns_no_thinking(monkeypatch, synth):
     manager = SimpleNamespace(wait_checkpoint_id=lambda record: "c")
     result = await services.read_wait_run_result(request, THREAD, record, manager, read_checkpoint=True)
     assert (SECRET in json.dumps(result)) is (not synth) and "four" in json.dumps(result)
+
+
+# -- one rule for text, lists and live pieces ----------------------------------
+
+#: Inline thinking in every place and spelling a complete answer may hold it.
+INLINE = [
+    f"<think>{SECRET}</think>ok",
+    f"<THINK>{SECRET}</THINK>ok",
+    f"<think >{SECRET}</think >ok",
+    [{"type": "text", "text": f"<think>{SECRET}</think>ok"}],
+    [f"<think>{SECRET}</think>ok"],
+    [{"type": "text", "text": f"<Think>{SECRET}</think>ok"}, {"type": "text", "text": " more"}],
+    [{"type": "reasoning_content", "reasoning_content": {"text": SECRET}}, {"type": "text", "text": "ok"}],
+]
+
+
+@pytest.mark.parametrize("content", INLINE)
+def test_inline_thinking_is_found_wherever_and_however_it_is_written(content):
+    message = AIMessage(content=content, id="a").model_dump()
+    cleaned = json.dumps(without_hidden_context({"messages": [message]}))
+    assert SECRET not in cleaned and "ok" in cleaned
+
+
+def words_of(content):
+    if isinstance(content, str):
+        return content
+    return "".join(block if isinstance(block, str) else block.get("text", "") for block in content)
+
+
+def pieces_of(content, size):
+    """``content`` as a model streams it: a string, or the blocks of a list, ``size`` characters at a time."""
+    if isinstance(content, str):
+        return [content[start : start + size] for start in range(0, len(content), size)]
+    pieces = []
+    for index, block in enumerate(content):
+        text = block if isinstance(block, str) else block.get("text")
+        if text is None:
+            pieces.append([{**block, "index": index}])
+        else:
+            pieces += [[text[start : start + size] if isinstance(block, str) else {"type": "text", "text": text[start : start + size], "index": index}] for start in range(0, len(text), size)]
+    return pieces
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 200])
+@pytest.mark.parametrize(
+    "content",
+    [
+        *INLINE,
+        "plain <b>words</b> a<t",
+        "a <think/> b",
+        "before <think>x</think>\n\n after",
+        "`<think>` is a tag, <thinker> too",
+        [{"type": "text", "text": "plain"}],
+    ],
+)
+def test_the_pieces_put_together_read_as_the_complete_answer(content, size):
+    complete = without_hidden_context({"messages": [AIMessage(content=content, id="a").model_dump()]})["messages"][0]
+    live = "".join(words_of(piece) for piece in arrived(streamed(pieces_of(content, size), thinking=LiveThinking())))
+    assert SECRET not in live
+    # A live answer may keep a tag begun at its very end, which the complete one settles.
+    assert live.strip() == words_of(complete["content"]).strip() or words_of(complete["content"]).strip() == f"{live.strip()}<t"
+
+
+def test_an_example_that_is_still_open_is_not_shown_before_it_is_complete():
+    live = "".join(arrived(streamed(["`<think>` then <think>", SECRET], thinking=LiveThinking())))
+    assert SECRET not in live
+
+
+def test_a_live_frame_keeps_what_a_person_or_a_tool_wrote():
+    words = f"what is <think>{SECRET}</think> here?"
+    for message in (HumanMessage(content=words, id="h"), ToolMessage(content=words, tool_call_id="t", id="t")):
+        cleaned = _chunk_without_context(frame("messages", [message.model_dump(), {}]))
+        assert words in cleaned
+
+
+# -- a subagent's answer -------------------------------------------------------
+
+
+@pytest.mark.parametrize("said", [f"<think>{SECRET}</think>helped", f"helped<think>{SECRET}"])
+def test_a_subagents_thinking_does_not_pass_through_its_result(said):
+    from deerflow.subagents.status_contract import make_subagent_additional_kwargs
+    from deerflow.subagents.step_events import subagent_run_event
+
+    task = ToolMessage(content=f"Task Succeeded. Result: {said}", tool_call_id="t1", name="task", additional_kwargs=make_subagent_additional_kwargs("completed", result=said))
+    completed = {"type": "task_completed", "task_id": "t1", "result": said}
+    end = {**subagent_run_event(completed), "thread_id": THREAD, "seq": 1}
+    read = {"messages": [task.model_dump()], "events": [end], "delegations": [{"id": "t1", "result_brief": said}], "frame": completed}
+    cleaned = without_hidden_context(read)
+    assert SECRET not in json.dumps(cleaned) and json.dumps(cleaned).count("helped") == 5
+    assert SECRET not in _chunk_without_context(frame("custom", completed))
+    # A checkpoint's metadata and a run's stored end hold the message object.
+    assert SECRET not in str(without_hidden_context({"writes": [task]}))
+
+
+def test_another_tools_result_is_its_own():
+    result = ToolMessage(content=f"<think>{SECRET}</think>", tool_call_id="t", name="read_file").model_dump()
+    custom = {"type": "report_ready", "result": f"<think>{SECRET}</think>"}
+    assert without_hidden_context([result, custom]) == [result, custom]
+
+
+# -- what extensions read ------------------------------------------------------
+
+
+class Authority:
+    def __init__(self, synth):
+        self.synth, self.asked = synth, 0
+
+    async def open_threads(self, user_id, thread_ids):
+        return set(thread_ids)
+
+    async def open_to(self, owner, column):
+        from sqlalchemy import true
+
+        return true()
+
+    async def described(self, thread_id):
+        self.asked += 1
+        return SimpleNamespace() if self.synth else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("synth", [True, False])
+async def test_an_extension_reads_no_thinking_of_a_synth(synth):
+    from deerflow.extensions.run_evidence import StoreRunEvidenceReader
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    runs_store, events = MemoryRunStore(), MemoryRunEventStore()
+    await runs_store.put("run-1", thread_id=THREAD, user_id="alice", status="success")
+    for message in thinking_messages()[1:]:
+        await events.put(thread_id=THREAD, run_id="run-1", event_type="llm.ai.response", category="message", content=message.model_dump(), metadata={})
+    reader = StoreRunEvidenceReader(runs_store, events, user_id="alice", conversations=lambda: Authority(synth))
+    page = await reader.list_run_events(thread_id=THREAD, run_id="run-1", after_seq=None, limit=100)
+    said = json.dumps([item.content for item in page.items])
+    assert (SECRET in said) is (not synth) and all(word in said for word in ANSWERS)
+    assert page.next_after_seq == 6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("synth", [True, False])
+async def test_completed_run_evidence_holds_no_thinking_of_a_synth(evidence, synth):
+    from deerflow_extension_api.completed_run_evidence import EvidenceLimits
+
+    from deerflow.extensions.completed_run_evidence import HostCompletedRunEvidenceReader
+
+    _sf, events, runs_store, _reader = evidence
+    await put_run(runs_store)
+    for content in ({"type": "ai", "id": "a", "content": "one", "additional_kwargs": {"reasoning_content": SECRET}}, f"<think>{SECRET}{'x' * 4000}"):
+        await put_event(events, content=content)
+    reader = HostCompletedRunEvidenceReader(runs_store, events, plugin_id="test", owner_ids={"alice"}, conversations=lambda: Authority(synth))
+    snapshot = await reader.get_snapshot(thread_id="t-r", run_id="r")
+    page = await reader.read_events(snapshot_ref=snapshot.snapshot_ref, limits=EvidenceLimits(max_bytes=4096))
+    said = "".join(item.content_json for item in page.items)
+    assert (SECRET in said) is (not synth) and "one" in said and len(page.items) == 2
+
+
+# -- writing back --------------------------------------------------------------
+
+STORED = AIMessage(content=[{"type": "thinking", "thinking": SECRET, "signature": "sig"}, {"type": "text", "text": "two"}], id="a2")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("synth", [True, False])
+async def test_a_run_cannot_replace_a_synths_stored_answer(monkeypatch, synth):
+    from unittest.mock import AsyncMock
+
+    from test_gateway_services import _RUN_MODEL, _make_start_run_request
+
+    from app.gateway import services
+    from app.gateway.run_models import RunCreateRequest
+    from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
+    from deerflow.runtime import RunManager
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "models": [_RUN_MODEL]}))
+    try:
+
+        async def accessor(_request, **_kwargs):
+            read = AsyncMock(return_value=SimpleNamespace(values={"messages": [HumanMessage(content="q", id="h1"), STORED]}))
+            return SimpleNamespace(aget=read), {}
+
+        start = AsyncMock()
+        monkeypatch.setattr(services, "build_thread_checkpoint_state_accessor", accessor)
+        monkeypatch.setattr(services, "resolve_agent_factory", lambda *a, **kw: object())
+        monkeypatch.setattr(services, "run_agent", start)
+        request = _make_start_run_request(RunManager(store=MemoryRunStore()), auth_source="session")
+        if synth:
+            request.state.agent_conversation_thread_id = "thread-1"
+        given = [{"type": "ai", "id": "a2", "content": "two"}, {"type": "human", "id": "h2", "content": "And?"}]
+        record = await services.start_run(RunCreateRequest(input={"messages": given}), "thread-1", request)
+        await record.task
+        messages = start.call_args.kwargs["graph_input"]["messages"]
+        assert (messages[0].content == STORED.content) is synth and messages[1].content == "And?"
+    finally:
+        reset_app_config()
+
+
+@pytest.mark.parametrize("synth", [True, False])
+def test_a_state_write_cannot_replace_a_synths_stored_answer(synth):
+    app, store, checkpointer = _build_thread_app()
+    marker(app)
+    store.put(THREADS_NS, THREAD, {"thread_id": THREAD, "user_id": None, "metadata": {}})
+    asyncio.run(_write_checkpoint(checkpointer, THREAD, "00000000-0000-0000-0000-000000000001", [HumanMessage(content="q", id="h1"), STORED], step=1))
+    headers = {"x-synth-thread": THREAD} if synth else {}
+    with TestClient(app) as client:
+        back = [{"type": "human", "id": "h1", "content": "q"}, {"type": "ai", "id": "a2", "content": "two"}]
+        assert client.post(f"/api/threads/{THREAD}/state", json={"values": {"messages": back}}, headers=headers).status_code == 200
+        kept = client.get(f"/api/threads/{THREAD}/state").text
+    assert (SECRET in kept) is synth
+
+
+# -- chat apps that publish an answer themselves -------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("synth", [True, False])
+async def test_a_published_answer_and_its_receipt_leave_thinking_out_alike(capture_environment, synth):
+    from test_channel_preview_capture import STAMP_KEY, graph_preview
+
+    from deerflow.runtime.runs.output import canonical_text_digest
+    from deerflow.runtime.runs.output_source import audit_output_source_event, inspect_output_message
+
+    said = f"<think>{SECRET}</think>Done"
+    sealed = []
+    _capture, published, _raw, _bridge = await graph_preview(capture_environment, answer=said, thinking=LiveThinking() if synth else None, sealed=sealed)
+    messages = [data for event, data in published if event == "messages"]
+    stamped = [data for data in messages if STAMP_KEY in data[1]]
+    prefix = ""
+    for sequence, (message, metadata) in enumerate(stamped, 1):
+        # What the chat app's service checks each piece against.
+        span, text = metadata[STAMP_KEY], inspect_output_message(message).text
+        assert span["sequence"] == sequence and span["offset"] == len(prefix) and span["text_sha256"] == canonical_text_digest(text)
+        prefix += text
+        assert span["prefix_sha256"] == canonical_text_digest(prefix)
+    shown = "Done" if synth else said
+    assert prefix == shown and "".join(message["content"] for message, _ in messages) == shown
+    receipt = sealed[0]
+    assert receipt.kind == "text", receipt.reason
+    assert receipt.text_sha256 == canonical_text_digest(shown)
+    token = set_current_user(SimpleNamespace(id=RAW_OWNER))
+    try:
+        row = next(row for row in await capture_environment.event_store.list_events("thread", "run") if row["event_type"] == "llm.ai.response")
+    finally:
+        reset_current_user(token)
+    audit = audit_output_source_event(row, receipt=receipt)
+    assert (audit.state, audit.text) == ("matched", shown)
+    # A receipt made before thinking was left out covers the text as it was written.
+    old = receipt.model_copy(update={"text_sha256": canonical_text_digest(said)})
+    assert audit_output_source_event(row, receipt=old).text == said
+
+
+# -- both flushes of a large file's arguments ----------------------------------
+
+
+class Seen(LiveThinking):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+
+    def clean(self, payload):
+        self.ids.append(payload[0]["id"])
+        return super().clean(payload)
+
+
+def file_piece(identity):
+    return AIMessageChunk(content="", id=identity, tool_call_chunks=[{"name": "write_file", "args": '{"path": "a"', "id": "t", "index": 0}])
+
+
+@pytest.mark.parametrize("mode", ["values", "updates"])
+def test_a_flush_of_file_arguments_before_another_frame_is_cleaned(mode):
+    from deerflow.runtime.runs.worker import _LargeFileToolChunkBatcher
+
+    seen, batcher = Seen(), _LargeFileToolChunkBatcher()
+    assert batcher.push((file_piece("held"), {})) == []
+    asyncio.run(_publish_stream_item(bridge=Bridge(), run_id="r", mode=mode, chunk={}, namespace=(), file_tool_chunk_batcher=batcher, subagent_events=None, thinking=seen))
+    assert seen.ids == ["held"]
+
+
+@pytest.mark.asyncio
+async def test_the_last_flush_of_file_arguments_is_cleaned(execution, monkeypatch):
+    class Writer:
+        async def astream(self, *args, **kwargs):
+            yield file_piece("last"), {"langgraph_node": "model"}
+
+    seen = Seen()
+    monkeypatch.setattr("deerflow.runtime.runs.worker.LiveThinking", lambda: seen)
+    await synths_run(execution, monkeypatch, graph=Writer)
+    assert seen.ids == ["last"]

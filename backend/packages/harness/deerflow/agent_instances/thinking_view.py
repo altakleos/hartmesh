@@ -1,165 +1,138 @@
-"""What a person is shown of a message in a synth's conversation: everything but the model's thinking.
+"""What a person is shown of a model's words in a synth's conversation: everything but its thinking.
 
 A synth's thinking repeats what it was given, its memory included, so nobody reads it, the owner
 neither. Only what is read out changes: checkpoints and run events keep what the model sent.
-Thinking is found by where it stands (a field, a kind of content block, a ``<think>`` element in an
-assistant's text), never by what it says.
 
-Complete messages go through :func:`message_without_thinking`, which ``without_hidden_context`` calls
-for every message it walks. A ``<think>`` element can arrive split over many pieces of a live answer,
-which no single piece shows, so the run notes for each piece what may be shown of it (:class:`LiveThinking`).
+What thinking is stands in one place, :mod:`deerflow.utils.thinking`, which also decides what a
+model is no longer given. Complete messages go through :func:`message_without_thinking`, which
+``without_hidden_context`` calls for every message it walks. A ``<think>`` element can arrive split
+over many pieces of a live answer, which no single piece shows, so the run cleans each piece as it
+publishes it (:class:`LiveThinking`).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from deerflow.utils.visible_message import _split_inline_reasoning
+from deerflow.utils.llm_text import reasoning_spans
+from deerflow.utils.thinking import THINKING_GONE_KEY, is_assistant_message, without_thinking
 
-#: Metadata of a live message frame: the text of the piece without inline thinking.
-LIVE_CONTENT_KEY = "deerflow_content_without_thinking"
-
-_THINKING_KWARGS = frozenset({"reasoning_content", "reasoning", "reasoning_details", "thinking", "shown_thinking"})
-_THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning", "reasoning_content"})
-_AI_TYPES = frozenset({"ai", "assistant", "AIMessageChunk"})
-_OPEN = "<think>"
-_CLOSE = "</think>"
-
-
-def is_assistant_message(value: dict) -> bool:
-    kind = value.get("type")
-    return ("content" in value or "additional_kwargs" in value) and (isinstance(kind, str) and kind in _AI_TYPES or value.get("role") == "assistant")
-
-
-def without_inline_thinking(text: str) -> str:
-    """``text`` as the page reads it beside its thinking; unchanged where there is none."""
-    return _split_inline_reasoning(text)[0] if _OPEN in text else text
+#: Says of a message that thinking was left out of it, so the page can tell it from an empty one.
+THINKING_HIDDEN_KEY = "thinking_hidden"
+#: What may still become an opening tag, so it waits for the next piece.
+_OPENINGS = ("<think", "<think/")
 
 
 def message_without_thinking(message: dict, *, inline: bool = True) -> dict:
-    """A serialized assistant message without thinking; ``message`` itself when it held none.
+    """A serialized message without thinking; ``message`` itself when it holds none or is not the model's.
 
-    A live piece (``AIMessageChunk``) keeps its text: it can hold half an element, and what may be
-    shown of it was noted beside it. ``inline=False`` keeps the text of a complete message too.
+    ``inline=False`` is for a live piece, whose text the run has already cleaned.
     """
-    update: dict[str, Any] = {}
-    kwargs = message.get("additional_kwargs")
-    if isinstance(kwargs, dict) and not _THINKING_KWARGS.isdisjoint(kwargs):
-        update["additional_kwargs"] = {key: item for key, item in kwargs.items() if key not in _THINKING_KWARGS}
-    content = message.get("content")
-    if isinstance(content, str):
-        if inline and message.get("type") != "AIMessageChunk" and (text := without_inline_thinking(content)) != content:
-            update["content"] = text
-    elif isinstance(content, list):
-        blocks = [block for item in content if (block := _block_without_thinking(item)) is not None]
-        if len(blocks) != len(content) or any(left is not right for left, right in zip(blocks, content, strict=True)):
-            update["content"] = blocks
-    return {**message, **update} if update else message
-
-
-def _block_without_thinking(block: Any) -> Any:
-    if not isinstance(block, dict):
-        return block
-    kind = block.get("type")
-    if isinstance(kind, str) and kind in _THINKING_BLOCKS:
-        return None
-    if kind == "non_standard" and isinstance(value := block.get("value"), dict):
-        kept = _block_without_thinking(value)
-        return None if kept is None else block if kept is value else {**block, "value": kept}
-    # The page reads a ``thinking`` field of the first block, whatever its type.
-    return {key: item for key, item in block.items() if key != "thinking"} if "thinking" in block else block
+    if not is_assistant_message(message):
+        return message
+    cleaned = without_thinking(message, inline=inline)
+    if cleaned is message:
+        return message
+    before = message.get("additional_kwargs") or {}
+    kwargs = {key: item for key, item in cleaned["additional_kwargs"].items() if key != THINKING_GONE_KEY or key in before}
+    return {**cleaned, "additional_kwargs": {**kwargs, THINKING_HIDDEN_KEY: True}}
 
 
 class LiveThinking:
-    """Which of each live piece is not inline thinking, for one run.
+    """Each live piece of one run without its inline thinking.
 
-    Holds one small state per message id. A tag split between pieces is held back until
-    the next piece tells what it is, so nothing of an element is ever let through.
+    Holds one small state per message and block of it. A tag split between pieces is held back
+    until the next piece tells what it is, so nothing of an element is ever let through.
     """
 
     def __init__(self) -> None:
-        self._messages: dict[str, _Scan] = {}
+        self._blocks: dict[tuple[Any, Any], _Scan] = {}
 
-    def note(self, payload: Any) -> Any:
-        """A serialized ``[piece, metadata]`` frame, with the text to show noted when it differs."""
+    def clean(self, payload: Any) -> Any:
+        """A serialized ``[piece, metadata]`` frame as it may be published; ``payload`` itself if it may as it is."""
         if not isinstance(payload, list) or len(payload) != 2:
             return payload
         message, metadata = payload
-        if not isinstance(message, dict) or message.get("type") != "AIMessageChunk" or not isinstance(content := message.get("content"), str) or not content:
+        if not isinstance(message, dict) or message.get("type") != "AIMessageChunk":
             return payload
-        scan = self._messages.get(key := str(message.get("id")))
+        content = message.get("content")
+        identity = message.get("id")
+        if isinstance(content, str):
+            shown: Any = self._feed((identity, None), content)
+        elif isinstance(content, list):
+            shown = [self._block(identity, block) for block in content]
+        else:
+            return payload
+        if shown == content:
+            return payload
+        kwargs = {**(message.get("additional_kwargs") or {}), THINKING_HIDDEN_KEY: True}
+        return [{**message, "content": shown, "additional_kwargs": kwargs}, metadata]
+
+    def _block(self, identity: Any, block: Any) -> Any:
+        if isinstance(block, str):
+            return self._feed((identity, None), block)
+        if isinstance(block, dict) and block.get("type") == "text" and isinstance(text := block.get("text"), str):
+            return {**block, "text": self._feed((identity, block.get("index")), text)}
+        return block
+
+    def _feed(self, key: tuple[Any, Any], piece: str) -> str:
+        if not piece:
+            return piece
+        scan = self._blocks.get(key)
         if scan is None:
-            scan = self._messages[key] = _Scan()
-        shown = scan.feed(content)
-        if shown == content or not isinstance(metadata, dict):
-            return payload
-        return [message, {**metadata, LIVE_CONTENT_KEY: shown}]
+            scan = self._blocks[key] = _Scan()
+        return scan.feed(piece)
 
 
 class _Scan:
-    """The page's reading of ``<think>`` elements (``splitInlineReasoning``), a piece at a time."""
+    """``reasoning_spans``, the reading a complete answer gets, over a text that is still growing."""
 
-    __slots__ = ("inside", "held", "before", "quoted")
+    __slots__ = ("raw", "sent", "held", "open", "ended", "removed", "spoke")
 
     def __init__(self) -> None:
-        self.inside = False
-        self.held = ""
-        #: The character before what is read next: a tag right after a backtick is quoted.
-        self.before = ""
-        #: Inside an element, what followed its last backtick on the same line: the closer of a
-        #: pair quoted there ends nothing.
-        self.quoted = ""
+        self.raw = ""
+        #: How much of the text outside thinking has been let through.
+        self.sent = 0
+        #: Whether an end of the text waits to be told apart from a tag.
+        self.held = False
+        #: Whether the text ends inside an element that is still open.
+        self.open = False
+        #: Whether the text ends with a closing tag, which a backtick next would make a quoted one.
+        self.ended = False
+        self.removed = False
+        self.spoke = False
 
     def feed(self, piece: str) -> str:
-        if not self.inside and not self.held and "<" not in piece:
-            self.before = piece[-1]
-            return piece
-        text, self.held = self.held + piece, ""
-        shown: list[str] = []
-        while text:
-            tag = _CLOSE if self.inside else _OPEN
-            found = text.find(tag)
-            if found < 0:
-                keep = next((size for size in range(min(len(tag) - 1, len(text)), 0, -1) if tag.startswith(text[-size:])), 0)
-                passed, self.held = text[: len(text) - keep], text[len(text) - keep :]
-                self._pass(passed, shown)
-                break
-            end = found + len(tag)
-            if not self.inside:
-                self._pass(text[:found], shown)
-                if self.before == "`":
-                    shown.append(tag)
-                    self.before = ">"
-                else:
-                    self.inside, self.quoted = True, ""
-            else:
-                self._pass(text[:found], shown)
-                body = self.quoted[1:]
-                if body[:7].lower() == _OPEN:
-                    if end == len(text):
-                        # Whether a backtick follows decides it.
-                        self.held = tag
-                        break
-                    if text[end] == "`":
-                        self._pass(tag, shown)
-                        text = text[end:]
-                        continue
-                self.inside, self.before = False, ">"
-            text = text[end:]
-        return "".join(shown)
+        self.raw += piece
+        if self.open and ">" not in piece:
+            return ""
+        if not (self.open or self.held or "<" in piece or (self.ended and piece.startswith("`"))):
+            self.ended = False
+            self.sent += len(piece)
+            return self._said(piece)
+        spans = list(reasoning_spans(self.raw, transcript=True, cut=True))
+        parts, start = [], 0
+        for left, right in spans:
+            parts.append(self.raw[start:left])
+            start = right
+        parts.append(self.raw[start:])
+        outside = "".join(parts)
+        reaches_end = bool(spans) and spans[-1][1] == len(self.raw)
+        # Only an element that is still open takes more text with it.
+        self.open = reaches_end and list(reasoning_spans(self.raw + " ", transcript=True, cut=True))[-1][1] > len(self.raw)
+        self.ended = reaches_end and not self.open
+        self.removed = self.removed or bool(spans)
+        end = len(outside)
+        self.held = False
+        if not reaches_end and (tag := outside.rfind("<")) >= 0 and any(opening.startswith(outside[tag:].lower()) for opening in _OPENINGS):
+            end, self.held = tag, True
+        shown = outside[self.sent : end]
+        self.sent = max(self.sent, end)
+        return self._said(shown)
 
-    def _pass(self, text: str, shown: list[str]) -> None:
-        """Take ``text``, which holds no tag to act on."""
-        if not text:
-            return
-        if not self.inside:
-            shown.append(text)
-            self.before = text[-1]
-            return
-        tick = text.rfind("`")
-        if tick >= 0:
-            self.quoted = text[tick:]
-        elif self.quoted:
-            self.quoted += text
-        if "\n" in self.quoted or "\r" in self.quoted:
-            self.quoted = ""
+    def _said(self, text: str) -> str:
+        """``text``, without the space that stood between thinking and the first word."""
+        if self.removed and not self.spoke:
+            text = text.lstrip()
+        self.spoke = self.spoke or bool(text.strip())
+        return text

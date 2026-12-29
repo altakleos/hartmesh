@@ -11,7 +11,7 @@ import asyncio
 import weakref
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from langchain_core.messages import BaseMessage, HumanMessage
@@ -21,6 +21,7 @@ from deerflow.runtime.runs.output_source import OutputMessageEvidence, audit_out
 from deerflow.runtime.runs.preview import PreviewSpan, text_digest
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.utils.messages import restore_original_human_message, strip_injected_user_message_id_suffix
+from deerflow.utils.thinking import without_inline_thinking
 
 
 def _dump(message):
@@ -44,9 +45,11 @@ class _Response:
 class OutputCaptureObserver:
     """Capture-only, owning-loop observer; uncertainty is sticky until disposal."""
 
-    def __init__(self, *, owner_user_id: str, thread_id: str, run_id: str, inventory=None, publication_id: str | None = None):
+    def __init__(self, *, owner_user_id: str, thread_id: str, run_id: str, inventory=None, publication_id: str | None = None, hide_thinking: bool = False):
         self.scope = {"owner_user_id": owner_user_id, "thread_id": thread_id, "run_id": run_id}
         self.inventory = inventory
+        #: A synth's run: what a chat app publishes, and its receipt, hold no thinking.
+        self._hide_thinking = hide_thinking
         self.uncertain = False
         self._epochs = 0
         self._root: str | None = None
@@ -77,6 +80,15 @@ class OutputCaptureObserver:
             self._preview_loop = asyncio.get_running_loop() if publication_id is not None else None
         except RuntimeError:
             self._preview_loop = None
+
+    def _facts(self, message: object) -> OutputMessageEvidence:
+        facts = inspect_output_message(message)
+        if not self._hide_thinking or facts.role != "assistant" or facts.text is None:
+            return facts
+        text = without_inline_thinking(facts.text)
+        if text == facts.text:
+            return facts
+        return replace(facts, text=text or None, unavailable_reason=None if text else "unsupported_output")
 
     def begin_epoch(self, root: UUID, input_payload: object, *, pre_existing_ids: set[str]) -> None:
         if self.inventory is not None:
@@ -210,7 +222,7 @@ class OutputCaptureObserver:
         try:
             observed = []
             for event in events:
-                facts = inspect_output_message(event["content"])
+                facts = self._facts(event["content"])
                 item = _Response(facts)
                 observed.append(item)
                 if rid in self._model_starts and event["metadata"].get("caller") == "lead_agent":
@@ -255,8 +267,11 @@ class OutputCaptureObserver:
         except RuntimeError:
             return False
 
-    def preview_span(self, chunk) -> PreviewSpan | None:
-        """Consume one actual root astream object, never copied stream metadata."""
+    def preview_span(self, chunk, *, sent: object = None) -> PreviewSpan | None:
+        """Consume one actual root astream object, never copied stream metadata.
+
+        ``sent`` is the serialized message of its frame where that says less than the object.
+        """
         if not self._preview_here() or self._epochs != 1 or self._preview_publication is None or self._preview_uncertain or self.uncertain or not isinstance(chunk, (tuple, list)) or len(chunk) != 2:
             return None
         message = chunk[0]
@@ -268,6 +283,10 @@ class OutputCaptureObserver:
             if original is not message or inspect_output_message(_dump(message)) != facts:
                 self._preview_uncertain = True
                 return None
+            if sent is not None:
+                facts = inspect_output_message(sent)
+                if facts.text is None:  # Nothing of this piece is shown.
+                    return None
             key = (rid, facts.message_id)
             previous = self._preview_prefixes.get(key, "")
             prefix = previous + facts.text
@@ -304,7 +323,7 @@ class OutputCaptureObserver:
                 self._final = None
                 return
             # Do not skip trailing tool/hidden/control messages to find prose.
-            self._final = inspect_output_message(_dump(messages[-1]))
+            self._final = self._facts(_dump(messages[-1]))
         except Exception:
             self.uncertain = True
 

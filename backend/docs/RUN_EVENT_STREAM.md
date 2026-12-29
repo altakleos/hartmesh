@@ -292,6 +292,9 @@ nested representation is not currently identical across storage backends:
   `json.dumps(default=str)`, so nested values that are not directly JSON
   serializable are read back as strings.
 
+On a synth's conversation the events route returns `run.end.content` without
+`messages`; each message is an event of its own.
+
 Consumers may use `run.end` as root-invocation completion evidence, but must
 not infer the final Run outcome or depend on backend-identical nested output
 values. Normalizing those values would be a separate runtime compatibility
@@ -327,7 +330,7 @@ Schema. It is the authoritative field-level reference.
 | --- | --- |
 | Frontend thread history | `GET /api/threads/{thread_id}/messages/page` scans `list_messages()`, removes middleware rows, subagent AI responses, and superseded regenerate runs, then applies frontend message visibility rules. |
 | Per-run message clients | Thread-scoped and stateless run message endpoints call `list_messages_by_run()`. |
-| Run debug/audit | `GET /api/threads/{thread_id}/runs/{run_id}/events` calls `list_events()` and supports `event_types`, `task_id`, `limit`, and `after_seq`. For a session that is not an administrator's, the `llm.error` events marked `administrators_only` are left out after the page is read, so a page may hold fewer events than `limit`, or none, while more follow: a short page is not the end of the run's events. A page that is not empty pages on from its last `seq`; a client that must read every event past an empty page asks with a larger `limit`. |
+| Run debug/audit | `GET /api/threads/{thread_id}/runs/{run_id}/events` calls `list_events()` and supports `event_types`, `task_id`, `limit`, and `after_seq`. Every answer goes through `hide_context`: on a synth's conversation it holds no thinking, and the memory and reminders the model was given are left out after the page is read, so there too a page may hold fewer events than `limit`. For a session that is not an administrator's, the `llm.error` events marked `administrators_only` are left out after the page is read, so a page may hold fewer events than `limit`, or none, while more follow: a short page is not the end of the run's events. A page that is not empty pages on from its last `seq`; a client that must read every event past an empty page asks with a larger `limit`. |
 | Historical subtask cards | Fetch `subagent.step` through the run-events endpoint, filtered and paginated by `task_id`. |
 | Memory audit | Filters run events to `context:memory` and compares `content_sha256`; full memory text is not duplicated into the event store. |
 | Workspace review | `GET /api/threads/{thread_id}/runs/{run_id}/workspace-changes` projects the latest `workspace_changes` payload. |

@@ -1977,7 +1977,12 @@ async def _run_agent(
                     output_scan_options = {"agent_execution": ctx.agent_execution}
                     produced_output_paths = None
             output_capture = OutputCaptureObserver(
-                owner_user_id=record.user_id, thread_id=thread_id, run_id=run_id, publication_id=_preview_publication_id(record), **({"inventory": inventory_capture} if inventory_capture is not None else {})
+                owner_user_id=record.user_id,
+                thread_id=thread_id,
+                run_id=run_id,
+                publication_id=_preview_publication_id(record),
+                hide_thinking=ctx.agent_execution is not None,
+                **({"inventory": inventory_capture} if inventory_capture is not None else {}),
             )
         normalized_stream_modes = normalize_stream_modes(stream_modes)
         requested_modes: set[str] = set(normalized_stream_modes)
@@ -5282,12 +5287,14 @@ def _preview_publication_id(record):
 
 
 def _serialize_preview_chunk(chunk, *, mode, output_capture=None, thinking=None):
-    """``thinking`` is a synth run's ``LiveThinking``, which notes what of each live piece may be shown."""
+    """``thinking`` is a synth run's ``LiveThinking``: a live piece is published without its inline thinking."""
     payload = serialize_for_stream(chunk, mode=mode)
     if mode == "messages":
-        stamp = output_capture.preview_span(chunk) if output_capture is not None else None
-        payload = attach_preview_span(payload, stamp)
-        return thinking.note(payload) if thinking is not None else payload
+        cleaned = thinking.clean(payload) if thinking is not None else payload
+        # A chat app's service checks each piece against the stamp, so the stamp covers what is sent.
+        sent = {"sent": cleaned[0]} if cleaned is not payload else {}
+        stamp = output_capture.preview_span(chunk, **sent) if output_capture is not None else None
+        return attach_preview_span(cleaned, stamp)
     return payload
 
 
