@@ -889,3 +889,50 @@ def count_use(session: Session, memory: Memory, ids: Collection[str], *, at: dat
     before = at if always else at - USED_AGAIN_AFTER
     free = select(row.n).where(where(memory), row.id.in_(set(ids)), row.used_at < before).order_by(row.n).with_for_update(skip_locked=True)
     return session.execute(update(row).where(row.n.in_(free)).values(used_at=at).execution_options(synchronize_session=False)).rowcount
+
+
+# --- a page --------------------------------------------------------------------------------
+
+# Newest first; of two made at one time, the one added last.
+_LISTED = (MemoryItemRow.made_at.desc(), MemoryItemRow.n.desc())
+_AS_TEXT = (cast(MemoryItemRow.data, Text).label("data"), cast(MemoryItemRow.earlier, Text).label("earlier"))
+
+
+def _listed_after(memory: Memory, at: datetime, n: Any) -> ColumnElement[bool]:
+    return or_(MemoryItemRow.made_at < at, and_(MemoryItemRow.made_at == at, MemoryItemRow.n < n))
+
+
+def page_rows(session: Session, memory: Memory, *, before: tuple[datetime, str] | None = None, limit: int) -> Sequence[Any]:
+    """The next *limit* items after *before* (when the last one was made, and its id), whole, as ``items_of(whole=True)`` takes them.
+
+    If the item of *before* is gone, those made at the same time are listed again; none is passed over.
+    """
+    conditions = [where(memory)]
+    if before is not None:
+        at, item_id = before
+        last = select(MemoryItemRow.n).where(where(memory), MemoryItemRow.id == item_id).correlate(None).scalar_subquery()
+        conditions.append(_listed_after(memory, at, func.coalesce(last, 2**63 - 1)))
+    columns = [column for column in _WHOLE if column not in (MemoryItemRow.data, MemoryItemRow.earlier)]
+    return session.execute(select(MemoryItemRow.n, MemoryItemRow.made_at, *columns, *_AS_TEXT).where(*conditions).order_by(*_LISTED).limit(limit)).all()
+
+
+def text_rows(session: Session, memory: Memory, *, after: Any = None, limit: int) -> Sequence[Any]:
+    """What a search looks through, *limit* items at a time: hand the last row of one call to the next as *after*."""
+    conditions = [where(memory)]
+    if after is not None:
+        conditions.append(_listed_after(memory, after.made_at, after.n))
+    row = MemoryItemRow
+    return session.execute(select(row.n, row.made_at, row.id, row.text, row.by_hand, row.expires_at).where(*conditions).order_by(*_LISTED).limit(limit)).all()
+
+
+def rows_numbered(session: Session, memory: Memory, numbers: Collection[int]) -> Sequence[Any]:
+    """The items with these ``n``, whole, in the order they are listed; one that is gone is left out."""
+    columns = [column for column in _WHOLE if column not in (MemoryItemRow.data, MemoryItemRow.earlier)]
+    return session.execute(select(MemoryItemRow.n, MemoryItemRow.made_at, *columns, *_AS_TEXT).where(where(memory), MemoryItemRow.n.in_(numbers)).order_by(*_LISTED)).all()
+
+
+def page_counts(session: Session, memory: Memory) -> tuple[int, int, int]:
+    """How many items there are, how many of them are lasting, and how many of those a person typed."""
+    lasting = MemoryItemRow.expires_at.is_(None)
+    found = session.execute(select(func.count(), func.count().filter(lasting), func.count().filter(lasting, MemoryItemRow.by_hand)).select_from(MemoryItemRow).where(where(memory))).one()
+    return tuple(found)
