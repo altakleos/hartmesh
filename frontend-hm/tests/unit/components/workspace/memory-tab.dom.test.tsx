@@ -672,3 +672,17 @@ test("both questions are in Chinese", async () => {
     ),
   ).toBeDefined();
 });
+test.each([
+  [0, "目前没有事实。Researcher 的对话、资料库和任务都不会受到影响。"],
+  [
+    3,
+    "这将移除 3 条事实，无法撤销。Researcher 的对话、资料库和任务都不会受到影响。",
+  ],
+])("Clear memory with %i facts is asked in Chinese", async (count, text) => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page(three.slice(0, count)),
+  );
+  show({}, true);
+  fireEvent.click(await screen.findByRole("button", { name: "清空记忆" }));
+  expect(within(screen.getByRole("dialog")).getByText(text)).toBeDefined();
+});
