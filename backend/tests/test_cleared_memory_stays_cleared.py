@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -29,9 +29,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_compaction_learns_once import AUTUMN, FACTS, NEOVIM, QUEUE_MODULE, RUST, TEA, Remembering
 from test_memory_clearing_records import url as url
+from test_message_times import gateway as gateway
 
 from app.gateway.message_times import keep_accepted, stamp_accepted
 from app.gateway.routers import memory as memory_routes
+from app.gateway.services import launch_scheduled_thread_run
 from deerflow.agents.memory import clearings
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
@@ -469,6 +471,29 @@ def test_a_backend_that_asks_for_the_whole_conversation_gets_none_of_the_cleared
 
     at_home(body, "remote")
     assert given == [["q2", "a2", "q3", "a3"]]
+
+
+def test_the_prompt_of_a_scheduled_run_is_learned_after_a_clearing(at_home, gateway):
+    async def body(home):
+        chat = Chat(home)
+        await chat.run(TEA)
+        await home.clear()
+        launched, running = [], asyncio.Event()
+
+        async def run_agent(*_args, graph_input, **_options):
+            launched.extend(graph_input["messages"])
+            running.set()
+
+        accounts = patch("app.gateway.services._refuse_launch_for_refused_owner", AsyncMock())  # Not the subject here.
+        with accounts, patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", side_effect=run_agent):
+            await launch_scheduled_thread_run(app=gateway.app, thread_id="desk", assistant_id=None, prompt=TEA, owner_user_id=ANN)
+            await asyncio.wait_for(running.wait(), WAIT)
+        chat.messages += launched
+        chat.reply()
+        await chat.run()
+        assert await chat.remembered() == {TEA}
+
+    at_home(body)
 
 
 # --- the one place that leaves out -----------------------------------------------------------
