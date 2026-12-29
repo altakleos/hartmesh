@@ -434,6 +434,52 @@ def test_what_another_start_moved_and_the_person_cleared_since_does_not_come_bac
     assert texts(process()) == []
 
 
+@pytest.mark.parametrize("operation", ["everything", "main", "agent", "delete-agent"])
+def test_a_clear_after_the_read_wins_even_when_there_were_no_rows(config, files, pool, db, process, monkeypatch, operation):
+    from test_what_a_deletion_leaves_of_a_memory import with_record
+
+    keep(files, TRAM)
+    keep(files, RYE, agent=BAKER)
+    read = memory_files._read_person
+
+    async def deleted(clearings):
+        await clearings.confirm(await clearings.begin(ANN, BAKER, renews=True))
+
+    def cleared(*args):
+        found = read(*args)
+        if operation == "delete-agent":
+            with_record(db, deleted)
+        else:
+            process().clear_memory(user_id=ANN, agent_name={"everything": None, "main": DEFAULT_AGENT_BUCKET, "agent": BAKER}[operation])
+        return found
+
+    monkeypatch.setattr(memory_files, "_read_person", cleared)
+    assert memory_files.move(pool, config) == (int(operation != "everything"), 0)
+    memory = process()
+    assert texts(memory) == ([] if operation in ("everything", "main") else [TRAM])
+    assert texts(memory, BAKER) == ([RYE] if operation == "main" else [])
+    assert left(config) == []
+
+
+def test_a_second_whole_clear_wins_even_if_the_first_gateways_clock_was_ahead(config, files, pool, db, process, monkeypatch):
+    memory = process()
+    memory.clear_memory(user_id=ANN)
+    with db.sf.begin() as session:
+        row = session.get(memory_files.MemoryClearingRow, (ANN, ""))
+        row.cleared_at = datetime.now(UTC) + timedelta(minutes=1)
+    keep(files, RYE, agent=BAKER)
+    read = memory_files._read_person
+
+    def cleared(*args):
+        found = read(*args)
+        memory.clear_memory(user_id=ANN)
+        return found
+
+    monkeypatch.setattr(memory_files, "_read_person", cleared)
+    memory_files.move(pool, config)
+    assert texts(memory, BAKER) == []
+
+
 def test_a_start_does_not_wait_for_ever_for_another(config, files, pool, monkeypatch):
     keep(files, TRAM)
     monkeypatch.setattr(memory_files, "WAIT_SECONDS", 0.3)
