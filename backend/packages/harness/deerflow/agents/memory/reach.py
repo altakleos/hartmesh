@@ -235,7 +235,7 @@ def _own_only(manager: MemoryManager, runtime: Any) -> bool:
     return execution_of(runtime) is None and getattr(manager, "shows_items", False) is True and not reads_others(sender_of_run(runtime))
 
 
-def _learning(manager: MemoryManager, clearing: Clearing | MemoryState | SynthClearing | None, messages: Sequence[BaseMessage], conversation: Sequence[BaseMessage] = (), *, own_only: bool = False) -> Learning | None:
+def _learning(manager: MemoryManager, clearing: Clearing | MemoryState | SynthClearing | None, messages: Sequence[BaseMessage], conversation: Sequence[BaseMessage] = (), own_only: bool = False) -> Learning | None:
     if takes_names(manager):
         try:
             manager = _named(manager, clearing, write=True)
@@ -255,7 +255,7 @@ async def to_learn(runtime: Any, messages: Sequence[BaseMessage], *, user_id: st
         return None
     if clearing is None:
         clearing = as_read(await read_clearing(user_id, agent_name, named=takes_names(manager)))
-    return _learning(manager, clearing, messages, own_only=_own_only(manager, runtime))
+    return _learning(manager, clearing, messages, (), _own_only(manager, runtime))
 
 
 def to_learn_sync(
@@ -276,7 +276,7 @@ def to_learn_sync(
         return None
     if clearing is None:
         clearing = as_read(clearing_read() if clearing_read is not None else read_clearing_sync(user_id, agent_name, named=takes_names(manager)))
-    return _learning(manager, clearing, messages, conversation, own_only=_own_only(manager, runtime))
+    return _learning(manager, clearing, messages, conversation, _own_only(manager, runtime))
 
 
 # ── A person's memory ─────────────────────────────────────────────────────
