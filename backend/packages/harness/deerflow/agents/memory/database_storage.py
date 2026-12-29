@@ -203,6 +203,11 @@ def _memory(user_id: str, agent_name: str | None) -> Memory:
     return of_person(user_id, agent_name)
 
 
+def other_memory(item_id: str) -> str | None:
+    """The agent whose memory an item is in that a run found in another one than its own, ``DEFAULT_AGENT_BUCKET`` for the main chat's; ``None``: in its own."""
+    return item_id.rpartition(_IN)[2] if _IN in item_id else None
+
+
 def _of_somebody(method):
     """Without a ``user_id`` the call goes to the files, where installations without accounts kept theirs."""
 
@@ -355,13 +360,6 @@ class DatabaseMemoryStorage(ItemStorage):
         this = (row.agent_name == memory.agent_name, row.id.in_(memory_items.findable(plain)))
         found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True))
         return self.as_shown(self._named_by(*found[0])) if found else None
-
-    @_of_somebody
-    def facts_to_search(self, *, agent_name: str | None = None, user_id: str) -> list[dict[str, Any]] | None:
-        memory = self._allowed(user_id, agent_name)
-        if not self._reads_others:
-            return None
-        return [self._named_by(*found) for found in self._people.read(lambda session: memory_items.read_all(session, memory))]
 
     def _listed(self, agent_name: str | None, user_id: str) -> Sequence[Any]:
         return self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)

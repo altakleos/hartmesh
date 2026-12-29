@@ -622,7 +622,8 @@ class MemoryStorage(abc.ABC):
     # True for a storage that stores single items, knows for whom it is bound, and gives
     # only what that reader may see. It then has ``shown`` (the whole memory), ``as_shown``
     # (one item it loaded), ``add_item``, ``change_item``, ``remove_item``, ``read_item``, ``page``,
-    # ``to_choose`` (what a run's choice is made from) and ``note_given`` (what a run was given).
+    # ``to_choose`` (what a run's choice is made from), ``note_given`` (what a run was given),
+    # ``to_rank`` (what a search looks at) and ``found`` (the items it found).
     # For the learning step (``learn.py``) it has ``items_to_learn``, and ``learn``, which
     # stores a ``Lesson`` as far as it may and says how often each outcome came about.
     keeps_items: bool = False
@@ -630,10 +631,6 @@ class MemoryStorage(abc.ABC):
     def keeps_items_of(self, user_id: str | None) -> bool:
         """``keeps_items`` for this caller's memory; a storage can keep that of nobody in particular another way."""
         return self.keeps_items
-
-    def facts_to_search(self, *, agent_name: str | None = None, user_id: str | None = None) -> list[dict[str, Any]] | None:
-        """The facts of all memories that whom this is bound for may read; ``None``: only those of the memory that is named."""
-        return None
 
     def before_extraction(self, user_id: str | None = None) -> None:
         """Optional scope admission before any judging or model call."""

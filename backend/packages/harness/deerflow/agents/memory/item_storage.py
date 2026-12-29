@@ -245,6 +245,22 @@ class ItemStorage(MemoryStorage):
         old = {key(row): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
         return Stored(name, items, cleared, avoid, old, others)
 
+    # ── A search ─────────────────────────────────────────────────────────
+    def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None) -> Sequence[Any]:
+        """All items that have not run out, as ``relevance.rank_items`` takes them, by one statement. ``found`` makes items of the few that are wanted.
+
+        A run searches all memories it reads; a page only the one it shows.
+        """
+        row = MemoryItemRow
+        also = (row.n.label("key"), row.words, row.cutter, row.expires_at, row.instance_id, row.user_id, row.agent_name)
+        rows = self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also, among_all=held.among_all and not self._typed), agent_name, user_id, write=False)
+        now = datetime.now(UTC)
+        return [row for row in rows if not (row.expires_at and row.expires_at <= now)]
+
+    def found(self, rows: Sequence[Any]) -> list[dict[str, Any]]:
+        """What this reader may see of the items in these rows of ``to_rank``, in their order. It reads nothing."""
+        return [self.as_shown(self._named_by(Memory(row.instance_id, row.user_id, row.agent_name), item)) for row, item in zip(rows, memory_items.items_of(rows), strict=True)]
+
     # ── Use ──────────────────────────────────────────────────────────────
     def get_fact_usage(self, *, agent_name, user_id=None):
         """When each fact was last used, as one use: a row keeps the time and no count."""

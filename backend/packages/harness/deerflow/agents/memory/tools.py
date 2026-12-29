@@ -1,4 +1,4 @@
-"""Memory tools for tool-driven memory mode.
+"""Memory tools: the five of the tool-driven memory mode, and ``look_up_tool`` for the usual mode.
 
 Exposes memory_search, memory_get, memory_add, memory_update, memory_delete as
 LangChain @tool functions the model can call directly.
@@ -16,9 +16,11 @@ JSON ``error`` instead of crashing). So tool mode works for any backend that
 overrides those ops (DeerMem does; noop inherits the raises -> errors).
 """
 
+import html
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from datetime import date
 from itertools import accumulate
 from typing import Any
 
@@ -29,7 +31,8 @@ from pydantic import ValidationError
 
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.lookups import run_lookups
-from deerflow.agents.memory.manager import MemoryManager, MemoryReadError
+from deerflow.agents.memory.manager import OTHERS, MemoryManager, MemoryManagerError, MemoryReadError, backend_can_look_up, memory_read_failures_are_fatal
+from deerflow.config.memory_config import MemoryConfig, get_memory_config
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
 
@@ -39,6 +42,8 @@ logger = logging.getLogger(__name__)
 _QUESTION_CHARS = 2_000
 # As much as another tool's result may have before a file takes the rest (``tool_output``).
 _ANSWER_CHARS = 12_000
+# One search in the usual mode.
+_MOST_RESULTS, _RESULT_TOKENS = 10, 1_500
 
 # Said instead of the backend's own message, which can name the service.
 _UNREADABLE = "The memory could not be read."
@@ -111,6 +116,8 @@ def _kept_in_run(runtime: Runtime, own: BaseTool, look: Callable[..., str], **gi
         return lookups.found(call_id, json.dumps({"error": str(error)}), name=own.name)
     try:
         answer = _fitting(look(runtime, **asked))
+    except MemoryReadError:
+        raise  # The run must not go on; the text is ours.
     except Exception as error:  # Raised, its text would be saved as the result and logged.
         logger.error("%s failed (%s)", own.name, type(error).__name__)
         answer = json.dumps({"error": _UNREADABLE})
@@ -169,6 +176,85 @@ def _search(runtime: Runtime, *, query: str, category: str | None, limit: int) -
     except Exception as exc:
         logger.error("memory_search_tool failed (%s)", type(exc).__name__)
         return json.dumps({"error": str(exc)})
+
+
+@tool("memory_search", parse_docstring=True)
+def look_up_tool(runtime: Runtime, query: str) -> str:
+    """Search what you remember about the person, their work and earlier conversations.
+
+    The memory you were given at the start may not hold everything. The search goes by words, not by meaning.
+
+    Args:
+        query: Words that what you look for is likely to contain, such as names.
+    """
+    return _kept_in_run(runtime, look_up_tool, _look_up, query=query)
+
+
+def _look_up(runtime: Runtime, *, query: str) -> str:
+    """The answer for the model: what was found, that nothing was, or that the memory could not be read."""
+    lookups = run_lookups(runtime)
+    if lookups is not None and not lookups.may_search():
+        return json.dumps({"note": "No more searches in this reply. Answer with what you have, and say that there may be more."})
+    config = get_memory_config()
+    if not config.enabled or not config.injection_enabled:
+        return json.dumps({"error": _UNREADABLE})  # Switched off while the run went on.
+    try:
+        return search_for_run(runtime, query)
+    except Exception as error:
+        logger.error("A run could not search its memory (%s)", type(error).__name__)
+        if isinstance(error, MemoryManagerError) and memory_read_failures_are_fatal(config.manager_class, config.backend_config):
+            raise MemoryReadError(_UNREADABLE) from None
+        return json.dumps({"error": _UNREADABLE})
+
+
+def search_for_run(runtime: Runtime, query: str, limit: int = _MOST_RESULTS) -> str:
+    """What a run finds in the memories it may read (``reach.readable``), as it is told to the model. Raises if they cannot be read."""
+    agent_name, user_id = _resolve_scope(runtime)
+    manager = _of_run(runtime, user_id=user_id, agent_name=agent_name)
+    facts = manager.look_up(query[:_QUESTION_CHARS], limit, user_id=user_id, agent_name=agent_name)
+    # Only a backend that keeps items reads a person's other memories beside the run's own.
+    several = getattr(manager, "shows_items", False) is True and any(memory.kind == OTHERS for memory in reach.readable(runtime, user_id=user_id, agent_name=agent_name))
+    results = [_told(fact, _whose(fact, agent_name) if several else None) for fact in facts if str(fact.get("content") or "").strip()]
+    if not results:
+        return json.dumps({"results": [], "note": "Nothing found for these words."})
+    kept, room = [], _RESULT_TOKENS - 30
+    for result in results:
+        size = _tokens(result)
+        while size > room and not kept:  # The best one is cut, not left out.
+            result = {**result, "text": result["text"][: len(result["text"]) * room // size - 2] + "…"}
+            size = _tokens(result)
+        if size > room:
+            break
+        kept.append(result)
+        room -= size
+    left_out = len(results) - len(kept)
+    return json.dumps({"results": kept, **({"left_out": left_out} if left_out else {})}, ensure_ascii=False)
+
+
+def _whose(fact: dict[str, Any], own: str | None) -> str:
+    """Which of a person's memories a fact is in; the run's is that of *own*, or the main chat's."""
+    from deerflow.agents.memory.database_storage import DEFAULT_AGENT_BUCKET, other_memory
+
+    agent = other_memory(str(fact.get("id"))) or own or DEFAULT_AGENT_BUCKET
+    return "main chat" if agent == DEFAULT_AGENT_BUCKET else agent
+
+
+def _told(fact: dict[str, Any], whose: str | None) -> dict[str, str]:
+    """A fact as the model reads it: its text on one line and escaped, as in the memory it is given, its date, and where there are several memories *whose* it is."""
+    told = {"text": html.escape(" ".join(str(fact["content"]).split()), quote=False)}
+    try:
+        told["date"] = date.fromisoformat(str(fact.get("createdAt"))[:10]).isoformat()
+    except ValueError:
+        pass  # A file or a service can bring anything.
+    if whose is not None:
+        told["from"] = html.escape(whose, quote=False)
+    return told
+
+
+def _tokens(result: dict[str, str]) -> int:
+    """About how many tokens *result* takes, rather too many than too few, without a tokenizer that has to be downloaded."""
+    text = json.dumps(result, ensure_ascii=False)
+    return (len(text) + 3 * sum(not character.isascii() for character in text)) // 4 + 2
 
 
 @tool("memory_get", parse_docstring=True)
@@ -395,3 +481,13 @@ def get_memory_tools() -> list:
         memory_update_tool,
         memory_delete_tool,
     ]
+
+
+def usual_mode_tools(config: MemoryConfig) -> list[BaseTool]:
+    """What a run has beside the memory it is given in the usual mode, if it is given any: the search, where the backend has one."""
+    return [look_up_tool] if config.enabled and config.injection_enabled and config.mode == "middleware" and backend_can_look_up(config.manager_class) else []
+
+
+def offers_look_up(tools: Iterable[Any]) -> bool:
+    """Whether the search of the usual mode is among *tools*, and not a tool of the installation's own with its name."""
+    return any(getattr(tool, "func", None) is look_up_tool.func for tool in tools)

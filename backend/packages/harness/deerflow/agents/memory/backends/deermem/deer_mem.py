@@ -49,7 +49,7 @@ from .deermem.core.message_processing import (
 from .deermem.core.paths import DEFAULT_AGENT_BUCKET
 from .deermem.core.prompt import _count_tokens, format_memory_for_injection, load_prompt, load_prompt_messages, warm_tiktoken_cache
 from .deermem.core.queue import MemoryUpdateQueue, QueueFull
-from .deermem.core.relevance import build_idf, order_facts_for_query, rank_matching_facts, tokenize, warm_tokenizer
+from .deermem.core.relevance import build_idf, order_facts_for_query, rank_items, rank_matching_facts, tokenize, warm_tokenizer
 from .deermem.core.storage import MemoryRevisionConflict, MemoryStorage, MemoryStorageCorruption, create_storage
 from .deermem.core.updater import DuplicateFactIdError, MemoryUpdater, _coerce_source_confidence
 
@@ -494,11 +494,15 @@ class DeerMem(MemoryManager):
         With ``retrieval_relevance_enabled``, the opt-in relevance-aware
         strategy ranks every fact in scope (adapter-free, deterministic) and
         may return related facts without a literal substring match.
+
+        A memory in the database is always ranked, by words.
         """
         if not query or not query.strip() or top_k <= 0:
             return []
         resolved_agent_name = _resolve_agent_name(agent_name)
-        if self._config.retrieval_relevance_enabled:
+        if self._storage.keeps_items_of(user_id):
+            results = self._search_rows(query, top_k=top_k, user_id=user_id, agent_name=resolved_agent_name, category=category)
+        elif self._config.retrieval_relevance_enabled:
             results = self._relevance_search(
                 query,
                 top_k=top_k,
@@ -526,7 +530,20 @@ class DeerMem(MemoryManager):
                 # Usage is an eviction hint, never canonical memory. A sidecar
                 # write failure must not make memory_search lose its results.
                 logger.warning("Failed to record memory-search access heat (%s)", type(exc).__name__)
-        return [self._storage.as_shown(fact) for fact in results] if self._storage.keeps_items_of(user_id) else results
+        return results
+
+    def _search_rows(self, query: str, *, top_k: int, user_id: str | None, agent_name: str, category: str | None) -> list[dict[str, Any]]:
+        rows = [row for row in _call_backend(lambda: self._storage.to_rank(agent_name=agent_name, user_id=user_id)) if category is None or row.category == category]
+        if self._config.retrieval_relevance_enabled:
+            facts = [{"content": row.text, "category": row.category, "confidence": row.confidence, "row": row} for row in rows]
+            chosen = [fact["row"] for fact in self._by_relevance(facts, query, top_k)]
+        else:
+            chosen = [row for _, row in rank_items([rows], query, limit=top_k)]
+            if not chosen:
+                # Signs that are in no word, such as an accent by itself.
+                literally = query.strip().lower()
+                chosen = sorted((row for row in rows if literally in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:top_k]
+        return self._storage.found(chosen)
 
     def search_memories(
         self,
@@ -600,12 +617,6 @@ class DeerMem(MemoryManager):
 
         return []
 
-    def _facts_to_search(self, agent_name: str | None, user_id: str | None) -> list[dict[str, Any]]:
-        found = _call_backend(lambda: self._storage.facts_to_search(agent_name=agent_name, user_id=user_id))
-        if found is None:
-            found = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id)).get("facts", [])
-        return found
-
     def _substring_search(
         self,
         query: str,
@@ -616,7 +627,8 @@ class DeerMem(MemoryManager):
         category: str | None,
     ) -> list[dict[str, Any]]:
         query_lower = query.strip().lower()
-        matched = [fact for fact in self._facts_to_search(agent_name, user_id) if isinstance(fact.get("content"), str) and query_lower in fact["content"].lower() and (category is None or fact.get("category") == category)]
+        memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id))
+        matched = [fact for fact in memory_data.get("facts", []) if isinstance(fact.get("content"), str) and query_lower in fact["content"].lower() and (category is None or fact.get("category") == category)]
         matched.sort(key=_coerce_source_confidence, reverse=True)
         return _compat_document({"facts": matched[:top_k]})["facts"]
 
@@ -637,11 +649,15 @@ class DeerMem(MemoryManager):
         applies before the ``top_k`` slice. Caller-owned fact dicts are never
         mutated.
         """
-        facts = [fact for fact in self._facts_to_search(agent_name, user_id) if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category)]
+        memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id))
+        facts = [fact for fact in memory_data.get("facts", []) if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category)]
+        return _compat_document({"facts": self._by_relevance(facts, query, top_k)})["facts"]
+
+    def _by_relevance(self, facts: list[dict[str, Any]], query: str, top_k: int) -> list[dict[str, Any]]:
         if not facts:
             return []
         corpus_idf = build_idf([tokenize(fact["content"]) for fact in facts])
-        ranked = order_facts_for_query(
+        return order_facts_for_query(
             facts,
             query,
             relevance_weight=self._config.retrieval_relevance_weight,
@@ -649,7 +665,6 @@ class DeerMem(MemoryManager):
             idf=corpus_idf,
             limit=top_k,
         )
-        return _compat_document({"facts": ranked})["facts"]
 
     def _ensure_retrieval_scopes(self, scopes: list[dict[str, str | None]]) -> None:
         """Lazily rebuild every requested scope when warm-up was skipped."""

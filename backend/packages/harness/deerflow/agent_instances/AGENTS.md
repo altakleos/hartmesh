@@ -414,6 +414,9 @@ and has them removed after the commit, for at most 30 seconds
 (`tests/test_synth_memory_names.py`). `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
 
+In a chat and in a task a synth searches its own memory with `memory_search`
+([rules](../agents/memory/AGENTS.md)); each search is admitted anew.
+
 `memory_search.search_memories` searches a person's own memories and those of synths
 they own in one call, under DeerMem and mem0. Nothing calls it yet. A caller must itself ask for what
 the owner's memory route asks for (`agents:read`, `memory:read`, no personal access

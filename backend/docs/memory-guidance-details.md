@@ -71,6 +71,9 @@ The deterministic lexical strategy behind issue #4495 lives in
 greedy MMR diversity). It never touches the persisted memory format and never
 runs by default.
 
+- A memory in the database has no index. A search ranks its items by their words
+  (`rank_items` over `ItemStorage.to_rank`), without those that have run out, and looks for the
+  question as a piece of a text only if no word fits.
 - `retrieval_relevance_enabled: true` opts in. `memory_search` then ranks every
   fact in scope (not only literal substring matches) and prompt injection ranks
   facts against the current query before the token-budget selection.
