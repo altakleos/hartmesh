@@ -31,7 +31,7 @@ from deerflow.agent_instances import agent_access, person_memory
 from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
-from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
+from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, rank_items
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn
 from deerflow.agents.memory.removals import class_takes_names, takes_names
@@ -608,6 +608,39 @@ class SqlMemoryStorage(ItemStorage):
         theirs = person_memory.note_name(name)
         stored = self._stored(name, rows, str(number), earlier=earlier, key=lambda row: (theirs if row.user_id else name, row.id))
         return replace(stored, others=(), persons=(theirs, person_memory.mark(state)))
+
+    def look_up_with_person(self, query, limit):
+        """One snapshot, including the person's facts only while the conversation is theirs alone."""
+        execution = self.scope.execution
+
+        async def read(session, held):
+            allowed = await session.run_sync(person_memory.state_in, execution)
+            where = memory_items.where(held.memory)
+            if allowed is not None:
+                where |= memory_items.where(memory_items.of_person_with(execution.requester.subject_id, execution.instance.id))
+            row = memory_items.MemoryItemRow
+            statement = select(*memory_items.row_columns(), row.n.label("key"), row.words, row.cutter, row.instance_id, row.user_id, row.agent_name).where(where)
+            return await _in_parts(session, statement)
+
+        rows = self._call(write=False, in_session=read)
+        self._want_words(rows, None, None)
+        chosen = [row for _, row in rank_items([rows], query, limit=limit)]
+        if not chosen and (literal := query.strip().lower()):
+            chosen = sorted((row for row in rows if literal in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:limit]
+        results, partial_read = {}, False
+        for private in (False, True):
+            hits = [row for row in chosen if bool(row.user_id) == private]
+            if not hits:
+                continue
+            try:
+                facts = self.found(hits)
+            except (ValueError, TypeError, KeyError):
+                partial_read = True
+                continue
+            results.update((row.key, (fact, private)) for row, fact in zip(hits, facts, strict=True))
+            ids = frozenset(row.id for row in hits)
+            memory_uses.NOTES.put(partial(self.service.note_use, self.scope, ids, datetime.now(UTC), with_person=private))
+        return [results[row.key] for row in chosen if row.key in results], partial_read
 
     def _want_words(self, rows, agent_name, user_id):
         # Two memories can be among these rows, and each is asked for its own.

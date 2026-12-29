@@ -166,12 +166,8 @@ class AdmittedMemory(MemoryManager):
         manager = self._to_read()
         return manager.get_context(user_id, agent_name=agent_name, thread_id=thread_id, **context_query_kwargs(manager.get_context, query))
 
-    def contexts(self, user_id, *, agent_name=None, query=None, with_person=False):
-        """``get_context``, the same of what this run's person has with the instance, and the state of that memory.
-
-        With *with_person* the one admission also asks whether the run may use it (``person_memory.py``);
-        the state is ``None`` if not, and the text empty.
-        """
+    def _names_to_read(self, with_person):
+        """Admit both memories together. A missing state means the run reads only its own."""
         execution = self._scope.execution
 
         def names(session, held):
@@ -180,6 +176,22 @@ class AdmittedMemory(MemoryManager):
 
         own, state = self._reading(lambda: self._service.admit(self._scope, write=False, operation=names))
         theirs = None if state is None else PersonInstanceMemoryName(execution.requester.subject_id, execution.instance.id, state.number)
+        return own, theirs, state
+
+    def look_up_with_person(self, query, limit):
+        """The service ranks the memories in one request, identifying the source of each hit."""
+        own, theirs, _ = self._names_to_read(True)
+        if theirs is None:
+            facts = self._backend.bind(write=None, read=(own,)).look_up(query, limit)
+            return [(fact, False) for fact in facts], False
+        facts = self._backend.search_memories(query, [own, theirs], top_k=limit)
+        if any(fact.get("memory") not in (own, theirs) for fact in facts):
+            raise MemoryReadError("The memory could not be read.")
+        return [(fact, fact["memory"] == theirs) for fact in facts], False
+
+    def contexts(self, user_id, *, agent_name=None, query=None, with_person=False):
+        """The two texts and the state of the person's memory, if this run may use it."""
+        own, theirs, state = self._names_to_read(with_person)
 
         def text_of(name):
             manager = self._backend.bind(write=None, read=(name,))
