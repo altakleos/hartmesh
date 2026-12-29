@@ -19,7 +19,7 @@ from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryMarkRow, AgentMemoryRow
 from deerflow.persistence.memory_clearings import MemoryClearingRow
-from deerflow.persistence.memory_items import MemoryItemRow
+from deerflow.persistence.memory_items import MemoryItemRow, of_bot, read_document
 
 
 @pytest.mark.asyncio
@@ -165,6 +165,11 @@ async def setup_memory(instances):
     return agents, authority, threads, sf, InstanceMemory(agents)
 
 
+async def stored_memory(sf, instance_id):
+    async with sf() as session:
+        return await session.run_sync(read_document, of_bot(instance_id))
+
+
 def backend(tmp_path):
     return DeerMem(backend_config={"storage_path": str(tmp_path / "private"), "token_counting": "char", "debounce_seconds": 300})
 
@@ -181,19 +186,16 @@ async def test_distinct_instances_share_neither_facts_nor_summaries_and_new_chat
     scoped = base.with_storage(await memory.bind(actor=ALICE, instance_id=one.id, management_write=True))
     assert "personal secret" not in await asyncio.to_thread(scoped.get_context, "alice", agent_name="analyst")
     document, fact = await asyncio.to_thread(scoped.create_fact, "Company preference", agent_name="analyst", user_id="alice")
-    # An import brings no summary, so the profile an earlier assistant kept is put in the row as the upgrade left it.
-    async with sf() as session, session.begin():
-        row = await session.get(AgentMemoryRow, one.id)
-        stored = json.loads(json.dumps(row.document))
-        stored["user"]["workContext"] = {"summary": "Company summary", "updatedAt": "2026-01-01T00:00:00Z"}
-        row.document = stored
-    assert "Company summary" in (await asyncio.to_thread(scoped.get_memory, agent_name="analyst", user_id="alice"))["user"]["workContext"]["summary"]
+    # A save of a whole memory that holds a summary stores its facts and not the summary.
+    document["user"]["workContext"] = {"summary": "Company summary", "updatedAt": "2026-01-01T00:00:00Z"}
+    assert await asyncio.to_thread(scoped._storage.save, document, "analyst", user_id="alice")
+    assert "Company summary" not in json.dumps(await asyncio.to_thread(scoped.get_memory, agent_name="analyst", user_id="alice"))
     for actor in (ALICE, BOB):
         chat = await authority.create(actor=actor, instance_id=one.id, creation_id=operation())
         execution = await authority.execution(actor=actor, thread_id=chat["thread_id"])
         retained = base.with_storage(await memory.bind(actor=actor, instance_id=one.id, execution=execution), synth=True, brief="")
         content = await asyncio.to_thread(retained.get_context, actor.subject_id, agent_name="analyst")
-        # A synth's runs are given what it learned and no summary of anyone, which the owner still reads and removes.
+        # A synth's runs are given what it learned and no summary of anyone.
         assert "Company summary" not in content and "Company preference" in content and "personal secret" not in content
     with pytest.raises(NotOwner):
         await memory.bind(actor=BOB, instance_id=two.id)
@@ -328,7 +330,7 @@ async def test_memory_document_bounds_and_sync_host_loop_refuse_without_writes(i
     manager = backend(tmp_path).with_storage(storage)
     with pytest.raises(AgentDenied, match="worker thread"):
         manager.get_memory(agent_name="analyst", user_id="alice")
-    with pytest.raises(ValueError, match="oversized"):
+    with pytest.raises(ValueError, match="too long"):
         await asyncio.to_thread(manager.create_fact, "x" * 65537, agent_name="analyst", user_id="alice")
     assert (await asyncio.to_thread(manager.get_memory, agent_name="analyst", user_id="alice"))["facts"] == []
 
@@ -635,7 +637,7 @@ async def test_synth_memory_correction_at_the_cap_keeps_every_unrelated_fact(ins
     facts = (await asyncio.to_thread(manager.get_memory, **scope))["facts"]
     assert sorted(fact["content"] for fact in facts) == sorted(["Supplier 0 is paid weekly", *(f"Supplier {number} is paid monthly" for number in range(1, 10))])
     async with sf() as session:
-        assert not (await session.get(AgentMemoryRow, agent.id)).document.get("_meta", {}).get("evictions")
+        assert not (await session.get(AgentMemoryRow, agent.id)).dropped
 
 
 @pytest.mark.asyncio

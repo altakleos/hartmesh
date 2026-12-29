@@ -1066,12 +1066,6 @@ export function createZhCN(product: string): Translations {
         },
       },
       memory: {
-        profileTitle: "旧资料",
-        profileNote: (name) =>
-          `这是 ${name} 成为 Synth 之前保存的资料，它已不再在任何对话中使用。`,
-        profileRemove: "移除旧资料",
-        profileRemoveBody: (name) =>
-          `这将永久移除旧资料。${name} 记住的其他内容会保留。`,
         off: (name) =>
           `${name} 的记忆已关闭。已记住的内容会一直保留，直到你清除。`,
       },

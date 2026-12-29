@@ -19,8 +19,9 @@ from test_migration_0035_agent_conversations import frozen_synth
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.bootstrap import _get_alembic_config
 
-# What later revisions add to the memory table.
+# What later revisions add to the memory table and take from it.
 _ADDED_LATER = {"cleared_at", "revision", "changed_at", "deleted_at", "deleted_said_at", "dropped"}
+_GONE_LATER = {"document"}
 
 
 @pytest.mark.asyncio
@@ -36,8 +37,10 @@ async def test_fresh_upgrade_keeps_previous_tables_and_matches_model(tmp_path):
             after = await connection.run_sync(lambda c: {n: [(r["name"], str(r["type"]), r["nullable"], r["default"]) for r in sa.inspect(c).get_columns(n)] for n in before})
             assert after == before
             module = ScriptDirectory.from_config(config).get_revision("0036_agent_instance_memory").module
-            for table in (AgentMemoryRow.__table__, module._context):
+            for table, gone in ((AgentMemoryRow.__table__, _GONE_LATER), (module._context, set())):
                 columns = await connection.run_sync(lambda c: [(r["name"], str(r["type"]), r["nullable"]) for r in sa.inspect(c).get_columns(table.name)])
+                assert gone <= {name for name, _type, _nullable in columns}
+                columns = [column for column in columns if column[0] not in gone]
                 assert columns == [(c.name, str(c.type), c.nullable) for c in table.columns if c.name not in _ADDED_LATER]
         await asyncio.to_thread(command.downgrade, config, "0035_agent_conversations")
     finally:
@@ -54,8 +57,10 @@ async def test_existing_shape_and_used_memory_cannot_be_downgraded(instances):
     def check(connection):
         with Operations.context(MigrationContext.configure(connection)):
             # The table as this revision knows it: the models' one is newer.
-            for column in _ADDED_LATER:
-                Operations(MigrationContext.configure(connection)).drop_column(AgentMemoryRow.__tablename__, column)
+            [(instance_id, epoch)] = connection.execute(sa.select(AgentMemoryRow.instance_id, AgentMemoryRow.epoch)).all()
+            AgentMemoryRow.__table__.drop(connection)
+            revision._table.create(connection)
+            connection.execute(revision._table.insert().values(instance_id=instance_id, epoch=epoch, document={}))
             revision.upgrade()
             with pytest.raises(RuntimeError, match="Refusing to erase"):
                 revision.downgrade()

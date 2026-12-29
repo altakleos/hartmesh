@@ -437,7 +437,7 @@ CHANGES = {
     f"{method} {path}"
     for method, paths in {
         "DELETE": """/api/account/export /api/files/{path:path} /api/shared-conversations/{publication_id} S S/connections/{connection_id} S/job/files/{number} S/memory S/memory/facts/{fact_id}
-        S/memory/profile S/my-connections/{service_id} S/sharing/{user_id}""",
+        S/my-connections/{service_id} S/sharing/{user_id}""",
         "PATCH": "S S/memory/facts/{fact_id} /api/spaces/{space_id}",
         "PUT": """S/connections/{connection_id} S/connections/{connection_id}/choice S/home/content S/home/operations/content S/job/conversation S/job/files/{number} S/job/hidden S/my-connections/{service_id}
         S/my-connections/{service_id}/choice S/sharing/{user_id} /api/spaces/{space_id}/content

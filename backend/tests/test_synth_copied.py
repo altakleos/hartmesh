@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -23,6 +24,7 @@ from test_synth_job_kept import listed as listed
 
 from deerflow.config import agents_api_config
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow, AgentMemoryRow
+from deerflow.persistence.memory_items import MemoryItemRow
 
 pytestmark = pytest.mark.asyncio
 ORIGINAL = "Damson ledger"
@@ -245,12 +247,17 @@ async def test_what_does_not_go_with_a_copy_is_not_taken(listed, instances, sent
 async def test_memory_stays_where_it_is(listed, instances, room):
     agents, _authority, _threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(AgentMemoryRow.__table__.create, checkfirst=True)
+        for row in (AgentMemoryRow, MemoryItemRow):
+            await connection.run_sync(row.__table__.create, checkfirst=True)
     async with browser(agents) as client:
         first = await original(client)
         async with sf() as session, session.begin():
-            session.add(AgentMemoryRow(instance_id=first, epoch=1, document={"facts": ["mine"]}))
+            session.add(AgentMemoryRow(instance_id=first, epoch=1))
+            now = datetime.now(UTC)
+            session.add(MemoryItemRow(instance_id=first, user_id="", agent_name="", id="mine", text="Mine", same="", category="context", confidence=1, revision=1, made_at=now, used_at=now, data={}))
         copy = (await client.post(PATH, json=copied(first))).json()["id"]
     assert await stored(sf, AgentMemoryRow, copy) is None
+    async with sf() as session:
+        assert (await session.scalars(sa.select(MemoryItemRow.instance_id))).all() == [first]
     old, new = await stored(sf, AgentInstanceRow, first), await stored(sf, AgentInstanceRow, copy)
     assert old.home_id != new.home_id and json.loads(json.dumps(new.creation_request)).keys() == {"name", "sharing", "brief"}

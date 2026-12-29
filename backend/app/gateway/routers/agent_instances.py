@@ -1,5 +1,6 @@
 """Persistent instance management; request metadata never authenticates agents."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -842,6 +843,11 @@ async def _present_memory(agents, result):
     return result
 
 
+async def _written_out(content, status_code=200):
+    """The answer as text, made on a thread: a synth can remember thousands of facts, and the loop serves everybody."""
+    return await asyncio.to_thread(JSONResponse, content, status_code)
+
+
 async def _memory_call(request, instance_id, operation, *, write=False, **kwargs):
     agents = await _service(request)
     actor = await _actor(request)
@@ -862,23 +868,12 @@ async def _memory_call(request, instance_id, operation, *, write=False, **kwargs
     return await _present_memory(await _service(request), result)
 
 
-@router.delete("/{instance_id}/memory/profile", status_code=204)
-@require_permission("agents", "write")
-@require_permission("memory", "write")
-@require_permission("memory", "read")
-async def clear_instance_memory_profile(instance_id: str, request: Request):
-    """Remove the summaries an earlier assistant kept of its owner, and keep every fact."""
-    agents = await _service(request)
-    await reach.clear_instance_summaries(agents, await _actor(request), instance_id)
-    return Response(status_code=204)
-
-
 @router.get("/{instance_id}/memory")
 @router.get("/{instance_id}/memory/export")
 @require_permission("agents", "read")
 @require_permission("memory", "read")
 async def get_instance_memory(instance_id: str, request: Request):
-    return await _memory_call(request, instance_id, "get_memory")
+    return await _written_out(await _memory_call(request, instance_id, "get_memory"))
 
 
 @router.delete("/{instance_id}/memory")
@@ -901,7 +896,7 @@ async def clear_instance_memory(instance_id: str, request: Request):
 @require_permission("memory", "write")
 @require_permission("memory", "read")
 async def import_instance_memory(instance_id: str, body: ImportMemory, request: Request):
-    return await _memory_call(request, instance_id, "import_memory", write=True, memory_data=body.document)
+    return await _written_out(await _memory_call(request, instance_id, "import_memory", write=True, memory_data=body.document))
 
 
 @router.post("/{instance_id}/memory/facts", status_code=201)
@@ -910,7 +905,7 @@ async def import_instance_memory(instance_id: str, body: ImportMemory, request: 
 @require_permission("memory", "read")
 async def create_instance_memory_fact(instance_id: str, body: CreateMemoryFact, request: Request):
     document, fact_id = await _memory_call(request, instance_id, "create_fact", write=True, **body.model_dump())
-    return {"memory": document, "fact_id": fact_id}
+    return await _written_out({"memory": document, "fact_id": fact_id}, 201)
 
 
 @router.patch("/{instance_id}/memory/facts/{fact_id}")
@@ -918,7 +913,7 @@ async def create_instance_memory_fact(instance_id: str, body: CreateMemoryFact, 
 @require_permission("memory", "write")
 @require_permission("memory", "read")
 async def update_instance_memory_fact(instance_id: str, fact_id: str, body: UpdateMemoryFact, request: Request):
-    return await _memory_call(request, instance_id, "update_fact", write=True, fact_id=fact_id, **body.model_dump(exclude_unset=True))
+    return await _written_out(await _memory_call(request, instance_id, "update_fact", write=True, fact_id=fact_id, **body.model_dump(exclude_unset=True)))
 
 
 @router.delete("/{instance_id}/memory/facts/{fact_id}")
@@ -926,4 +921,4 @@ async def update_instance_memory_fact(instance_id: str, fact_id: str, body: Upda
 @require_permission("memory", "write")
 @require_permission("memory", "read")
 async def delete_instance_memory_fact(instance_id: str, fact_id: str, request: Request):
-    return await _memory_call(request, instance_id, "delete_fact", write=True, fact_id=fact_id)
+    return await _written_out(await _memory_call(request, instance_id, "delete_fact", write=True, fact_id=fact_id))

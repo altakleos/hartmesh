@@ -339,9 +339,8 @@ async def clear_instance(agents, actor, instance_id: str) -> dict[str, Any]:
     """Clear an instance's memory for its owner; return the empty one. Somebody who stops waiting stops no step.
 
     Where the backend takes names the epoch is raised first, and the memory is empty from then
-    on. Then what it holds under every earlier name is removed; ``MemoryManagerError`` says that
-    something may be left, there or in the host's row, and the next clearing asks for all of it
-    again. Raises ``NotImplementedError`` like ``of_instance``.
+    on. Then what it holds under every earlier name is removed; ``MemoryNotRemoved`` says that
+    something may be left there, and the next clearing asks for all of it again. Raises ``NotImplementedError`` like ``of_instance``.
     """
     base, storage = await _of_owner(agents, actor, instance_id, write=True)
     from deerflow.agent_instances.memory import run_memory_call
@@ -351,26 +350,9 @@ async def clear_instance(agents, actor, instance_id: str) -> dict[str, Any]:
         return await await_drained(run_memory_call(manager.clear_memory, **scope))
 
     async def both() -> dict[str, Any]:
-        before, failed = storage.scope.epoch, None
-        try:
-            await run_memory_call(storage.clear_all)
-        except Exception as error:  # noqa: BLE001 -- raised below, once the rest was tried
-            if storage.scope.epoch == before:
-                raise  # Nothing was changed.
-            failed = error
+        await run_memory_call(storage.clear_all)
         if left := await remove_from(base, instance_names(instance_id, storage.scope.epoch - 1), seconds=REMOVAL_SECONDS):
             raise MemoryNotRemoved(left)
-        if failed is not None:
-            raise MemoryManagerError("The copy of the default backend was not emptied") from failed
         return {"facts": []}
 
     return await await_drained(both())
-
-
-async def clear_instance_summaries(agents, actor, instance_id: str) -> None:
-    """Remove the summaries an earlier assistant kept of its owner. They are in the host's row, whatever the backend."""
-    from deerflow.agent_instances.memory import instance_memory_service, run_memory_call
-
-    await _require_owner(agents, actor, instance_id)
-    storage = await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=True)
-    await await_drained(run_memory_call(storage.clear_summaries))
