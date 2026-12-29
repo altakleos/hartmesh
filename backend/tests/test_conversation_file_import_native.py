@@ -42,6 +42,7 @@ async def test_native_import_captures_the_assigned_source_and_rechecks_in_the_ho
     company = catalog.verified[company_backing.slot_id].data_path
     rows = {name: {"thread_id": name, "user_id": owner, "incarnation": name} for name in ["earlier", "later"]}
     app.state.thread_store.get = AsyncMock(side_effect=lambda name, **kw: rows.get(name))
+    app.state.thread_store.take_beginning_of = AsyncMock(return_value=True)
     app.state.run_store = MemoryRunStore()
     app.state.run_event_store = MemoryRunEventStore()
     await app.state.run_store.put("answer", thread_id="earlier", user_id=owner, status="success")
@@ -175,6 +176,7 @@ async def test_personal_file_copy_uses_the_callers_managed_space_and_existing_li
     (root / "file-link").symlink_to(elsewhere)
     (root / "dir-link").symlink_to(elsewhere.parent, target_is_directory=True)
     app.state.thread_store.get = AsyncMock(return_value={"thread_id": THREAD, "user_id": owner, "incarnation": "existing"})
+    app.state.thread_store.take_beginning_of = AsyncMock(return_value=True)
     app.dependency_overrides[get_config] = lambda: SimpleNamespace(uploads={})
 
     url = f"/api/threads/{THREAD}/uploads/from-conversation"

@@ -27,15 +27,16 @@ async def test_an_ordinary_chat_reads_another_one_of_its_person_and_no_synths_co
     other = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     await join(sf, other, ALICE)
     ordinary = await threads.create(operation(), user_id="alice")
+    reading = (await threads.create(operation(), user_id="alice"))["thread_id"]
     _, events, _, manager, request = _setup()
     ids = [row["thread_id"] for row in (ordinary, own, other)]
     for thread_id in ids:
         await _put(events, "what was said", thread=thread_id)
     context, config = SimpleNamespace(event_store=events, thread_store=threads), AppConfig.model_validate(CONFIG)
     if reader == "run":
-        read, _ = prepare_conversation_reader(ids, request=request, user_id="alice", run_context=context, run_manager=manager, app_config=config)
+        read, _ = prepare_conversation_reader(ids, request=request, user_id="alice", run_context=context, run_manager=manager, app_config=config, reading_thread_id=reading)
     else:
-        read, _ = prepare_scheduled_conversation_reader(ids, owner_user_id="alice", run_context=context, run_manager=manager, app_config=config)
+        read, _ = prepare_scheduled_conversation_reader(ids, owner_user_id="alice", run_context=context, run_manager=manager, app_config=config, reading_thread_id=reading)
     assert json.loads(await read(thread_id=ids[0], cursor=None, limit=10))["messages"][0]["text"] == "what was said"
     for thread_id in ids[1:]:
         answer = json.loads(await read(thread_id=thread_id, cursor=None, limit=10))

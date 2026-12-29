@@ -12,7 +12,7 @@ from test_migration_0100_memory_clearings import _add
 from deerflow.persistence import models  # noqa: F401 -- register the application schema
 from deerflow.persistence.base import Base
 
-PREVIOUS = "0102_conversations_begun_alone"
+PREVIOUS = "0103_where_conversations_begin"
 REVISION = "0104_memory_items"
 ITEMS, MARKS, PERSON, SYNTH = "memory_items", "person_memory_marks", "memory_clearings", "agent_instance_memory"
 AT_START = {"revision": 0, "changed_at": None, "deleted_at": None, "deleted_said_at": None, "dropped": None}
@@ -144,11 +144,13 @@ class Going:
         self.thread = threading.Thread(target=body)
         self.thread.start()
 
-    def has_to_wait(self, connection, lines):
+    def has_to_wait(self, connection, lines, *, or_ends=False):
         waits = sa.text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")
         for _ in range(600):
             connection.execute(sa.text("SELECT pg_stat_clear_snapshot()"))
             if any("waiting" in line for line in lines) or connection.scalar(waits):
+                return
+            if or_ends and not self.thread.is_alive():
                 return
             assert self.thread.is_alive(), f"It waited for nothing: {self.error}"
             self.thread.join(0.05)

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from sqlalchemy import JSON, BigInteger, DateTime, Integer, String, Text, exists, or_, select
-from sqlalchemy.orm import Mapped, aliased, mapped_column
+from sqlalchemy.orm import Mapped, aliased, mapped_column, validates
 
 from deerflow.persistence.base import Base
 
@@ -17,6 +17,11 @@ RUN_CONTEXT_MODES: frozenset[str] = frozenset({"fresh_thread_per_run", "reuse_th
 SYNTH_CONTEXT_MODE = "agent_work"
 # For what concerns a person's account, whoever does the task.
 ALL_CONTEXT_MODES: frozenset[str] = RUN_CONTEXT_MODES | {SYNTH_CONTEXT_MODE}
+
+
+_CHANGED_AT = {"prompt": "prompt_changed_at", "goal_objective": "goal_changed_at", "stop_condition": "stop_condition_changed_at"}
+# The moments beside a task's texts; no caller sets them.
+TEXT_MOMENTS: frozenset[str] = frozenset({*_CHANGED_AT.values(), "done_when_changed_at", "standing_notes_since"})
 
 
 class ScheduledTaskRow(Base):
@@ -63,6 +68,28 @@ class ScheduledTaskRow(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
+    # Since when each text that a launch carries is what it is: the conversation
+    # that gets them is as old as the oldest. Empty: since the task was made.
+    # Only the validators below, ``create`` and a change of "done when" set them.
+    prompt_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    goal_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stop_condition_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    done_when_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Notes are added one by one: since the oldest of them.
+    standing_notes_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @validates("prompt", "goal_objective", "stop_condition")
+    def _keep_when_the_text_changed(self, key: str, text: str | None) -> str | None:
+        # Read past the attribute: an expired one would load from the database here.
+        if self.__dict__.get(key) != text:
+            setattr(self, _CHANGED_AT[key], datetime.now(UTC))
+        return text
+
+    @validates("standing_notes")
+    def _keep_since_when_there_are_notes(self, key: str, notes: list[str] | None) -> list[str] | None:
+        if notes and not set(notes) & set(self.__dict__.get(key) or ()):
+            self.standing_notes_since = datetime.now(UTC)
+        return notes
 
 
 def shown_to(kinds: Collection[str], context_mode: str) -> bool:

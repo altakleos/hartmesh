@@ -175,6 +175,7 @@ def prepare_conversation_reader(
     run_context: RunContext,
     run_manager: RunManager,
     app_config: AppConfig,
+    reading_thread_id: str,
 ) -> tuple[Callable[..., Awaitable[str]], tuple[str, ...]] | None:
     """Bind request authority to a callable; never persist the callable in state.
 
@@ -194,7 +195,7 @@ def prepare_conversation_reader(
         ids = tuple(dict.fromkeys(_source_id(reference, request_origin) for reference in references))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _prepare_owner_bound_conversation_reader(ids, user_id=user_id, run_context=run_context, run_manager=run_manager, app_config=app_config)
+    return _prepare_owner_bound_conversation_reader(ids, user_id=user_id, run_context=run_context, run_manager=run_manager, app_config=app_config, reading_thread_id=reading_thread_id)
 
 
 def prepare_scheduled_conversation_reader(
@@ -204,6 +205,7 @@ def prepare_scheduled_conversation_reader(
     run_context: RunContext,
     run_manager: RunManager,
     app_config: AppConfig,
+    reading_thread_id: str,
 ) -> tuple[Callable[..., Awaitable[str]], tuple[str, ...]] | None:
     """Bind server-selected previous occurrences to the scheduled task owner.
 
@@ -217,7 +219,7 @@ def prepare_scheduled_conversation_reader(
     if not isinstance(owner_user_id, str) or not owner_user_id:
         raise ValueError("A scheduled conversation reader requires a task owner")
     ids = tuple(dict.fromkeys(validate_thread_id(reference) for reference in references))
-    return _prepare_owner_bound_conversation_reader(ids, user_id=owner_user_id, run_context=run_context, run_manager=run_manager, app_config=app_config)
+    return _prepare_owner_bound_conversation_reader(ids, user_id=owner_user_id, run_context=run_context, run_manager=run_manager, app_config=app_config, reading_thread_id=reading_thread_id)
 
 
 def _prepare_owner_bound_conversation_reader(
@@ -227,6 +229,7 @@ def _prepare_owner_bound_conversation_reader(
     run_context: RunContext,
     run_manager: RunManager,
     app_config: AppConfig,
+    reading_thread_id: str,
 ) -> tuple[Callable[..., Awaitable[str]], tuple[str, ...]]:
     """Construct the non-serializable grant shared by authenticated hosts."""
     allowed_ids = frozenset(ids)
@@ -269,6 +272,16 @@ def _prepare_owner_bound_conversation_reader(
             return None
         return rows, has_more
 
+    async def recorded(source_id: str) -> bool:
+        """Before the source's text is given: the reading conversation now begins no later than it."""
+        try:
+            return await run_capture_io(lambda: thread_store.take_beginning_of(reading_thread_id, source_id))
+        except (CaptureIOClosed, CaptureIOUnsupported):
+            raise
+        except Exception:
+            logger.warning("Unable to record that a referenced conversation was read", exc_info=True)
+            return False
+
     async def read_continuation(thread_id: str, message_seq: int, offset: int) -> str:
         found: dict[int, tuple[str, str, int]] = {}
 
@@ -300,6 +313,8 @@ def _prepare_owner_bound_conversation_reader(
             if candidate and not fitted:
                 return _json(_BUDGET_TOO_SMALL)
             item = part(fitted)
+        if not await recorded(thread_id):
+            return _json(_UNAVAILABLE)
         notice = _NOTICE + (_TRUNCATION_GUIDANCE if item["truncated"] else "")
         return _json({"status": "ok", "thread_id": thread_id, "messages": [item], "has_more": False, "next_cursor": None, "truncated": item["truncated"], "notice": notice})
 
@@ -353,6 +368,8 @@ def _prepare_owner_bound_conversation_reader(
             text_used += len(item["text"])
             json_used += size
             messages.append(item)
+        if not await recorded(thread_id):
+            return _json(_UNAVAILABLE)
         messages.reverse()
         truncated = any(message["truncated"] for message in messages)
         notice = _NOTICE + (_TRUNCATION_GUIDANCE if truncated else "")

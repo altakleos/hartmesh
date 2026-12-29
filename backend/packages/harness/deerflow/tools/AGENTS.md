@@ -58,7 +58,8 @@ Batch readers bound by assembly use its AppConfig output budget. Fit the complet
 assembly opts in only with a host reader; default, bootstrap, embedded and
 subagent assembly withhold it. The tool requires the worker-owned
 `__conversation_reader` capability and rejects subagents. Hosts enforce the
-current run's explicit references and user permissions. Do not import Gateway
+current run's explicit references and user permissions, and record in the reading
+conversation's beginning what they read, before they return its text. Do not import Gateway
 routers into the harness or recover this capability from persisted messages.
 For an ordinary interactive run the Gateway may wrap its reader in
 `ConversationFileAccess` with host-bound listing and import. Only that lead

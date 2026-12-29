@@ -262,6 +262,9 @@ def rows(table: Table, gone: Gone, *, of_chats: bool = False) -> sa.ColumnElemen
         else:
             parent, parent_column = whose.split(".")
             matches.append(here.in_(sa.select(sa.column(parent_column)).select_from(sa.table(parent)).where(rows(_ENTRIES[parent], gone, of_chats=of_chats))))
+    if table.key and len(matches) > 1:
+        key = sa.column(table.key)
+        matches = [key.in_(sa.union_all(*(sa.select(key).select_from(sa.table(table.name)).where(match) for match in matches)))]
     only = _ONLY.get(table.name)
     return sa.and_(sa.or_(sa.false(), *matches), only(gone) if only else sa.true())
 

@@ -52,6 +52,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
         display_name: str | None = None,
         metadata: dict | None = None,
         project_id: str | None = None,
+        beginning: object = None,  # Memories in files keep no origins: nothing asks when this began.
     ) -> dict:
         # Memory mode has no projects backend in Phase 1. Fail closed exactly
         # like the SQL store does for a missing/foreign/archived project: a

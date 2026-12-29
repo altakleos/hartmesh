@@ -59,6 +59,8 @@ class AgentWorkRow(Base):
     # The result, failure or stop that was opened last, which settles it for everyone, and by whom.
     opened_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     opened_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # On one handed on, where the conversation it came from began; its own begins there.
+    began_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AgentWorkAttemptRow(Base):

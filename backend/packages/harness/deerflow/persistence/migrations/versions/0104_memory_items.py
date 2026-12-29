@@ -1,6 +1,6 @@
 """Make room for the items of memories as rows of their own.
 
-`0104_memory_items` follows `0102_conversations_begun_alone`. ``memory_items``
+`0104_memory_items` follows `0103_where_conversations_begin`. ``memory_items``
 and ``person_memory_marks`` start empty. The row of each memory gets a revision,
 which starts at 0, and empty columns for when it was changed, what was deleted or
 dropped, and what became of its files. No memory is read or changed.
@@ -10,21 +10,15 @@ something was deleted, what was dropped or that its files were moved: the releas
 before keeps none of this. A revision alone is no reason.
 """
 
-import logging
-import time
-
 import sqlalchemy as sa
 from alembic import op
 
-from deerflow.persistence.migrations._helpers import safe_add_column
+from deerflow.persistence.migrations._helpers import lock_tables, safe_add_column
 
 revision = "0104_memory_items"
-down_revision = "0102_conversations_begun_alone"
+down_revision = "0103_where_conversations_begin"
 branch_labels = None
 depends_on = None
-
-# Alembic loads a revision under a bare name, so the operator's line names its logger.
-logger = logging.getLogger("deerflow.persistence.migrations")
 
 _ITEMS, _MARKS = "memory_items", "person_memory_marks"
 _PERSON, _SYNTH = "memory_clearings", "agent_instance_memory"
@@ -56,32 +50,6 @@ _HELD = {
 }
 
 
-_LOCK_ATTEMPTS = 150
-_LOCK_PAUSE_SECONDS = 0.2
-
-
-def _lock_tables(connection, tables) -> None:
-    """PostgreSQL: take all of them at once or none.
-
-    Removing an account in the release before reads and writes these tables in both
-    orders. Waiting for one while holding another would deadlock with it. Only after
-    a while does the revision wait in line; a deadlock then rolls it back whole.
-    """
-    statement = f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE"
-    for attempt in range(_LOCK_ATTEMPTS):
-        try:
-            with connection.begin_nested():
-                connection.exec_driver_sql(f"{statement} NOWAIT")
-            return
-        except sa.exc.DBAPIError as error:
-            if getattr(error.orig, "sqlstate", None) != "55P03":  # lock_not_available
-                raise
-        if attempt == 0:
-            logger.info("%s: waiting for other database sessions to finish", revision)
-        time.sleep(_LOCK_PAUSE_SECONDS)
-    connection.exec_driver_sql(statement)
-
-
 def _writer():
     connection = op.get_bind()
     if connection.dialect.name == "sqlite":
@@ -92,8 +60,7 @@ def _writer():
 
 def upgrade() -> None:
     connection = _writer()
-    if connection.dialect.name == "postgresql":
-        _lock_tables(connection, [_PERSON, _SYNTH])
+    lock_tables(connection, revision, [_PERSON, _SYNTH])
     there = set(sa.inspect(connection).get_table_names())
     if _ITEMS not in there:
         op.create_table(
@@ -122,7 +89,7 @@ def upgrade() -> None:
         whose = ["instance_id", "user_id", "agent_name"]
         op.create_index("ux_memory_items_id", _ITEMS, [*whose, "id"], unique=True)
         op.create_index("ix_memory_items_same", _ITEMS, [*whose, "same"])
-        op.create_index("ix_memory_items_made", _ITEMS, [*whose, "made_at"])
+        op.create_index("ix_memory_items_made", _ITEMS, ["user_id", "instance_id", "agent_name", "made_at"])
     if _MARKS not in there:
         op.create_table(
             _MARKS,
@@ -144,8 +111,7 @@ def downgrade() -> None:
     inspector = sa.inspect(connection)
     tables = [table for table in (_ITEMS, _MARKS) if inspector.has_table(table)]
     columns = {table: [column.name for column in added if column.name in {found["name"] for found in inspector.get_columns(table)}] for table, added in _added().items()}
-    if connection.dialect.name == "postgresql":
-        _lock_tables(connection, [_PERSON, _SYNTH, *tables])
+    lock_tables(connection, revision, [_PERSON, _SYNTH, *tables])
     asked = [f"SELECT 1 FROM {table} LIMIT 1" for table in tables]
     asked += [f"SELECT 1 FROM {table} WHERE {_HELD[table]} LIMIT 1" for table, added in _added().items() if len(columns[table]) == len(added)]
     if any(connection.scalar(sa.text(question)) for question in asked):
