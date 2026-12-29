@@ -53,6 +53,17 @@ def manages_one_agent(manager: MemoryManager) -> bool:
     return getattr(manager, "supports_agent_scoped_management", False) is True or takes_names(manager)
 
 
+def _unbuilt(error: Exception) -> bool:
+    """Whether *error* comes of a backend that could not be built, which the log then says.
+
+    Of the error only its class is logged: its message is the service's.
+    """
+    if host.built_manager_class() is not None:
+        return False
+    logger.warning("The memory backend could not be built, so no memory is used now (%s)", type(error).__name__)
+    return True
+
+
 # ── By name ───────────────────────────────────────────────────────────────
 # A backend that takes names is bound for each use, and nobody keeps what is bound: every read
 # finds the number the memory has now. Without a database of the host there are no numbers, and
@@ -138,6 +149,10 @@ def _memory_of_run(runtime: Any) -> tuple[MemoryManager | None, Clearing | None]
             raise
         unreadable(error)
         return None, None
+    except Exception as error:  # noqa: BLE001 -- the reply is given: only what would be learned of it is lost
+        if not _unbuilt(error):
+            raise
+        return None, None
     return manager, synth_clearing(manager)
 
 
@@ -198,9 +213,15 @@ async def of_person(user_id: str, agent_name: str | None = None, *, write: bool 
 
     The caller has checked that it acts for this person and that *agent_name* can be one, and
     passes both to each call as well: a backend without names keeps all memories behind one
-    manager and chooses by those. Raises ``MemoryReadError`` if the name cannot be found out.
+    manager and chooses by those. Raises ``MemoryReadError`` if the backend cannot be built or
+    the name cannot be found out.
     """
-    manager = await asyncio.to_thread(backend_of_people)
+    try:
+        manager = await asyncio.to_thread(backend_of_people)
+    except Exception as error:
+        if not _unbuilt(error):
+            raise
+        raise MemoryReadError("The memory could not be read.") from None
     if not takes_names(manager):
         return manager
     return _named(manager, await read_clearing(user_id, agent_name, named=True, write=write), write=write)

@@ -447,7 +447,10 @@ Strict reads use the backend-neutral `MemoryReadError`.
 Honcho's `get_memory` answers somebody who asks to see the memory and raises
 `MemoryReadError` under either value, so a failed read is never an empty document.
 The memory routes answer it with 503, the download lists the memory as left out,
-and `memory_get` / `memory_add` report it with a fixed text. Honcho answers an
+and `memory_get` / `memory_add` report it with a fixed text. While a backend cannot be built,
+`reach` gives a finished run nothing to hand over to and `of_person` raises
+`MemoryReadError`; errors of a built backend pass as they are.
+Honcho answers an
 unknown workspace or peer with an empty representation, so every 404 is a failure.
 Backends declare their policy through `read_failures_are_fatal_for_config()`.
 `DynamicContextMiddleware` preserves that policy at its injection timeout.
