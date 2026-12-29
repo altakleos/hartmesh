@@ -43,6 +43,7 @@ from langgraph.types import Command, Overwrite, StateSnapshot
 from deerflow.agent_instances.thinking_view import LiveThinking
 from deerflow.agents.goal_state import GoalEvaluation, GoalState
 from deerflow.agents.interaction_policy import RunInteractionPolicy, resolve_run_interaction_policy
+from deerflow.agents.memory.lookups import RUN_LOOKUPS_CONTEXT_KEY, RunLookups
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.agents.middlewares.tool_error_handling_middleware import TOOL_REFUSAL_REASON_CONTEXT_KEY
 from deerflow.config.app_config import AppConfig
@@ -290,6 +291,7 @@ def _release_run_scoped_references(
         SCHEDULER_CAPABILITY_CONTEXT_KEY,
         AGENT_RUNS_CONTEXT_KEY,
         AGENT_AUTH_CONTEXT_KEY,
+        RUN_LOOKUPS_CONTEXT_KEY,
     }
     try:
         from deerflow.extensions import EXTENSION_SNAPSHOT_CONTEXT_KEY
@@ -770,6 +772,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: Final[frozenset[str]] = (
             SCHEDULER_CAPABILITY_CONTEXT_KEY,
             AGENT_RUNS_CONTEXT_KEY,
             AGENT_AUTH_CONTEXT_KEY,
+            RUN_LOOKUPS_CONTEXT_KEY,
             "__run_input_control",
             THREAD_INCARNATION_CONTEXT_KEY,
             THREAD_INCARNATION_METADATA_GUARD_KEY,
@@ -1987,6 +1990,8 @@ async def _run_agent(
         normalized_stream_modes = normalize_stream_modes(stream_modes)
         requested_modes: set[str] = set(normalized_stream_modes)
         lg_modes = to_langgraph_stream_modes(normalized_stream_modes)
+        # The journal, the stream and the graph save and send the same message of a lookup.
+        lookups = RunLookups(shown=ctx.agent_execution is None)
         # Initialize the run-scoped journal before any fallible or cancellable
         # preflight work. Every terminal run with an event store must reach the
         # shared finally block with a journal available for its run.delivery
@@ -2004,6 +2009,7 @@ async def _run_agent(
                 user_id=record.user_id,
                 progress_reporter=lambda snapshot: run_manager.update_run_progress(run_id, **snapshot),
                 output_capture=output_capture,
+                lookups=lookups,
             )
             if "messages-tuple" in requested_modes:
                 partial_assistant_response = _PartialAssistantResponseAccumulator()
@@ -2262,6 +2268,7 @@ async def _run_agent(
             agent_mcp_authority=ctx.agent_mcp_authority,
             who_can_see=getattr(ctx, "who_can_see", None),
         )
+        runtime_ctx[RUN_LOOKUPS_CONTEXT_KEY] = lookups
         if getattr(ctx, "previous_model", None):
             from deerflow.models.run_findings import findings_for
 
@@ -2602,6 +2609,8 @@ async def _run_agent(
                                     break
                                 if _withheld(single_mode, chunk):
                                     continue
+                                if single_mode == "messages":
+                                    chunk = lookups.live(chunk)
                                 if single_mode != "custom":
                                     # Custom frames carry task_* events whose payload can hold a delegated
                                     # subagent's messages; see the multi-mode branch below.
@@ -2656,6 +2665,8 @@ async def _run_agent(
                             mode, chunk, namespace = _unpack_stream_item(item, lg_modes, stream_subgraphs)
                             if mode is None:
                                 continue
+                            if mode == "messages" and not namespace:
+                                chunk = lookups.live(chunk)
 
                             if not namespace and mode != "custom":
                                 # Only root-graph frames may decide the parent run's error

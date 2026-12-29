@@ -109,6 +109,16 @@ export function isDecodedToolCall(message: CallMessage, call: ToolCall) {
   );
 }
 
+/**
+ * Whether the message says this call looked something up in memory. Its mark
+ * decides, never the tool's name: an installation may have a tool of its own
+ * with the same one. A lookup's arguments and result are never shown.
+ */
+export function isMemoryLookup(message: CallMessage, callId?: string) {
+  const ids: unknown = message.additional_kwargs?.deerflow_lookups;
+  return !!callId && Array.isArray(ids) && ids.includes(callId);
+}
+
 /** Every ID in the list, including those of entries no step can show. */
 export function getToolCallIds(value: unknown): string[] {
   return (readToolCallList(value) ?? []).flatMap((call) =>
