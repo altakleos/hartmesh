@@ -1,5 +1,6 @@
 """Continuing a company snapshot uses the sender's existing agent admission."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -26,6 +27,8 @@ from deerflow.persistence.base import Base
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunProducerPolicyRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
+from deerflow.persistence.shared_publications.model import SharedPublicationRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.runs.manager import RunManager
 
@@ -47,7 +50,7 @@ async def test_continue_seeds_its_own_conversation_under_strict_fencing(instance
     await set_access(sf, agent.id, BOB, "owner")
     await set_access(sf, agent.id, ALICE, "shared")
     async with sf.kw["bind"].begin() as conn:
-        await conn.run_sync(Base.metadata.create_all, tables=[m.__table__ for m in (RunRow, RunChangeClockRow, RunEventRow, RunEventThreadSeqRow, CompletedRunSnapshotRow, RunProducerPolicyRow)])
+        await conn.run_sync(Base.metadata.create_all, tables=[m.__table__ for m in (RunRow, RunChangeClockRow, RunEventRow, RunEventThreadSeqRow, CompletedRunSnapshotRow, RunProducerPolicyRow, SharedPublicationRow)])
         await conn.execute(text("INSERT INTO run_producer_policy(id,strict,cutover_id) VALUES (1,true,'continued-agent')"))
     app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
     app.include_router(continued.router)
@@ -111,6 +114,18 @@ async def test_continue_seeds_its_own_conversation_under_strict_fencing(instance
                 assert (moving.status_code, moving.json()["reason"]) == (409, "storage-busy")
             async with sf() as session:
                 assert (await session.scalars(select(AgentConversationRow))).all() == []
+            long_ago = datetime(2001, 2, 3, tzinfo=UTC)
+            async with sf() as session, session.begin():
+                session.add(ThreadMetaRow(thread_id="where-it-was-said", user_id=BOB.subject_id, created_at=long_ago))
+                session.add(SharedPublicationRow(publication_id="verified-publication", path="Conversations/notes", size=1, sha256="0" * 64, published_by=BOB.subject_id, from_thread_id="where-it-was-said"))
+            with monkeypatch.context() as patch:
+                # Made, and stopped right after: it already begins with what it is to take over.
+                patch.setattr(threads, "take_beginning", AsyncMock(side_effect=OSError("Fixture stopped")))
+                assert (await client.post(url, json=body)).status_code == 503
+            async with sf() as session:
+                made = (await session.scalars(select(AgentConversationRow))).one()
+                found = await session.get(ThreadMetaRow, made.thread_id)
+                assert (found.began_at.replace(tzinfo=UTC), found.began_as) == (long_ago, "branch")
             write_events = app.state.run_event_store.put_batch
 
             async def interrupted_seed(rows):

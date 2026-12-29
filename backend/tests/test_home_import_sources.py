@@ -2,14 +2,16 @@
 
 import hashlib
 from contextlib import AsyncExitStack
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from _storage_spaces_test_support import ALICE, operation
 from deerflow_extension_api import ExtensionRuntimeDeps
 from fastapi import Request
-from sqlalchemy import select
+from sqlalchemy import select, update
 from test_agent_file_http import file_app
 from test_agent_files import backing_root
 from test_agent_instances import create
@@ -24,6 +26,7 @@ from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.shared_publications.model import SharedPublicationRow
 from deerflow.persistence.shared_publications.sql import SharedPublicationRepository
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime.user_context import bind_authenticated_user
 from deerflow.spaces.contract import Custody, MutationMode, Permission
 from deerflow.spaces.facade import HostStorageProvider
@@ -103,16 +106,34 @@ async def test_shared_and_represented_ordinary_files_keep_only_their_immediate_s
         (origin_root / "conversations" / origin / "outputs" / output).write_bytes(data)
         from_agent = await record_delivery(origin, f"/mnt/spaces/home/conversations/{origin}/outputs/{output}")
         virtual = "/mnt/user-data/outputs/" + output
+        long_ago = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+        async with sf() as session, session.begin():
+            await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == origin).values(began_at=long_ago))
+
+        async def began(thread_id):
+            async with sf() as session:
+                found = (await session.get(ThreadMetaRow, thread_id)).began_at
+                return found if found is None else found.replace(tzinfo=found.tzinfo or UTC)
+
         first_copy = await client.post(f"/api/threads/{personal_chat}/uploads/from-conversation", json=from_agent)
         assert first_copy.status_code == 200, first_copy.text
+        # What holds another conversation's file is as old as that one.
+        assert await began(personal_chat) == long_ago
         personal_data = user_root / "conversations" / personal_chat / "user-data"
         original = (personal_data / "uploads" / output).read_bytes()
         assert original == data
         (personal_data / "outputs").mkdir(exist_ok=True)
         (personal_data / "outputs" / output).write_bytes(original)
         from_person = await record_delivery(personal_chat, virtual)
-        final = await client.post(f"/api/agent-instances/{second.id}/conversations/{target}/files/from-conversation", params={"operation_id": operation()}, json={**from_person, "acknowledge_disclosure": True})
+        into_home = f"/api/agent-instances/{second.id}/conversations/{target}/files/from-conversation"
+        with monkeypatch.context() as patched:
+            patched.setattr(app.state.thread_store, "take_beginning_of", AsyncMock(side_effect=OSError("disk")))
+            unrecorded = await client.post(into_home, params={"operation_id": operation()}, json={**from_person, "acknowledge_disclosure": True})
+            assert unrecorded.status_code >= 500, unrecorded.text
+            assert not (target_root / uploads / output).exists()
+        final = await client.post(into_home, params={"operation_id": operation()}, json={**from_person, "acknowledge_disclosure": True})
         assert final.status_code == 201, final.text
+        assert await began(target) == long_ago
         assert (target_root / uploads / output).read_bytes() == data
         async with sf() as session:
             rows = list(await session.scalars(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == second.home_id)))

@@ -197,7 +197,7 @@ async def test_what_a_synth_derives_goes_to_the_same_person_and_is_as_open(compa
         async with company.sf() as session, session.begin():
             parent, row = await session.get(AgentInstanceRow, company.instance.id), await session.get(AgentWorkRow, work_id)
             wanted = ReportWork(operation_id=operation(), expected_revision=1, action="derive", statement=f"The rest of {work_id}", success_criteria="List the gaps")
-            await company.service._followup(session, None, parent, row, SimpleNamespace(id="an-attempt"), wanted)
+            await company.service._followup(session, SimpleNamespace(thread_id="its-conversation"), parent, row, SimpleNamespace(id="an-attempt"), wanted)
         (child,) = await company.rows(AgentWorkRow, AgentWorkRow.objective == f"The rest of {work_id}")
         assert (child.giver_id, child.open_to_everyone, child.creator_id) == ("bob", opened, company.instance.principal.subject_id)
 
