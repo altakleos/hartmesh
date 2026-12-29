@@ -291,12 +291,13 @@ def test_what_is_said_afterwards_is_learned_also_when_it_repeats_something(at_ho
 def test_clearing_one_agent_leaves_the_others_and_clearing_everything_covers_each(at_home, kind):
     async def body(home):
         chats = [Chat(home, "desk"), Chat(home, "lab", "helper"), Chat(home, "field", "scout")]
-        for chat in chats:
-            chat.say(TEA)
+        # What two of a person's memories would both say, the database keeps in one.
+        for chat, text in zip(chats, (TEA, AUTUMN, NEOVIM), strict=True):
+            chat.say(text)
         await home.clear("HELPER")
         for chat in chats:
             await chat.run()
-        assert [await chat.remembered() for chat in chats] == [{TEA}, set(), {TEA}]
+        assert [await chat.remembered() for chat in chats] == [{TEA}, set(), {NEOVIM}]
         for chat in chats:
             chat.say(RUST)
         await home.clear()

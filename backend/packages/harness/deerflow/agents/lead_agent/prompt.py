@@ -30,6 +30,7 @@ from deerflow.subagents import get_available_subagent_names
 from deerflow.tools.builtins.tool_search import get_deferred_tools_prompt_section
 
 if TYPE_CHECKING:
+    from deerflow.agents.memory.copies import ConversationCopy
     from deerflow.agents.runtime_scope import RuntimeScope
     from deerflow.config.app_config import AppConfig
     from deerflow.skills.storage.skill_storage import SkillStorage
@@ -899,6 +900,7 @@ def _get_memory_context(
     app_config: AppConfig | None = None,
     user_id: str | None = None,
     query: str | None = None,
+    copy: ConversationCopy | None = None,
 ) -> str:
     """Get memory context for injection into system prompt.
 
@@ -912,6 +914,7 @@ def _get_memory_context(
             backend. Backends that enable query-aware ranking (DeerMem
             ``retrieval_relevance_enabled``) rank injected facts against it;
             others ignore it.
+        copy: The copy of the conversation this is for, which gets the note of what is in the text.
 
     Returns:
         Formatted memory context string wrapped in XML tags, or empty string if disabled.
@@ -941,12 +944,17 @@ def _get_memory_context(
             user_id = execution.requester.subject_id
             agent_name = execution.definition.config["name"].lower()
         user_id = user_id or resolve_runtime_user_id(None)
-        manager = reach.for_run_sync(user_id=user_id, agent_name=agent_name)
-        memory_content = manager.get_context(
-            user_id=user_id,
-            agent_name=agent_name,
-            **context_query_kwargs(manager.get_context, query),
-        )
+        if copy is not None:
+            copy.before_reading()
+        manager = reach.for_run_sync(copy.runtime if copy is not None else None, user_id=user_id, agent_name=agent_name)
+        if copy is not None:
+            memory_content = copy.read(manager, query)
+        else:
+            memory_content = manager.get_context(
+                user_id=user_id,
+                agent_name=agent_name,
+                **context_query_kwargs(manager.get_context, query),
+            )
 
         if not memory_content.strip():
             return ""

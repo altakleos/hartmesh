@@ -51,6 +51,8 @@ MAX_MARK_CHARS = 1024  # a message's id, which its sender can choose
 _USE_NOTED_WITHIN = 60
 # How many facts of one change the host's loop works on before it serves others.
 _AT_ONCE = 200
+# How many facts a read for a run brings to the host's loop at once.
+_READ_AT_ONCE = 500
 # How many texts a search reads with one statement.
 _SEARCHED_AT_ONCE = 1000
 
@@ -232,12 +234,40 @@ class InstanceMemory:
 
         return _bridge(scope.owner_loop, owned())
 
-    def note_use(self, scope, fact_ids, at):
-        """Count a use of these facts, on the thread of ``memory_uses``. Their reader was admitted, and nothing but the time changes."""
+    def look_at_copy(self, execution, ids):
+        """What the look at a conversation's copy needs, by one small statement. Called off-loop.
+
+        No admission: it gives the model nothing it has not got, and whoever answers was
+        admitted for this run. A copy that has to be made anew is read through ``admit``.
+        """
+
+        async def look():
+            async with self.agents._sf() as session:
+                return (await session.execute(memory_items.held_by_copy(execution.instance.id, ids, now=datetime.now(UTC)))).all()
+
+        if self._closed:
+            raise AgentDenied("The instance memory service is closing")
+        rows = _bridge(execution.owner_loop, look())
+        return (rows[0].epoch if rows else 0), [row for row in rows if row.id is not None]
+
+    def note_given(self, scope, used):
+        """Count that a run was given facts, each with the time of its last use. Within a day that says nothing new, and nothing is written.
+
+        *scope* as in ``note_use``.
+        """
+        now = datetime.now(UTC)
+        if ids := frozenset(id_ for id_, used_at in used.items() if used_at < now - memory_items.USED_AGAIN_AFTER):
+            memory_uses.NOTES.put(partial(self.note_use, scope, ids, now, always=False))
+
+    def note_use(self, scope, fact_ids, at, *, always=True):
+        """Count a use of these facts, on the thread of ``memory_uses``. Their reader was admitted, and nothing but the time changes.
+
+        *scope*: a run's execution will do as well. Without *always* a use of the last day is enough.
+        """
 
         async def note():
             async with self.agents._sf() as session, session.begin():
-                await session.run_sync(memory_items.count_use, memory_items.of_bot(scope.instance.id), fact_ids, at=at, always=True)
+                await session.run_sync(memory_items.count_use, memory_items.of_bot(scope.instance.id), fact_ids, at=at, always=always)
 
         async def owned():
             await await_drained(note())
@@ -454,6 +484,20 @@ class SqlMemoryStorage(ItemStorage):
         # An import answers with what it reads at its end, and its owner sees the host's fields too.
         document, items = self._read(agent_name, user_id, whole=importing.get())
         return {**document, "facts": items}
+
+    def to_choose(self, *, agent_name=None, user_id=None, earlier=False):
+        """The items a run's choice is made from. The loop gets them in parts, and the caller's thread makes them ready."""
+        self._scope_args(agent_name, user_id)
+
+        async def read(session, held):
+            found = await session.stream(memory_items.to_choose(held.memory, earlier=earlier), execution_options={"yield_per": _READ_AT_ONCE})
+            return held.row.epoch, [row async for part in found.partitions() for row in part]
+
+        epoch, rows = self._call(write=False, in_session=read)
+        return self._stored(self.scope.instance.id, rows, str(epoch), earlier=earlier)
+
+    def note_given(self, used, *, agent_name=None, user_id=None):
+        self.service.note_given(self.scope, used)
 
     def reload(self, agent_name=None, *, user_id=None):
         return self.load(agent_name, user_id=user_id)

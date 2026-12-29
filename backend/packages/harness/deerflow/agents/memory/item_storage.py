@@ -7,6 +7,7 @@ The rows themselves are ``persistence/memory_items.py``.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import replace
@@ -16,6 +17,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Key, Stored, digest
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
 from deerflow.agents.memory.manager import PersonMemoryName
@@ -229,6 +231,19 @@ class ItemStorage(MemoryStorage):
         finally:
             importing.reset(token)
         return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
+
+    # ── A run's choice ───────────────────────────────────────────────────
+    @staticmethod
+    def _stored(name: str, rows: Sequence[Any], cleared: str, *, earlier: bool, key: Callable[[Any], Key] | None = None, others: tuple[str, ...] = ()) -> Stored:
+        """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing.
+
+        *key* says in which memory a row is, and its id for this reader, where there are *others*.
+        """
+        key = key or (lambda row: (name, row.id))
+        items = tuple(Item(*key(row), row.text, row.category, row.confidence, row.used_at, by_hand=row.by_hand, made_on=row.made_at.date(), expires_at=row.expires_at, words=row.words or None, cutter=row.cutter or None) for row in rows)
+        avoid = {key(row): row.avoid for row in rows if row.avoid and row.avoid.strip()}
+        old = {key(row): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
+        return Stored(name, items, cleared, avoid, old, others)
 
     # ── Use ──────────────────────────────────────────────────────────────
     def get_fact_usage(self, *, agent_name, user_id=None):

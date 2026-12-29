@@ -20,13 +20,14 @@ import functools
 import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     DOCUMENT_VERSION,
@@ -151,6 +152,14 @@ def require_account(session: Session, user_id: str, *, hold: bool = False) -> No
         raise MemoryOwnerGone("Nothing more is remembered of this person")
 
 
+def _cleared_mark(session: Session, user_id: str, agent_name: str | None) -> str:
+    """What changes when this memory is cleared. Read it before the items: one that comes between is then found by the next look."""
+    clearing = read_now(session, user_id, agent_name)
+    if clearing is None:
+        raise MemoryOwnerGone("Nothing more is remembered of this person")
+    return clearing.cleared_at.isoformat() if clearing.cleared_at else ""
+
+
 def _still_to_learn(session: Session, user_id: str, agent_name: str | None, messages: list[Any]) -> list[Any]:
     clearing = read_now(session, user_id, agent_name)
     if clearing is None:
@@ -204,6 +213,14 @@ def _of_somebody(method):
         return method(self, *args, user_id=user_id, **options)
 
     return call
+
+
+class StillThere(NamedTuple):
+    """An item of a conversation's copy as it is now, under the id the run knows it by."""
+
+    id: str
+    text: str
+    used_at: datetime
 
 
 class DatabaseMemoryStorage(ItemStorage):
@@ -537,22 +554,54 @@ class DatabaseMemoryStorage(ItemStorage):
 
         self._people.write(user_id, store)
 
+    # --- a conversation's copy --------------------------------------------------------------
+
+    def _known_by(self, row: Any) -> str:
+        """The id a run knows this row's item by, as ``_named_by`` gives it."""
+        return row.id if self._own is None or row.agent_name == self._own.agent_name else f"{row.id}{_IN}{row.agent_name or DEFAULT_AGENT_BUCKET}"
+
+    def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False) -> Stored:
+        """The items a run's choice is made from: of all memories it reads, by one statement."""
+        memory, among_all = self._allowed(user_id, agent_name), self._reads_others
+        cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.to_choose(memory, earlier=earlier, among_all=among_all)).all()))
+        others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {memory.agent_name})) if among_all else ()
+        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, key=lambda row: (row.agent_name, self._known_by(row)), others=others)
+
+    def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
+        """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.
+
+        Of another memory only its items count: once it is cleared or its agent deleted, they are gone.
+        """
+        memory, known = self._allowed(user_id, agent_name), frozenset(ids)
+        asked = memory_items.still_there(memory, {id_.partition(_IN)[0] for id_ in known}, now=datetime.now(UTC), among_all=self._reads_others)
+        cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(asked).all() if known else []))
+        found = (StillThere(self._known_by(row), row.text, row.used_at) for row in rows)
+        return cleared, [item for item in found if item.id in known]
+
+    def note_given(self, used: Mapping[str, datetime], *, agent_name: str | None = None, user_id: str) -> None:
+        """Count that a run was given items, each with the time of its last use. Within a day that says nothing new."""
+        now = datetime.now(UTC)
+        self._note_use([id_ for id_, used_at in used.items() if used_at < now - memory_items.USED_AGAIN_AFTER], agent_name, user_id, now, always=False)
+
     # --- use -----------------------------------------------------------------------------
 
     @_of_somebody
     def record_fact_accesses(self, fact_ids: list[str], *, agent_name: str, user_id: str, accessed_at: datetime | None = None) -> None:
-        """Handed to a thread of its own, so that whoever found the facts does not wait."""
-        if not self._reader.changes:
+        self._note_use(fact_ids, agent_name, user_id, accessed_at or datetime.now(UTC), always=True)
+
+    def _note_use(self, ids: Collection[str], agent_name: str | None, user_id: str, at: datetime, *, always: bool) -> None:
+        """Count a use of each item in its memory. Handed to a thread of its own, so that whoever found the items does not wait."""
+        if not ids or not self._reader.changes:
             return
         used: dict[Memory, set[str]] = {}
-        for fact_id in fact_ids:
-            there, plain, agent = self._where(fact_id, user_id, agent_name)
+        for id_ in ids:
+            there, plain, agent = self._where(id_, user_id, agent_name)
             used.setdefault(there._allowed(user_id, agent), set()).add(plain)
-        at, pool = accessed_at or datetime.now(UTC), self._people.pool
+        pool = self._people.pool
 
         def note(session: Session) -> None:
-            for memory, ids in used.items():
-                memory_items.count_use(session, memory, ids, at=at, always=True)
+            for memory, plain in used.items():
+                memory_items.count_use(session, memory, plain, at=at, always=always)
 
         # It only touches rows that are there, so nobody has to ask whose account that is.
         memory_uses.NOTES.put(lambda: pool.write(note, seconds=_USE_SECONDS))

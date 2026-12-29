@@ -480,6 +480,24 @@ class MemoryManager(BaseModel):
         policy before a backend call returns.
         """
 
+    def context_with_note(
+        self,
+        user_id: str | None,
+        *,
+        agent_name: str | None = None,
+        query: str | None = None,
+        writers: Mapping[str, str] | None = None,
+        note: dict[str, Any] | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """:meth:`get_context` for a conversation that keeps the text, and a note of what is in it.
+
+        The host keeps the note with the text, compares it with the memory at each start of a
+        run, and asks again with the old *note* once something in the text no longer holds.
+        *writers*: id and name of who has written there, who wrote last at the end.
+        A backend that does not store single items has no note, and gives ``None``.
+        """
+        return self.get_context(user_id, agent_name=agent_name, **context_query_kwargs(self.get_context, query)), None
+
     # ── Tier 2: management ops with defaults ────────────────────────────
     # A backend that does not support an operation inherits the default (raise
     # ``NotImplementedError``) instead of having to write the raise. ``add_nowait``

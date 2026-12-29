@@ -111,7 +111,9 @@ runs by default.
 ## Choosing items for a run
 
 `deermem/core/choose.py` holds pure functions for memories of thousands of items.
-Nothing calls them yet: `get_context` still formats through `core/prompt.py`.
+`DeerMem.context_with_note` calls them for a storage that `keeps_items_of` the caller (a synth's,
+and a person's in the database);
+for a memory in files `get_context` still formats through `core/prompt.py`.
 
 - `choose` gives a small memory completely. Of a larger one it takes, until
   `Room.max_tokens` is reached, the guaranteed categories (by hand, then those that
@@ -138,7 +140,9 @@ Nothing calls them yet: `get_context` still formats through `core/prompt.py`.
 - The diversity penalty compares the best 300 items of a share, and only with items
   that were given.
 - With `old`, the note of the last copy, changed items come first, then the
-  guaranteed ones, what names somebody who joined, and what else the note lists.
+  guaranteed ones, what names somebody who joined (in a quarter of the room at most),
+  and what else the note lists. `with_merged` lets an item that went into another one
+  count as that one, changed.
 - `Choice.used` has the items that count as used: those that fit the message or are
   of a guaranteed category. One given only because there was room does not count, or
   it would look needed for ever.
@@ -146,6 +150,44 @@ Nothing calls them yet: `get_context` still formats through `core/prompt.py`.
   `out_of_date` compares texts, so a category, certainty or newly learned item never
   replaces a copy. Leave items that have run out by now out of its `texts`. After a failed read keep the old note with `missing=True`, so that
   the next copy still knows what to keep.
+
+## A conversation's copy of the memory
+
+A conversation is given the memory once, as the hidden message `{id}__memory`. The note
+of what is in it is `memory_copy` in the `additional_kwargs` of a date reminder: hashes,
+ids, and who has written, never a text. It is server-owned, no adapter sends it, and an
+answer about a synth's conversation leaves the whole reminder out.
+
+At each start of a run `agents/memory/copies.py` compares the note with the memory:
+
+| Memory | Looked at | A new copy when |
+|---|---|---|
+| a synth's, in rows | the noted items by id with the memory's epoch, in one statement without admission | a text differs, an item is gone or has run out, the epoch differs, somebody new writes, there is no note |
+| a synth's, in a service that takes names | the epoch | it differs, or there is no note |
+| a person's, in rows (`storage_hook`) | the noted items by id in all memories the run reads, and the record of clearings before them | a text differs, an item is gone or has run out, the run's own memory was cleared since, the last run read others and this one may not or the other way round, there is no note |
+| a person's, anywhere else | the record of clearings | the memory was cleared since |
+
+- While the copy holds, no state is written and the prompt stays byte for byte the same,
+  so the model's prompt cache goes on. What was learned since is never a reason.
+- A new copy is read through `InstanceMemory.admit`, in parts of 500 rows; ranking and
+  counting stay on the caller's thread. Items, epoch and note are of one transaction.
+- If the new choice has the same texts, the old message stays and only the note changes.
+  Otherwise the text replaces the old one under its message ID, and
+  `without_thinking_after` takes the thinking out of every answer behind it.
+- A look or read that fails, or takes longer than the start has, takes the copy out with
+  the thinking behind it and notes `missing`: it may hold what was deleted. As soon
+  as reading works again, a run puts the text before its own message, where it changes nothing earlier.
+  Where a failed read ends a run, a failed look does too.
+- A person's rows are read on the threads of `database_pool.py`. A clearing and the rows change in
+  one transaction there, so nothing is left to settle.
+- Anywhere else a clearing of a person's memory is recorded before the memory is empty. For two minutes
+  after it, and while a change is under way, the note says nothing about clearings, so
+  each run looks again.
+- Without a database nothing is compared, and a copy stays as it was made.
+- `note_given` counts what a run was given (`Choice.used`) as used, once a day, behind
+  the run.
+- A backend that stores single items overrides `context_with_note`; the default gives
+  `get_context` and no note.
 
 ## Extraction cost gate and model hints
 
@@ -274,9 +316,12 @@ off must load rather than fail the reload and leave the previous judge running.
 
 `reach.readable` gives what a run may read as a list with kinds. `own` is the memory the run
 has, whether of the main chat, one custom agent or a synth. `others` are the rest of what the
-person has with their main chat and custom agents. A run has `others` only if the host has
-stamped its sender as the person or the host itself. Anybody else, or no stamp, means `own`
-alone, and a synth's run never has more. What a person has with a synth is in neither.
+person has with their main chat and custom agents. A run has `others` only if it answers the person
+or the host (`run_origin.sender_of_run`, which also says what a run without a stamp is).
+Anybody else means `own` alone, and a synth's run never has more. A subagent of `task` gets
+its parent's sender; a batch item gets none and has `own`. What the host reports back into a
+conversation counts as sent by whoever wrote there last, or as unknown if that is neither
+the person nor the host. What a person has with a synth is in neither kind.
 
 The list goes with the `MemoryReader` into the storage, which refuses every other memory
 whatever a call names. The person comes from the runtime, never from an argument, an id or a
@@ -289,8 +334,22 @@ of another memory as `<id>@<agent>` (`@__default__` for the main chat). A change
 memory that has the item, under its lock. With `Held.among_all` a text counts as there if any of
 the person's memories has it: it is not added twice, and an item corrected to it goes into the
 other one. Every writer holds the main chat's row first, so two never wait for each other.
+That row also has the time of the last deletion in any of them.
 
-Tests: `tests/test_person_reads_all_memories.py`.
+The start of a conversation chooses from `own` in one share and `others` in a second
+(`choose.own_first`). Its note has `OTHERS_TOO` beside the names, so a run that may read only
+its own takes a copy with more out, whoever's run made it. A further memory is no reason for
+a new copy. Of the others only the items are compared: a cleared memory has none left.
+
+The learning step works later than the run. It is bound to `others` only if the last message
+it learns from is the person's or the host's. It reads all items in one statement and shows the
+model where those of another memory are. A new item goes into `own`, unless the text is there;
+a change goes to the memory that has the item. Whether a conversation is older than a
+clearing is asked for the memory that a change is made in. Nobody else's message, and nothing
+said before a branch was made, is handed over.
+
+Tests: `tests/test_person_reads_all_memories.py`, `test_learning_over_all_memories.py` and
+`test_choice_over_all_memories.py`.
 
 ## Memories by name
 

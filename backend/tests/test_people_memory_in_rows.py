@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import threading
 import time
@@ -186,8 +187,8 @@ def test_every_call_does_to_the_memory_what_it_does_with_files(process, tmp_path
         after(memory.delete_fact(second, user_id=ANN))
         # In rows what a file brings comes from the file.
         after(memory.import_memory({"facts": [fact(1), fact(2)]}, user_id=ANN, agent_name="helper"), "helper", "source")
-        found.append(memory.get_context(ANN, agent_name="helper"))
-        found.append(memory.get_context(ANN))
+        # From rows a run also reads on which day an item was made.
+        found += [re.sub(r" \| \d{4}-\d\d-\d\d]", "]", memory.get_context(ANN, agent_name=agent)) for agent in ("helper", None)]
         after(memory.clear_memory(user_id=ANN, agent_name="helper"), "helper")
         after(memory.get_memory(user_id=ANN))
         after(memory.clear_memory(user_id=ANN))
@@ -219,6 +220,8 @@ def test_a_document_is_saved_whole_and_only_as_it_was_read(memory):
 def test_what_names_no_person_stays_in_files(memory, db, tmp_path):
     memory.create_fact("From before", user_id=None)
     assert texts(memory, user_id=None) == ["From before"] and texts(memory) == []
+    text, note = memory.context_with_note(None)
+    assert "From before" in text and text == memory.get_context(None) and note is None
     assert (tmp_path / "files").exists() and db.rows() == {}
     memory.clear_memory(user_id=None)
     assert texts(memory, user_id=None) == [] and db.rows(MemoryClearingRow) == {}
