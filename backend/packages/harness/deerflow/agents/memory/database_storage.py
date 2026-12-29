@@ -48,7 +48,7 @@ from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
-from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, read_now
+from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, memory_name, read_now
 from deerflow.persistence.memory_item_fields import for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
 from deerflow.persistence.thread_meta.beginning import beginning_of
@@ -573,7 +573,9 @@ class DatabaseMemoryStorage(ItemStorage):
         Of another memory only its items count: once it is cleared or its agent deleted, they are gone.
         """
         memory, known = self._allowed(user_id, agent_name), frozenset(ids)
-        asked = memory_items.still_there(memory, {id_.partition(_IN)[0] for id_ in known}, now=datetime.now(UTC), among_all=self._reads_others)
+        parts = [id_.partition(_IN) for id_ in known]
+        agents = {memory_name(agent) if named else memory.agent_name for _id, named, agent in parts} if self._reads_others else None
+        asked = memory_items.still_there(memory, {plain for plain, _named, _agent in parts}, now=datetime.now(UTC), agents=agents)
         cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(asked).all() if known else []))
         found = (StillThere(self._known_by(row), row.text, row.used_at) for row in rows)
         return cleared, [item for item in found if item.id in known]
