@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Stored, digest
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import Said, StoredItem
+from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, stored_words
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items
@@ -78,6 +79,10 @@ class ItemStorage(MemoryStorage):
 
     def _listed(self, agent_name: str | None, user_id: str | None) -> Sequence[Any]:
         """The ``text_rows`` of every item."""
+        raise NotImplementedError
+
+    def _store_words(self, agent_name: str | None, user_id: str | None) -> None:
+        """Have the words that are missing here stored behind the caller, by ``memory_words.store_behind``."""
         raise NotImplementedError
 
     # ── For whom it is bound ─────────────────────────────────────────────
@@ -192,14 +197,30 @@ class ItemStorage(MemoryStorage):
             importing.reset(token)
         return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
 
-    # ── A run's choice ───────────────────────────────────────────────────
-    @staticmethod
-    def _stored(name: str, rows: Sequence[Any], cleared: str, *, earlier: bool) -> Stored:
+    # ── A run's choice, and a search ─────────────────────────────────────
+    def _stored(self, name: str, rows: Sequence[Any], cleared: str, *, earlier: bool, agent_name: str | None = None, user_id: str | None = None) -> Stored:
         """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing."""
-        items = tuple(Item(name, row.id, row.text, row.category, row.confidence, row.used_at, by_hand=row.by_hand, made_on=row.made_at.date(), expires_at=row.expires_at, words=row.words or None, cutter=row.cutter or None) for row in rows)
-        avoid = {(name, row.id): row.avoid for row in rows if row.avoid and row.avoid.strip()}
+        self._want_words(rows, agent_name, user_id)
+        by, items, avoid = cutter(), [], {}
+        for id_, text, category, confidence, used_at, by_hand, made_at, words, cut_by, wrong, *_earlier in rows:
+            # What has no words is cut here, once for all that compare them.
+            items.append(Item(name, id_, text, category, confidence, used_at, by_hand, made_at.date(), None, words if cut_by == by else stored_words(text), by))
+            if wrong and wrong.strip():
+                avoid[name, id_] = wrong
         old = {(name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
-        return Stored(name, items, cleared, avoid, old)
+        return Stored(name, tuple(items), cleared, avoid, old)
+
+    def pick(self, choose: Callable[[Sequence[Any]], Sequence[Any]], *, agent_name: str | None = None, user_id: str | None = None) -> list[dict[str, Any]]:
+        """The items that *choose* returns, in its order. It is given all as ``relevance.rank_items`` takes them, on the caller's thread."""
+        also = (MemoryItemRow.n.label("key"), MemoryItemRow.words, MemoryItemRow.cutter)
+        rows = self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also), agent_name, user_id, write=False)
+        self._want_words(rows, agent_name, user_id)
+        return memory_items.items_of(choose(rows))
+
+    def _want_words(self, rows: Sequence[Any], agent_name: str | None, user_id: str | None) -> None:
+        by = cutter()
+        if any(row.cutter != by for row in rows):
+            self._store_words(agent_name, user_id)
 
     # ── Use ──────────────────────────────────────────────────────────────
     def get_fact_usage(self, *, agent_name, user_id=None):

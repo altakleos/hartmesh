@@ -36,7 +36,7 @@ from pydantic import PrivateAttr
 from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
-from .deermem.core.choose import Item, Note, Room, choose, note_of, own_first, rank_by_words, readable, run_line, with_merged
+from .deermem.core.choose import Item, Note, Room, choose, note_of, own_first, rank_by_words, readable, run_line, search_items, with_merged
 from .deermem.core.eviction import EVICTION_POLICY_HYBRID_V1
 from .deermem.core.llm import build_llm
 from .deermem.core.message_processing import (
@@ -631,19 +631,20 @@ class DeerMem(MemoryManager):
         applies before the ``top_k`` slice. Caller-owned fact dicts are never
         mutated.
         """
+        weights = {"relevance_weight": self._config.retrieval_relevance_weight, "diversity_weight": self._config.retrieval_diversity_weight, "limit": top_k}
+        if self._storage.keeps_items_of(user_id):
+
+            def choose_among(rows: Sequence[Any]) -> list[Any]:
+                return search_items([row for row in rows if category is None or row.category == category], query, **weights)
+
+            ranked = _call_backend(lambda: self._storage.pick(choose_among, agent_name=agent_name, user_id=user_id))
+            return _compat_document({"facts": ranked})["facts"]
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id))
         facts = [fact for fact in memory_data.get("facts", []) if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category)]
         if not facts:
             return []
         corpus_idf = build_idf([tokenize(fact["content"]) for fact in facts])
-        ranked = order_facts_for_query(
-            facts,
-            query,
-            relevance_weight=self._config.retrieval_relevance_weight,
-            diversity_weight=self._config.retrieval_diversity_weight,
-            idf=corpus_idf,
-            limit=top_k,
-        )
+        ranked = order_facts_for_query(facts, query, idf=corpus_idf, **weights)
         return _compat_document({"facts": ranked})["facts"]
 
     def _ensure_retrieval_scopes(self, scopes: list[dict[str, str | None]]) -> None:

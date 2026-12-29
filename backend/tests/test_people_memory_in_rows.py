@@ -217,11 +217,13 @@ def test_a_document_is_saved_whole_and_only_as_it_was_read(memory):
     assert len(now["facts"]) == 2 and storage.save({**now, "facts": now["facts"][1:]}, **MAIN) and texts(memory) == ["The shop has 1 doors"]
 
 
-def test_what_names_no_person_stays_in_files(memory, db, tmp_path):
+def test_what_names_no_person_stays_in_files(process, memory, db, tmp_path):
     memory.create_fact("From before", user_id=None)
     assert texts(memory, user_id=None) == ["From before"] and texts(memory) == []
     text, note = memory.context_with_note(None)
     assert "From before" in text and text == memory.get_context(None) and note is None
+    by_relevance = process(retrieval_relevance_enabled=True)
+    assert [fact["content"] for fact in by_relevance.search("before", user_id=None)] == ["From before"]
     assert (tmp_path / "files").exists() and db.rows() == {}
     memory.clear_memory(user_id=None)
     assert texts(memory, user_id=None) == [] and db.rows(MemoryClearingRow) == {}

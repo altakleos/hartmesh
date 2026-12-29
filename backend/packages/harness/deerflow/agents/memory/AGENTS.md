@@ -607,11 +607,12 @@ causes a retry. Token and character bounds, MMR, IDF scope and query extraction:
 [details](../../../../../docs/memory-guidance-details.md#relevance-aware-retrieval).
 
 `rank_items` and `nearest_items` in the same module rank many items, handed over in
-slices, over whole texts with accents folded; nothing calls them yet. `rank_items`
+slices, over whole texts with accents folded. `rank_items`
 keeps the scores and order of `rank_matching_facts`. The words of
 `deermem/core/common_words.py` are always left out by `nearest_items`, and by
 `rank_items` only on request (never in a search).
-A stored `words` value counts only with the `cutter` that made it.
+A stored `words` value counts only with the `cutter` that made it: raise `relevance._CUT`
+when `stored_words` gives anything else for a text.
 `deermem/core/choose.py` chooses a run's items from a memory too large for the prompt, and
 says when a conversation's copy of them is out of date. It stays pure
 (no store, clock or setting) and `max_tokens` holds for the finished text. Order, shares and

@@ -27,7 +27,7 @@ from typing import Any
 
 from .common_words import is_common_word
 from .prompt import _coerce_confidence, _count_tokens
-from .relevance import cut_words, cutter, fold, rank_items, stored_words
+from .relevance import RankItem, cut_words, cutter, fold, rank_items, stored_words
 from .word_runs import iter_word_runs
 
 #: How much of a long message is compared with the items: its first and its last characters.
@@ -317,7 +317,8 @@ class _Names:
         """How many parts of the names the item has."""
         found = sum(piece in item.text for piece in self._pieces)
         if self._words:
-            found += len(self._words.intersection(_words(item).split(" ")))
+            words = f" {_words(item)} "
+            found += sum(f" {part} " in words for part in self._words)
         found += sum(pattern.search(item.text) is not None for pattern in self._capitals.values())
         if self._scanned:
             found += len(self._scanned.intersection(fold(run) for _, run in iter_word_runs(item.text)))
@@ -387,6 +388,8 @@ class _Copy:
     def take_all(self, first: Sequence[Item], rest: Sequence[Item]) -> bool:
         """Take everything and say whether it fits. If not, this copy is of no further use."""
         items = (*first, *rest)
+        if sum(len(item.text) for item in items) > self.left * _CHARS_PER_TOKEN:
+            return False  # Known without counting a token of a large memory.
         left = self.left - sum(self._room.count(f"\n{heading}\n") for heading in {self._shares[self.share_of(item)].heading for item in items})
         for item in items:
             left -= self.cost(item)
@@ -499,6 +502,14 @@ def _apart(scored: list[tuple[float, Item]], weight: float, given: Callable[[Ite
         if given(item):
             others.append(own)
     yield from (item for _, item in scored[_COMPARED:])
+
+
+def search_items(items: Sequence[RankItem], query: str, *, relevance_weight: float, diversity_weight: float, limit: int) -> list[RankItem]:
+    """What a search by relevance finds: ``relevance.order_facts_for_query`` with whole texts, accents folded and stored words."""
+    fitting = {item.key: score for score, item in rank_items([items], query)} if relevance_weight > 0.0 else {}
+    scored = [(relevance_weight * fitting.get(item.key, 0.0) + (1.0 - relevance_weight) * _coerce_confidence(item.confidence), item) for item in items]
+    scored.sort(key=lambda entry: entry[0], reverse=True)
+    return list(islice(_apart(scored, diversity_weight), limit))
 
 
 def _is_guaranteed(item: Item, room: Room) -> bool:

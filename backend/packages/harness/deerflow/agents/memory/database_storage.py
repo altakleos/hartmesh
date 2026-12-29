@@ -47,7 +47,7 @@ from deerflow.agents.memory.item_storage import ItemStorage, accounts_of, import
 from deerflow.agents.memory.manager import MemoryManagerError, MemoryReader
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
-from deerflow.persistence import memory_items, memory_uses
+from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, read_now
 from deerflow.persistence.memory_item_fields import for_person, for_run
@@ -350,7 +350,11 @@ class DatabaseMemoryStorage(ItemStorage):
                 "deletedFactIds": [str(key) for key in change_set.get("deletes") or []],
             }
 
-        return self._admitted(store, agent_name, user_id, write=True, accounts=accounts_of(imported, learned))
+        applied = self._admitted(store, agent_name, user_id, write=True, accounts=accounts_of(imported, learned))
+        if imported and change_set.get("upserts"):
+            # Too many texts to cut them all in the change.
+            self._store_words(agent_name, user_id)
+        return applied
 
     @_of_somebody
     def save(self, memory_data: dict[str, Any], agent_name: str | None = None, *, user_id: str, expected_revision: int | None = None) -> bool:
@@ -452,7 +456,11 @@ class DatabaseMemoryStorage(ItemStorage):
         """The items a run's choice is made from."""
         memory = _memory(user_id, agent_name)
         cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.to_choose(memory, earlier=earlier)).all()))
-        return self._stored(memory.agent_name, rows, cleared, earlier=earlier)
+        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id)
+
+    def _store_words(self, agent_name: str | None, user_id: str) -> None:
+        pool = self._people.pool
+        memory_words.store_behind(pool, _memory(user_id, agent_name), lambda work, *, write: pool.write(work) if write else pool.read(work))
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[Any]]:
         """The mark of the last clearing, and those of *ids* that are still there and have not run out."""

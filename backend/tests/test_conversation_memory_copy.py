@@ -160,6 +160,9 @@ async def memory_row(shop):
 
 
 async def set_item(shop, id_, **values):
+    if "text" in values:
+        # As every write of a text: with its own words or none.
+        values = {"words": "", "cutter": "", **values}
     async with shop.sf() as session, session.begin():
         await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == id_).values(**values))
 

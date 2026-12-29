@@ -34,7 +34,7 @@ from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
 from deerflow.agents.memory.item_storage import ItemStorage, accounts_of, importing, origins_now
 from deerflow.agents.memory.removals import class_takes_names, takes_names
-from deerflow.persistence import memory_items, memory_uses
+from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances import memory_marks
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.memory_clearings import Clearing
@@ -490,6 +490,10 @@ class SqlMemoryStorage(ItemStorage):
         epoch, rows = self._call(write=False, in_session=read)
         return self._stored(self.scope.instance.id, rows, str(epoch), earlier=earlier)
 
+    def _store_words(self, _agent_name=None, _user_id=None):
+        loop = self.scope.owner_loop
+        memory_words.store_behind(loop, memory_items.of_bot(self.scope.instance.id), memory_words.on_loop(self.service.agents._sf, loop))
+
     def note_given(self, used, *, agent_name=None, user_id=None):
         self.service.note_given(self.scope, used)
 
@@ -537,7 +541,11 @@ class SqlMemoryStorage(ItemStorage):
             state = memory_items.document_without_items(row)
             return {"complete": False, **{key: state[key] for key in ("version", "revision", "lastUpdated")}, "upsertedFacts": stored, "deletedFactIds": list(change_set.get("deletes") or [])}
 
-        return self._call(write=True, in_session=apply, accounts=accounts_of(imported, learned))
+        applied = self._call(write=True, in_session=apply, accounts=accounts_of(imported, learned))
+        if imported and change_set.get("upserts"):
+            # Too many texts to cut them all in the change.
+            self._store_words()
+        return applied
 
     def save(self, memory_data, agent_name=None, *, user_id=None, expected_revision=None):
         current = self.load(agent_name, user_id=user_id)

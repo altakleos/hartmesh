@@ -223,7 +223,8 @@ corrected, deleted or has run out, or the memory is cleared or imported, the nex
 there brings the present text, whoever sends it. Facts learned since do not change an open
 conversation; a new one gets them. When a memory is too large for the prompt, a conversation
 is given the guaranteed categories, what fits the message, facts that name the people who
-write there, and then what was used last. What fits the message counts as used, once a day.
+write there, and then what was used last. A fact of a guaranteed category, such as a
+correction, and one that fits the message count as used when they are given, once a day.
 
 Automatic extraction skips exact duplicates at apply time.
 Legacy memory files are normalized when read or imported, including recoverable fact metadata, so older local data remains usable as the schema evolves. Frontend and backend normalization use confidence `0.5` when missing or invalid, default blank sources to `unknown`, and trim fact content. A stored confidence that cannot become a finite float, such as an unbounded JSON integer in a hand-edited file, also falls back to `0.5` instead of failing a memory read, import, prompt build or relevance ranking.
