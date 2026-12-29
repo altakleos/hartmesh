@@ -318,6 +318,27 @@ class RunLookups:
         message = self._piece(frame[0]) if isinstance(frame[0], AIMessageChunk) else self.take(frame[0])
         return frame if message is frame[0] else (message, frame[1])
 
+    def for_stream(self, frame: Any) -> Any:
+        """Mark ordinary argument fragments that a replay might read without their name."""
+        checked = self.live(frame)
+        if not isinstance(checked, tuple) or len(checked) != 2 or not isinstance(piece := checked[0], AIMessageChunk) or LOOKUPS_KEY in piece.additional_kwargs:
+            return checked
+
+        # The live filter already held back every possible lookup. Only the
+        # worker can vouch for what remains when the name came in another frame.
+        anonymous = False
+
+        def check(part):
+            nonlocal anonymous
+            if isinstance(part, dict) and _may_hold_arguments(part) and _possible_lookup_name(_plain(_name(part))) and _with_args(part, None) != part:
+                anonymous = True
+            return part
+
+        _over_calls(piece, lambda _: check)
+        if anonymous:
+            return piece.model_copy(update={"additional_kwargs": {**piece.additional_kwargs, LOOKUPS_KEY: []}}), checked[1]
+        return checked
+
     def _piece(self, piece: AIMessageChunk) -> AIMessageChunk:
         if not self._names:
             return self._marked_other(piece) if piece.tool_call_chunks else piece
@@ -627,6 +648,57 @@ def _joined(words: AIMessage, answer: AIMessage) -> AIMessage | None:
 # ── From before lookups were kept apart ───────────────────────────────────
 
 
+def _possible_lookup_name(name: str) -> bool:
+    # A replay can start with a suffix of the name, or with no name at all.
+    return any(name in tool for tool in _FIELDS)
+
+
+class ReplayCalls:
+    """Which positions of an older stream this reader knows are another tool's.
+
+    A cursor or eviction can leave only the arguments. Never infer a name from
+    their contents, or from a different answer or subgraph.
+    """
+
+    def __init__(self) -> None:
+        self._ordinary: dict[tuple[str, str, str, int | str], str] = {}
+
+    def quiet(self, event: str, value: Any) -> Any:
+        if event.split("|", 1)[0] not in ("messages", "messages-tuple"):
+            return value
+        pair = isinstance(value, (list, tuple)) and value
+        message = value[0] if pair else value
+        if not isinstance(message, dict) or message.get("type") != "AIMessageChunk" or LOOKUPS_KEY in (message.get("additional_kwargs") or {}):
+            return value
+
+        def start(place: str):
+            def change(part):
+                if not isinstance(part, dict):
+                    return part
+                name = _plain(_name(part))
+                index = part.get("index")
+                identity = part.get("call_id") or part.get("id")
+                position = index if isinstance(index, int) else identity
+                key = (event, message.get("id"), place, position)
+                identifiable = isinstance(position, (int, str)) and position != "" and isinstance(message.get("id"), str)
+                if not _possible_lookup_name(name):
+                    if identifiable and isinstance(identity, str) and identity:
+                        self._ordinary[key] = identity
+                    elif identifiable:
+                        self._ordinary.pop(key, None)
+                    return part
+                if identifiable:
+                    if not name and key in self._ordinary and (not identity or identity == self._ordinary[key]):
+                        return part
+                    self._ordinary.pop(key, None)
+                return _with_args(part, None) if _may_hold_arguments(part) or "extras" in part else part
+
+            return change
+
+        quiet = _over_calls(message, start)
+        return [quiet, *value[1:]] if pair else quiet
+
+
 def quiet_old_message(message: dict[str, Any]) -> dict[str, Any]:
     """A serialized message as people get it: a lookup saved by an earlier release says only that it was one.
 
@@ -639,7 +711,7 @@ def quiet_old_message(message: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(kwargs, dict) or LOOKUPS_KEY in kwargs or "content" not in message:
         return message
     kind = message.get("type")
-    if kind == "tool" and _plain(message.get("name")) in _FIELDS:
+    if kind in ("tool", "ToolMessageChunk") and _plain(message.get("name")) in _FIELDS:
         return {**message, "content": "", "artifact": None, "additional_kwargs": {**kwargs, LOOKUPS_KEY: _ids([message.get("tool_call_id")])}}
     calls = [*(message.get("tool_calls") or ()), *(message.get("invalid_tool_calls") or ())] if kind in ("ai", "AIMessageChunk") else []
     named = [call for call in calls if isinstance(call, dict) and _plain(call.get("name")) in _FIELDS]

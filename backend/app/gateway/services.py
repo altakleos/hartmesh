@@ -65,7 +65,7 @@ from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.interaction_policy import RunInteractionMode, resolve_run_interaction_policy
 from deerflow.agents.language import ui_locale
-from deerflow.agents.memory.lookups import LOOKUPS_KEY, quiet_old_lookups
+from deerflow.agents.memory.lookups import LOOKUPS_KEY, ReplayCalls, quiet_old_lookups
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY, _MEMORY_NOTE_KEY, _REMINDER_DATE_KEY
 from deerflow.agents.middlewares.input_sanitization_middleware import frame_untrusted_text
 from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY
@@ -4666,6 +4666,7 @@ async def sse_consumer(
     expired_heartbeat_seen = False
     stream_entry_seen = False
     reader = OpenStream.of_request(request)
+    calls = ReplayCalls()
     try:
         async for entry in bridge.subscribe(record.run_id, last_event_id=last_event_id):
             # Turned off or signed out meanwhile: seen at the next entry, a heartbeat at the latest.
@@ -4714,7 +4715,7 @@ async def sse_consumer(
             stream_entry_seen = True
             mark_first_stream_text(record.run_id, entry.event, entry.data)
             # A retained frame from an older worker can still carry past lookups and failed calls.
-            data = quiet_old_lookups(entry.data)
+            data = quiet_old_lookups(calls.quiet(entry.event, entry.data))
             if not administrator:
                 data = person_view_of_messages(data, custom_event=entry.event.split("|", 1)[0] == "custom")
             yield format_sse(entry.event, data, event_id=entry.id or None)

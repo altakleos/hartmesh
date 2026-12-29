@@ -449,7 +449,9 @@ async def test_the_live_pieces_name_the_call_once(place):
         await place.run(Scripted(steps=[LOOK, USE, ANSWER]))
     frames = [payload[0] for event, payload in place.bridge.published if event == "messages"]
     marked = [frame for frame in frames if frame.get("type") == "AIMessageChunk" and LOOKUPS_KEY in frame["additional_kwargs"]]
-    assert [frame["additional_kwargs"][LOOKUPS_KEY] for frame in marked] == [["call-1"]]
+    # The lookup is announced once. Both unnamed pieces of jot's arguments
+    # identify themselves as ordinary calls even if replay skips their name.
+    assert [(frame["id"], frame["additional_kwargs"][LOOKUPS_KEY]) for frame in marked] == [("answer-0", ["call-1"]), ("answer-1", []), ("answer-1", [])]
     others = [chunk["args"] for frame in frames for chunk in frame.get("tool_call_chunks") or () if chunk["index"] == 0 and frame["id"] == "answer-1"]
     assert json.loads("".join(others)) == {"text": "pepper"}
 
