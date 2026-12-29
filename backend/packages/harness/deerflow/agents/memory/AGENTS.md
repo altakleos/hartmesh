@@ -243,26 +243,9 @@ fields and keep fact migration validation strict. Replacement imports reject
 invalid fact containers or unusable content before normalization or storage
 access; recoverable metadata may default, but malformed facts never mean clear.
 
-Run the proactive migration from `backend/`:
-
-```bash
-PYTHONPATH=. python scripts/migrate_memory_markdown.py --all-users --dry-run
-```
-
-Remove `--dry-run` to migrate.
-Use repeated `--user-id` options for exact source identities.
-Use `--storage-path` for a non-default DeerMem root.
-The command is idempotent and continues after per-user failures.
-It returns a nonzero status when any user fails.
-
-The older isolation migration remains available:
-
-```bash
-PYTHONPATH=. python scripts/migrate_user_isolation.py --dry-run
-```
-
-It assigns legacy `memory.json`, `agents/`, `skills/`, and the global `USER.md`
-to `--user-id` (default `default`); `threads/` go to their `threads_meta` owner.
+Run it ahead of time from `backend/` with `scripts/migrate_memory_markdown.py`
+(needs `--all-users` or `--user-id`; try `--dry-run` first); the older isolation migration is
+`scripts/migrate_user_isolation.py`: [commands and options](../../../../../docs/memory-guidance-details.md#migration-commands).
 
 #### Retrieval
 
@@ -274,20 +257,12 @@ failures to the caller so it can search the canonical facts for the same
 user, agent and category. Log the strategy, counts or exception class only.
 Parser and adapter exceptions can contain private search terms.
 
-FTS5 scores all SQL-filtered matches before selecting composite `top_k`.
-Do not pre-limit by BM25 alone. A streaming heap bounds retained Python
-rows, not SQLite ranking work.
-
-The SQLite index is rebuildable derived data below `retrieval_index_path`
-(empty = `{storage_path}/.retrieval`; relative resolves against `storage_path`;
-`paths.retrieval_index_directory` is the one resolver). Instances sharing
-`storage_path` keep it instance-local: SQLite WAL is unsupported on network
-filesystems, and the full rebuild and one-shot corruption recovery touch only
-that local index. `deps._validate_memory_retrieval_index` warns when a declared
-multi-instance deployment leaves it inside `storage_path`.
-Chinese tokenization uses `jieba` only with the `memory-zh` extra.
-Malformed facts are logged and skipped during rebuild.
-A fatal rebuild failure keeps lazy retry active.
+Do not pre-limit FTS5 matches by BM25 alone before selecting composite `top_k`.
+The SQLite index is rebuildable derived data: resolve its directory only with
+`paths.retrieval_index_directory` and keep it instance-local, because SQLite WAL is
+unsupported on network filesystems. Malformed facts are logged and skipped during
+rebuild, and a fatal rebuild failure keeps lazy retry active:
+[details](../../../../../docs/memory-guidance-details.md#retrieval-index-and-ranking).
 
 Storage sends adapter updates after it releases durable locks.
 Adapter failures mark the scope dirty.
@@ -550,69 +525,24 @@ Keep these cross-component constraints in sync:
 
 #### Write-side near-duplicate fact gate (opt-in)
 
-`fact_dedup_enabled` / `fact_dedup_similarity_threshold` implement the
-write-side counterpart to relevance-aware retrieval (issue #5252): a proposed
-NEW fact that paraphrases an existing same-category fact merges into it
-(existing id/content/createdAt kept, confidence raised to the maximum, source
-refreshed only when confidence increases) instead of being appended, and one `facts_merged_dedup` metric
-increment records the merge. The similarity is deterministic and network-free
-(bounded token-Jaccard via the updater-local tokenizer). Exact-content
-duplicates keep going through the existing content-key check; targeted updates
-by fact id are untouched.
-
-Paired replacement proposals bypass near-dedup so their content remains
-available to the post-capacity replacement check. Any ID proposed for normal
-or stale removal is excluded from merge targets, even if a removal guard or
-cap retains it. Scope, confidence, exact-content, and capacity gates still
-apply; dedup never authorizes a removal or supplies a confirmation signal.
-Latin words and CJK bigrams both participate in mixed-script similarity.
-Whitespace-separated CJK runs retain adjacent-character ordering.
-INFO logs identify the target and proposal index without memory content and
-explicitly describe a proposed merge, not a completed persistence audit.
+`fact_dedup_enabled` merges a proposed new fact that paraphrases an existing
+same-category fact into it instead of appending it. Keep the similarity
+deterministic and network-free. Replacement proposals bypass the gate, IDs proposed
+for removal are never merge targets, and dedup never authorizes a removal or
+supplies a confirmation signal. Log no memory content:
+[details](../../../../../docs/memory-guidance-details.md#write-side-near-duplicate-fact-gate).
 
 #### Relevance-aware retrieval (opt-in)
 
-The deterministic lexical strategy behind issue #4495 lives in
-`deermem/core/relevance.py` (token overlap + idf weights + confidence blend +
-greedy MMR diversity). It never touches the persisted memory format and never
-runs by default.
-
-- `retrieval_relevance_enabled: true` opts in. `memory_search` then ranks every
-  fact in scope (not only literal substring matches) and prompt injection ranks
-  facts against the current query before the token-budget selection.
-  This takes precedence over `retrieval_adapter`: search bypasses FTS5/custom
-  retrieval, while adapter indexing and warm-up remain configured.
-- Ranking reads at most 4096 characters and 128 tokens per query/fact. The
-  no-jieba fallback emits both Latin words and CJK bigrams, including mixed text.
-  With jieba, tokens without a letter or digit (punctuation) are dropped, as in
-  the fallback, so they neither match nor use the 128-token budget.
-  `DeerMem.warm()` initializes optional jieba before serving requests, even
-  with character-based token counting. Invalid/missing confidence defaults to 0.
-- Search stops MMR after `top_k` picks. Injection diversifies guaranteed and
-  regular pools independently and lazily, stopping when each token budget is
-  exhausted; it never truncates candidates before the guaranteed partition.
-  MMR caches token sets and incrementally updates maximum similarity penalties.
-- `retrieval_relevance_weight` blends lexical relevance with confidence;
-  `retrieval_diversity_weight` demotes near-duplicate facts. Defaults preserve
-  legacy ordering. Relevance is distinct-query-token IDF coverage; repeated
-  content cannot replace missing terms or saturate a partial match.
-  Prefix matching requires one complete token to prefix the other; a shared
-  four-character bucket alone is not a match (Postman is not PostgreSQL).
-- DeerMem injection builds IDF once from the selected user/agent fact scope,
-  before guaranteed/regular partitioning, using the same bounded tokenizer as
-  search. No IDF work runs without an active lexical query. Category-filtered
-  search uses its filtered corpus; budgets and separate diversity pools can
-  still produce different final selections. No IDF cache crosses calls/scopes.
-- The current-turn query flows from `DynamicContextMiddleware` (bounded,
-  user-message text) through the optional `query` keyword on
-  `MemoryManager.get_context` / `aget_context`. Shared signature inspection
-  omits `query` when it is `None` or the backend is old/uninspectable, preserving
-  forwarding wrappers' absent-hint contract; backend errors never cause retries.
-  Query extraction prefers preserved `original_user_content` before applying
-  the character cap, so upload descriptions never displace the user's request.
-  Attachment-only messages with an empty preserved request stay query-less.
-- Ranking must be deterministic, network-free, and mutation-free: caller-owned
-  fact dicts are read-only inputs.
+`retrieval_relevance_enabled: true` opts in to the lexical ranking in
+`deermem/core/relevance.py`, for `memory_search` (which then bypasses
+`retrieval_adapter` for search) and prompt injection. Ranking must stay
+deterministic, network-free and mutation-free (caller-owned fact dicts are
+read-only), never touches the stored memory format, and its defaults preserve
+legacy ordering. The `query` keyword of `get_context` / `aget_context` is omitted
+when it is `None` or the backend does not accept it, and a backend error never
+causes a retry. Token and character bounds, MMR, IDF scope and query extraction:
+[details](../../../../../docs/memory-guidance-details.md#relevance-aware-retrieval).
 
 Legacy fact normalization in DeerMem and `frontend/src/core/memory/import-memory.ts` uses neutral confidence `0.5` for missing or invalid values, clamps finite confidence to `[0, 1]`, trims content, and defaults blank or missing sources to `unknown`. Keep these compatibility defaults aligned.
 
@@ -624,126 +554,33 @@ memory was cleared of one, it stores nothing and learns the rest anew.
 
 #### Extraction cost gate and model hints (opt-in)
 
-`memory.prescreen` and `memory.signal_classification` are host slots wired into
-DeerMem through one injected `judge` hook (`judge(context) -> verdict`; a plain
-mapping in, so the vendored backend imports no host judging types, exactly like
-`extraction_callback`). Both default to `off`, and `off` resolves no class path,
-constructs nothing and validates no credentials, so an unconfigured deployment
-behaves exactly as before. Each `mode` accepts the quoted spelling
-(`mode: "off"`) and the unquoted one a hand-edit tends to type (`mode: off`, which
-YAML parses as a boolean and both fields normalize back to `off`) — a rollback to
-off must load rather than fail the reload and leave the previous judge running.
+`memory.prescreen` and `memory.signal_classification` reach DeerMem through one
+injected `judge` hook; keep host judging types out of the vendored backend. Both
+default to `off`, which constructs nothing. Before changing either, read
+[the full invariants](../../../../../docs/memory-guidance-details.md#extraction-cost-gate-and-model-hints). The rules:
 
-- The pre-screen is a **cost gate, never a safety boundary**. It gates no
-  execution and no write; it only decides whether the extraction call is worth
-  paying for. Every failure direction is extraction: error, timeout, unusable
-  response, missing verdict, provider exception, or an over-limit batch extract
-  as usual. A judge failure is logged and treated as "no opinion" — judging can
-  never lose a memory, and it can never block one either.
-- **`max_state_chars` is a character count of the judged text, per side, and
-  nothing is truncated to fit.** The judged text is exactly
-  `format_conversation_for_update`'s output (including its own head/tail
-  retention for long single messages); over a side's limit that side falls back,
-  and each side enforces its own limit. The shared client counts UTF-8 bytes
-  (`wire_size`) but replaces no consumer's limit (shared-client design §2.4): a
-  byte count would trip the fallback three times early on CJK text.
-- **A judging-config edit is hot-reloaded onto the cached manager.** The manager
-  singleton (and its judge) is built once, but `memory.prescreen` /
-  `memory.signal_classification` are documented as hot-reloadable
-  (config/AGENTS.md "Config Hot-Reload Boundary"). `get_memory_manager()` rebuilds
-  and re-injects the judge through `MemoryManager.refresh_judge` when either
-  slot's config changes, so `enforce` → `off` stops skipping extraction and
-  sending conversation text to the provider, and `off` → `shadow` starts
-  recording, without a restart. The invalidating signature covers the shared
-  top-level `typesafe:` connection block and each enabled side's *resolved*
-  connection identity (including the credential's fingerprint), so a judged side
-  that inherits its endpoint, model, credential, or deadlines from that block
-  picks up an edit there, and a rotated credential invalidates the judge, without
-  a slot edit. A config that cannot build a judge is logged and leaves the
-  previous judge in place, recorded so the rebuild is not retried on every call.
-  Publication is serialized on the manager lock and **revalidates the config
-  generation** before installing: a judge built just before a rollback
-  (`enforce` → `off`) is dropped rather than landing after it, so queued batches
-  cannot keep judging against a superseded mode.
-- **The combined request's cache is consulted before eligibility narrows the
-  question set, and it is keyed by the *full* logical question set** (signal
-  classification design §2.2.3 / §2.2.6). A round in which only one side is still
-  eligible — L3, L8, or an over-limit side — reuses the answers already bucketed
-  for that digest instead of re-asking them, so `mode` and phase-A eligibility
-  never change what a cache hit already answers.
-- **A partially answered bucket is not a hit.** Entries hold a per-question
-  answer mapping, and consumption is per question, never per side (S18): an
-  answer missing or malformed in a response falls back for that question this
-  round and is asked again on the next request with the same digest, while the
-  other direction in the same response is cached and consumed as usual. Coverage
-  is attributed per answer, not per round: a side's `cached` flag (and the model
-  it reports) reflects the answers it actually consumed, so a verdict reused from
-  the bucket stays a cache hit even when the round fetched the other side's
-  questions — otherwise the shadow evaluation counts it as a second network
-  sample and inflates the confidence-bound denominator. The bucket also keeps the
-  served model **per answer**, so filling it with a newer model does not
-  re-attribute an answer it already held: a later full cache hit still audits each
-  verdict under the model that produced it, and a retry that validates no answer
-  reports the cached answer's model rather than the empty response's.
-- **An enabled side always leaves a record, including when it cannot judge.**
-  The judge emits the `prescreen` / `signal_classification` payload with a
-  `fallback_reason` for every round in which a side is enabled, so the
-  pre-screening design §5 "local fallbacks" population (L3 / L4 / L5 / L7 / L8 or
-  a failure fallback) is countable from the records. A round with no record at
-  all now means no side was enabled (or the drain path forbade judging) — not
-  "every enabled side was ineligible".
-- **A failed request is `request_failed`, never `no_verdict`.** The two are
-  separate populations: an unreachable endpoint (transport, non-200, unusable or
-  unbounded body, deadline) must not read as "the provider answered with nothing
-  usable". The adapters' `decide()` therefore *propagates* `TypeSafeError` instead of
-  swallowing it, the coordinator records the reason and logs a warning, and the
-  updater still extracts as usual. `no_verdict` is reserved for a question-level
-  failure — the envelope arrived, this side's answer did not. Only a side that
-  actually asked can report `request_failed`; an ineligible one keeps its own reason
-  (L3 / L5 / L7 / L8) even when the round's request failed.
-- **Only `enforce` + `skip` changes persistence:** it drops the extraction call
-  and **advances the watermark**, consuming the batch as "nothing durable here",
-  and emits a `prescreen` record with the digest. `shadow` records and extracts as
-  usual; the watermark advance on extraction success is unchanged.
-- Batches excluded from judging, in this order: no judge injected (L1),
-  `bypass_watermark` (emergency flush), the shutdown drain (`judge=False`),
-  non-empty **deterministic** `detect_signals` anywhere in the batch (L3 — the
-  whole post-watermark feed is scanned for this veto, because a skip consumes all
-  of it; the extraction hint keeps `detect_signals`' default 6-message window), and
-  `staleness_review_enabled` / `consolidation_enabled` (L8 — a skip would also
-  skip that batch's maintenance review). Note the shipped default
-  `staleness_review_enabled: true` therefore makes the pre-screen inert until an
-  operator turns it off; that is the intended conservative Phase 1 policy.
-- Model and lexical signal hints never establish intent or authorize a confirmation. They only add a generic reminder to inspect full context; a hint may veto a pre-screen skip but cannot cause one. Weakening hints never drive deletion or demotion.
-- **Online `hints` is a separate gate from the pre-screen evaluation below.** The
-  signal-classification design §6 requires its own independently human-reviewed
-  dataset, a pre-registered δ with per-stratum sample sizes for
-  non-inferiority/superiority, and a `veto_recovered_facts` benefit reading.
-  `eval_memory_prescreen.py` measures none of those and does not stand in for that
-  dataset, so passing its gates approves `enforce` only; `hints` stays off or
-  `shadow` until the §6 evidence exists.
-- `mutations_accepted` is counted at the real apply sites (accepted new facts,
-  accepted removals and accepted consolidations) and is the
-  definition of "worth remembering": a batch whose only effect was a summary
-  rewrite counts zero, so a skip that dropped it is not a missed memory. A new
-  fact counts only if it survives capacity enforcement (and any consolidation
-  that consumes it as a source); a near-duplicate merge counts only when it
-  actually raised the target's confidence (a no-op restatement changes nothing)
-  and the target survives (matched by id, or by identity for legacy id-less
-  facts); a removal counts only for an id that actually existed. Extraction distinguishes transient thread uploads from durable user preferences by context, not by deleting sentences containing upload words. The counter is published
-  only after persistence succeeds: a failed apply (rejected commit, storage
-  error) omits it, so the evaluation censors that record as a missing sample
-  rather than reading it as a lost memory.
-- **`enforce` stays gated by the shadow evaluation, and the evaluation's gates
-  read evidence, not counts alone.** `scripts/eval_memory_prescreen.py` needs
-  ≥200 reviewed skips *that the review confirms were none worth remembering* (a
-  reviewed skip found worth remembering fails gate 3), and recorded savings
-  evidence — saved calls, their tokens, p50/p95 verdict latency, and the
-  mandatory no-network baseline on the same records. Missing any of that is
-  `INSUFFICIENT`, never a pass; the exit code is the verdict.
-- Signal classification is not admission control and not a write path: it never
-  participates in queue admission, never alters `ConversationContext.signals` or
-  the union merge, and neither hook touches the journal or the Gateway API.
+- The pre-screen is a cost gate, never a safety boundary. Every failure extracts as
+  usual, and nothing is truncated to fit `max_state_chars` (characters, per side).
+- Only `enforce` + `skip` changes persistence: no extraction call, and the watermark
+  advances. An active project memory pool vetoes the skip, and so may a model hint
+  (`signal_classification.mode: hints`).
+- Never judged: no judge, emergency flush (`bypass_watermark`), shutdown drain.
+  The pre-screen also stands aside for a deterministic signal anywhere in the batch
+  and while staleness review (on by default) or consolidation is enabled.
+- A config edit is hot-reloaded onto the cached manager; a config that cannot build a
+  judge leaves the previous one in place.
+- Cache answers per question under the full question set: a partial bucket is not a
+  hit, and `cached` and the model are attributed per answer.
+- Every round with an enabled side leaves a record, except the shutdown drain (no hook
+  is passed) and a round whose judge hook raises. A failed request is
+  `request_failed`, never `no_verdict`.
+- Signal hints (model or lexical) never establish intent or authorize a confirmation,
+  and never cause a skip, only veto one. Weakening hints never drive deletion or demotion. Signal
+  classification is neither admission control nor a write path.
+- `hints` needs its own reviewed evidence; passing the pre-screen evaluation
+  (`scripts/eval_memory_prescreen.py`) approves `enforce` only.
+- `mutations_accepted` counts only changes that survive at the apply sites, and is
+  published only after persistence succeeds.
 
 ## Persistent instance scope
 
