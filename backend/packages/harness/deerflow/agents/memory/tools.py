@@ -29,7 +29,7 @@ from pydantic import ValidationError
 
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.lookups import run_lookups
-from deerflow.agents.memory.manager import MemoryReadError
+from deerflow.agents.memory.manager import MemoryManager, MemoryReadError
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
 
@@ -61,6 +61,16 @@ def _resolve_scope(runtime: Runtime | None = None) -> tuple[str | None, str]:
     if isinstance(context, dict) and context.get("agent_name"):
         agent_name = str(context["agent_name"])
     return agent_name, resolve_runtime_user_id(runtime)
+
+
+def _of_run(runtime: Runtime, **whose: Any) -> MemoryManager:
+    """``reach.for_run_sync``; ``MemoryReadError`` while the backend cannot be built."""
+    try:
+        return reach.for_run_sync(runtime, **whose)
+    except Exception as error:
+        if not reach.unbuilt(error):
+            raise
+        raise MemoryReadError(_UNREADABLE) from None
 
 
 def _memory_content_key(content: str) -> str:
@@ -130,7 +140,7 @@ def memory_search_tool(
 def _search(runtime: Runtime, *, query: str, category: str | None, limit: int) -> str:
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        results = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name).search(
+        results = _of_run(runtime, user_id=user_id, agent_name=agent_name).search(
             query[:_QUESTION_CHARS],
             top_k=limit,
             user_id=user_id,
@@ -163,7 +173,7 @@ def memory_get_tool(runtime: Runtime, fact_id: str) -> str:
 def _get(runtime: Runtime, *, fact_id: str) -> str:
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name)
+        manager = _of_run(runtime, user_id=user_id, agent_name=agent_name)
         if agent_name is not None and not reach.manages_one_agent(manager):
             return json.dumps({"error": f"memory backend {type(manager).__name__} does not support agent-scoped memory reads"})
         try:
@@ -213,7 +223,7 @@ def memory_add_tool(
         if not normalized_content:
             return json.dumps({"error": "empty content"})
         content_key = _memory_content_key(normalized_content)
-        manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name, write=True)
+        manager = _of_run(runtime, user_id=user_id, agent_name=agent_name, write=True)
         existing_facts = manager.get_memory(agent_name=agent_name, user_id=user_id).get("facts", [])
         # Fast-path duplicate rejection to spare a write attempt in the common
         # case. The authoritative check lives in the backend's create critical
@@ -283,7 +293,7 @@ def memory_update_tool(
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name, write=True)
+        manager = _of_run(runtime, user_id=user_id, agent_name=agent_name, write=True)
         try:
             manager.update_fact(
                 fact_id,
@@ -300,6 +310,8 @@ def memory_update_tool(
         return json.dumps({"error": f"Fact not found: {fact_id}"})
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
+    except MemoryReadError:
+        return json.dumps({"error": _UNREADABLE})
     except Exception as exc:
         logger.exception("memory_update_tool failed")
         return json.dumps({"error": str(exc)})
@@ -321,7 +333,7 @@ def memory_delete_tool(runtime: Runtime, fact_id: str) -> str:
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name, write=True)
+        manager = _of_run(runtime, user_id=user_id, agent_name=agent_name, write=True)
         try:
             manager.delete_fact(fact_id, agent_name=agent_name, user_id=user_id)
         except NotImplementedError:
@@ -331,6 +343,8 @@ def memory_delete_tool(runtime: Runtime, fact_id: str) -> str:
         return json.dumps({"error": f"Fact not found: {fact_id}"})
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
+    except MemoryReadError:
+        return json.dumps({"error": _UNREADABLE})
     except Exception as exc:
         logger.exception("memory_delete_tool failed")
         return json.dumps({"error": str(exc)})

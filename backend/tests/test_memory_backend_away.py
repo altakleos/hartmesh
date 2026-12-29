@@ -1,8 +1,10 @@
 """A memory backend that cannot be built costs no reply, and reading answers as after a failed read."""
 
+import json
 import logging
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -20,7 +22,7 @@ from test_agent_instances import instances as instances
 from app.gateway.routers import memory as memory_routes
 from deerflow.agents import memory
 from deerflow.agents.lead_agent.prompt import _get_memory_context
-from deerflow.agents.memory import get_memory_manager, reset_memory_manager
+from deerflow.agents.memory import get_memory_manager, reset_memory_manager, tools
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.mem0.client import Mem0Client
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
@@ -199,3 +201,26 @@ async def test_a_synths_memory_answers_503_while_the_backend_cannot_be_built(mem
             assert (response.status_code, response.json()) == (503, {"detail": "The memory could not be read. Try again later."})
         cleared = await client.delete(base)
         assert (cleared.status_code, cleared.json()) == (500, {"detail": "Failed to clear memory data."})
+
+
+@pytest.mark.parametrize(
+    ("tool", "given"),
+    [
+        (tools.memory_search_tool, {"query": SAID}),
+        (tools.memory_get_tool, {"fact_id": "f1"}),
+        (tools.memory_add_tool, {"content": SAID}),
+        (tools.memory_update_tool, {"fact_id": "f1", "content": SAID}),
+        (tools.memory_delete_tool, {"fact_id": "f1"}),
+    ],
+    ids=lambda value: getattr(value, "name", ""),
+)
+def test_a_memory_tool_gives_the_fixed_text_while_the_backend_cannot_be_built(mem0, caplog, tool, given):
+    mem0.down = True
+    runtime = SimpleNamespace(context={"user_id": "alice"}, tool_call_id="c1", state={})
+    with caplog.at_level(logging.WARNING):
+        answer = tool.func(runtime=runtime, **given)
+    assert json.loads(answer) == {"error": "The memory could not be read."}
+    said = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert said[0].getMessage() == UNBUILT
+    assert [record.exc_info for record in said] == [None] * len(said)
+    assert "500" not in caplog.text and SAID not in caplog.text
