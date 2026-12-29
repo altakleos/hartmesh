@@ -217,6 +217,26 @@ async def test_what_two_people_say_is_in_one_memory_with_who_said_it(pottery, ki
     assert len(kept) == 4 and pottery.service.everything() == set(kept)
 
 
+async def test_whoever_only_reads_gets_a_memory_that_cannot_be_written(pottery, monkeypatch):
+    await pottery.use(INVENTED)
+    given, bind = [], type(pottery.backend()).bind
+
+    def noted(self, *, write, read):
+        given.append((write, read))
+        return bind(self, write=write, read=read)
+
+    monkeypatch.setattr(type(pottery.backend()), "bind", noted)
+    name = InstanceMemoryName(pottery.synth.id, 1)
+    runtime = await pottery.run(BOB)
+    for use in (lambda: pottery.prompt(runtime), lambda: pottery.tool(runtime, tools.memory_search_tool, GLAZE), lambda: pottery.ask("GET"), lambda: pottery.ask("GET", "/export")):
+        given.clear()
+        await use()
+        assert given == [(None, (name,))]
+    given.clear()
+    await pottery.hand_over(runtime, GLAZE)
+    assert given == [(name, (name,))]
+
+
 @both
 async def test_a_synth_keeps_its_memory_under_another_name_and_another_owner(pottery, kind):
     await pottery.use(kind)
@@ -318,6 +338,15 @@ async def test_whoever_may_not_use_the_memory_reads_and_writes_nothing_of_it(pot
         except (AgentDenied, NotImplementedError):
             assert change is not _memory_off
     assert pottery.service.calls == before
+
+
+async def test_a_refusal_is_no_failed_read_also_where_a_failed_read_ends_the_run(pottery):
+    await pottery.use(MEM0, failure_policy={"read": "fail_closed"})
+    await pottery.tell(GLAZE)
+    runtime = await pottery.run(BOB)
+    assert GLAZE in await pottery.prompt(runtime)
+    await _paused(pottery, runtime)
+    assert await pottery.prompt(runtime) == ""
 
 
 async def test_a_synth_whose_memory_is_switched_off_has_none(pottery):

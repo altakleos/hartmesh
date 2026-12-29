@@ -23,6 +23,7 @@ from langchain_core.messages import BaseMessage
 from sqlalchemy.exc import SQLAlchemyError
 
 from deerflow.agent_instances import owner_gate
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
@@ -93,6 +94,8 @@ def for_run_sync(runtime: Any = None, *, user_id: str, agent_name: str | None = 
     """
     try:
         manager = _of_run(runtime)
+    except AgentDenied:
+        raise  # A refusal, though its class makes it an OSError too.
     except (SQLAlchemyError, OSError) as error:
         if (execution_of(runtime) is None and host.current_memory_execution() is None) or not installation_takes_names():
             raise

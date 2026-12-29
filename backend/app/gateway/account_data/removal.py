@@ -31,7 +31,8 @@ from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import retrieval_index_directory
 from deerflow.agents.memory.backends.deermem.deermem.core.retrieval import forget_user
-from deerflow.agents.memory.manager import MemoryManager, MemoryName, resolve_deermem_storage_path
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryName, resolve_deermem_storage_path
+from deerflow.agents.memory.names import memory_text
 from deerflow.agents.memory.reach import backend_of_people
 from deerflow.agents.memory.removals import remove_from, takes_names
 from deerflow.config.memory_config import get_memory_config
@@ -273,7 +274,20 @@ class Removal:
         async with self._sf() as session:
             for synth in await instance_names_left(session, account_id):
                 every += instance_names(synth.instance_id, synth.number)
-        names = [name for name in every if name not in removed]
+        names, unusable = [], set()
+        for name in every:
+            if name in removed:
+                continue
+            try:
+                memory_text(name)
+            except ValueError:
+                # The service never got it, and it would hold up all the others for ever.
+                unusable.add(name.instance_id if isinstance(name, InstanceMemoryName) else name.agent_name)
+                removed.add(name)
+            else:
+                names.append(name)
+        if unusable:
+            logger.warning("Nothing is asked of the memory service for what is noted of account %s under %s: that names no memory", account_id, ", ".join(sorted(map(repr, unusable))))
         left = await remove_from(manager, names)
         removed.update(set(names) - set(left))
         if not left:

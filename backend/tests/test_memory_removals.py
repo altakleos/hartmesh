@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 from _named_memory_backend import NamedMemoryBackend
+from sqlalchemy import func, select
+from support.account_data import KEPT
 from test_account_goes_completely import _delete, company
 from test_chat_goes_completely import copies as copies
 from test_chat_goes_completely import lived_in_postgres as lived_in_postgres
@@ -19,10 +21,10 @@ from app.gateway.account_data import removal
 from deerflow.agents.memory import removals
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMemoryStorage
-from deerflow.agents.memory.manager import PersonMemoryName
+from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 from deerflow.agents.memory.names import memory_text
 from deerflow.config.memory_config import MemoryConfig
-from deerflow.persistence.memory_clearings import MemoryClearings
+from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearings
 
 OLD, NEW, OTHER = PersonMemoryName("ann", None, 0), PersonMemoryName("ann", None, 1), PersonMemoryName("ann", "helper", 0)
 
@@ -166,6 +168,27 @@ def test_an_accounts_removal_asks_for_every_name_until_none_is_left(copies, tmp_
 
     with caplog.at_level(logging.WARNING, removal.__name__):
         asyncio.run(body())
+
+
+def test_a_row_that_names_no_memory_does_not_hold_up_an_accounts_removal(copies, tmp_path, monkeypatch, caplog):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            backend = NamedMemoryBackend()
+            made.memory = backend
+            async with made.sf() as session, session.begin():
+                session.add_all([InstanceMemoryNameLeftRow(account_id="ann", instance_id="no\nid", epoch=2), InstanceMemoryNameLeftRow(account_id="ann", instance_id="b" * 32, epoch=2)])
+            synths = [InstanceMemoryName(synth, number) for synth in (KEPT["s-ann"], "b" * 32) for number in (1, 2)]
+            keep(backend, *synths, OLD, PersonMemoryName("ben"))
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            assert set(backend.store.kept) == {"ben"}
+            async with made.sf() as session:
+                assert await session.scalar(select(func.count()).select_from(InstanceMemoryNameLeftRow).where(InstanceMemoryNameLeftRow.account_id == "ann")) == 0
+
+    with caplog.at_level(logging.WARNING, removal.__name__):
+        asyncio.run(body())
+    assert r"'no\nid'" in caplog.text and "ValueError" not in caplog.text
 
 
 def test_an_accounts_removal_holds_no_thread_of_the_file_pool(copies, tmp_path, monkeypatch):
