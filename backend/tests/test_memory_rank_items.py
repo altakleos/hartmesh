@@ -302,3 +302,13 @@ def test_nearest_is_the_order_of_rank_items_for_one_message(segmenter):
         message = _sentence(rng, "mixed", 10)
         expected = [item.key for _, item in rank_items([items], message, without_common=True, limit=150)]
         assert [item.key for item in nearest_items([items], [message])] == expected
+
+
+def test_nearest_takes_from_the_list_rank_items_gives_for_each_message(segmenter):
+    rng = random.Random("turns")
+    items = [_stored(number, _sentence(rng, "mixed", rng.randint(1, 12)), rng.choice([0.2, 0.8])) for number in range(200)]
+    for _ in range(20):
+        messages = [_question(rng, "mixed", [item.text for item in items]) for _ in range(rng.randint(2, 8))]
+        lists = [_keys(rank_items([items], message, without_common=True, limit=40)) for message in reversed(messages)]
+        turns = dict.fromkeys(one[place] for place in range(40) for one in lists if place < len(one))
+        assert [item.key for item in nearest_items([items], messages, limit=40)] == list(turns)[:40]
