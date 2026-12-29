@@ -59,6 +59,7 @@ class ImportingRemote(RemoteMemory):
 
 
 both = pytest.mark.parametrize("kind", ["deermem", "remote"])
+every = pytest.mark.parametrize("kind", ["deermem", "database", "remote"])
 
 
 def ready(home):
@@ -96,8 +97,9 @@ def on_loop(home, coroutine):
 
 
 async def records(home):
+    """How many clearings are on record, and how many changes are under way. A row without a time only holds a name."""
     async with home.sf() as session:
-        return [await session.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in ("memory_clearings", "memory_clearings_pending")]
+        return [await session.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in ("memory_clearings WHERE cleared_at IS NOT NULL OR main_cleared_at IS NOT NULL", "memory_clearings_pending")]
 
 
 async def until_under_way(home):
@@ -108,7 +110,7 @@ async def until_under_way(home):
 # --- an import ---------------------------------------------------------------------------------
 
 
-@both
+@every
 @pytest.mark.parametrize("agent", [None, "Helper"], ids=["main-chat", "one-agent"])
 @pytest.mark.parametrize("then", ["goes-on", "restarts", "is-compacted"])
 def test_what_was_said_before_an_import_is_not_learned_and_what_comes_after_is(at_home, kind, agent, then):
@@ -131,7 +133,7 @@ def test_what_was_said_before_an_import_is_not_learned_and_what_comes_after_is(a
     at_home(body, kind)
 
 
-@both
+@every
 def test_an_import_into_one_agent_leaves_the_others_and_the_main_chat_learning(at_home, kind):
     async def body(home):
         ready(home)
@@ -325,6 +327,15 @@ def test_a_refused_import_leaves_no_record_and_a_save_that_came_in_between_is_ma
     at_home(body, kind)
 
 
+def test_a_memory_in_the_database_records_its_import_itself(at_home):
+    async def body(home):
+        with patch.object(MemoryClearings, "begin", side_effect=AssertionError("recorded twice")):
+            await import_into(home, NEOVIM, agent_name="helper")
+        assert await records(home) == [1, 0] and await home.remembered("helper") == {NEOVIM}
+
+    at_home(body, "database")
+
+
 def test_a_backend_that_cannot_import_is_not_asked_and_nothing_is_begun(at_home):
     async def body(home):
         with patch.object(MemoryClearings, "begin", side_effect=AssertionError("nothing to record")), pytest.raises(HTTPException) as refused:
@@ -348,7 +359,7 @@ def test_an_import_with_the_same_id_twice_is_refused_by_the_backend_itself(at_ho
     at_home(body)
 
 
-@both
+@every
 def test_an_import_that_changes_nothing_leaves_no_record(at_home, kind):
     async def body(home):
         ready(home)
@@ -381,7 +392,7 @@ def test_if_it_is_not_known_whether_an_import_was_stored_it_counts(at_home, kind
     at_home(body, kind)
 
 
-@both
+@every
 @pytest.mark.parametrize("agent", [None, "helper"], ids=["main-chat", "one-agent"])
 def test_an_empty_document_imported_into_a_memory_never_used_leaves_no_record(at_home, kind, agent):
     async def body(home):

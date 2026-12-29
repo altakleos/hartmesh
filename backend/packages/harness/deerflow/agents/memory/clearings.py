@@ -151,9 +151,19 @@ def still_to_learn(user_id: str | None, agent_name: str | None, messages: list[A
     clearing = run_on_engine_loop(ask, timeout=_READ_SECONDS)
     if clearing is None:
         return None
+    return not_older(messages, clearing)
+
+
+def not_older(messages: list[Any], clearing: Clearing) -> list[Any]:
+    """What a memory with this record may still store of *messages*, whose replies carry a time of their own (``_with_time``)."""
     if clearing.under_way:
         return []
     return [message for message in messages if not _is_older(accepted_time(message.additional_kwargs.get(ACCEPTED_AT_KEY)), clearing)]
+
+
+def _records_itself(manager: MemoryManager) -> bool:
+    """Whether the backend's own transaction changes a memory and records its clearing. Then there is nothing to do here."""
+    return getattr(manager, "records_clearings", False) is True
 
 
 def _must_override(manager: MemoryManager, operation: str) -> None:
@@ -170,7 +180,7 @@ async def clear_recorded[T](manager: MemoryManager, user_id: str, agent_name: st
     _must_override(manager, "clear_memory")
 
     async def both() -> T:
-        sf = open_session_factory()
+        sf = None if _records_itself(manager) else open_session_factory()
         if sf is not None:
             await MemoryClearings(sf).record(user_id, agent_name)
         return await ask_backend()
@@ -225,6 +235,8 @@ async def import_recorded(manager: MemoryManager, user_id: str, agent_name: str 
     person can change. Then the whole memory was cleared.
     """
     _must_override(manager, "import_memory")
+    if _records_itself(manager):
+        return await await_drained(ask_backend())
     before: dict[str, Any] | None = None
 
     async def change() -> dict[str, Any]:

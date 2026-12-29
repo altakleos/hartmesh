@@ -1433,7 +1433,9 @@ def _get_host_memory_manager() -> MemoryManager:
         # backend-agnostic -- it no longer knows which hooks a backend needs).
         # An explicit value in backend_config still wins (from_config's merge
         # skips keys already present).
-        host_hooks = _collect_host_hooks()
+        from deerflow.agents.memory.database_storage import storage_hook
+
+        host_hooks = _collect_host_hooks() | storage_hook(cfg)
         # ``mode`` mirrors host MemoryConfig.mode so the invariant validator
         # (mode=="tool" requires search) can fire on the factory path too.
         _memory_manager = cls.from_config(backend_config, mode=cfg.mode, **host_hooks)

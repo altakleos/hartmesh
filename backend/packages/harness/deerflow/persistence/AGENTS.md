@@ -38,6 +38,16 @@ with `of_bot`, `of_person` or `of_person_with`, call `lock` before a write, and 
 write a row another way: the revisions decide who is refused. The module gives the
 order of locks. `count_use` changes no revision and takes no memory's lock.
 
+`agents/memory/database_storage.py` puts people's memories in those rows behind
+DeerMem's storage port. `kept_in_database` answers "files" until `PEOPLE_MOVED` is set,
+so nothing builds it yet. Its code runs on threads: `database_pool.py` has engines and
+threads of its own (three connections to read, two to write), refuses a call on an
+event loop, and ends each call within `READ_SECONDS` or `WAIT_SECONDS`; then nothing is
+stored later. It raises `MemoryUnavailable`, which never carries a database's words:
+those can quote a row. Write only through `PeoplesMemories.write`, which holds the
+account. A clearing or import sets its time in its own transaction, so
+`clear_recorded` and `import_recorded` record nothing for it (`records_clearings`).
+
 A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps one
 in JSON but then refuses each query that reads a field of it. Either left a run
 unended and its conversation busy. Use `SpokenText` for a new text column that is

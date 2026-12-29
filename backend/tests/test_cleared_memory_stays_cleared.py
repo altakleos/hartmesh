@@ -36,6 +36,8 @@ from deerflow.agents.memory import clearings
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.clearings import messages_to_learn
+from deerflow.agents.memory.database_pool import MemoryPool
+from deerflow.agents.memory.database_storage import DatabaseMemoryStorage
 from deerflow.agents.memory.manager import MemoryManager
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
@@ -55,7 +57,7 @@ from deerflow.utils.messages import ACCEPTED_AT_KEY, IMPORTED_HISTORY_KEY
 HOOK_MODULE = "deerflow.agents.memory.summarization_hook"
 ANN = "ann"
 WAIT = 20
-TABLES = [Base.metadata.tables[name] for name in ("users", "memory_clearings", "memory_clearings_pending")]
+TABLES = [Base.metadata.tables[name] for name in ("users", "memory_clearings", "memory_clearings_pending", "memory_items", "person_memory_marks")]
 
 
 class RemoteMemory(MemoryManager):
@@ -93,13 +95,20 @@ for remote in (RemoteMemory, ReadOnlyMemory):
     remote.supports_agent_scoped_management = True
 
 
+def plain_url(url):
+    """The same database for the code that runs on threads."""
+    driver = "sqlite" if url.get_backend_name() == "sqlite" else "postgresql+psycopg"
+    return url.set(drivername=driver, query={}).render_as_string(hide_password=False)
+
+
 class Home:
     """One installation: its database, its memory and the route that clears."""
 
     def __init__(self, sf, folder, monkeypatch, kind):
         self.sf, self.folder, self.monkeypatch, self.loop = sf, folder, monkeypatch, asyncio.get_running_loop()
         self.model, self.clearings = Remembering(), MemoryClearings(sf)
-        self.memory: Any = self.open() if kind == "deermem" else (RemoteMemory if kind == "remote" else ReadOnlyMemory)(kept={})
+        self.kind, self.memory = kind, None
+        self.memory: Any = self.open() if kind in ("deermem", "database") else (RemoteMemory if kind == "remote" else ReadOnlyMemory)(kept={})
         monkeypatch.setattr(engine, "_session_factory", sf)
         monkeypatch.setattr(engine, "_engine_loop", self.loop)
         monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: self.memory)
@@ -108,6 +117,8 @@ class Home:
 
     def open(self):
         hooks = {name: manager_module._collect_host_hooks()[name] for name in ("may_write", "still_to_learn")}
+        if getattr(self, "kind", "") == "database":
+            hooks["make_storage"] = lambda config: DatabaseMemoryStorage(config, MemoryPool(plain_url(self.sf.kw["bind"].url)))
         return DeerMem.from_config({"storage_path": str(self.folder), "retrieval_adapter": "", "host_llm": self.model}, **hooks)
 
     def restart(self):
@@ -193,7 +204,12 @@ async def installation(url, folder, monkeypatch, kind="deermem"):
     try:
         async with made.begin() as connection:
             await connection.run_sync(Base.metadata.create_all, tables=TABLES)
-        yield Home(async_sessionmaker(made, expire_on_commit=False), folder / "memory", monkeypatch, kind)
+        home = Home(async_sessionmaker(made, expire_on_commit=False), folder / "memory", monkeypatch, kind)
+        try:
+            yield home
+        finally:
+            if kind == "database":
+                home.memory._storage.close()
     finally:
         await made.dispose()
 
@@ -213,13 +229,14 @@ def at_home(url, tmp_path, monkeypatch):
     return go
 
 
-both_kinds = pytest.mark.parametrize("kind", ["deermem", "remote"])
+# The default backend with its files and with the database, and a memory elsewhere.
+every_kind = pytest.mark.parametrize("kind", ["deermem", "database", "remote"])
 
 
 # --- what was cleared stays cleared --------------------------------------------------------
 
 
-@both_kinds
+@every_kind
 @pytest.mark.parametrize("cleared", [None, "Helper"], ids=["everything", "one-agent"])
 @pytest.mark.parametrize("then", ["goes-on", "restarts", "is-compacted"])
 def test_an_old_conversation_does_not_bring_it_back(at_home, kind, cleared, then):
@@ -243,7 +260,7 @@ def test_an_old_conversation_does_not_bring_it_back(at_home, kind, cleared, then
     at_home(body, kind)
 
 
-@both_kinds
+@every_kind
 def test_what_is_said_afterwards_is_learned_also_when_it_repeats_something(at_home, kind):
     async def body(home):
         old, new = Chat(home), Chat(home, "kitchen")
@@ -257,7 +274,7 @@ def test_what_is_said_afterwards_is_learned_also_when_it_repeats_something(at_ho
     at_home(body, kind)
 
 
-@both_kinds
+@every_kind
 def test_clearing_one_agent_leaves_the_others_and_clearing_everything_covers_each(at_home, kind):
     async def body(home):
         chats = [Chat(home, "desk"), Chat(home, "lab", "helper"), Chat(home, "field", "scout")]
@@ -277,7 +294,7 @@ def test_clearing_one_agent_leaves_the_others_and_clearing_everything_covers_eac
     at_home(body, kind)
 
 
-@both_kinds
+@every_kind
 def test_a_message_without_a_time_counts_as_older_only_once_the_memory_was_cleared(at_home, kind):
     async def body(home):
         chat = Chat(home)
@@ -290,7 +307,7 @@ def test_a_message_without_a_time_counts_as_older_only_once_the_memory_was_clear
     at_home(body, kind)
 
 
-@both_kinds
+@every_kind
 @pytest.mark.parametrize("compacted", [False, True], ids=["after-a-run", "before-compacting"])
 def test_a_reply_after_a_hidden_note_of_the_host_goes_with_the_message_before(at_home, kind, compacted):
     async def body(home):
@@ -311,7 +328,7 @@ def test_a_reply_after_a_hidden_note_of_the_host_goes_with_the_message_before(at
     at_home(body, kind)
 
 
-@both_kinds
+@every_kind
 def test_a_message_sent_again_is_as_old_as_its_original_and_an_edited_one_is_new(at_home, kind):
     async def body(home):
         original, unstamped = Chat(home), Chat(home, "old", None)
@@ -347,7 +364,7 @@ def test_a_message_sent_again_is_as_old_as_its_original_and_an_edited_one_is_new
     at_home(body, kind)
 
 
-@both_kinds
+@every_kind
 def test_a_queued_message_counts_from_when_it_was_sent_and_a_branch_keeps_the_times(at_home, kind):
     async def body(home):
         chat = Chat(home)
@@ -370,7 +387,7 @@ def test_a_queued_message_counts_from_when_it_was_sent_and_a_branch_keeps_the_ti
     at_home(body, kind)
 
 
-@both_kinds
+@every_kind
 def test_an_answer_without_a_message_of_its_own_goes_with_the_one_before(at_home, kind):
     """A run that waited for an answer goes on without a new message."""
 
@@ -704,7 +721,7 @@ def test_what_a_person_or_a_tool_stores_is_not_held_against_the_clearing(at_home
 # --- when something fails ----------------------------------------------------------------------
 
 
-@both_kinds
+@pytest.mark.parametrize("kind", ["deermem", "remote"])
 def test_if_the_backend_fails_the_person_is_told_and_older_messages_are_not_learned(at_home, kind):
     async def body(home):
         chat = Chat(home)
@@ -717,6 +734,22 @@ def test_if_the_backend_fails_the_person_is_told_and_older_messages_are_not_lear
         assert await chat.remembered() == {RUST}
 
     at_home(body, kind)
+
+
+@pytest.mark.parametrize("cleared", [None, "helper"], ids=["everything", "one-agent"])
+def test_a_memory_in_the_database_records_its_clearing_itself_and_one_that_fails_leaves_everything(at_home, cleared):
+    async def body(home):
+        chat = Chat(home, agent_name="helper")
+        await chat.run(TEA)
+        with patch.object(MemoryClearings, "record", side_effect=AssertionError("recorded twice")):
+            with patch.object(DatabaseMemoryStorage, "_cleared", side_effect=OSError("gone")), pytest.raises(HTTPException) as refused:
+                await home.clear(cleared)
+            assert refused.value.status_code == 500 and await chat.remembered() == {TEA}
+            assert await home.clearings.read(ANN, "helper") == (None, False)
+            await home.clear(cleared)
+        assert (await home.clearings.read(ANN, "helper")).cleared_at and await chat.remembered() == set()
+
+    at_home(body, "database")
 
 
 def test_under_a_backend_that_cannot_clear_nothing_is_recorded(at_home):
@@ -746,7 +779,7 @@ def test_if_the_clearing_cannot_be_recorded_the_memory_is_kept_and_the_person_is
     at_home(body)
 
 
-@both_kinds
+@pytest.mark.parametrize("kind", ["deermem", "remote"])
 def test_when_the_record_cannot_be_read_nothing_is_learned_and_the_run_goes_on(at_home, kind, caplog):
     async def body(home):
         chat = Chat(home)

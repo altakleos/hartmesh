@@ -32,12 +32,12 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import JSON, Boolean, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, literal, or_, select, type_coerce, union_all, update
+from sqlalchemy import JSON, Boolean, CompoundSelect, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, literal, or_, select, type_coerce, union_all, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
@@ -71,7 +71,7 @@ class MemoryClearingRow(Base):
     deleted_said_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # Notes of the items dropped to make room: ids, never a text.
     dropped: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
-    # In the main chat's row: the last clearing of one agent's memory alone, and of the main chat's alone.
+    # In the main chat's row: the last clearing of one memory alone, whichever, and of the main chat's alone.
     one_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     main_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # What became of this memory's files: '', 'moved' or 'kept'.
@@ -217,13 +217,8 @@ async def instance_names_left(session: AsyncSession, account_id: str) -> tuple[I
     return tuple(InstanceMemoryName(instance_id, epoch) for instance_id, epoch in rows)
 
 
-async def _rows_in(session: AsyncSession, user_id: str, names: set[str] | None, *, of_account: bool = False) -> Sequence[Row] | None:
-    """The person's rows of both tables, or those of *names*.
-
-    With *of_account*, ``None`` once the account was deleted. A change that gives a
-    new name and was left unanswered is confirmed here, by whoever reads it first,
-    and everything is read again.
-    """
+def _asking(user_id: str, names: set[str] | None, *, of_account: bool = False) -> CompoundSelect:
+    """The person's rows of both tables, or those of *names*, and with *of_account* whether the account was deleted."""
     done, pending = MemoryClearingRow, MemoryClearingPendingRow
     person = make_safe_user_id(user_id)
     of_done, of_pending = [done.user_id == person], [pending.user_id == person]
@@ -233,12 +228,23 @@ async def _rows_in(session: AsyncSession, user_id: str, names: set[str] | None, 
     # One statement, so that a confirmation cannot fall between the two tables.
     parts = [
         select(literal("done").label("kind"), done.cleared_at.label("at"), done.agent_name, done.number, literal(None, String).label("token"), false().label("renews")).where(*of_done),
+        # Of the main chat's memory alone; the time in its row above holds for all of the person's.
+        select(literal("main"), done.main_cleared_at, done.agent_name, literal(0), literal(None, String), false()).where(*of_done, done.agent_name == WHOLE, done.main_cleared_at.is_not(None)),
         select(literal("pending"), pending.started_at, pending.agent_name, literal(0), pending.token, pending.renews).where(*of_pending),
     ]
     if of_account:
         deleted = select(literal("deleted"), type_coerce(UserRow.released_at, UtcDateTime), literal(WHOLE), literal(0), literal(None, String), false())
         parts.append(deleted.where(UserRow.id == user_id, UserRow.released_at.is_not(None)))
-    rows = (await session.execute(union_all(*parts))).all()
+    return union_all(*parts)
+
+
+async def _rows_in(session: AsyncSession, user_id: str, names: set[str] | None, *, of_account: bool = False) -> Sequence[Row] | None:
+    """What ``_asking`` finds; ``None`` once the account was deleted.
+
+    A change that gives a new name and was left unanswered is confirmed here, by
+    whoever reads it first, and everything is read again.
+    """
+    rows = (await session.execute(_asking(user_id, names, of_account=of_account))).all()
     if any(row.kind == "deleted" for row in rows):
         return None
     abandoned = _now() - UNDER_WAY_FOR
@@ -252,10 +258,10 @@ async def _rows_in(session: AsyncSession, user_id: str, names: set[str] | None, 
 
 def _clearing(rows: Sequence[Row], names: set[str]) -> Clearing:
     """What the rows of *names* say."""
-    rows = [row for row in rows if row.agent_name in names]
+    rows = [row for row in rows if row.agent_name in names and (row.kind != "main" or names == {WHOLE})]
     abandoned = _now() - UNDER_WAY_FOR
     under_way = any(row.kind == "pending" and row.at > abandoned for row in rows)
-    counted = [row.at for row in rows if row.at is not None and (row.kind == "done" or row.at <= abandoned)]
+    counted = [row.at for row in rows if row.at is not None and (row.kind != "pending" or row.at <= abandoned)]
     return Clearing(max(counted, default=None), under_way)
 
 
@@ -264,6 +270,13 @@ async def read_in(session: AsyncSession, user_id: str, agent_name: str | None = 
     names = {WHOLE, memory_name(agent_name)}
     rows = await _rows_in(session, user_id, names, of_account=of_account)
     return None if rows is None else _clearing(rows, names)
+
+
+def read_now(session: Session, user_id: str, agent_name: str | None = None) -> Clearing | None:
+    """``read_in`` with *of_account* on a synchronous session. A change left unanswered counts without being confirmed."""
+    names = {WHOLE, memory_name(agent_name)}
+    rows = session.execute(_asking(user_id, names, of_account=True)).all()
+    return None if any(row.kind == "deleted" for row in rows) else _clearing(rows, names)
 
 
 class MemoryClearings:
