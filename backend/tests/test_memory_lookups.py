@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from langchain.agents.middleware.types import ExtendedModelResponse, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, message_chunk_to_message, messages_from_dict, messages_to_dict
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, ToolMessageChunk, message_chunk_to_message, messages_from_dict, messages_to_dict
 from langchain_core.tools import tool
 from test_thinking_gone import ADAPTERS, _given, _payload, _saved
 from test_thinking_gone import adapter as adapter  # noqa: F401 -- fixture
@@ -595,6 +595,82 @@ LOOSE = {
     "in one place": [chunk("memory_search", "", None), chunk("timetable", "", None), chunk(None, SAID, None)],
     "with ids but no place": [chunk("memory_search", "", "a", None), chunk("timetable", "", "b", None), chunk(None, SAID, None, None)],
 }
+
+
+async def replayed(pieces, role, *, skip=1, event="messages"):
+    from app.gateway.services import sse_consumer
+    from deerflow.runtime.runs.schemas import RunStatus
+    from deerflow.runtime.stream_bridge import MemoryStreamBridge
+
+    class Request:
+        headers = {}
+        state = SimpleNamespace(user=SimpleNamespace(system_role=role))
+
+        async def is_disconnected(self):
+            return False
+
+    bridge = MemoryStreamBridge()
+    record = SimpleNamespace(run_id="run-1", thread_id="thread-1", status=RunStatus.running)
+    for piece in pieces:
+        message, metadata = piece if isinstance(piece, tuple) else (piece, {})
+        await bridge.publish(record.run_id, event, [message.model_dump(), metadata])
+    await bridge.publish_end(record.run_id)
+    stream = bridge.subscribe(record.run_id)
+    for _ in range(skip):
+        Request.headers["Last-Event-ID"] = (await anext(stream)).id
+    await stream.aclose()
+    frames = [frame async for frame in sse_consumer(bridge, record, Request(), None, apply_on_disconnect=False)]
+    assert len(frames) == len(pieces) - skip + 1
+    return [json.loads(next(line[5:] for line in frame.splitlines() if line.startswith("data:")))[0] for frame in frames[:-1]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["admin", "user"])
+@pytest.mark.parametrize("pieces", {**STREAMS, **LOOSE}.values(), ids={**STREAMS, **LOOSE})
+async def test_an_older_stream_can_resume_in_the_middle_of_a_lookup(pieces, role):
+    for skip in range(len(pieces)):
+        shown = await replayed(pieces, role, skip=skip, event="messages|child" if skip else "messages")
+        assert "zebra" not in repr(shown)
+
+
+@pytest.mark.asyncio
+async def test_replayed_tool_results():
+    pieces = [ToolMessageChunk(FOUND, tool_call_id="one", name="memory_get"), ToolMessageChunk("hourly", tool_call_id="two", name="timetable")]
+    shown = await replayed(pieces, "user", skip=0)
+    assert FOUND not in repr(shown) and shown[1]["content"] == "hourly"
+
+
+@pytest.mark.asyncio
+async def test_replay_keeps_a_current_call_with_only_content_blocks():
+    lookups = fresh()
+    pieces = [
+        AIMessageChunk([{"type": "function_call", "name": "timetable", "call_id": "b", "arguments": "", "index": 1}], id="answer"),
+        AIMessageChunk([{"type": "function_call", "arguments": BUS, "index": 1}], id="answer"),
+    ]
+    (last,) = await replayed([lookups.for_stream((piece, {})) for piece in pieces], "admin")
+    assert last["content"][0]["arguments"] == BUS
+
+
+@pytest.mark.asyncio
+async def test_replay_knows_a_call_by_its_id_when_there_is_no_index():
+    pieces = [chunk("timetable", "", "b", None), chunk(None, BUS, "b", None), chunk(None, SAID, "a", None)]
+    shown = await replayed(pieces, "user", skip=0)
+    assert shown[1]["tool_call_chunks"][0]["args"] == BUS
+    assert "zebra" not in repr(shown)
+
+
+@pytest.mark.asyncio
+async def test_replay_keeps_the_arguments_of_another_tool():
+    pieces = [chunk("memory_search", "", "a"), chunk("timetable", "", "b", 1), chunk(None, SAID, None), chunk(None, BUS, None, 1)]
+    shown = await replayed(pieces, "user", event="messages-tuple")
+    assert "zebra" not in repr(shown)
+    assert shown[-1]["tool_call_chunks"][0]["args"] == BUS
+
+    # Today's worker saw the name, even when the reconnecting reader did not.
+    lookups = fresh()
+    current = [lookups.for_stream((piece, {})) for piece in pieces]
+    (last,) = await replayed(current, "admin", skip=3)
+    assert last["tool_call_chunks"][0]["args"] == BUS
 
 
 @pytest.mark.parametrize("pieces", LOOSE.values(), ids=LOOSE)

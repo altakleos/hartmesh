@@ -2610,7 +2610,7 @@ async def _run_agent(
                                 if _withheld(single_mode, chunk):
                                     continue
                                 if single_mode == "messages":
-                                    chunk = lookups.live(chunk)
+                                    chunk = lookups.for_stream(chunk)
                                 if single_mode != "custom":
                                     # Custom frames carry task_* events whose payload can hold a delegated
                                     # subagent's messages; see the multi-mode branch below.
@@ -2666,7 +2666,7 @@ async def _run_agent(
                             if mode is None:
                                 continue
                             if mode == "messages" and not namespace:
-                                chunk = lookups.live(chunk)
+                                chunk = lookups.for_stream(chunk)
 
                             if not namespace and mode != "custom":
                                 # Only root-graph frames may decide the parent run's error
