@@ -781,7 +781,7 @@ def test_when_the_record_cannot_be_read_nothing_is_learned_and_the_run_goes_on(a
 
 def test_a_database_that_does_not_answer_holds_a_run_up_for_a_bounded_time(at_home, monkeypatch):
     async def body(home):
-        async def silent(*_args):
+        async def silent(*_args, **_kwargs):
             await asyncio.sleep(WAIT)
 
         monkeypatch.setattr(clearings, "_READ_SECONDS", 0.05)
@@ -798,14 +798,14 @@ def test_a_person_who_stops_waiting_stops_neither_the_record_nor_the_clearing(at
     async def body(home):
         chat = Chat(home)
         await chat.run(TEA)
-        record, begun, go = MemoryClearings.record, asyncio.Event(), asyncio.Event()
+        renew, begun, go = MemoryClearings.renew, asyncio.Event(), asyncio.Event()
 
         async def slowly(*args):
             begun.set()
             await go.wait()
-            await record(*args)
+            await renew(*args)
 
-        with patch.object(MemoryClearings, "record", slowly):
+        with patch.object(MemoryClearings, "renew", slowly):
             waiting = asyncio.create_task(home.clear())
             await begun.wait()
             waiting.cancel()

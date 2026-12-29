@@ -1,0 +1,186 @@
+"""Removing what nobody reads any more: from the service, from the default backend's files, for an account."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sqlite3
+import threading
+from types import SimpleNamespace
+
+import pytest
+from _named_memory_backend import NamedMemoryBackend
+from test_account_goes_completely import _delete, company
+from test_chat_goes_completely import copies as copies
+from test_chat_goes_completely import lived_in_postgres as lived_in_postgres
+from test_chat_goes_completely import lived_in_sqlite as lived_in_sqlite
+
+from app.gateway.account_data import removal
+from deerflow.agents.memory import removals
+from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMemoryStorage
+from deerflow.agents.memory.manager import PersonMemoryName
+from deerflow.agents.memory.names import memory_text
+from deerflow.config.memory_config import MemoryConfig
+from deerflow.persistence.memory_clearings import MemoryClearings
+
+OLD, NEW, OTHER = PersonMemoryName("ann", None, 0), PersonMemoryName("ann", None, 1), PersonMemoryName("ann", "helper", 0)
+
+
+def keep(backend, *names):
+    for name in names:
+        backend.store.kept[memory_text(name)] = [{"content": "Likes tea"}]
+
+
+# --- the service ------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_what_the_service_refuses_is_named_and_the_rest_is_gone():
+    backend = NamedMemoryBackend()
+    keep(backend, OLD, OTHER)
+    backend.store.refuse(OLD)
+    assert await removals.remove_from(backend, [OLD, OTHER]) == (OLD,)
+    assert set(backend.store.kept) == {"ann"}
+    assert await removals.remove_from(backend, []) == ()
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_failure_leaves_every_name(caplog):
+    class Broken(NamedMemoryBackend):
+        def remove(self, names):
+            raise RuntimeError("https://service.example/secret")
+
+    assert await removals.remove_from(Broken(), [OLD, OTHER]) == (OLD, OTHER)
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_nobody_waits_longer_than_the_limit_and_the_removal_goes_on():
+    goes_on, ended = threading.Event(), threading.Event()
+
+    class Slow(NamedMemoryBackend):
+        def remove(self, names):
+            assert goes_on.wait(20)
+            super().remove(names)
+            ended.set()
+
+    backend = Slow()
+    keep(backend, OLD)
+    assert await asyncio.wait_for(removals.remove_from(backend, [OLD], seconds=0.05), 5) == (OLD,)
+    assert backend.store.kept
+    goes_on.set()
+    assert await asyncio.to_thread(ended.wait, 20)
+    assert not backend.store.kept
+
+
+# --- the default backend's files ----------------------------------------------------------
+
+
+@pytest.fixture
+def files(tmp_path, monkeypatch):
+    """The files of the default backend, while the settings name another one."""
+    default = DeerMem.from_config({"storage_path": str(tmp_path)})
+    monkeypatch.setattr(removals, "get_memory_config", lambda: MemoryConfig(manager_class="mem0", backend_config={"storage_path": str(tmp_path)}))
+
+    def held(agent=None, user="ann"):
+        fresh = DeerMem.from_config({"storage_path": str(tmp_path), "retrieval_adapter": ""})
+        return {fact["content"] for fact in fresh.get_memory(user_id=user, agent_name=agent)["facts"]}
+
+    def indexed():
+        with sqlite3.connect(tmp_path / ".retrieval/memory-fts5.sqlite3") as index:
+            return set(index.execute("SELECT scope_user, scope_agent FROM memory_fts"))
+
+    for user, agent in (("ann", None), ("ann", "helper"), ("ann", "scout"), ("ben", "helper")):
+        default.create_fact("Likes tea", user_id=user, agent_name=agent)
+        assert [found["content"] for found in default.search("tea", user_id=user, agent_name=agent)] == ["Likes tea"]
+    default.close()
+    return SimpleNamespace(held=held, indexed=indexed, folder=tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_one_agents_copy_is_emptied_alone(files):
+    assert await removals.empty_default_copy("ann", "Helper")
+    assert [files.held(), files.held("helper"), files.held("scout"), files.held("helper", "ben")] == [{"Likes tea"}, set(), {"Likes tea"}, {"Likes tea"}]
+    assert files.indexed() == {('"ann"', '"__default__"'), ('"ann"', '"scout"'), ('"ben"', '"helper"')}
+
+
+@pytest.mark.asyncio
+async def test_the_whole_copy_is_emptied_for_that_person_alone(files):
+    assert await removals.empty_default_copy("ann")
+    assert [files.held(), files.held("helper"), files.held("scout"), files.held("helper", "ben")] == [set(), set(), set(), {"Likes tea"}]
+    assert files.indexed() == {('"ben"', '"helper"')}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agent", [None, "helper"])
+async def test_nothing_is_made_where_the_default_backend_kept_nothing(files, agent):
+    configured = files.folder / "users/cleo/agents/helper/config.yaml"
+    configured.parent.mkdir(parents=True)
+    configured.write_text("name: helper")
+    before = {path for path in files.folder.rglob("*")}
+    assert await removals.empty_default_copy("cleo", agent) and await removals.empty_default_copy("dora", agent)
+    assert {path for path in files.folder.rglob("*")} == before
+
+
+@pytest.mark.asyncio
+async def test_a_copy_that_cannot_be_emptied_is_said(files, monkeypatch):
+    def full(*_args, **_kwargs):
+        raise OSError("disk")
+
+    monkeypatch.setattr(FileMemoryStorage, "clear_all", full)
+    assert not await removals.empty_default_copy("ann")
+
+
+# --- an account ---------------------------------------------------------------------------
+
+
+def test_an_accounts_removal_asks_for_every_name_until_none_is_left(copies, tmp_path, monkeypatch, caplog):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            backend = NamedMemoryBackend()
+            made.memory = backend
+            clearings = MemoryClearings(made.sf)
+            await clearings.names("ann", "helper")
+            await clearings.renew("ann")
+            names = await clearings.names_so_far("ann", current=True)
+            assert {OLD, NEW, OTHER} < set(names)
+            keep(backend, *names, PersonMemoryName("ben"))
+            backend.store.refuse(OTHER)
+            await _delete(made)
+            await made.space_is_reclaimed()
+            for _ in range(3):
+                await made.look()
+            assert "memory" in await made.standing()
+            assert set(backend.store.kept) == {memory_text(OTHER), "ben"}
+            assert memory_text(OTHER) in caplog.text
+            # An agent whose first name came late is asked for too.
+            late = (await clearings.names("ann", "late")).write
+            keep(backend, late)
+            backend.store.refused.clear()
+            backend.store.calls.clear()
+            await made.finish()
+            assert set(backend.store.kept) == {"ben"}
+            asked = [texts for operation, _bound, texts in backend.store.calls if operation == "remove"]
+            assert sorted(asked) == sorted([(memory_text(OTHER),), (memory_text(late),)])
+
+    with caplog.at_level(logging.WARNING, removal.__name__):
+        asyncio.run(body())
+
+
+def test_an_accounts_removal_holds_no_thread_of_the_file_pool(copies, tmp_path, monkeypatch):
+    where = []
+
+    class Watching(NamedMemoryBackend):
+        def remove(self, names):
+            where.append(threading.current_thread().name)
+            super().remove(names)
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            made.memory = Watching()
+            await _delete(made)
+            await made.look()
+        assert where and all(name.startswith("memory-removal") for name in where)
+
+    asyncio.run(body())

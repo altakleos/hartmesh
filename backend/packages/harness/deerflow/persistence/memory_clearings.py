@@ -13,8 +13,8 @@ a new name. ``begin``, then ``confirm`` or ``withdraw``, is for a change that ma
 clear it, where the change and its record must be one step for whoever saves
 meanwhile; with ``renews`` it gets a new name too. ``read`` says what a memory may
 still learn, ``read_in`` the same in a session the caller has open, ``names`` that
-and what it is called. ``keep_instance_names`` is for
-the private instances an account's deletion takes.
+and what it is called, ``names_so_far`` what it was called before.
+``keep_instance_names`` is for the private instances an account's deletion takes.
 
 The ``_in`` forms take part in the caller's transaction. A transaction that adds
 an agent's row or renews everything takes the main chat's row first, so none of
@@ -128,9 +128,9 @@ def _insert(session: AsyncSession):
     return pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
 
 
-async def _keep_latest(session: AsyncSession, user_id: str, agent_name: str, not_before: datetime | None = None, *, renew: bool = False) -> None:
+async def _keep_latest(session: AsyncSession, user_id: str, agent_name: str, not_before: datetime | None = None, *, renew: bool = False, at: datetime | None = None) -> None:
     row = MemoryClearingRow
-    at = max(_now(), not_before) if not_before else _now()
+    at = at or (max(_now(), not_before) if not_before else _now())
     statement = _insert(session)(row).values(user_id=user_id, agent_name=agent_name, cleared_at=at, number=1 if renew else 0)
     time = statement.excluded.cleared_at
     later = or_(row.cleared_at.is_(None), row.cleared_at < time)
@@ -153,13 +153,13 @@ async def record_in(session: AsyncSession, user_id: str, agent_name: str | None 
     await _keep_latest(session, user_id, name, not_before)
 
 
-async def renew_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, not_before: datetime | None = None) -> None:
-    """``record_in``, and the memory gets a new name; of the whole memory, each of its names."""
+async def renew_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, not_before: datetime | None = None, at: datetime | None = None) -> None:
+    """``record_in``, or with *at* as if it had been then, and the memory gets a new name; of the whole memory, each of its names."""
     row = MemoryClearingRow
     user_id, name = make_safe_user_id(user_id), memory_name(agent_name)
     if name:
         await _hold_main_chat(session, user_id)
-    await _keep_latest(session, user_id, name, not_before, renew=True)
+    await _keep_latest(session, user_id, name, not_before, renew=True, at=at)
     if not name:
         await session.execute(update(row).where(row.user_id == user_id, row.agent_name != WHOLE).values(number=row.number + 1))
 
@@ -178,6 +178,14 @@ async def confirm_in(session: AsyncSession, token: str) -> None:
     found = (await session.execute(delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at, pending.renews))).one_or_none()
     if found is not None:
         await (renew_in if found.renews else record_in)(session, found.user_id, found.agent_name, not_before=found.started_at)
+
+
+async def _confirm_abandoned(session: AsyncSession, token: str) -> None:
+    """Nobody said how it ended: it counts from when it began, as without a new name. What was said since is not lost."""
+    pending = MemoryClearingPendingRow
+    found = (await session.execute(delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at))).one_or_none()
+    if found is not None:
+        await renew_in(session, found.user_id, found.agent_name, at=found.started_at)
 
 
 async def withdraw_in(session: AsyncSession, token: str) -> None:
@@ -233,7 +241,7 @@ async def _rows_in(session: AsyncSession, user_id: str, names: set[str] | None, 
     if not left:
         return rows
     for token in left:
-        await confirm_in(session, token)
+        await _confirm_abandoned(session, token)
     return await _rows_in(session, user_id, names, of_account=of_account)
 
 
@@ -244,6 +252,10 @@ def _clearing(rows: Sequence[Row], names: set[str]) -> Clearing:
     under_way = any(row.kind == "pending" and row.at > abandoned for row in rows)
     counted = [row.at for row in rows if row.at is not None and (row.kind == "done" or row.at <= abandoned)]
     return Clearing(max(counted, default=None), under_way)
+
+
+def _numbers(rows: Sequence[Row]) -> dict[str, int]:
+    return {row.agent_name: row.number for row in rows if row.kind == "done"}
 
 
 async def read_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:
@@ -277,35 +289,51 @@ class MemoryClearings:
         async with self._sf() as session, session.begin():
             await withdraw_in(session, token)
 
-    async def read(self, user_id: str, agent_name: str | None = None) -> Clearing:
-        """What holds for the memory of *agent_name*, or of the main chat without one."""
+    async def read(self, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:
+        """What holds for the memory of *agent_name*, or of the main chat without one; with *of_account*, ``None`` once the account was deleted."""
         async with self._sf() as session, session.begin():
-            return await read_in(session, user_id, agent_name)
+            return await read_in(session, user_id, agent_name, of_account=of_account)
 
-    async def names(self, user_id: str, agent_name: str | None = None) -> MemoryState:
-        """``read``, and what the memory is called.
+    async def names(self, user_id: str, agent_name: str | None = None, *, write: bool = True, of_account: bool = False) -> MemoryState | None:
+        """``read``, and what the memory is called; with *of_account*, ``None`` once the account was deleted.
 
-        The first time for a custom agent, it gets its row and everything is read
-        again: a clearing of the whole memory may have come in between, and only
-        the second answer shows it.
+        A custom agent gets its row before anything is written under its name (*write*),
+        so that clearing the whole memory renews that name too. Whoever only reads leaves
+        no row. After the row is made everything is read again: a clearing of the whole
+        memory may have come in between, and only the second answer shows it.
         """
         from deerflow.agents.memory.manager import PersonMemoryName
 
-        user_id, name = make_safe_user_id(user_id), memory_name(agent_name)
+        person, name = make_safe_user_id(user_id), memory_name(agent_name)
         # The main chat reads what every agent is called.
         asked = {WHOLE, name} if name else None
-        rows = await self._rows(user_id, asked)
-        if name and not any(row.kind == "done" and row.agent_name == name for row in rows):
-            async with self._sf() as session, session.begin():
-                await _hold_main_chat(session, user_id)
-                statement = _insert(session)(MemoryClearingRow).values(user_id=user_id, agent_name=name)
+        rows = await self._rows(user_id, asked, of_account=of_account)
+        if rows is not None and write and name and not any(row.kind == "done" and row.agent_name == name for row in rows):
+            async with self._sf() as session, session.begin() as transaction:
+                await _hold_main_chat(session, person)
+                statement = _insert(session)(MemoryClearingRow).values(user_id=person, agent_name=name)
                 await session.execute(statement.on_conflict_do_nothing(index_elements=["user_id", "agent_name"]))
-            rows = await self._rows(user_id, asked)
-        numbers = {row.agent_name: row.number for row in rows if row.kind == "done"}
-        write = PersonMemoryName(user_id, name or None, numbers.get(name, 0))
-        others = () if name else tuple(PersonMemoryName(user_id, agent, numbers[agent]) for agent in sorted(numbers) if agent)
-        return MemoryState(*_clearing(rows, {WHOLE, name}), write, (write, *others))
+                if of_account and await session.scalar(select(UserRow.released_at).where(UserRow.id == user_id)) is not None:
+                    # Deleted since the read: a row made now might stay for good.
+                    await transaction.rollback()
+                    return None
+            rows = await self._rows(user_id, asked, of_account=of_account)
+        if rows is None:
+            return None
+        numbers = _numbers(rows)
+        own = PersonMemoryName(person, name or None, numbers.get(name, 0))
+        others = () if name else tuple(PersonMemoryName(person, agent, numbers[agent]) for agent in sorted(numbers) if agent)
+        return MemoryState(*_clearing(rows, {WHOLE, name}), own, (own, *others))
 
-    async def _rows(self, user_id: str, names: set[str] | None) -> Sequence[Row]:
+    async def names_so_far(self, user_id: str, agent_name: str | None = None, *, current: bool = False) -> tuple[PersonMemoryName, ...]:
+        """Every earlier name of one custom agent's memory, or without *agent_name* of the whole memory; with *current*, those in use too."""
+        from deerflow.agents.memory.manager import PersonMemoryName
+
+        person, name = make_safe_user_id(user_id), memory_name(agent_name)
+        rows = await self._rows(user_id, {name} if name else None)
+        numbers = {name: 0} | _numbers(rows)
+        return tuple(PersonMemoryName(person, agent or None, number) for agent in sorted(numbers) for number in range(numbers[agent] + current))
+
+    async def _rows(self, user_id: str, names: set[str] | None, *, of_account: bool = False) -> Sequence[Row] | None:
         async with self._sf() as session, session.begin():
-            return await _rows_in(session, user_id, names)
+            return await _rows_in(session, user_id, names, of_account=of_account)

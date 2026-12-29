@@ -12,6 +12,7 @@ last over all tables of the register, found nothing. In doubt something stays.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
@@ -30,12 +31,13 @@ from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import retrieval_index_directory
 from deerflow.agents.memory.backends.deermem.deermem.core.retrieval import forget_user
-from deerflow.agents.memory.manager import resolve_deermem_storage_path
-from deerflow.agents.memory.reach import of_person_sync
+from deerflow.agents.memory.manager import MemoryManager, MemoryName, resolve_deermem_storage_path
+from deerflow.agents.memory.reach import backend_of_people
+from deerflow.agents.memory.removals import remove_from, takes_names
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
-from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow
+from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -71,6 +73,8 @@ class Removal:
         # Said to be gone in this process: not asked again unless the last look finds something.
         self._gone: dict[str, set[str]] = {}
         self._forgotten: set[str] = set()
+        # The same, for a memory service that keeps each memory under a name: which of the names.
+        self._removed: dict[str, set[MemoryName]] = {}
         # Without a row of their own and not finished at this look: what names them has to stay.
         self._unfinished: dict[str, set[str]] = {}
 
@@ -104,6 +108,7 @@ class Removal:
             self._gone.pop(account_id, None)
         if not found:
             self._forgotten.discard(account_id)
+            self._removed.pop(account_id, None)
             self._unfinished.pop(account_id, None)
         return found
 
@@ -249,12 +254,27 @@ class Removal:
         except Exception as error:  # noqa: BLE001 - whatever refuses, the work stays open and says so
             logger.warning("The index of memories keeps what it holds of account %s (%s)", account_id, type(error).__name__)
             return {"memory": 1, f"memory{BECAUSE}{_REFUSED}": 1}
+        if (manager := await asyncio.to_thread(_memory_with_names)) is not None:
+            return await self._memory_by_names(account_id, manager) or {"memory": found}
         if account_id in self._forgotten and not await run_file_io((get_paths().user_dir(account_id) / "memory.json").exists):
             return {"memory": found}
         if (reason := await run_file_io(_forget_memory, account_id)) is not None:
             return {"memory": 1, f"memory{BECAUSE}{reason}": 1}
         self._forgotten.add(account_id)
         return {"memory": found}
+
+    async def _memory_by_names(self, account_id: str, manager: MemoryManager) -> dict[str, int]:
+        """Ask for every name the person's memories ever had, those in use too; what is still left.
+
+        Each look reads the names anew: a run that was going may have given an agent its first one.
+        """
+        removed = self._removed.setdefault(account_id, set())
+        names = [name for name in await MemoryClearings(self._sf).names_so_far(account_id, current=True) if name not in removed]
+        left = await remove_from(manager, names)
+        removed.update(set(names) - set(left))
+        if not left:
+            return {}
+        return {"memory": 1, f"memory{BECAUSE}{_REFUSED}": 1}
 
     async def _files(self, mine: Claim) -> int:
         account_id = mine.account_id
@@ -401,10 +421,18 @@ def _messages_that_wait(account_id: str) -> list[tuple[str, dict]]:
     return found
 
 
+def _memory_with_names() -> MemoryManager | None:
+    try:
+        manager = backend_of_people()
+    except Exception:  # noqa: BLE001 - it is asked for again by ``_forget_memory``, which says why
+        return None
+    return manager if takes_names(manager) else None
+
+
 def _forget_memory(account_id: str) -> str | None:
     """Ask the memory in use, which may keep things outside the person's folder; why it did not, or None."""
     try:
-        of_person_sync(account_id, write=True).clear_memory(user_id=account_id)
+        backend_of_people().clear_memory(user_id=account_id)
     except NotImplementedError:
         logger.warning("The memory service keeps what it holds of account %s: it can't delete it", account_id)
         return "the memory service can't delete"

@@ -13,7 +13,7 @@ from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.secret_masking import mask_secret_values, normalize_config_key
 from app.gateway.storable_text import storable_text
-from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryReadError, reach
+from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryManagerError, MemoryReadError, reach
 from deerflow.agents.memory.clearings import clear_recorded, import_recorded
 from deerflow.config.agents_config import AGENT_NAME_PATTERN
 from deerflow.config.memory_config import get_memory_config
@@ -180,9 +180,10 @@ def _management_agent_name_or_501(
     that name ``agent_name``. Merely accepting the keyword is not enough: adapters may
     expose user-global memory and ignore it, which would turn a scoped edit
     into a mutation of the wrong bucket. Preserve the caller's spelling here:
-    each backend owns its canonicalization. DeerMem lowercases the name; Mem0,
-    called this way, answers a read with the account's whole memory and refuses
-    to clear one agent.
+    each backend owns its canonicalization. DeerMem lowercases the name. A
+    backend that takes names, as Mem0, is given the memory's name by the host,
+    in one spelling. Without a database the host has no names: Mem0 then answers
+    a read with the account's whole memory and refuses to clear one agent.
 
     ``for_creation`` also refuses names that cannot become a host path
     component. DeerMem resolves an agent scope to
@@ -194,8 +195,18 @@ def _management_agent_name_or_501(
     deletes stay permissive so a scope an older release stored can still be
     exported and cleared.
     """
+    _check_agent_name(agent_name, for_creation=for_creation)
+    if agent_name is not None and not reach.manages_one_agent(manager):
+        raise HTTPException(
+            status_code=501,
+            detail=(f"Operation 'agent-scoped management' not supported by memory backend '{type(manager).__name__}'."),
+        )
+    return agent_name
+
+
+def _check_agent_name(agent_name: str | None, *, for_creation: bool) -> None:
     if agent_name is None:
-        return None
+        return
     if not AGENT_NAME_PATTERN.fullmatch(agent_name):
         raise HTTPException(
             status_code=422,
@@ -215,12 +226,20 @@ def _management_agent_name_or_501(
                 status_code=422,
                 detail=f"Invalid agent name '{agent_name}'. Contains a {reason}.",
             )
-    if not reach.manages_one_agent(manager):
-        raise HTTPException(
-            status_code=501,
-            detail=(f"Operation 'agent-scoped management' not supported by memory backend '{type(manager).__name__}'."),
-        )
-    return agent_name
+
+
+async def memory_of_person(user_id: str, agent_name: str | None, *, write: bool = False, for_creation: bool = False) -> tuple[MemoryManager, str | None]:
+    """The memory a request is about, and the agent its calls name. The name is checked before anything is looked up under it."""
+    _check_agent_name(agent_name, for_creation=for_creation)
+    try:
+        manager = await reach.of_person(user_id, agent_name, write=write)
+    except MemoryReadError:
+        raise _unreadable_503() from None
+    return manager, _management_agent_name_or_501(manager, agent_name, for_creation=for_creation)
+
+
+def _unreadable_503() -> HTTPException:
+    return HTTPException(status_code=503, detail="The memory could not be read. Try again later.")
 
 
 def _agent_scope_kwargs(agent_name: str | None) -> dict[str, str]:
@@ -257,7 +276,7 @@ async def _get_memory_or_501(
         raise _map_memory_manager_error(exc) from exc
     except MemoryReadError:
         # The backend logged it; its own message stays out of the answer.
-        raise HTTPException(status_code=503, detail="The memory could not be read. Try again later.") from None
+        raise _unreadable_503() from None
 
 
 class FactCreateRequest(BaseModel):
@@ -354,8 +373,7 @@ async def get_memory(request: Request, agent_name: str | None = None) -> MemoryR
         }
         ```
     """
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
-    selected_agent = _management_agent_name_or_501(manager, agent_name)
+    manager, selected_agent = await memory_of_person(_resolve_memory_user_id(request), agent_name)
     memory_data = await _get_memory_or_501(
         manager,
         _resolve_memory_user_id(request),
@@ -383,8 +401,7 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
         The reloaded memory data.
     """
     user_id = _resolve_memory_user_id(request)
-    manager = await reach.of_person(user_id, agent_name)
-    selected_agent = _management_agent_name_or_501(manager, agent_name)
+    manager, selected_agent = await memory_of_person(user_id, agent_name)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
         memory_data = await asyncio.to_thread(
@@ -419,9 +436,11 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
 @require_permission("memory", "write")
 async def clear_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Clear one agent bucket, or all user memory when no scope is selected."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
-    selected_agent = _management_agent_name_or_501(manager, agent_name)
     user_id = _resolve_memory_user_id(request)
+    _check_agent_name(agent_name, for_creation=False)
+    # The backend itself: a memory is cleared by its host, not through what is bound to it.
+    manager = await asyncio.to_thread(reach.backend_of_people)
+    selected_agent = _management_agent_name_or_501(manager, agent_name)
 
     async def ask_backend():
         return await run_drained_write(
@@ -438,7 +457,7 @@ async def clear_memory(request: Request, agent_name: str | None = None) -> Memor
         raise _unsupported_501(manager, "clear memory") from None
     except (MemoryConflictError, MemoryCorruptionError) as exc:
         raise _map_memory_manager_error(exc) from exc
-    except (OSError, SQLAlchemyError) as exc:
+    except (OSError, SQLAlchemyError, MemoryManagerError) as exc:
         raise HTTPException(status_code=500, detail="Failed to clear memory data.") from exc
 
     return MemoryResponse(**memory_data)
@@ -454,8 +473,7 @@ async def clear_memory(request: Request, agent_name: str | None = None) -> Memor
 @require_permission("memory", "write")
 async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Create a single fact manually."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
-    selected_agent = _management_agent_name_or_501(manager, agent_name, for_creation=True)
+    manager, selected_agent = await memory_of_person(_resolve_memory_user_id(request), agent_name, write=True, for_creation=True)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
         memory_data, fact_id = await run_drained_write(
@@ -493,8 +511,7 @@ async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request,
 @require_permission("memory", "write")
 async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Delete a single fact from memory by fact id."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
-    selected_agent = _management_agent_name_or_501(manager, agent_name)
+    manager, selected_agent = await memory_of_person(_resolve_memory_user_id(request), agent_name, write=True)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
         memory_data = await run_drained_write(
@@ -527,8 +544,7 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
 @require_permission("memory", "write")
 async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Partially update a single fact manually."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
-    selected_agent = _management_agent_name_or_501(manager, agent_name)
+    manager, selected_agent = await memory_of_person(_resolve_memory_user_id(request), agent_name, write=True)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
         memory_data = await run_drained_write(
@@ -566,8 +582,7 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
 @require_permission("memory", "read")
 async def export_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Export the current memory data."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
-    selected_agent = _management_agent_name_or_501(manager, agent_name)
+    manager, selected_agent = await memory_of_person(_resolve_memory_user_id(request), agent_name)
     memory_data = await _get_memory_or_501(
         manager,
         _resolve_memory_user_id(request),
@@ -591,8 +606,7 @@ async def export_memory(request: Request, agent_name: str | None = None) -> Memo
 async def import_memory(body: MemoryImportRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Import memory data, preserving shared summaries for a selected agent."""
     user_id = _resolve_memory_user_id(request)
-    manager = await reach.of_person(user_id, agent_name, write=True)
-    selected_agent = _management_agent_name_or_501(manager, agent_name, for_creation=True)
+    manager, selected_agent = await memory_of_person(user_id, agent_name, write=True, for_creation=True)
 
     async def ask_backend():
         return await run_drained_write(
@@ -685,8 +699,7 @@ async def get_memory_status(request: Request, agent_name: str | None = None) -> 
         Combined memory configuration and current data.
     """
     config = await asyncio.to_thread(get_memory_config)
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
-    selected_agent = _management_agent_name_or_501(manager, agent_name)
+    manager, selected_agent = await memory_of_person(_resolve_memory_user_id(request), agent_name)
     memory_data = await _get_memory_or_501(
         manager,
         _resolve_memory_user_id(request),
