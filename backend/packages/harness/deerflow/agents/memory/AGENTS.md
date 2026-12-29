@@ -111,6 +111,10 @@ fact-only import payload supplies empty summary defaults.
 
 `memory.mode: middleware` is the default passive mode.
 `MemoryMiddleware` queues filtered user and final assistant messages.
+DeerMem learns a hand-over without a reply (copied conversation, unanswered run,
+compacted part) from a person's words: `sender_kind` is `person` or absent. After
+the last reply of what is fed, host, stranger and unknown input, summary markers
+and turns without text are left out. A feed with nothing left keeps the mark.
 It captures `user_id` when it enqueues work.
 This identity survives the background timer boundary.
 
