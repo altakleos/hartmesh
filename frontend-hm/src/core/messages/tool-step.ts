@@ -3,14 +3,19 @@ import type { Message } from "@langchain/langgraph-sdk";
 import type { Translations } from "@/core/i18n";
 import { stringArg } from "@/core/tools/utils";
 
-import { getToolCalls } from "./tool-calls";
+import { getToolCalls, isMemoryLookup } from "./tool-calls";
 
-type Tool = { name: string; args: Record<string, unknown> };
+type Tool = {
+  name: string;
+  args: Record<string, unknown>;
+  lookup?: boolean;
+};
 
 export function toolStepHeading(
-  { name, args }: Tool,
+  { name, args, lookup }: Tool,
   labels: Translations["toolCalls"],
 ) {
+  if (lookup) return labels.lookedInMemory;
   const description = stringArg(args, "description")?.trim();
   const command = stringArg(args, "command");
   const path = stringArg(args, "path");
@@ -54,6 +59,7 @@ export function runningToolStepHeading(
     for (let index = calls.length - 1; index >= 0; index--) {
       const call = calls[index]!;
       if (!call.id || call.name === "task" || finished.has(call.id)) continue;
+      if (isMemoryLookup(message, call.id)) return undefined;
       return stringArg(call.args, "description")?.trim()
         ? toolStepHeading(call, labels)
         : undefined;

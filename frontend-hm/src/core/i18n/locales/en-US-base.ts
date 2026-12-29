@@ -2835,6 +2835,7 @@ export function createEnUS(product: string): Translations {
       showWebPage: "Offer a link to a page",
       proposeAssignment: "Propose a task",
       needYourHelp: "Need your help",
+      lookedInMemory: "Looked in its memory",
       useTool: (toolName: string) => `Use "${toolName}" tool`,
       searchFor: (query: string) => `Search for "${query}"`,
       searchForRelatedInfo: "Search for related information",

@@ -67,7 +67,9 @@ from app.gateway.services import (
 from app.gateway.storable_text import holds_unstorable, is_unstorable, refuse_unstorable, storable_text
 from app.gateway.utils import sanitize_log_param
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import extract_unanswered_human_input_request
+from deerflow.agents.memory.lookups import with_lookups_kept
 from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig
 from deerflow.config.paths import Paths, get_paths
@@ -2411,7 +2413,10 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
                 # removed thinking, and for the metadata the write keeps.
                 before = await accessor.aget(read_config)
                 stored = (before.values or {}).get("messages") or []
-                kept = keep_stored_sender_kinds(with_removals_kept(values["messages"], stored), stored)
+                given = with_lookups_kept(with_removals_kept(values["messages"], stored), stored)
+                if getattr(request.state, "agent_conversation_thread_id", None) == thread_id:
+                    given = keep_stored_answers(given, stored)
+                kept = keep_stored_sender_kinds(given, stored)
                 updates["messages"] = Overwrite(kept) if "messages" in reducer_fields else kept
                 source_metadata = before.metadata
             else:

@@ -16,6 +16,7 @@ from deerflow_extension_api.host_capabilities import HostCapabilityError
 from deerflow_extension_api.run_evidence import RunPage, RunStatusView
 from sqlalchemy import LargeBinary, Text, and_, cast, func, or_, select, text
 
+from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
@@ -30,6 +31,12 @@ def _json(value) -> str:
 
 def _size(value) -> int:
     return len(_json(asdict(value)).encode("utf-8"))
+
+
+def _shown(event_type: str, content):
+    """One event's content as a person reads it of a synth's conversation."""
+    kept = without_hidden_context([{"event_type": event_type, "content": content}])
+    return kept[0]["content"] if kept else ""
 
 
 def _snapshot(payload: dict) -> CompletedRunSnapshot:
@@ -276,6 +283,8 @@ class HostCompletedRunEvidenceReader:
         async with self._sf() as session:
             await self._begin_read(session)
             snap, run = await self._resolve_snapshot(session, snapshot_ref)
+            authority = self._conversations() if self._conversations is not None else None
+            synth = authority is not None and hasattr(authority, "described") and await authority.described(snap.thread_id) is not None
             conditions = [*self._event_conditions(run), RunEventRow.seq > after, RunEventRow.seq <= snap.upper_event_seq]
             length = (lambda col: func.octet_length(col)) if session.bind.dialect.name == "postgresql" else (lambda col: func.length(cast(col, LargeBinary)))
             metadata_text = cast(RunEventRow.event_metadata, Text)
@@ -305,6 +314,12 @@ class HostCompletedRunEvidenceReader:
                     except ValueError:
                         pass
                 digest = row.content_sha256 or await self._content_hash(session, row.id, row.body_size or 0, legacy_budget, None if oversized else raw_bytes or b"")
+                # The digest stays that of what is stored; a synth's reader is given less than that.
+                cut = oversized
+                if synth:
+                    # Nothing can be taken out of a preview's cut text.
+                    shown = "" if oversized else _shown(row.event_type, content)
+                    cut, content = cut or shown != content, shown
                 item = CompletedRunEvent(
                     event_id=str(row.id),
                     seq=row.seq,
@@ -314,7 +329,7 @@ class HostCompletedRunEvidenceReader:
                     metadata_json=_json(redact_metadata_secrets(metadata)),
                     content_bytes=row.body_size or 0,
                     content_sha256=digest,
-                    truncated=oversized,
+                    truncated=cut,
                 )
                 candidate_cursor = self._cursor("events", row.seq, snapshot_ref)
                 candidate = CompletedRunEventPage(tuple([*items, item]), candidate_cursor, True)

@@ -15,13 +15,14 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.gateway import open_streams
 from app.gateway.auth.account_work import LATER_SECONDS, RESTORING, RUNNING, AccountWork, Reach
 from deerflow.agent_instances.contract import PRIVATE
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import AccountWorkRow, DisabledIdentityRow, turned_off
@@ -56,7 +57,10 @@ async def _accounts(session: AsyncSession, user_ids: list[str]) -> list[tuple[Us
     accounts: dict[str, tuple[UserRow, list[DisabledIdentityRow]]] = {}
     # Two joins of one equality each: with one join on either, a database compares every account with every row held.
     by_id, by_subject = aliased(DisabledIdentityRow), aliased(DisabledIdentityRow)
-    query = select(UserRow, by_id, by_subject).outerjoin(by_id, by_id.subject == UserRow.id).outerjoin(by_subject, by_subject.subject == UserRow.oauth_id)
+    # Under an account's own id only what was turned off here counts (a company sign-in whose subject is that id is
+    # found by its subject), and naming the issuer lets the key find it: it leads the key, the subject alone does not.
+    own_id = and_(by_id.issuer == literal(LOCAL_ACCOUNT_ISSUER, literal_execute=True), by_id.subject == UserRow.id)
+    query = select(UserRow, by_id, by_subject).outerjoin(by_id, own_id).outerjoin(by_subject, by_subject.subject == UserRow.oauth_id)
     for start in range(0, len(user_ids), ACCOUNTS_PER_STATEMENT):
         for row, *found in await session.execute(query.where(UserRow.id.in_(user_ids[start : start + ACCOUNTS_PER_STATEMENT]))):
             accounts.setdefault(row.id, (row, []))[1].extend(fact for fact in found if fact is not None)

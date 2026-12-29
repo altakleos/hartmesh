@@ -37,6 +37,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.types import Command, StateSnapshot
 
 from deerflow.agents.human_input import read_human_input_response
+from deerflow.agents.memory.lookups import RunLookups
 from deerflow.agents.middlewares.model_length_finish_reason_middleware import guarded_history_reply
 from deerflow.agents.middlewares.skill_usage import MAX_SKILL_SNAPSHOT_CHARS, SKILL_USAGES_KEY
 from deerflow.agents.middlewares.tool_receipt import TOOL_RECEIPT_KEY
@@ -64,6 +65,7 @@ from deerflow.runtime.runs.output_inventory import presentation_fragment_digest
 from deerflow.runtime.user_context import AUTO, _AutoSentinel
 from deerflow.utils.llm_text import strip_leading_think_blocks
 from deerflow.utils.messages import message_to_text, restore_original_human_message, strip_injected_user_message_id_suffix
+from deerflow.utils.thinking import SHOWN_THINKING_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -415,9 +417,12 @@ class RunJournal(BaseCallbackHandler):
         progress_flush_interval: float = 5.0,
         output_capture: Any | None = None,
         user_id: str | None | _AutoSentinel = AUTO,
+        lookups: RunLookups | None = None,
     ):
         super().__init__()
         from deerflow.runtime.events.store.db import DbRunEventStore
+
+        self._lookups = lookups
 
         self.run_id = run_id
         self.thread_id = thread_id
@@ -911,6 +916,12 @@ class RunJournal(BaseCallbackHandler):
             self._output_capture.uncertain = True
             logger.warning("Output capture callback could not be recorded for run %s", self.run_id)
 
+    def _to_save(self, message: AnyMessage, caller: str) -> AnyMessage:
+        """The run's own model's answer without what it looks up in memory."""
+        if self._lookups is None or caller != "lead_agent" or not isinstance(message, AIMessage):
+            return message
+        return self._lookups.take(message)
+
     def _record_llm_end(
         self,
         response: Any,
@@ -932,7 +943,7 @@ class RunJournal(BaseCallbackHandler):
         for generation in response.generations:
             for gen in generation:
                 if hasattr(gen, "message"):
-                    messages.append(gen.message)
+                    messages.append(self._to_save(gen.message, caller))
                 else:
                     logger.warning(f"on_llm_end {run_id}: generation has no message attribute: {gen}")
 
@@ -1257,6 +1268,8 @@ class RunJournal(BaseCallbackHandler):
                 # callback. Normalize it before freezing the immutable body.
                 if not message.name and active_tool_name:
                     message.name = active_tool_name
+                if self._lookups is not None:
+                    self._lookups.mark_other(message)
         inventory = getattr(self._output_capture, "inventory", None)
         if inventory is not None and not self._closed:
             inventory.tool_end(output, run_id=run_id, parent_run_id=parent_run_id)
@@ -1470,7 +1483,8 @@ class RunJournal(BaseCallbackHandler):
             identity = self._message_identity(message)
             if identity is None or identity in self._persisted_ai_message_identities:
                 continue
-            if not self._message_text(message).strip():
+            message = self._to_save(message, "lead_agent")
+            if not self._message_text(message).strip() and SHOWN_THINKING_KEY not in message.additional_kwargs:
                 continue
             self._put(
                 event_type=LLM_AI_RESPONSE_EVENT.event_type,
@@ -2534,6 +2548,7 @@ class RunJournal(BaseCallbackHandler):
         with self._skill_usage_lock:
             self._skill_usages.clear()
         self._store = None
+        self._lookups = None
         self._progress_reporter = None
         self._buffer.clear()
         self._pending_llm_response = None

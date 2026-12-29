@@ -424,3 +424,4 @@ h/agent_instances/timed_pieces.py: TimedPieces._bring TimedPieces._claimed Timed
 h/agent_instances/timed_task_views.py: _time state_of
 h/agent_instances/work.py: AgentWork._admit_sources AgentWork._redact_all
 h/agent_instances/work_execution.py: WorkAttempt.observe_run WorkExecution.bind WorkExecution.validate WorkExecution.workspace_ready
+h/extensions/run_evidence.py: StoreRunEvidenceReader._shown
