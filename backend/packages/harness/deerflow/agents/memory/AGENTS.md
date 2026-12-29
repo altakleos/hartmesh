@@ -175,6 +175,26 @@ the runtime user and agent. Named-agent reads require
 Missing and out-of-scope IDs share the same not-found response.
 `memory.injection_enabled: false` disables the complete injected block.
 
+What a run looks up stays in its process (`lookups.py`):
+
+- One `RunLookups` per run: the worker and the embedded client make it and put it
+  into the runtime context. It holds the question, the result
+  and the model's thinking from the first lookup on. Never write any of them elsewhere.
+- `take` returns the message that may be saved: a sealed eight-character argument, no
+  thinking, and the call ids in `deerflow_lookups`. The journal and
+  `MemoryLookupMiddleware` both call it and get the same message. `found` returns an
+  empty result. `restore` gives the run's own requests the originals back.
+- `live` empties the arguments in streamed pieces, and holds them until the name is whole.
+- A model call's error is logged without its text, which can quote them.
+- `without_lookups` takes the calls and results out of what later runs and summaries
+  read. It decides on the saved mark only, so an old message reads the same each time.
+- A tool is a lookup if it runs the host's function, never by its name: an installation's
+  own of that name gets an empty mark. Only `quiet_old_message` goes by the name, for
+  what was saved before marks: it changes what people are shown, not the state.
+- A tool gets the question by its call id. A run continued by another process has none.
+- Without a `RunLookups` (agents built with `create_deerflow_agent` and run by the
+  caller) lookups are saved in full.
+
 Per-user lead-agent Custom Agents may set `memory_enabled: false` in their own
 `config.yaml`. This is a complete per-agent opt-out: dynamic context remains
 date-only, passive capture is not installed, automatic and manual compaction do

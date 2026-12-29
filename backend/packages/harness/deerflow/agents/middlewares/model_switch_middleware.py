@@ -62,6 +62,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables.config import var_child_runnable_config
 from langgraph.errors import GraphBubbleUp
 
+from deerflow.agents.memory.lookups import run_lookups
 from deerflow.agents.middlewares.context_window import provider_token_counts
 from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware, _extract_error_code, _extract_error_detail, _extract_retry_after_ms, _extract_status_code, _is_transport_error
 from deerflow.agents.middlewares.model_content_compatibility_middleware import PICTURES_LEFT_OUT
@@ -506,6 +507,10 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             if asked:
                 line.asked_failure = line.current_failure
         left = self._switch_left(findings, position)
+        # An error's text can quote the request, which has what the run looked up in its memory, and one
+        # raised while an answer is read can quote the question in it.
+        lookups = run_lookups(getattr(request, "runtime", None))
+        offered = lookups is not None and lookups.offered
         if is_provider_failure(failure):
             told, frames = describe(failure), ""
             if silence_alone(failure):
@@ -517,7 +522,7 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
                 entry or "the model asked",
                 told,
                 "yes" if left else "no",
-                failure.message or "nothing",
+                "(left out)" if offered and (lookups.apart or failure.status is None) else failure.message or "nothing",
                 frames,
             )
         else:
@@ -526,6 +531,8 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             # is inside it, whose text the traceback would print. The text is an argument, never part
             # of the format: its source lines can hold a ``%``.
             told, printable = log_line_for(exc)
+            if offered:
+                printable = None
             logger.warning(
                 "Model call to %s failed (%s; stand-in left: %s)\n%s",
                 entry or "the model asked",
