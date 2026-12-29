@@ -137,6 +137,10 @@ export class MemoryItemList {
     const known = this.state.items.some((other) => itemKey(other) === key);
     const step = known ? 0 : 1;
     this.pinned = item;
+    // A full memory drops an item to take this one, and no answer names it:
+    // then the list is read again, not only counted.
+    if (this.state.full.some((memory) => memory.agent_name === item.agent_name))
+      this.need.reload = true;
     this.edit(
       [item, ...this.state.items.filter((other) => itemKey(other) !== key)],
       step,

@@ -137,6 +137,28 @@ test("an added item stands on top, also after the next first page", async () => 
   expect(state().items[0]).toBe(added);
 });
 
+test("an add to a full memory reads the list again, for what it pushed out", async () => {
+  const { list, reads, state } = setup();
+  list.start();
+  await reads[0]!.answer(
+    page(items.slice(0, 3), {
+      total: 3,
+      full: [{ agent_name: null, only_by_hand: false }],
+    }),
+  );
+  const added = { ...items[9]!, id: "added" };
+  list.added(added);
+  // The first page again, which the count alone could not stand for.
+  expect(reads[1]!.query).toEqual({ search: "", limit: 100 });
+  await reads[1]!.answer(page([added, items[0]!, items[1]!], { total: 3 }));
+  expect(state().items.map((item) => item.id)).toEqual([
+    "added",
+    items[0]!.id,
+    items[1]!.id,
+  ]);
+  expect(state().total).toBe(3);
+});
+
 test("a changed item takes the new id, and one that became another goes", async () => {
   const { list, state } = await loaded();
   list.changed(items[3]!, { ...items[3]!, id: "renamed", content: "New text" });

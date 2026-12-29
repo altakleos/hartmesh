@@ -31,7 +31,12 @@ export function memoryStandIn(
       ? found.findIndex((item) => `${item.agent_name}/${item.id}` === before) +
         1
       : 0;
-    const page = found.slice(start, start + size);
+    // A synth's items name no origin.
+    const page = found
+      .slice(start, start + size)
+      .map(({ origin, ...item }) =>
+        person ? { ...item, ...(origin && { origin }) } : item,
+      );
     const agents = [...new Set(items.map((item) => item.agent_name))];
     return {
       items: page,
@@ -79,12 +84,32 @@ export function memoryStandIn(
         summary = undefined;
         return { status: 200, json: { facts: [] } };
       }
+      // One memory holds one item for a text: a person is refused, a synth
+      // answers with the item that is there.
+      const twin = items.find(
+        (item) => item.agent_name === agent && item.content === body?.content,
+      );
+      const duplicate = {
+        status: 409,
+        json: { detail: "A fact with the same content already exists." },
+      };
       if (method === "POST" && !id) {
-        if (items.filter((item) => item.agent_name === agent).length >= limit)
-          return {
-            status: 409,
-            json: { detail: { code: "memory_full", limit, message: "Full." } },
-          };
+        if (twin)
+          return person ? duplicate : { status: 201, json: answer(twin) };
+        const mine = items.filter((item) => item.agent_name === agent);
+        if (mine.length >= limit) {
+          // A synth drops its oldest to make room unless all of it was typed
+          // in; a person's add is refused.
+          const oldest = mine.at(-1);
+          if (person || options.byHandOnly || !oldest)
+            return {
+              status: 409,
+              json: {
+                detail: { code: "memory_full", limit, message: "Full." },
+              },
+            };
+          items = items.filter((item) => item !== oldest);
+        }
         const now = new Date(Date.now() + made).toISOString();
         const item: MemoryItem = {
           id: `new-${++made}`,
@@ -105,8 +130,16 @@ export function memoryStandIn(
         items = items.filter((item) => item !== old);
         return { status: 200, json: answer(null) };
       }
+      if (twin && twin !== old) {
+        if (person) return duplicate;
+        items = items.filter((item) => item !== old);
+        return { status: 200, json: answer(twin) };
+      }
       const changed = { ...old, ...body } as MemoryItem;
-      items = items.map((item) => (item === old ? changed : item));
+      // A person's item keeps its place; a synth's new text is the newest.
+      items = person
+        ? items.map((item) => (item === old ? changed : item))
+        : [changed, ...items.filter((item) => item !== old)];
       return { status: 200, json: answer(changed) };
     },
   };
