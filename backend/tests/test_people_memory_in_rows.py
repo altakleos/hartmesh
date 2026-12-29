@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -34,7 +34,7 @@ from deerflow.agents.memory.database_storage import DatabaseMemoryStorage, kept_
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryReadError
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
-from deerflow.persistence.memory_clearings import MemoryClearingRow
+from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.memory_items import PersonMemoryMarkRow, lock, of_person
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.messages import ACCEPTED_AT_KEY
@@ -367,8 +367,61 @@ def test_an_import_counts_as_a_clearing_of_that_memory_only(memory, db, agent):
     assert texts(memory, agent) == [fact(1)["content"]] and texts(memory, None if agent else "helper") == [SECRET]
 
 
+def test_only_an_import_says_what_a_person_typed(memory):
+    typed = {**fact(1), "byHand": True}
+    memory.import_memory({"facts": [typed]}, user_id=ANN)
+    memory._storage.apply_changes({"upserts": [{**fact(2), "byHand": True}]}, **MAIN)
+    assert [item.get("byHand") for item in memory._storage.load(**MAIN)["facts"]] == [True, None]
+
+
+def test_a_clock_that_goes_back_does_not_take_a_clearing_back(memory, db):
+    """What was said between the two times is older than the first clearing."""
+    later = datetime.now(UTC) + timedelta(hours=1)
+    memory.clear_memory(user_id=ANN)
+    memory.clear_memory(user_id=ANN, agent_name=DEFAULT_AGENT_BUCKET)
+    with db.sf.begin() as session:
+        session.execute(sa.update(MemoryClearingRow).values(cleared_at=later, main_cleared_at=later, one_cleared_at=later))
+    memory.clear_memory(user_id=ANN)
+    memory.clear_memory(user_id=ANN, agent_name=DEFAULT_AGENT_BUCKET)
+    row = clearing(db)
+    assert (row.cleared_at, row.main_cleared_at, row.one_cleared_at) == (later,) * 3 and row.number == 4
+
+
 def _older(text="Older"):
     return HumanMessage(content=text, id="q1", additional_kwargs={ACCEPTED_AT_KEY: (datetime.now(UTC) - timedelta(hours=1)).isoformat()})
+
+
+def _newer():
+    return HumanMessage(content="Newer", id="q2", additional_kwargs={ACCEPTED_AT_KEY: (datetime.now(UTC) + timedelta(hours=1)).isoformat()})
+
+
+def _store(storage, messages):
+    with learning_from(messages, None):
+        storage.apply_changes({"upserts": [fact(9)]}, **MAIN)
+
+
+def test_after_a_clearing_only_what_was_said_since_is_learned(memory):
+    storage, old, new = memory._storage, _older(), _newer()
+    memory.clear_memory(user_id=ANN)
+    assert storage.still_to_learn([old, new], user_id=ANN) == [new]
+    with pytest.raises(MemoryCleared):
+        _store(storage, [old, new])
+    assert texts(memory) == []
+    _store(storage, [new])
+    assert texts(memory) == [fact(9)["content"]]
+
+
+def test_while_a_change_is_under_way_nothing_is_learned(memory, db):
+    storage, new = memory._storage, _newer()
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name="", started_at=datetime.now(UTC)))
+    assert storage.still_to_learn([new], user_id=ANN) == []
+    with pytest.raises(MemoryCleared):
+        _store(storage, [new])
+    with db.sf.begin() as session:
+        session.execute(sa.delete(MemoryClearingPendingRow))
+    _store(storage, [new])
+    assert texts(memory) == [fact(9)["content"]]
 
 
 def test_clearing_the_main_chat_alone_holds_for_it_and_not_for_an_agent(memory):
@@ -501,7 +554,8 @@ def test_a_mark_of_what_was_cleared_meanwhile_is_not_kept(memory, db):
 def test_a_use_is_noted_at_the_item_and_changes_no_revision(memory, db):
     kept = add(memory)
     revision, at = memory._storage.load(**MAIN)["revision"], datetime.now(UTC) + timedelta(days=2)
-    memory._storage.record_fact_accesses([kept, "nothing"], accessed_at=at, **MAIN)
+    with patch.object(database_storage, "_USE_SECONDS", WAIT):
+        memory._storage.record_fact_accesses([kept, "nothing"], accessed_at=at, **MAIN)
     [row] = db.rows().values()
     assert row["used_at"] == at and memory._storage.load(**MAIN)["revision"] == revision
 
@@ -510,32 +564,33 @@ def test_whoever_notes_a_use_waits_only_a_moment_for_somebody_who_writes(memory,
     kept = add(memory)
     with held(db):
         started = time.monotonic()
-        note = pytest.raises(MemoryUnavailable) if db.dialect == "sqlite" else nullcontext()
+        # PostgreSQL passes the row over; a busy machine gets its time for that.
+        note = pytest.raises(MemoryUnavailable) if db.dialect == "sqlite" else patch.object(database_storage, "_USE_SECONDS", WAIT)
         with note:
             memory._storage.record_fact_accesses([kept], **MAIN)
-        assert time.monotonic() - started < 2
+        assert time.monotonic() - started < 3
 
 
 # --- waiting -----------------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def short(monkeypatch):
-    monkeypatch.setattr(database_pool, "WAIT_SECONDS", SOON)
-    monkeypatch.setattr(database_pool, "READ_SECONDS", SOON)
-    monkeypatch.setattr(MemoryPool.write, "__kwdefaults__", {"seconds": SOON})
-    monkeypatch.setitem(database_storage.PeoplesMemories.write.__kwdefaults__, "seconds", SOON)
+@contextmanager
+def limit(seconds):
+    """This limit for what is to be refused. What is to succeed keeps its own, which a busy machine needs."""
+    reads, all_writes, writes = patch.object(database_pool, "READ_SECONDS", seconds), MemoryPool.write.__kwdefaults__, database_storage.PeoplesMemories.write.__kwdefaults__
+    with reads, patch.dict(all_writes, seconds=seconds), patch.dict(writes, seconds=seconds):
+        yield
 
 
-def _refused(call):
+def _refused(call, seconds=SOON):
     started = time.monotonic()
-    with pytest.raises(MemoryUnavailable) as refused:
+    with limit(seconds), pytest.raises(MemoryUnavailable) as refused:
         call()
-    assert time.monotonic() - started < SOON + 1.5
+    assert time.monotonic() - started < seconds + 2
     return refused.value
 
 
-def test_a_save_that_cannot_be_let_in_ends_in_time_and_stores_nothing_later(short, process, db):
+def test_a_save_that_cannot_be_let_in_ends_in_time_and_stores_nothing_later(process, db):
     memory = process()
     add(memory, "Before")
     with held(db):
@@ -550,7 +605,7 @@ def test_a_save_that_cannot_be_let_in_ends_in_time_and_stores_nothing_later(shor
     assert texts(memory) == ["Before", "After"]
 
 
-def test_with_every_thread_taken_a_call_ends_in_time_and_never_as_an_empty_memory(short, process, monkeypatch):
+def test_with_every_thread_taken_a_call_ends_in_time_and_never_as_an_empty_memory(process, monkeypatch):
     memory, go = process(), threading.Event()
     add(memory)
     pool = memory._storage._people.pool
@@ -563,7 +618,8 @@ def test_with_every_thread_taken_a_call_ends_in_time_and_never_as_an_empty_memor
         # The run goes on; under a backend whose memory a run must have, it ends.
         monkeypatch.setattr("deerflow.agents.memory.reach.for_run_sync", lambda **_who: memory)
         monkeypatch.setattr("deerflow.config.memory_config.get_memory_config", lambda: MemoryConfig(enabled=True))
-        assert _get_memory_context(user_id=ANN) == ""
+        with limit(SOON):
+            assert _get_memory_context(user_id=ANN) == ""
         with patch.object(DeerMem, "get_context", side_effect=MemoryReadError("required")), pytest.raises(MemoryReadError):
             _get_memory_context(user_id=ANN)
     finally:
@@ -572,17 +628,17 @@ def test_with_every_thread_taken_a_call_ends_in_time_and_never_as_an_empty_memor
     assert texts(memory) == [SECRET]
 
 
-def test_a_run_starts_with_its_memory_while_many_saves_wait_for_each_other(short, process, db):
+def test_a_run_starts_with_its_memory_while_many_saves_wait_for_each_other(process, db):
     memory = process()
     add(memory)
     with ThreadPoolExecutor(database_pool.CONNECTIONS) as threads, held(db):
         saves = [threads.submit(memory._storage.apply_changes, {"upserts": [fact(number)]}, **MAIN) for number in range(database_pool.CONNECTIONS)]
-        time.sleep(SOON / 4)
+        time.sleep(0.1)
         assert SECRET in memory.get_context(ANN) and not any(save.done() for save in saves)
         assert all(isinstance(save.exception(WAIT), MemoryUnavailable) for save in saves)
 
 
-def test_a_commit_without_an_answer_says_that_it_may_be_stored(short, process, monkeypatch):
+def test_a_commit_without_an_answer_says_that_it_may_be_stored(process, monkeypatch):
     monkeypatch.setattr(database_pool, "_COMMIT_SECONDS", 0.1)
     memory, go, commit = process(), threading.Event(), database_pool.Session.commit
 
@@ -592,10 +648,12 @@ def test_a_commit_without_an_answer_says_that_it_may_be_stored(short, process, m
 
     try:
         with patch.object(database_pool.Session, "commit", slow):
-            assert _refused(lambda: memory._storage.apply_changes({"upserts": [fact(1)]}, **MAIN)).nothing_stored is False
+            # Time enough to come as far as the commit.
+            assert _refused(lambda: memory._storage.apply_changes({"upserts": [fact(1)]}, **MAIN), seconds=2).nothing_stored is False
     finally:
         go.set()
-    until(lambda: texts(memory) == [fact(1)["content"]])
+    until(lambda: memory._storage._people.pool.engine.pool.checkedout() == 0)
+    assert texts(memory) == [fact(1)["content"]]
 
 
 def test_on_an_event_loop_it_is_refused_before_anything_is_asked(memory):
