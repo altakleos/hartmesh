@@ -52,7 +52,9 @@ items without the words of its `relevance.cutter()` cuts them for itself and cal
 `agents/memory/database_storage.py` puts people's memories in those rows behind
 DeerMem's storage port. What it does with items as a synth's storage does is once in
 `item_storage.py`. `reach.py` binds it for a reader (`read_by`): the person on a page sees
-all of an item and types what they add, a run does not. `kept_in_database` answers "files" until `PEOPLE_MOVED` is set,
+all of an item and types what they add, a run does not. A run is also bound to what
+`reach.readable` lets it read; the storage refuses any other memory. Read several memories of a
+person with `memory_items.read_all`, one statement. `kept_in_database` answers "files" until `PEOPLE_MOVED` is set,
 so nothing builds it yet. Its code runs on threads: `database_pool.py` has engines and
 threads of its own, refuses a call on an event loop and limits each (its docstring says
 to what). It raises `MemoryUnavailable`, never with a database's words: those can quote

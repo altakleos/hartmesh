@@ -169,9 +169,11 @@ At each start of a run `agents/memory/copies.py` compares the note with the memo
 |---|---|---|
 | a synth's, in rows | the noted items by id with the memory's epoch, in one statement without admission | a text differs, an item is gone or has run out, the epoch differs, somebody new writes, there is no note |
 | a synth's, in a service that takes names | the epoch | it differs, or there is no note |
-| a person's, in rows (`storage_hook`) | the noted items by id, and the record of clearings before them | a text differs, an item is gone or has run out, the memory was cleared since, there is no note |
+| a person's, in rows (`storage_hook`) | the noted items by id in all memories the run reads, and the record of clearings before them | a text differs, an item is gone or has run out, the run's own memory was cleared since, the last run read others and this one may not or the other way round, there is no note |
 | a person's, anywhere else | the record of clearings | the memory was cleared since |
 
+- In tool mode a person's rows are chosen and followed in the same way, beside the memory tools.
+  A synth's conversation has no copy then.
 - While the copy holds, no state is written and the prompt stays byte for byte the same,
   so the model's prompt cache goes on. What was learned since is never a reason.
 - A new copy is read through `InstanceMemory.admit`, in parts of 500 rows; ranking and
@@ -318,6 +320,45 @@ off must load rather than fail the reload and leave the previous judge running.
 - Signal classification is not admission control and not a write path: it never
   participates in queue admission, never alters `ConversationContext.signals` or
   the union merge, and neither hook touches the journal or the Gateway API.
+
+## Several memories of one person
+
+`reach.readable` gives what a run may read as a list with kinds. `own` is the memory the run
+has, whether of the main chat, one custom agent or a synth. `others` are the rest of what the
+person has with their main chat and custom agents. A run has `others` only if it answers the person
+or the host (`run_origin.sender_of_run`, which also says what a run without a stamp is).
+Anybody else means `own` alone, and a synth's run never has more. A subagent of `task` gets
+its parent's sender; a batch item gets none and has `own`. What the host reports back into a
+conversation counts as sent by whoever wrote there last, or as unknown if that is neither
+the person nor the host. What a person has with a synth is in neither kind.
+
+The list goes with the `MemoryReader` into the storage, which refuses every other memory
+whatever a call names. The person comes from the runtime, never from an argument, an id or a
+saved state. A run that a stranger's message started changes nothing, notes no use and
+teaches nothing.
+
+`memory_items.read_all` reads all of a person's memories in one statement and leaves out an
+agent whose deletion is under way. Ids are unique in one memory only, so a run knows an item
+of another memory as `<id>@<agent>` (`@__default__` for the main chat). A change is made in the
+memory that has the item, under its lock. With `Held.among_all` a text counts as there if any of
+the person's memories has it: it is not added twice, and an item corrected to it goes into the
+other one. Every writer holds the main chat's row first, so two never wait for each other.
+That row also has the time of the last deletion in any of them.
+
+The start of a conversation chooses from `own` in one share and `others` in a second
+(`choose.own_first`). Its note has `OTHERS_TOO` beside the names, so a run that may read only
+its own takes a copy with more out, whoever's run made it. A further memory is no reason for
+a new copy. Of the others only the items are compared: a cleared memory has none left.
+
+The learning step works later than the run. It is bound to `others` only if the run read
+them: `reach` marks what it hands over (`OWN_MEMORY_ONLY_KEY`) if not. It reads all items in one statement and shows the
+model where those of another memory are. A new item goes into `own`, unless the text is there;
+a change goes to the memory that has the item. Whether a conversation is older than a
+clearing is asked for the memory that a change is made in. Nobody else's message, and nothing
+said before a branch was made, is handed over.
+
+Tests: `tests/test_person_reads_all_memories.py`, `test_learning_over_all_memories.py` and
+`test_choice_over_all_memories.py`.
 
 ## Memories by name
 

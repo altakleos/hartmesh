@@ -648,6 +648,7 @@ class DynamicContextMiddleware(AgentMiddleware):
             agent_name=self._agent_name,
             noted=holder.additional_kwargs.get(_MEMORY_NOTE_KEY) if holder is not None else None,
             held=held,
+            runtime=runtime,
         )
 
     def _look_again(self, copy: ConversationCopy, messages: list, runtime: Runtime | None, target: HumanMessage | None) -> tuple[list, str | None, dict | None]:

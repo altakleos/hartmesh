@@ -1735,7 +1735,8 @@ class MemoryUpdater:
         conversation = learn.number_messages(feed, thread_id=thread_id, label_senders=self._synth, whose=None if self._synth else user_id)
         if not conversation.text:
             return None
-        _document, items = self._storage.items_to_learn(agent_name=agent_name, user_id=user_id)
+        with learning_from(feed, agent_name):
+            _document, items = self._storage.items_to_learn(agent_name=agent_name, user_id=user_id)
         shown = learn.choose(items, messages, self._config, now=datetime.now(UTC))
         hints = [self._build_signal_hints(signals), _MANUAL_HINT if any(map(learn.is_manual, shown.items.values())) else ""]
         variables = {
@@ -1744,7 +1745,7 @@ class MemoryUpdater:
             "correction_hint": "\n".join(filter(None, hints)),
             **learn.sections(shown, self._config, prompts_dir=self._prompts_dir, agent_name=agent_name),
         }
-        prompt = self._compose_update_prompt(variables, feed, agent_name, instruction=learn.INSTRUCTION, note=learn.tag_note(conversation))
+        prompt = self._compose_update_prompt(variables, feed, agent_name, instruction=learn.instruction(shown), note=learn.tag_note(conversation))
 
         def store(content: Any, metrics: dict[str, Any]) -> bool:
             answer = learn.read_answer(content, shown, conversation)

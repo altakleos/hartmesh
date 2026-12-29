@@ -50,7 +50,10 @@ _COMPARED = 300
 #: A sign that goes on with a word in Latin letters.
 _LATIN = "[0-9A-Za-z_\u00c0-\u024f]"
 
-#: The memory an item is in and its id there.
+#: Among the memories of a note: the person's others were read too, whichever there were. No memory is called so.
+OTHERS_TOO = "*"
+
+#: The memory an item is in, and the id its reader knows it by.
 Key = tuple[str, str]
 
 
@@ -133,14 +136,17 @@ class Choice:
 
 @dataclass(frozen=True)
 class Stored:
-    """One memory as its storage hands it to the choice, all of one moment."""
+    """What a run may choose from, as its storage hands it over, all of one moment."""
 
+    #: The run's own memory.
     memory: str
     items: tuple[Item, ...]
     #: A mark that changes when the memory is cleared.
     cleared: str
     #: The digests of an item's old texts; asked for only with a note of an earlier copy.
     earlier: Mapping[Key, tuple[str, ...]]
+    #: The person's other memories with an item here, after ``OTHERS_TOO``; empty if the run reads only its own.
+    others: tuple[str, ...] = ()
 
 
 # --- what a copy holds -------------------------------------------------------------------------

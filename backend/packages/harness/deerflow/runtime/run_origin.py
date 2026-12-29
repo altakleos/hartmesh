@@ -20,6 +20,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from typing import Any
+
+from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
 
 DEERFLOW_ORIGIN_KEY = "deerflow_origin"
 ORIGIN_KINDS: frozenset[str] = frozenset({"schedule", "im_channel", "github", "extension", "mcp_notification", "subagent_batch"})
@@ -77,4 +80,22 @@ def origin_kind_of(metadata: Mapping | None) -> str | None:
     return origin["kind"] if origin is not None else None
 
 
-__all__ = ["DEERFLOW_ORIGIN_KEY", "ORIGIN_KINDS", "admit_origin", "make_origin", "origin_kind_of"]
+def sender_of_run(runtime: Any) -> Any:
+    """Who sent what a run answers (``SENDER_KINDS``), by the runtime its tools and middlewares are given.
+
+    The Gateway always says so in the run's context, and a subagent's has what its parent's
+    said. A run that does not say is the person's own, in the embedded client, unless
+    something speaks against it: a comment on GitHub, or work whose parent is not known.
+    """
+    context = getattr(runtime, "context", None)
+    if not isinstance(context, Mapping):
+        return SENDER_KIND_UNKNOWN
+    if SENDER_KIND_KEY in context:
+        return context[SENDER_KIND_KEY]
+    config = getattr(runtime, "config", None)
+    if isinstance(config, Mapping) and origin_kind_of(config.get("metadata")) == "github":
+        return SENDER_KIND_STRANGER
+    return SENDER_KIND_UNKNOWN if context.get("is_subagent") else SENDER_KIND_PERSON
+
+
+__all__ = ["DEERFLOW_ORIGIN_KEY", "ORIGIN_KINDS", "admit_origin", "make_origin", "origin_kind_of", "sender_of_run"]

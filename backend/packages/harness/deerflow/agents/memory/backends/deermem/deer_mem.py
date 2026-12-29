@@ -448,18 +448,19 @@ class DeerMem(MemoryManager):
     ) -> tuple[str, dict[str, Any] | None]:
         """What ``core/choose.py`` gives a conversation out of a memory in rows, and the note of it.
 
-        A memory in files has no such note. In tool mode a run looks for the items itself, so
-        nothing is chosen, and what is given counts as used once a day.
+        A memory in files has no such note. In tool mode a person's run is given its items as
+        well, beside the tools; a synth's looks for them itself, so nothing is chosen for it.
+        What is given counts as used once a day.
         """
         if not self._storage.keeps_items_of(user_id):
             return super().context_with_note(user_id, agent_name=agent_name, query=query, writers=writers, note=note)
-        if self.mode == "tool":
+        if self.mode == "tool" and self._synth:
             return "", Note(()).to_json()
         old, now = Note.from_json(note), datetime.now(UTC)
         stored = _call_backend(lambda: self._storage.to_choose(agent_name=_resolve_agent_name(agent_name), user_id=user_id, earlier=old is not None))
         if old is not None:
             old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
-        shares = own_first(stored.memory, (), self._config.max_injection_tokens)
+        shares = own_first(stored.memory, stored.others, self._config.max_injection_tokens)
         present = readable(stored.items, shares=shares, now=now)
         fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
         choice = choose(present, fitting, shares=shares, room=self._room(query), now=now, writers=writers, old=old)
@@ -467,7 +468,7 @@ class DeerMem(MemoryManager):
         return choice.text, note_of(choice, cleared={stored.memory: stored.cleared}).to_json()
 
     def look_at_copy(self, ids: Sequence[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[Any]]:
-        """For ``memory/copies.py``, of a person's memory in rows: the mark of its last clearing, and those of *ids* that are still there."""
+        """For ``memory/copies.py``, of a person's memory in rows: the mark of its last clearing, and those of *ids* that this reader still finds."""
         return self._items("look_at_copy", ids, agent_name=agent_name, user_id=user_id)
 
     def note_given(self, used: Mapping[str, datetime], *, agent_name: str | None = None, user_id: str | None = None) -> None:

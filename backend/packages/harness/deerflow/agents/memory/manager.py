@@ -31,13 +31,14 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from deerflow.agents.memory.pages import MemoryPage, PageMark, page_of, summaries_of
 from deerflow.config.memory_config import get_memory_config
+from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_PERSON
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +183,10 @@ class MemoryCorruptionError(MemoryManagerError):
     """Persisted memory cannot be read safely."""
 
 
+class MemoryNotTheirs(MemoryManagerError, ValueError):
+    """The run may not do this with that memory. Nothing was read or changed; the text is one a model may see."""
+
+
 @dataclass(frozen=True)
 class PersonMemoryName:
     """The name of one memory of a person: the main chat's, or one custom agent's.
@@ -228,19 +233,49 @@ class MemoryItemAnswer:
     """What a change of one item gives back, with how many items the memory has now and its revision.
 
     ``item``: as whoever asks may see it; ``None`` if it was removed, or there was no room for it.
+    ``elsewhere``: it is in this other memory of the person's, which had the same text already.
     """
 
     item: dict[str, Any] | None
     total: int
     revision: int
+    elsewhere: PersonMemoryName | None = None
+
+
+#: What a memory is to the run that may read it (``reach.readable``).
+OWN, OTHERS = "own", "others"
+
+
+# On the messages a run hands over to be learned, if it read its own memory only.
+OWN_MEMORY_ONLY_KEY = "own_memory_only"
+
+
+def reads_others(sender_kind: Any) -> bool:
+    """Whether a run that answers a message of this kind reads the person's other memories as well: their own, or one the host starts for them."""
+    return sender_kind in (SENDER_KIND_PERSON, SENDER_KIND_HOST)
+
+
+class Readable(NamedTuple):
+    """What a run may read. ``OWN``: the memory *name*, which is its own. ``OTHERS``: the person's other
+    memories, their main chat's and those of their custom agents, whichever there are beside *name*.
+    """
+
+    kind: str
+    name: MemoryName
 
 
 @dataclass(frozen=True)
 class MemoryReader:
-    """Who uses a person's memory: the *person* on a page, who types what is added, or a run, in its *thread*."""
+    """Who uses a person's memory: the *person* on a page, who types what is added, or a run, in its *thread*.
+
+    *reads* is what the run may read; without it, one memory as each call names it. A run that
+    *changes* nothing was started by somebody the memory is not about.
+    """
 
     person: bool = False
     thread: str | None = None
+    reads: tuple[Readable, ...] = ()
+    changes: bool = True
 
 
 def bound_for(manager: MemoryManager, reader: MemoryReader) -> MemoryManager:

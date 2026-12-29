@@ -678,9 +678,9 @@ def test_bound_task_tool_sync_path_uses_the_explicit_capacity(monkeypatch):
 @pytest.mark.parametrize(
     "parent_context,can_ask",
     [
-        ({"user_id": "channel-owner", "channel_user_id": "ou_group_sender_1"}, True),
-        ({"user_id": "schedule-owner", "non_interactive": True}, False),
-        ({"user_id": "webhook-owner", "channel_name": "github"}, False),
+        ({"user_id": "channel-owner", "channel_user_id": "ou_group_sender_1", "sender_kind": "person"}, True),
+        ({"user_id": "schedule-owner", "non_interactive": True, "sender_kind": "host"}, False),
+        ({"user_id": "webhook-owner", "channel_name": "github", "sender_kind": "stranger"}, False),
     ],
     ids=["channel", "scheduled", "webhook"],
 )
@@ -721,6 +721,7 @@ def test_task_tool_forwards_parent_identity_to_executor(monkeypatch, parent_cont
     assert message.content == "Task Succeeded. Result: done"
     assert captured["executor_kwargs"]["user_id"] == parent_context["user_id"]
     assert captured["executor_kwargs"]["channel_user_id"] == parent_context.get("channel_user_id")
+    assert captured["executor_kwargs"]["sender_kind"] == parent_context["sender_kind"]
     denied_tools = captured["executor_kwargs"]["config"].disallowed_tools
     assert "task" in denied_tools
     assert ("ask_clarification" not in denied_tools) is can_ask

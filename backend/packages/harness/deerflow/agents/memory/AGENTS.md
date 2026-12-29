@@ -213,6 +213,11 @@ without origins through `for_owner` or `for_person`. Rows are read a page at a t
 a search their texts in slices; other backends cut their whole `get_memory`.
 `shows_items` says that a manager's items already hold only what their reader may see.
 
+#### Which memories a run reads
+
+Only `reach.readable` says it; never widen it at a caller. It has effect where people's memories
+are items: [details](../../../../../docs/memory-guidance-details.md#several-memories-of-one-person).
+
 #### DeerMem storage contract
 
 `memory.backend_config.storage_class: markdown` opts into tolerant summary
@@ -358,7 +363,8 @@ a person from the answer: the host looks them up by the message's number.
 What passes the installation's settings is a `Lesson`. `persistence/memory_learned.py` decides
 what of it may be done while it holds the memory's row, by ids, times, equal texts and the
 kind of an origin, never by what a text says. An entry on an item that has changed or gone
-since it was shown counts only with a person's later message. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
+since it was shown counts only with a person's later message, and none on an item of a
+memory that was cleared after the message. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
 add a case there before you change a rule.
 
 Contradiction removals include `id`, `scope`, `reason`, and optional `replacementFactIndex`.

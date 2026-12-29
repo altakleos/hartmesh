@@ -6,7 +6,8 @@ host keeps a note of what is in that message, by hashes. At each start of a run
 
 - a synth's memory in rows: each item in the copy by its text, the memory's epoch, and
   whether somebody new writes here. The same for one in a service, by its epoch alone;
-- a person's memory in rows: each item in the copy, and whether the memory was cleared;
+- a person's memory in rows: each item in the copy, also those of the person's other
+  memories, whether the run may still read these at all, and whether its own was cleared;
 - a person's memory anywhere else: only whether it was cleared.
 
 If it no longer holds, ``read`` gives the text for a new copy. What was learned since is
@@ -27,9 +28,9 @@ from typing import Any
 from langchain_core.messages import BaseMessage, HumanMessage
 
 from deerflow.agent_instances.conversations import AgentExecution
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import Note, out_of_date, same_items
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Note, out_of_date, same_items
 from deerflow.agents.memory.clearings import clearing_for_copy, installation_takes_names
-from deerflow.agents.memory.manager import MemoryManager, current_memory_execution
+from deerflow.agents.memory.manager import OWN, MemoryManager, current_memory_execution
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence.engine import open_session_factory
 from deerflow.persistence.memory_clearings import MemoryState, memory_name
@@ -59,7 +60,7 @@ def _writers(messages: Iterable[BaseMessage]) -> dict[str, str]:
 class ConversationCopy:
     """One conversation's copy at one start of a run. *noted* is the note it has, *held* whether it has a text.
 
-    *in_rows*: a person's memory whose items are in the database.
+    *in_rows*: a person's memory whose items are in the database. *tool_mode* counts for a synth alone.
     """
 
     execution: AgentExecution | None
@@ -70,6 +71,8 @@ class ConversationCopy:
     held: bool
     writers: Mapping[str, str] = field(default_factory=dict)
     in_rows: bool = False
+    #: A person's run, which says whose message it answers and so which memories it reads.
+    runtime: Any = None
     #: The note for the conversation, once there is a new one.
     note: dict[str, Any] | None = None
     #: The text in the conversation can stay as it is, although it was read again.
@@ -107,18 +110,28 @@ class ConversationCopy:
     # ── A person's memory ────────────────────────────────────────────────
 
     def _look_at_persons_rows(self, old: Note | None) -> tuple[str, ...]:
-        if self.tool_mode:
-            return out_of_date(old, {}, memories=(), writers=(), cleared={})
         from deerflow.agents.memory import reach
 
         name, scope = memory_name(self.agent_name), {"agent_name": self.agent_name, "user_id": self.user_id}
-        manager = reach.for_run_sync(**scope)
-        cleared, rows = manager.look_at_copy([held.id for held in old.items if held.memory == name] if old else [], **scope)
-        reasons = out_of_date(old, {(name, row.id): row.text for row in rows}, memories=(name,), writers=(), cleared={name: cleared}, avoid={(name, row.id): row.avoid for row in rows if row.avoid})
+        manager = reach.for_run_sync(self.runtime, **scope)
+        cleared, rows = manager.look_at_copy([held.id for held in old.items] if old else [], **scope)
+        found, noted = {row.id: row for row in rows}, old.items if old else ()
+        present = {held.key: found[held.id] for held in noted if held.id in found}
+        texts, avoid = {key: row.text for key, row in present.items()}, {key: row.avoid for key, row in present.items() if row.avoid}
+        reasons = out_of_date(old, texts, memories=self._memories_now(name, old), writers=(), cleared={name: cleared}, avoid=avoid)
         if not reasons:
             used = {held.id for held in old.items if held.used}
             manager.note_given({row.id: row.used_at for row in rows if row.id in used}, **scope)
         return reasons
+
+    def _memories_now(self, name: str, old: Note | None) -> tuple[str, ...]:
+        """What a note has to say that it was made from. That the person has a further memory since is no reason for a new copy."""
+        from deerflow.agents.memory import reach
+
+        reads = reach.readable(self.runtime, user_id=self.user_id, agent_name=self.agent_name)
+        if all(readable.kind == OWN for readable in reads):
+            return (name,)
+        return (name, OTHERS_TOO, *(old.memories if old else ()))
 
     def _look_at_person(self) -> bool:
         """Read into ``_marks`` what a clearing changes; whether there has been one."""
@@ -179,7 +192,7 @@ class ConversationCopy:
         return text
 
 
-def copy_of_run(messages: Iterable[BaseMessage], config: MemoryConfig, *, user_id: str, agent_name: str | None, noted: Any, held: bool) -> ConversationCopy | None:
+def copy_of_run(messages: Iterable[BaseMessage], config: MemoryConfig, *, user_id: str, agent_name: str | None, noted: Any, held: bool, runtime: Any = None) -> ConversationCopy | None:
     """The copy to look at when a run starts, or ``None`` without a database, where nothing says what has changed."""
     execution = current_memory_execution()
     if execution is None:
@@ -187,6 +200,6 @@ def copy_of_run(messages: Iterable[BaseMessage], config: MemoryConfig, *, user_i
             return None
         from deerflow.agents.memory.database_storage import storage_hook
 
-        return ConversationCopy(None, user_id, agent_name, config.mode == "tool", noted, held, in_rows=bool(storage_hook(config)))
+        return ConversationCopy(None, user_id, agent_name, config.mode == "tool", noted, held, in_rows=bool(storage_hook(config)), runtime=runtime)
     agent_name = execution.definition.config["name"].lower()
     return ConversationCopy(execution, execution.requester.subject_id, agent_name, config.mode == "tool", noted, held, _writers(messages))

@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from .message_processing import _said_by_a_person, extract_message_text
@@ -114,12 +115,16 @@ class Conversation(NamedTuple):
 
 
 class StoredItem(NamedTuple):
-    """One item as the storage hands it over, with the fields only the host sees. ``nearest_items`` takes it as it is."""
+    """One item as the storage hands it over, with the fields only the host sees. ``nearest_items`` takes it as it is.
+
+    ``of``: whose memory it is in, if that is another one than the step learns into.
+    """
 
     item: dict[str, Any]
     review_at: datetime | None = None
     words: str | None = None
     cutter: str | None = None
+    of: str | None = None
 
     @property
     def key(self) -> str:
@@ -135,11 +140,15 @@ class StoredItem(NamedTuple):
 
 
 class Shown(NamedTuple):
-    """The items by the numbers this call gives them, and the numbers of those up for review, the longest waiting first, and for merging."""
+    """The items by the numbers this call gives them, and the numbers of those up for review, the longest waiting first, and for merging.
+
+    ``others``: the numbers of those in another memory of the person's, and whose that is. They are up for neither.
+    """
 
     items: dict[int, dict[str, Any]]
     review: tuple[int, ...]
     groups: dict[str, list[int]]
+    others: Mapping[int, str] = MappingProxyType({})
 
     @property
     def mergeable(self) -> frozenset[int]:
@@ -237,7 +246,7 @@ def choose(items: Sequence[StoredItem], messages: Sequence[Any], config: Any, *,
     All of them if they are few, else those up for review and then the nearest, with
     their old texts counted. They keep the order they were added in.
     """
-    review = _up_for_review(items, config, now)
+    review = _up_for_review([stored for stored in items if stored.of is None], config, now)
     if len(items) > SHOWN_AT_MOST:
         wanted, texts = set(review), _ranked_texts(messages)
         with _ONE_RANKING:
@@ -249,7 +258,9 @@ def choose(items: Sequence[StoredItem], messages: Sequence[Any], config: Any, *,
         items = [stored for stored in items if stored.key in wanted]
     numbered = {number: stored.item for number, stored in enumerate(items, 1)}
     number_of = {item["id"]: number for number, item in numbered.items()}
-    return Shown(numbered, tuple(number_of[key] for key in review), _groups(numbered, config))
+    others = {number: stored.of for number, stored in enumerate(items, 1) if stored.of is not None}
+    groups = _groups({number: item for number, item in numbered.items() if number not in others}, config)
+    return Shown(numbered, tuple(number_of[key] for key in review), groups, others)
 
 
 def is_manual(item: Mapping[str, Any]) -> bool:
@@ -273,6 +284,8 @@ def facts_text(shown: Shown) -> str:
             "confidence": item.get("confidence"),
             "date": str(item.get("createdAt") or "")[:10],
         }
+        if number in shown.others:
+            line["memory_of"] = shown.others[number]
         if item.get("earlier"):
             line["no_longer_true"] = [_shortened(old["text"]) for old in item["earlier"]]
         lines.append(html.escape(json.dumps(line, ensure_ascii=False), quote=False))
@@ -295,6 +308,14 @@ def sections(shown: Shown, config: Any, *, prompts_dir: str | None, agent_name: 
             agent_name=agent_name,
         ),
     }
+
+
+#: Added where facts of several memories are listed.
+OTHERS_NOTE = '- A fact with "memory_of" was learned by the person\'s main chat or by another of their agents. What it says is known here as well: do not store it again, and correct or remove it as you would any other.'
+
+
+def instruction(shown: Shown) -> str:
+    return f"{INSTRUCTION}\n{OTHERS_NOTE}" if shown.others else INSTRUCTION
 
 
 def tag_note(conversation: Conversation) -> str:
@@ -692,6 +713,8 @@ class _Judge:
         self.answer, self.conversation, self.config, self.now = answer, conversation, config, now
         self.review = [shown.items[number] for number in shown.review]
         self.items = {stored.key: stored.item for stored in items}
+        # The limit is of one memory.
+        self.own = {stored.key: stored.item for stored in items if stored.of is None}
         # No text may keep itself out of its review for longer than that.
         self.longest = int(config.staleness_age_days * config.staleness_max_lifetime_multiplier)
         self.rejected = {
@@ -803,12 +826,12 @@ class _Judge:
         """What the installation's policy drops first of all that would be there. Nobody's typing, and nothing this answer is about."""
         places = [place for place, entry in enumerate(new) if not (entry.replaces or entry.repeats or entry.restates or entry.near)]
         room = self.config.max_facts
-        if len(self.items) + len(places) <= room:
+        if len(self.own) + len(places) <= room:
             return []
-        stays = {item_id for entry in new for item_id in (*entry.replaces, entry.repeats, entry.restates, entry.near)} | {item_id for item_id, item in self.items.items() if item.get("byHand")}
-        there = [item for item_id, item in self.items.items() if item_id not in stays]
+        stays = {item_id for entry in new for item_id in (*entry.replaces, entry.repeats, entry.restates, entry.near)} | {item_id for item_id, item in self.own.items() if item.get("byHand")}
+        there = [item for item_id, item in self.own.items() if item_id not in stays]
         added = [{"id": f"+{place}", "content": new[place].content, "category": new[place].category, "confidence": new[place].confidence, "createdAt": _iso(self.now)} for place in places]
-        going = order([*there, *added], max(room - len(self.items) + len(there), 0))
+        going = order([*there, *added], max(room - len(self.own) + len(there), 0))
         # No item's id has this sign.
         return [int(item_id[1:]) if item_id.startswith("+") else item_id for item_id in going]
 

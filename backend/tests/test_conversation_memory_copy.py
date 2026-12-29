@@ -26,6 +26,7 @@ from test_synth_memory_names import pottery as pottery
 from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agents.memory import clearings, copies, database_storage
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO
 from deerflow.agents.memory.database_pool import MemoryPool, MemoryUnavailable
 from deerflow.agents.memory.manager import MemoryReadError, memory_execution_scope
 from deerflow.agents.middlewares import dynamic_context_middleware as middleware_module
@@ -877,9 +878,9 @@ async def turn_of(shop, text="Good morning", agent_name=None):
 @pytest.mark.parametrize("change", ["corrected", "deleted", "cleared", "imported", "all cleared"])
 async def test_a_persons_items_are_followed_as_a_synths(people, change, agent_name):
     shop, ids = await people(agent_name=agent_name)
-    chat, other = await turn_of(shop, agent_name=agent_name), await turn_of(shop, agent_name="another")
-    assert KILN in chat.copy and SHELF in chat.copy and other.copy is None
-    assert set(chat.note["names"]) == {agent_name or ""} and {id_ for _, id_, *_ in chat.note["items"]} == set(ids)
+    chat = await turn_of(shop, agent_name=agent_name)
+    assert KILN in chat.copy and SHELF in chat.copy
+    assert chat.note["names"] == [agent_name or "", OTHERS_TOO] and {id_ for _, id_, *_ in chat.note["items"]} == set(ids)
     assert not any(text in json.dumps(chat.note) for text in (KILN, SHELF, APRON))
     await person_memory(shop, "create_fact", "The clay is delivered on Fridays", agent_name=agent_name)
     assert await chat.start() is None, "learned since"
@@ -984,14 +985,13 @@ async def test_a_copy_from_before_a_persons_memory_was_moved_is_made_anew(people
     assert await chat.start() is None
 
 
-async def test_in_tool_mode_a_person_is_given_no_copy_of_rows(people):
+async def test_a_persons_copy_of_rows_stays_when_the_mode_changes(people):
     shop, _ids = await people()
     chat = await turn_of(shop)
-    await shop.use(DEFAULT, mode="tool")
-    await chat.start()
-    assert chat.copy is None
-    chat.answer()
-    assert await chat.start() is None
+    for mode in ("tool", "middleware"):
+        await shop.use(DEFAULT, mode=mode)
+        assert await chat.start() is None and KILN in chat.copy
+        chat.answer()
 
 
 async def test_a_deleted_account_gives_no_run_its_rows(people):

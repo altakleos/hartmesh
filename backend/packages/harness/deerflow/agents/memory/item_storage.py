@@ -17,16 +17,20 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Stored, digest
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Key, Stored, digest
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, stored_words
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
+from deerflow.agents.memory.manager import PersonMemoryName
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items, memory_learned
 from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_run, known_origin
-from deerflow.persistence.memory_items import Held, MemoryItemRow
+from deerflow.persistence.memory_items import Held, Memory, MemoryItemRow
 from deerflow.persistence.thread_meta.beginning import OLD, beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+
+# What the learning step calls the memory of the main chat, beside the names of agents.
+MAIN_CHAT = "the main chat"
 
 # Set while an import runs: its one change replaces the memory, and its answer has the host's fields.
 importing: ContextVar[bool] = ContextVar("memory_import", default=False)
@@ -78,6 +82,15 @@ class ItemStorage(MemoryStorage):
         """The ``text_rows`` of every item."""
         raise NotImplementedError
 
+    def _named_by(self, memory: Memory, item: dict[str, Any]) -> dict[str, Any]:
+        """An item of *memory* under the id its reader knows it by."""
+        return item
+
+    @property
+    def _finds_all(self) -> bool:
+        """Whether a search is over all memories of the person."""
+        return False
+
     def _store_words(self, agent_name: str | None, user_id: str | None) -> None:
         """Have the words that are missing here stored behind the caller, by ``memory_words.store_behind``."""
         raise NotImplementedError
@@ -95,7 +108,11 @@ class ItemStorage(MemoryStorage):
 
     # ── One item ─────────────────────────────────────────────────────────
     def _act(self, operation, *args, agent_name, user_id, message=None, **more):
-        """Do one thing with one item now; the outcome, the item as this reader may see it, how many there are and the revision."""
+        """Do one thing with one item now.
+
+        The outcome, the item as this reader may see it, how many there are, the revision, and
+        the other memory of the person's that the item is in, if it is.
+        """
         typed, actor = self._typed, self._actor(user_id)
         thread = None if typed else self._thread
 
@@ -104,11 +121,13 @@ class ItemStorage(MemoryStorage):
             at = datetime.now(UTC).isoformat()
             origin = Origin(HAND, at, by_id=actor) if typed else Origin(REPLY, at, thread=thread, message=message)
             done = operation(session, held, *args, origin=origin, **more)
-            item = memory_items.read_items(session, held.memory, {done.id}, whole=True) if done.id else []
-            return done.outcome, item, memory_items.count_items(session, held.memory), held.row.revision
+            elsewhere = done.memory if isinstance(done, memory_items.DoneElsewhere) else None
+            memory = elsewhere or held.memory
+            item = memory_items.read_items(session, memory, {done.id}, whole=True) if done.id else []
+            return done.outcome, [self._named_by(memory, one) for one in item], memory_items.count_items(session, held.memory), held.row.revision, elsewhere
 
-        outcome, item, total, revision = self._admitted(act, agent_name, user_id, write=True, accounts=(actor,) if typed else ())
-        return outcome, self.as_shown(item[0]) if item else None, total, revision
+        outcome, item, total, revision, elsewhere = self._admitted(act, agent_name, user_id, write=True, accounts=(actor,) if typed else ())
+        return outcome, self.as_shown(item[0]) if item else None, total, revision, elsewhere and PersonMemoryName(elsewhere.user_id, elsewhere.agent_name or None)
 
     def add_item(self, content, category, confidence, *, message=None, agent_name=None, user_id=None):
         room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
@@ -135,14 +154,26 @@ class ItemStorage(MemoryStorage):
 
     # ── The learning step ────────────────────────────────────────────────
     def items_to_learn(self, *, agent_name=None, user_id=None):
-        """The memory without its items, and all of them whole for the step that learns; what it shows a model is its own affair."""
+        """The memory without its items, and all of them whole for the step that learns; what it shows a model is its own affair.
+
+        With them those of the other memories that whoever learns reads, by the same statement.
+        """
+        also = (MemoryItemRow.review_at, MemoryItemRow.words, MemoryItemRow.cutter, MemoryItemRow.instance_id, MemoryItemRow.user_id, MemoryItemRow.agent_name)
 
         def read(session, held):
             state = held.row if held.row is not None else memory_items.read_state(session, held.memory)
-            return memory_items.document_without_items(state), memory_items.read_rows(session, held.memory, whole=True, also=(MemoryItemRow.review_at, MemoryItemRow.words, MemoryItemRow.cutter))
+            return memory_items.document_without_items(state), held.memory, memory_items.read_rows(session, held.memory, whole=True, also=also, among_all=held.among_all)
 
-        document, rows = self._admitted(read, agent_name, user_id, write=False)
-        return document, [StoredItem(item, row.review_at, row.words, row.cutter) for row, item in zip(rows, memory_items.items_of(rows, whole=True), strict=True)]
+        document, own, rows = self._admitted(read, agent_name, user_id, write=False)
+        found = []
+        for row, item in zip(rows, memory_items.items_of(rows, whole=True), strict=True):
+            memory = Memory(row.instance_id, row.user_id, row.agent_name)
+            found.append(StoredItem(self._named_by(memory, item), row.review_at, row.words, row.cutter, None if memory == own else row.agent_name or MAIN_CHAT))
+        return document, found
+
+    def _placed(self, held: Held, item_id: str) -> tuple[Memory, str]:
+        """The memory of an item that ``items_to_learn`` gave under this id, and its id there."""
+        return held.memory, item_id
 
     def _learned_in(self, thread_id: str | None) -> str | None:
         """The conversation that a lesson is taken from, if it can be told."""
@@ -157,7 +188,7 @@ class ItemStorage(MemoryStorage):
             thread = session.get(ThreadMetaRow, thread_id) if thread_id else None
             # If it cannot be told when a conversation began, it is old.
             began, began_as = (OLD, None) if thread is None else (beginning_of(thread.began_at, thread.created_at), thread.began_as)
-            return memory_learned.store_lesson(session, held, lesson, scope=scope, began=began, began_as=began_as, **room)
+            return memory_learned.store_lesson(session, held, lesson, scope=scope, began=began, began_as=began_as, placed=lambda item_id: self._placed(held, item_id), **room)
 
         return self._admitted(store, agent_name, user_id, write=True, accounts=lesson.people)
 
@@ -212,26 +243,42 @@ class ItemStorage(MemoryStorage):
         return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
 
     # ── A run's choice, and a search ─────────────────────────────────────
-    def _stored(self, name: str, rows: Sequence[Any], cleared: str, *, earlier: bool, agent_name: str | None = None, user_id: str | None = None) -> Stored:
-        """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing."""
+    def _stored(
+        self,
+        name: str,
+        rows: Sequence[Any],
+        cleared: str,
+        *,
+        earlier: bool,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+        key: Callable[[Any], Key] | None = None,
+        others: tuple[str, ...] = (),
+    ) -> Stored:
+        """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing.
+
+        *key* says in which memory a row is, and its id for this reader, where there are *others*.
+        """
         self._want_words(rows, agent_name, user_id)
-        by, items = cutter(), []
-        for id_, text, category, confidence, used_at, by_hand, made_at, words, cut_by, avoid, *_earlier in rows:
+        by, items, key = cutter(), [], key or (lambda row: (name, row.id))
+        for row in rows:
+            _id, text, category, confidence, used_at, by_hand, made_at, words, cut_by, avoid, *_more = row
             # What has no words is cut here, once for all that compare them.
-            items.append(Item(name, id_, text, category, confidence, used_at, by_hand, made_at.date(), None, words if cut_by == by else stored_words(text), by, avoid))
-        old = {(name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
-        return Stored(name, tuple(items), cleared, old)
+            items.append(Item(*key(row), text, category, confidence, used_at, by_hand, made_at.date(), None, words if cut_by == by else stored_words(text), by, avoid))
+        old = {key(row): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
+        return Stored(name, tuple(items), cleared, old, others)
 
     def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None) -> Sequence[Any]:
         """All items as ``relevance.rank_items`` takes them. ``found`` makes items of the few that are wanted."""
-        also = (MemoryItemRow.n.label("key"), MemoryItemRow.words, MemoryItemRow.cutter)
-        rows = self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also), agent_name, user_id, write=False)
+        row, among_all = MemoryItemRow, self._finds_all
+        also = (row.n.label("key"), row.words, row.cutter, row.instance_id, row.user_id, row.agent_name)
+        rows = self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also, among_all=among_all), agent_name, user_id, write=False)
         self._want_words(rows, agent_name, user_id)
         return rows
 
     def found(self, rows: Sequence[Any]) -> list[dict[str, Any]]:
         """What this reader may see of the items in these rows of ``to_rank``, in their order. It reads nothing."""
-        return [self.as_shown(item) for item in memory_items.items_of(rows)]
+        return [self.as_shown(self._named_by(Memory(row.instance_id, row.user_id, row.agent_name), item)) for row, item in zip(rows, memory_items.items_of(rows), strict=True)]
 
     def _want_words(self, rows: Sequence[Any], agent_name: str | None, user_id: str | None) -> None:
         by = cutter()

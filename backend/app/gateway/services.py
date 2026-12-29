@@ -3587,6 +3587,9 @@ async def _start_run(
                     run_sender = SENDER_KIND_STRANGER
                 elif run_sender == SENDER_KIND_PERSON:
                     run_sender = kind or SENDER_KIND_UNKNOWN
+                elif run_sender == SENDER_KIND_HOST and kind not in (SENDER_KIND_PERSON, SENDER_KIND_HOST):
+                    # The host goes on with work of somebody it cannot name.
+                    run_sender = SENDER_KIND_UNKNOWN
         # Match lead-agent assembly: runtime context overrides configurable.
         # Older API/channel callers may name an agent through context while
         # retaining lead_agent as their routing assistant ID.

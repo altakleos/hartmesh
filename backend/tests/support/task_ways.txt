@@ -245,6 +245,8 @@ h/persistence/service_questions/sql.py: <module> ServiceQuestionRepository.creat
 h/projects/memory.py: _ordinary_project_thread
 h/spaces/provision.py: <module>
 h/spaces/upgrade_record.py: <module> resolve
+# When a conversation began, for what a memory may learn from it. They give back that time or none, never what is in it.
+h/agents/memory/database_storage.py: DatabaseMemoryStorage.branched_at
 # Whether a chat without an owner may be opened, once a synth's conversation was refused there. They give back yes or no, never what is in it.
 app/gateway/unowned_chats.py: _enter _has_words _wrote_it anything_saved
 # When and how the conversation began that a synth is in or has learned from. That goes to nobody: it decides what its memory may take from there.

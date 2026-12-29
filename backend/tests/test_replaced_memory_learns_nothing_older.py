@@ -139,12 +139,13 @@ def test_an_import_into_one_agent_leaves_the_others_and_the_main_chat_learning(a
     async def body(home):
         ready(home)
         chats = [Chat(home, "desk"), Chat(home, "lab", "helper"), Chat(home, "field", "scout")]
-        for chat in chats:
-            chat.say(TEA)
+        # Each its own: what one memory has, the person's others in the database are not given again.
+        for chat, text in zip(chats, (TEA, RUST, AUTUMN), strict=True):
+            chat.say(text)
         await import_into(home, NEOVIM, agent_name="HELPER")
         for chat in chats:
             await chat.run()
-        assert [await chat.remembered() for chat in chats] == [{TEA}, {NEOVIM}, {TEA}]
+        assert [await chat.remembered() for chat in chats] == [{TEA}, {NEOVIM}, {AUTUMN}]
 
     at_home(body, kind)
 

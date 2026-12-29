@@ -118,7 +118,7 @@ class Clearing(NamedTuple):
 
 
 class SynthClearing(NamedTuple):
-    """``Clearing`` for a synth's memory, which learns nothing from a stranger either, nor what a branch took over.
+    """``Clearing`` for a synth's memory and a person's in the database, which learn nothing from a stranger either, nor what a branch took over.
 
     *branched_at*: when the conversation was made as a branch. What was said before then is learned where it was said.
     """

@@ -42,7 +42,7 @@ from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
-from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingRow, memory_name
+from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingPendingRow, MemoryClearingRow, memory_name
 from deerflow.persistence.memory_item_fields import BY_HAND, HAND, HOST_FIELDS, IMPORT, OLD_TEXTS, OTHER_ORIGINS, PERSON, Origin, known_origin, same_text, stored_origin, texts_of_file, without_person
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import DEFAULT_USER_ID
@@ -147,6 +147,8 @@ class Held(NamedTuple):
     row: MemoryClearingRow | AgentMemoryRow
     # The accounts this transaction holds (``hold_accounts``). No other person is written into an item.
     people: Mapping[str, str | None] = MappingProxyType({})
+    # A text counts as there if any memory of this person has it (``all_of``).
+    among_all: bool = False
     # How many characters a change of many steps may still cut into words, in all of them together; ``None``: each step ``CUT_AT_ONCE``.
     cuts: list[int] | None = None
 
@@ -160,6 +162,20 @@ class Done(NamedTuple):
     outcome: str
     id: str | None
     dropped: tuple[str, ...] = ()
+
+
+class DoneElsewhere(Done):
+    """The item it is about now is in this other *memory* of the person's, not in the one that was held."""
+
+    memory: Memory
+
+    @classmethod
+    def of(cls, held: Held, outcome: str, row: MemoryItemRow) -> Done:
+        if _of(row) == held.memory:
+            return Done(outcome, row.id)
+        done = cls(outcome, row.id)
+        done.memory = _of(row)
+        return done
 
 
 class Room(NamedTuple):
@@ -191,6 +207,29 @@ def where(memory: Memory) -> ColumnElement[bool]:
     """The items of this memory and of no other."""
     row = MemoryItemRow
     return and_(row.instance_id == memory.instance_id, row.user_id == memory.user_id, row.agent_name == memory.agent_name)
+
+
+def all_of(memory: Memory) -> ColumnElement[bool]:
+    """The items of every memory of the person whose *memory* this is: the main chat's and each custom agent's.
+
+    Never what they have with a synth, nor those of an agent that is being deleted.
+    """
+    if memory.instance_id or not memory.user_id:
+        raise ValueError("Only a person has several memories")
+    row, pending = MemoryItemRow, MemoryClearingPendingRow
+    going = select(pending.agent_name).where(pending.user_id == memory.user_id)
+    return and_(row.instance_id == "", row.user_id == memory.user_id, row.agent_name.not_in(going))
+
+
+def is_going(session: Session, memory: Memory) -> bool:
+    """Whether the agent of this memory is being deleted, as ``all_of`` asks it."""
+    pending = MemoryClearingPendingRow
+    return session.scalar(select(pending.token).where(pending.user_id == memory.user_id, pending.agent_name == memory.agent_name).limit(1)) is not None
+
+
+def _of(row: Any) -> Memory:
+    """The memory an item is in."""
+    return Memory(row.instance_id, row.user_id, row.agent_name)
 
 
 def _now() -> datetime:
@@ -246,6 +285,14 @@ def lock(session: Session, memory: Memory) -> Held:
             _add_row(session, memory.user_id, name)
         found = _rows_of(session, memory.user_id, MemoryClearingRow.agent_name.in_(wanted))
     return Held(memory, next(row for row in found if row.agent_name == name))
+
+
+def deletions_of(session: Session, held: Held) -> MemoryClearingRow | AgentMemoryRow:
+    """The row that says when an item was last deleted: one for all of a person's memories, the main chat's, which ``lock`` holds with each."""
+    memory = held.memory
+    if not memory.user_id or memory.instance_id or memory.agent_name == WHOLE:
+        return held.row
+    return session.get_one(MemoryClearingRow, (memory.user_id, WHOLE))
 
 
 def hold_accounts(session: Session, ids: Iterable[str]) -> dict[str, str | None]:
@@ -319,14 +366,21 @@ def read_items(session: Session, memory: Memory, ids: Collection[str] | None = N
     return [item for _n, item in _found(session, memory, None if ids is None else set(ids), whole=whole)]
 
 
-def read_rows(session: Session, memory: Memory, *, whole: bool = False, also: Sequence[Any] = ()) -> Sequence[Any]:
+def read_all(session: Session, memory: Memory, *which: ColumnElement[bool], whole: bool = False) -> list[tuple[Memory, dict[str, Any]]]:
+    """``read_items`` over all memories of this person, by one statement, each item with the memory it is in."""
+    row = MemoryItemRow
+    rows = session.execute(select(row.instance_id, row.user_id, row.agent_name, *(_WHOLE if whole else _KEPT)).where(all_of(memory), *which).order_by(row.n))
+    return [(_of(found), _whole(found, found.data, found.earlier) if whole else _item(found, found.data)) for found in rows]
+
+
+def read_rows(session: Session, memory: Memory, *, whole: bool = False, also: Sequence[Any] = (), among_all: bool = False) -> Sequence[Any]:
     """The first half of ``read_items``, for a caller whose session is on an event loop. ``items_of`` is the slow half, for a thread.
 
-    *also*: further columns, which the caller takes from the rows itself.
+    *also*: further columns, which the caller takes from the rows itself. *among_all*: of all memories of this person (``all_of``).
     """
     as_text = (MemoryItemRow.data, MemoryItemRow.earlier)
     kept = (cast(column, Text).label(column.key) if any(column is json_column for json_column in as_text) else column for column in (_WHOLE if whole else _KEPT))
-    return session.execute(select(*kept, *also).where(where(memory)).order_by(MemoryItemRow.n)).all()
+    return session.execute(select(*kept, *also).where(all_of(memory) if among_all else where(memory)).order_by(MemoryItemRow.n)).all()
 
 
 def items_of(rows: Sequence[Any], *, whole: bool = False) -> list[dict[str, Any]]:
@@ -342,27 +396,33 @@ def _avoid() -> ColumnElement[str]:
     return case((row.category == "correction", func.coalesce(row.data["sourceError"].as_string(), "")), else_="").label("avoid")
 
 
-def to_choose(memory: Memory, *, earlier: bool = False) -> Select:
+def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False) -> Select:
     """The items a run's choice is made from, in one statement: what the choice looks at and nothing else.
 
     Without those that have run out. ``avoid`` is what a correction says was wrong. With
-    *earlier* the old texts too, as JSON text. For a caller on an event loop, who streams
-    it in parts.
+    *earlier* the old texts too, as JSON text. *among_all*: of all memories of this person
+    (``all_of``), each row with the agent's name at its end. For a caller on an event loop,
+    who streams it in parts.
     """
     row = MemoryItemRow
     old = [cast(row.earlier, Text).label("earlier")] if earlier else []
-    return select(row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), *old).where(where(memory), or_(row.expires_at.is_(None), row.expires_at > _now()))
+    this = all_of(memory) if among_all else where(memory)
+    fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), *old, row.agent_name)
+    return select(*fields).where(this, or_(row.expires_at.is_(None), row.expires_at > _now()))
 
 
-def _still_there(memory: Memory, ids: Collection[str], now: datetime) -> ColumnElement[bool]:
+def _still_there(ids: Collection[str], now: datetime) -> ColumnElement[bool]:
     row = MemoryItemRow
-    return and_(where(memory), row.id.in_(ids), or_(row.expires_at.is_(None), row.expires_at > now))
+    return and_(row.id.in_(ids), or_(row.expires_at.is_(None), row.expires_at > now))
 
 
-def still_there(memory: Memory, ids: Collection[str], *, now: datetime) -> Select:
-    """Those of *ids* that this memory still has and that have not run out."""
+def still_there(memory: Memory, ids: Collection[str], *, now: datetime, agents: Collection[str] | None = None) -> Select:
+    """Those of *ids* that this memory still has and that have not run out.
+
+    *agents*: in the memories of the person's with these names (``all_of``). Which id is of which the caller sees by the name in each row.
+    """
     row = MemoryItemRow
-    return select(row.id, row.text, row.used_at, _avoid()).where(_still_there(memory, ids, now))
+    return select(row.id, row.text, row.used_at, row.agent_name, _avoid()).where(where(memory) if agents is None else and_(all_of(memory), row.agent_name.in_(agents)), _still_there(ids, now))
 
 
 def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Select:
@@ -370,7 +430,7 @@ def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Se
 
     A row without an ``id`` says that none of them is left; no row at all, that the memory is gone.
     """
-    row, there = MemoryItemRow, _still_there(of_bot(instance_id), ids, now)
+    row, there = MemoryItemRow, and_(where(of_bot(instance_id)), _still_there(ids, now))
     return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at, _avoid()).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
 
 
@@ -681,10 +741,31 @@ def _named_one(session: Session, memory: Memory, item_id: str, revision: int | N
     return row
 
 
-def once_said(session: Session, memory: Memory, same: str) -> MemoryItemRow | None:
-    """The first item one of whose old texts has this ``same_text``."""
+def _saying(session: Session, held: Held, key: str, *which: ColumnElement[bool]) -> MemoryItemRow | None:
+    """An item with this ``same_text``, of this memory or, *among_all*, of the person's others; this memory's first."""
+    if not held.among_all:
+        return _one(session, held.memory, MemoryItemRow.same == key, *which)
+    row = MemoryItemRow
+    asked = select(row).where(row.same == key, all_of(held.memory), *which).order_by(row.agent_name != held.memory.agent_name, row.n).limit(1)
+    return session.scalars(asked.execution_options(populate_existing=True)).first()
+
+
+def _where_it_is(session: Session, held: Held, row: MemoryItemRow, scope: dict[str, str | None]) -> tuple[Held, dict[str, str | None]]:
+    """The memory of an item that ``_saying`` found, held as well, and the scope its items have.
+
+    Whoever writes to a memory of a person's holds the main chat's row, so two never wait for each other.
+    """
+    if _of(row) == held.memory:
+        return held, scope
+    return held._replace(memory=_of(row), row=lock(session, _of(row)).row), row.data.get("scope") or scope
+
+
+def once_said(session: Session, held: Held, same: str) -> MemoryItemRow | None:
+    """The first item one of whose old texts has this ``same_text``, looked for as in ``_saying``."""
+    row = MemoryItemRow
     # The hash is in the stored JSON of the item that once said this.
-    found = session.scalars(select(MemoryItemRow).where(where(memory), cast(MemoryItemRow.earlier, Text).contains(same)).order_by(MemoryItemRow.n).execution_options(populate_existing=True)).all()
+    asked = select(row).where(all_of(held.memory) if held.among_all else where(held.memory), cast(row.earlier, Text).contains(same)).order_by(row.agent_name != held.memory.agent_name, row.n)
+    found = session.scalars(asked.execution_options(populate_existing=True)).all()
     return next((row for row in found if any(old["same"] == same for old in row.earlier)), None)
 
 
@@ -784,22 +865,26 @@ def add_item(
     """
     content, at = _clean(content), _now()
     key = same_text(content)
-    row = None if fresh else _one(session, held.memory, MemoryItemRow.same == key)
+    row = None if fresh else _saying(session, held, key)
     if row is not None:
         whole = _whole(row, row.data, row.earlier)
         if origin.kind == HAND or (learned and origin.kind == PERSON and _newer(origin, whole["origin"])):
+            there, scope = _where_it_is(session, held, row, scope)
             item, host = _split(_take_origin(whole, origin, held, learned=learned))
-            _store_one(session, held, row, item, host, scope=scope, at=at)
-            _changed(session, held.row, at)
+            _store_one(session, there, row, item, host, scope=scope, at=at)
+            _changed(session, there.row, at)
         elif learned:
             row.used_at = at
             if origin.kind == PERSON and "heldSince" not in whole:
                 # Somebody has said it all the same, so another reply does not change it.
                 row.held_since = _when(_held_from(origin))
             session.flush()
-        return Done(THERE, row.id)
-    if learned and not fresh and (row := once_said(session, held.memory, key)) is not None:
-        return Done(THERE, row.id) if covered else change_item(session, held, row.id, origin=origin, scope=scope, content=content, learned=True, restates=True)
+        return DoneElsewhere.of(held, THERE, row)
+    if learned and not fresh and (row := once_said(session, held, key)) is not None:
+        if covered:
+            return DoneElsewhere.of(held, THERE, row)
+        there, scope = _where_it_is(session, held, row, scope)
+        return change_item(session, there, row.id, origin=origin, scope=scope, content=content, learned=True, restates=True)
     item_id = f"fact_{uuid.uuid4().hex}"
     item = {
         **{name: value for name, value in (more or {}).items() if name not in HOST_FIELDS and name != BY_HAND},
@@ -857,7 +942,7 @@ def change_item(
     if content is not None and (content := _clean(content)) != whole["content"]:
         key = same_text(content)
         anew = key != row.same
-        twin = _one(session, held.memory, MemoryItemRow.same == key, MemoryItemRow.n != row.n) if anew else None
+        twin = _saying(session, held, key, MemoryItemRow.n != row.n) if anew else None
         if twin is not None:
             return _merge(session, held, row, twin, origin=origin, scope=scope, at=at, category=category, confidence=confidence, learned=learned)
         after = _take_origin(after, origin, held, learned=learned)
@@ -898,11 +983,14 @@ def _merge(session, held, row, twin, *, origin, scope, at, category, confidence,
         # No old text makes room for these.
         come = [old for old in come if old["same"] not in {its["same"] for its in stay}][: OLD_TEXTS - len(stay)]
     after["earlier"] = _old_texts(*sorted((*stay, *come), key=lambda old: _when(old["changed"]["at"])), without=twin.same)
+    there, scope = _where_it_is(session, held, twin, scope)
     session.delete(row)
     session.flush()
-    _store_one(session, held, twin, *_split(after), scope=scope, at=at)
+    _store_one(session, there, twin, *_split(after), scope=scope, at=at)
     _changed(session, held.row, at)
-    return Done(MERGED, twin.id)
+    if there.row is not held.row:
+        _changed(session, there.row, at)
+    return DoneElsewhere.of(held, MERGED, twin)
 
 
 def remove_item(session: Session, held: Held, item_id: str, *, origin: Origin, revision: int | None = None, learned: bool = False, over: bool = False, judged: bool = False) -> Done:
@@ -916,14 +1004,15 @@ def remove_item(session: Session, held: Held, item_id: str, *, origin: Origin, r
         return Done(REFUSED, item_id)
     session.delete(row)
     if not over and (not learned or origin.kind == PERSON):
-        note_deletion(held, at=at, said=at if not learned else _moment(origin.at, at))
+        note_deletion(session, held, at=at, said=at if not learned else _moment(origin.at, at))
     _changed(session, held.row, at)
     return Done(REMOVED, item_id)
 
 
-def note_deletion(held: Held, *, at: datetime, said: datetime) -> None:
+def note_deletion(session: Session, held: Held, *, at: datetime, said: datetime) -> None:
     """When something was deleted, and when somebody asked for that. Neither goes back, whatever a clock says."""
-    held.row.deleted_at, held.row.deleted_said_at = max(at, held.row.deleted_at or at), max(said, held.row.deleted_said_at or said)
+    kept = deletions_of(session, held)
+    kept.deleted_at, kept.deleted_said_at = max(at, kept.deleted_at or at), max(said, kept.deleted_said_at or said)
 
 
 # --- a deleted account in the items of synths --------------------------------------------------
