@@ -20,7 +20,7 @@ from fastapi import Request
 from langgraph.checkpoint.base import empty_checkpoint
 from sqlalchemy import update
 from test_gateway_services import _make_start_run_persistence_context, _stub_app_config  # noqa: F401
-from test_where_a_conversation_begins import ALICE, ANN, BEN, LONG_AGO, give, made, row
+from test_where_a_conversation_begins import ALICE, ANN, BEN, LONG_AGO, Statements, give, made, row
 from test_where_a_conversation_begins import store as store
 
 from app.gateway import conversation_file_tools, services, unowned_chats
@@ -148,6 +148,16 @@ async def test_a_run_in_an_ordinary_conversation_records_nothing(store, monkeypa
 
     taken.assert_not_awaited()
     assert [(await row(chat)).began_at for chat in ("chat", "new-chat")] == [None, None]
+
+
+async def test_taking_the_parents_beginning_costs_two_statements(store):
+    await made(store, "parent", long_ago=True)
+    await made(store, "side")
+
+    with Statements() as taking:
+        await store.take_beginning("side", Beginning("side_chat", source="parent"), user_id=ANN)
+
+    assert len(taking.sent) == 2, taking.sent
 
 
 # ── A row written for a conversation that was there before it ─────────────
