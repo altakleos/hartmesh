@@ -69,6 +69,9 @@ _memory_judge_signature: str | None = None
 # callers would add up. A service that comes back is used at most this long after.
 # The error itself is not kept: its traceback holds what its caller had at hand.
 _BUILD_RETRY_SECONDS = 30.0
+
+#: As much of a question as a search looks for. A ranking takes seconds for thousands of words.
+QUESTION_CHARS = 2_000
 _failed_build: tuple[float, tuple, type[Exception]] | None = None
 _instance_execution = ContextVar("memory_instance_execution", default=None)
 
@@ -578,7 +581,8 @@ class MemoryManager(BaseModel):
         ``instance_readers`` has, for every instance named, a call that returns its
         memory as :meth:`get_memory` does. It has to be made off the event loop.
         What it raises must reach the caller: an answer without one of the
-        memories is not allowed.
+        memories is not allowed. The host's readers also have ``to_rank()`` and
+        ``found(rows)``, for a backend that ranks rows and needs only a few whole facts.
 
         A backend that takes names is given names that carry their present numbers and
         no readers: the host has admitted each instance's memory before the call.

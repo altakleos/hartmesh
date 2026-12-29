@@ -209,7 +209,8 @@ def test_whole_texts_are_cut_and_stored_once_each(segmenter):
     text = " ".join(f"Wörd{number}" for number in range(2000)) + " wörd1 wörd1"
     assert cut_words(text)[-3:] == ["word1999", "word1", "word1"]
     assert stored_words(text).split(" ") == [f"word{number}" for number in range(2000)]
-    assert cutter() == ("pairs" if segmenter == "pairs" else "jieba")
+    # Its number first, and jieba's own version last.
+    assert cutter().split(" ")[1] == ("pairs" if segmenter == "pairs" else "jieba")
     assert len(tokenize(text)) == 128
     assert _keys(rank_items([[_stored("long", text)]], "word1999")) == ["long"]
 

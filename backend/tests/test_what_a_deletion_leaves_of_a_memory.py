@@ -36,11 +36,11 @@ from deerflow.config import agents_config
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.config.paths import Paths
-from deerflow.persistence import memory_clearings
+from deerflow.persistence import memory_clearings, memory_words
 from deerflow.persistence.agents import AgentExistsError
 from deerflow.persistence.agents.file import FileAgentStore
 from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings
-from deerflow.persistence.memory_items import MemoryItemRow, _columns
+from deerflow.persistence.memory_items import MemoryItemRow, _columns, of_person
 from deerflow.persistence.run.model import RunRow
 from deerflow.tools.builtins.setup_agent_tool import setup_agent
 from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_KEY
@@ -262,6 +262,27 @@ def delete_agent(db):
         await clearings.confirm(await clearings.begin(ANN, BAKER, renews=True))
 
     with_record(db, deleted)
+
+
+@pytest.mark.parametrize("under_way", [False, True], ids=["done", "under way"])
+def test_words_that_are_made_while_an_agent_is_deleted_bring_nothing_back(filled, db, monkeypatch, under_way):
+    with db.sf.begin() as session:
+        session.execute(sa.update(MemoryItemRow).values(words="", cutter=""))
+    cut, pool = memory_words.stored_words, filled._storage._people.pool
+
+    def deleted_meanwhile(text):
+        if under_way:
+            with_record(db, lambda clearings: clearings.begin(ANN, BAKER, renews=True))
+        else:
+            delete_agent(db)
+        return cut(text)
+
+    monkeypatch.setattr(memory_words, "stored_words", deleted_meanwhile)
+    memory_words._store(of_person(ANN, BAKER), lambda work, *, write: pool.write(work) if write else pool.read(work))
+    with db.sf() as session:
+        left = {(row.user_id, row.agent_name): row.words for row in session.scalars(sa.select(MemoryItemRow))}
+    # Until the deletion is answered the item is there, for nobody to see, and it can still come back.
+    assert left == {(ANN, ""): "", (BEN, BAKER): "", **({(ANN, BAKER): cut(RYE)} if under_way else {})}
 
 
 WRITES = {
@@ -544,7 +565,8 @@ def test_a_deletion_whose_end_cannot_be_stored_is_ended_by_a_reader(filled, db, 
     asyncio.run(body())
     # Hidden from every other chat until then.
     main = filled.read_by(MemoryReader(reads=(Readable(OWN, PersonMemoryName(ANN)), Readable(OTHERS, PersonMemoryName(ANN)))))
-    assert pending(db) == 1 and [found["content"] for found in main._storage.facts_to_search(agent_name="__default__", user_id=ANN)] == [TRAM]
+    storage = main._storage
+    assert pending(db) == 1 and [found["content"] for found in storage.found(storage.to_rank(agent_name="__default__", user_id=ANN))] == [TRAM]
     with db.sf.begin() as session:
         session.execute(sa.update(MemoryClearingPendingRow).values(started_at=datetime.now(UTC) - timedelta(minutes=11)))
     with_record(db, lambda clearings: clearings.read(ANN, BAKER))
@@ -658,8 +680,8 @@ def test_nothing_is_read_of_a_deleted_account_while_its_rows_are_there(filled, d
         filled.get_context(ANN)
     storage, main = filled._storage, PersonMemoryName(ANN)
     run = filled.read_by(MemoryReader(reads=(Readable(OWN, main), Readable(OTHERS, main))))._storage
-    assert run.facts_to_search(agent_name="__default__", user_id=ANN) == []
     for read in (
+        lambda: run.to_rank(agent_name="__default__", user_id=ANN),
         lambda: storage.read_item(tram, agent_name="__default__", user_id=ANN),
         lambda: run.read_item(f"{rye}@{BAKER}", agent_name="__default__", user_id=ANN),
         lambda: storage.page(before=None, search=None, limit=5, agent_name="__default__", user_id=ANN),

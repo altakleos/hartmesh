@@ -21,6 +21,7 @@ from test_people_memory_in_rows import template as template
 from test_people_memory_items import base as base
 from test_people_memory_items import browser as browser
 from test_person_reads_all_memories import BAKER, GARDENER, HEDGE, RYE, SPARE, TRAM, everything, there
+from test_what_a_deletion_leaves_of_a_memory import delete_agent
 
 from deerflow.agents.memory.backends.deermem.deermem.core import learn
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
@@ -374,14 +375,84 @@ def test_a_task_that_was_started_before_brings_nothing_back_that_is_cleared_mean
     assert there(db, of_person(ANN)) == [TRAM] and there(db, of_person(ANN, BAKER)) == []
 
 
-@pytest.mark.parametrize("relation", ["repeats", "restates"])
-def test_what_rests_on_a_cleared_item_is_not_stored(filled, db, model, relation):
-    def answer(shown):
-        filled.clear_memory(user_id=ANN, agent_name=BAKER)
-        return {"newFacts": [new("Warm ovens are for rye", 1, **{relation: shown.facts[RYE]})]}
+def rests_on(relation, text, old):
+    if relation == "replaces":
+        return instead(old, text, 1)
+    return lambda shown: {"newFacts": [new(text, 1, **{relation: shown.facts[old]})]}
 
-    talk(filled, db, [person("Yes, rye"), reply("Fine")], answer)
-    assert there(db, of_person(ANN)) == [TRAM] and there(db, of_person(ANN, BAKER)) == []
+
+@pytest.mark.parametrize("relation", ["repeats", "restates", "replaces"])
+@pytest.mark.parametrize(
+    ("goes", "learns", "held_by", "old"),
+    [("cleared", None, BAKER, RYE), ("cleared", BAKER, DEFAULT_AGENT_BUCKET, TRAM), ("being deleted", None, BAKER, RYE), ("deleted", None, BAKER, RYE)],
+    ids=["an agent's", "the main chat's", "being deleted", "deleted"],
+)
+def test_what_rests_on_a_cleared_item_is_not_stored(filled, db, model, relation, goes, learns, held_by, old):
+    def answer(shown):
+        if goes == "cleared":
+            filled.clear_memory(user_id=ANN, agent_name=held_by)
+        elif goes == "deleted":
+            delete_agent(db)
+        else:
+            with db.sf.begin() as session:
+                session.add(MemoryClearingPendingRow(token="t1", user_id=ANN, agent_name=held_by, started_at=datetime.now(NOW.tzinfo), renews=True))
+        return rests_on(relation, "Warm ovens are for it", old)(shown)
+
+    talk(filled, db, [person("Yes, that"), reply("Fine")], answer, agent=learns)
+    assert "Warm ovens are for it" not in [text for memory in (of_person(ANN), of_person(ANN, BAKER), of_person(ANN, GARDENER)) for text in there(db, memory)]
+
+
+@pytest.mark.parametrize("relation", ["restates", "replaces"])
+def test_what_a_person_says_of_an_item_that_only_ran_out_elsewhere_is_kept(filled, db, model, relation):
+    """The memory was cleared long before they said it, so their words are worth what they are worth in one memory."""
+
+    [rye] = whole(db, of_person(ANN, BAKER))
+
+    def answer(shown):
+        write(db, of_person(ANN, BAKER), memory_items.remove_item, rye["id"], origin=Origin(REPLY, minute(1)), learned=True, over=True)
+        return rests_on(relation, "Warm ovens are for it", RYE)(shown)
+
+    with db.sf.begin() as session:
+        session.get_one(MemoryClearingRow, (ANN, BAKER)).cleared_at = LONG_BEFORE
+    talk(filled, db, [person("Yes, that"), reply("Fine")], answer)
+    assert there(db, of_person(ANN)) == [TRAM, "Warm ovens are for it"] and there(db, of_person(ANN, BAKER)) == []
+
+
+def test_an_item_named_twice_for_one_text_goes_once_into_the_one_that_says_it(filled, db, model, caplog):
+    """The model calls it the item to replace and the one that said this before, which is the same item."""
+
+    def answer(shown):
+        old = shown.facts[HEDGE]
+        return {"newFacts": [{**new(TRAM, 1), "restates": old}], "factsToRemove": [{"id": old, **REMOVAL, "from": [1], "replacementFactIndex": 0}]}
+
+    talk(filled, db, [person(TRAM), reply("Fine")], answer, agent=BAKER)
+    assert "could not be stored" not in caplog.text
+    assert (there(db, of_person(ANN)), there(db, of_person(ANN, BAKER)), there(db, of_person(ANN, GARDENER))) == ([TRAM], [RYE], [])
+
+
+def test_a_memory_held_for_an_entry_that_fails_is_held_again_for_the_next(filled, db, model, monkeypatch):
+    """What takes back the entry gives back the memory too."""
+    put(db, of_person(ANN, GARDENER), STEAM)
+    before = clearing(db, GARDENER).revision
+    change, lock, taken = memory_learned.change_item, memory_learned.lock, []
+
+    def failing(session, held, item_id, **more):
+        done = change(session, held, item_id, **more)
+        if more.get("content") == "The hedge is cut in March":
+            raise ValueError("no")
+        return done
+
+    monkeypatch.setattr(memory_learned, "change_item", failing)
+    monkeypatch.setattr(memory_learned, "lock", lambda session, memory: taken.append(memory.agent_name) or lock(session, memory))
+
+    def answer(shown):
+        texts = {HEDGE: "The hedge is cut in March", STEAM: "Rye bread wants no steam"}
+        removals = [{"id": shown.facts[old], **REMOVAL, "from": [1], "replacementFactIndex": place} for place, old in enumerate(texts)]
+        return {"newFacts": [new(text, 1) for text in texts.values()], "factsToRemove": removals}
+
+    talk(filled, db, [person("Both are otherwise"), reply("Fine")], answer, agent=BAKER)
+    assert sorted(there(db, of_person(ANN, GARDENER))) == sorted([HEDGE, "Rye bread wants no steam"])
+    assert taken.count(GARDENER) == 2 and clearing(db, GARDENER).revision == before + 1
 
 
 def test_an_agent_that_is_being_deleted_meanwhile_is_left_alone(filled, db, model):

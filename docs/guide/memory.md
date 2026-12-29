@@ -197,8 +197,11 @@ A synth's memory records the origin of a fact: the person, the time and the conv
 or the account that typed or imported it. The
 owner sees `manual` for facts that were typed or imported and `conversation` or
 `assignment` for all others, never who or which conversation. A corrected fact keeps its
-id and its last five texts, whoever corrects it, and so does a fact that automatic
-extraction merges from several, under a new id. The owner sees these texts, and a download
+id and its last five texts, whoever corrects it. Of these, the texts that learning from
+a synth's reply replaced go first, so its replies do not push out what a person
+corrected. If automatic extraction merges several facts, the merged one has a new id and
+keeps their earlier texts, the last five of them.
+The owner sees these texts, and a download
 holds them; the synth does not get them in a prompt, a search or a tool. Deleting a fact
 erases them too. Facts the owner
 typed or corrected are marked (`byHand`) in the owner's view and in a download, and
@@ -211,21 +214,28 @@ facts and messages by numbers that hold for one call. The Gateway looks up who s
 new fact and when; the model cannot set this. If an answer names a fact it was not
 shown, or one fact in two ways, or holds a text that cannot be stored (such as one over
 64 KiB), that part is not stored, and the log counts it under
-`Left out of the memory step's answer`. The Gateway adds its instructions on these
-numbers to your own `memory_update` prompt too. A synth learns no user or history summary.
+`Left out of the memory step's answer`. If storing one part fails, the log says so and the
+other parts are stored. The Gateway adds its instructions on these numbers to your own `memory_update` prompt too. A synth learns no user or history summary.
 
 What automatic extraction may change in a synth's memory depends on who said what, and when:
 
-- To change or remove a fact that somebody said, typed, corrected or imported takes a later
-  message of a person. The synth's own replies, and messages without a time, do not change it.
+- To correct or take back a fact that somebody said, typed, corrected or imported takes a
+  later message of a person. The synth's own replies, and messages without a time, do not
+  change it.
+- Unless somebody typed or corrected it on a page, such a fact can still change without a
+  message. The review by age, which is on by default, can remove it, and so can making room
+  for new facts. Optional merging can rewrite it together with others, but not where it
+  rests on a reply.
 - A text that was corrected returns only with a person's message from after the correction.
 - After a fact is deleted, or a person has it forgotten, conversations that began before that
   add only what a person says in them afterwards. The same holds after the memory is cleared,
   except that a conversation started by a timed task goes on teaching from new messages. An
   assignment counts from when it was written, not from when its work starts.
-- If a fact changes while the model is answering, what the answer says of that fact is left out.
-- A branch teaches only what is said in it, not the messages it was made with. A synth
-  learns nothing from somebody without an account, nor from its replies to them.
+- If a fact changes or goes while the model is answering, the answer still counts for it
+  where a person said so later than that; the rest of what it says of that fact is left out.
+- A branch teaches only what is said in it, not the messages it was made with.
+- A synth learns nothing from comments on GitHub, nor from its replies to them. Messages
+  from a chat app whose sender has linked no account are learned like replies of the synth, not as a person's word.
 
 A full synth's memory makes room for a fact that is added by its owner or a tool, but
 never by dropping one that the owner typed. When only such facts are left, nothing is
@@ -236,7 +246,8 @@ corrected, deleted or has run out, or the memory is cleared or imported, the nex
 there brings the present text, whoever sends it. Facts learned since do not change an open
 conversation; a new one gets them. When a memory is too large for the prompt, a conversation
 is given the guaranteed categories, what fits the message, facts that name the people who
-write there, and then what was used last. What fits the message counts as used, once a day.
+write there, and then what was used last. A fact of a guaranteed category, such as a
+correction, and one that fits the message count as used when they are given, once a day.
 
 Automatic extraction skips exact duplicates at apply time.
 Legacy memory files are normalized when read or imported, including recoverable fact metadata, so older local data remains usable as the schema evolves. Frontend and backend normalization use confidence `0.5` when missing or invalid, default blank sources to `unknown`, and trim fact content. A stored confidence that cannot become a finite float, such as an unbounded JSON integer in a hand-edited file, also falls back to `0.5` instead of failing a memory read, import, prompt build or relevance ranking.
@@ -258,6 +269,8 @@ A failed replacement in the derived FTS5 index leaves the previous entry in plac
 FTS5 search selects the highest combined BM25, time-decay, and confidence scores across all matching facts before applying the requested result count. Requesting fewer results preserves the same ranking.
 
 Set `memory.backend_config.retrieval_relevance_enabled: true` to opt into deterministic relevance/confidence ranking and query-aware injection. This **bypasses `retrieval_adapter` for search**, including the default FTS5/BM25 and custom adapters; indexing remains configured. `retrieval_relevance_weight` controls the blend and `retrieval_diversity_weight` enables near-duplicate penalties (default 0). Scoring uses at most the first 4096 characters and 128 tokens per query/fact. Search diversifies only up to `top_k`; injection diversifies guaranteed and regular facts independently until their token budgets are reached. Leave the feature disabled to retain the existing retrieval and injection behavior.
+
+A synth's memory is in the database and has no index. A search there always compares words, with or without this setting and without a limit of characters or tokens: the facts that hold most of what was asked come first, then the more certain ones, and accents make no difference. The setting adds the blend and the penalty.
 
 Lexical relevance measures IDF-weighted coverage of distinct query terms, so
 repeated partial matches cannot tie a complete match merely by saturating the

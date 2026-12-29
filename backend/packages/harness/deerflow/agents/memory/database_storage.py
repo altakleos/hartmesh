@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
+from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     DOCUMENT_VERSION,
     MemoryCleared,
@@ -46,7 +47,7 @@ from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, import
 from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
-from deerflow.persistence import memory_items, memory_uses
+from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, memory_name, read_now
@@ -240,6 +241,7 @@ class StillThere(NamedTuple):
     id: str
     text: str
     used_at: datetime
+    avoid: str
 
 
 class DatabaseMemoryStorage(ItemStorage):
@@ -291,6 +293,10 @@ class DatabaseMemoryStorage(ItemStorage):
     @property
     def _thread(self) -> str | None:
         return self._reader.thread
+
+    @property
+    def _finds_all(self) -> bool:
+        return self._reads_others
 
     @property
     def _see(self) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
@@ -399,17 +405,6 @@ class DatabaseMemoryStorage(ItemStorage):
         found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True), user_id=user_id)
         return self.as_shown(self._named_by(*found[0])) if found else None
 
-    @_of_somebody
-    def facts_to_search(self, *, agent_name: str | None = None, user_id: str) -> list[dict[str, Any]] | None:
-        memory = self._allowed(user_id, agent_name)
-        if not self._reads_others:
-            return None
-
-        def read(session: Session) -> Sequence[Any]:
-            return () if _account_gone(session, user_id) else memory_items.read_all(session, memory)
-
-        return [self._named_by(*found) for found in self._people.read(read)]
-
     def _listed(self, agent_name: str | None, user_id: str) -> Sequence[Any]:
         return self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)
 
@@ -473,7 +468,11 @@ class DatabaseMemoryStorage(ItemStorage):
                 "deletedFactIds": [str(key) for key in change_set.get("deletes") or []],
             }
 
-        return self._admitted(store, agent_name, user_id, write=True, accounts=(asked.by_id,) if asked else ())
+        applied = self._admitted(store, agent_name, user_id, write=True, accounts=(asked.by_id,) if asked else ())
+        if asked and change_set.get("upserts"):
+            # Too many texts to cut them all in the change.
+            self._store_words(agent_name, user_id)
+        return applied
 
     @_of_somebody
     def save(self, memory_data: dict[str, Any], agent_name: str | None = None, *, user_id: str, expected_revision: int | None = None) -> bool:
@@ -605,6 +604,19 @@ class DatabaseMemoryStorage(ItemStorage):
 
     # --- a conversation's copy --------------------------------------------------------------
 
+    def _store_words(self, agent_name: str | None, user_id: str) -> None:
+        self._store_words_of(_memory(user_id, agent_name))
+
+    def _store_words_of(self, memory: Memory) -> None:
+        pool = self._people.pool
+        memory_words.store_behind(pool, memory, lambda work, *, write: pool.write(work) if write else pool.read(work))
+
+    def _want_words(self, rows: Sequence[Any], agent_name: str | None, user_id: str) -> None:
+        """Each memory asks for its own; *rows* can be of several."""
+        by, memory = cutter(), _memory(user_id, agent_name)
+        for agent in sorted({row.agent_name for row in rows if row.cutter != by}):
+            self._store_words_of(memory._replace(agent_name=agent))
+
     def _known_by(self, row: Any) -> str:
         """The id a run knows this row's item by, as ``_named_by`` gives it."""
         return row.id if self._own is None or row.agent_name == self._own.agent_name else f"{row.id}{_IN}{row.agent_name or DEFAULT_AGENT_BUCKET}"
@@ -614,7 +626,7 @@ class DatabaseMemoryStorage(ItemStorage):
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
         cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.to_choose(memory, earlier=earlier, among_all=among_all)).all()))
         others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {memory.agent_name})) if among_all else ()
-        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, key=lambda row: (row.agent_name, self._known_by(row)), others=others)
+        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=lambda row: (row.agent_name, self._known_by(row)), others=others)
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
         """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.
@@ -626,7 +638,7 @@ class DatabaseMemoryStorage(ItemStorage):
         agents = {memory_name(agent) if named else memory.agent_name for _id, named, agent in parts} if self._reads_others else set()
         asked = memory_items.still_there(memory, {plain for plain, _named, _agent in parts}, now=datetime.now(UTC), agents=None if agents <= {memory.agent_name} else agents)
         cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(asked).all() if known else []))
-        found = (StillThere(self._known_by(row), row.text, row.used_at) for row in rows)
+        found = (StillThere(self._known_by(row), row.text, row.used_at, row.avoid) for row in rows)
         return cleared, [item for item in found if item.id in known]
 
     def note_given(self, used: Mapping[str, datetime], *, agent_name: str | None = None, user_id: str) -> None:

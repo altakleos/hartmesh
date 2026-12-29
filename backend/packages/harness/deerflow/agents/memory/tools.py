@@ -29,14 +29,12 @@ from pydantic import ValidationError
 
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.lookups import run_lookups
-from deerflow.agents.memory.manager import MemoryManager, MemoryReadError
+from deerflow.agents.memory.manager import QUESTION_CHARS, MemoryManager, MemoryReadError
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
 
 logger = logging.getLogger(__name__)
 
-# A ranking takes seconds for a question of thousands of words.
-_QUESTION_CHARS = 2_000
 # As much as another tool's result may have before a file takes the rest (``tool_output``).
 _ANSWER_CHARS = 12_000
 
@@ -143,7 +141,7 @@ def memory_search_tool(
 
     Args:
         query: Natural language query to match against fact content.
-            Case-insensitive substring matching.
+            Name the words that the fact is likely to contain, in any case.
         category: Optional category filter (e.g. "preference", "correction",
             "context"). Only facts with this exact category are returned.
         limit: Maximum results to return (default 10).
@@ -159,7 +157,7 @@ def _search(runtime: Runtime, *, query: str, category: str | None, limit: int) -
     agent_name, user_id = _resolve_scope(runtime)
     try:
         results = _of_run(runtime, user_id=user_id, agent_name=agent_name).search(
-            query[:_QUESTION_CHARS],
+            query[:QUESTION_CHARS],
             top_k=limit,
             user_id=user_id,
             agent_name=agent_name,
