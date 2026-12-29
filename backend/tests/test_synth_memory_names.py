@@ -352,6 +352,17 @@ async def test_a_refusal_is_no_failed_read_also_where_a_failed_read_ends_the_run
         await asyncio.to_thread(given.get_context, "bob", agent_name="analyst")
 
 
+async def test_settings_that_name_another_backend_than_the_one_built_give_no_memory(pottery):
+    await pottery.use(INVENTED)
+    await pottery.tell(GLAZE)
+    before = pottery.service.calls
+    for kind in (DEFAULT, MEM0):
+        pottery.monkeypatch.setattr(memory_config, "_memory_config", memory_config.get_memory_config().model_copy(update={"manager_class": kind}))
+        assert (await pottery.ask("GET")).status_code == (await pottery.ask("DELETE")).status_code == 501
+        assert await pottery.prompt(await pottery.run(BOB)) == ""
+    assert pottery.service.calls == before and await pottery.epoch() == 1
+
+
 async def test_a_synth_whose_memory_is_switched_off_has_none(pottery):
     await pottery.use(INVENTED)
     snapshot = type(definition()).capture(owner_id="alice", config={"name": "analyst", "skills": [], "mcp_plugins": [], "memory_enabled": False}, soul="Help.")
