@@ -32,13 +32,14 @@ from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
-from deerflow.agents.memory.item_storage import ItemStorage, accounts_of, importing, origins_now
+from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
 from deerflow.agents.memory.removals import class_takes_names, takes_names
 from deerflow.persistence import memory_items, memory_uses
 from deerflow.persistence.agent_instances import memory_marks
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
-from deerflow.persistence.memory_clearings import Clearing
+from deerflow.persistence.memory_clearings import SynthClearing
 from deerflow.persistence.memory_item_fields import for_owner, for_run
+from deerflow.persistence.thread_meta.beginning import beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
 from deerflow.utils.file_io import FileWorkerCannotWait, await_drained, refuse_file_worker
@@ -124,6 +125,8 @@ class MemoryScope:
     management_write: bool = False
     # Read with the epoch, so both are of one moment.
     cleared_at: datetime | None = None
+    # When the run's conversation was made, if it is a branch: what was said before then was said in another one.
+    branched_at: datetime | None = None
 
 
 class InstanceMemory:
@@ -148,8 +151,11 @@ class InstanceMemory:
         async with self.agents._sf() as session:
             definition = await self.agents._stored_definition(session, view.definition_revision)
         scope = MemoryScope(actor, identity, home.generation, 0, asyncio.get_running_loop(), definition.config["name"].lower(), execution, management_write)
-        async with self._admitted(scope, write=False, check_epoch=False) as (_session, held):
-            scope = replace(scope, epoch=held.row.epoch, cleared_at=held.row.cleared_at)
+        async with self._admitted(scope, write=False, check_epoch=False) as (session, held):
+            # Held by the admission, so this asks nothing.
+            thread = await session.get(ThreadMetaRow, execution.thread_id) if execution is not None else None
+            branched_at = beginning_of(None, thread.created_at) if thread is not None and thread.began_as == "branch" else None
+            scope = replace(scope, epoch=held.row.epoch, cleared_at=held.row.cleared_at, branched_at=branched_at)
         return SqlMemoryStorage(self, scope)
 
     @asynccontextmanager
@@ -452,22 +458,21 @@ class SqlMemoryStorage(ItemStorage):
     def reload(self, agent_name=None, *, user_id=None):
         return self.load(agent_name, user_id=user_id)
 
-    def apply_changes(self, change_set, *, agent_name=None, user_id=None, expected_manifest_revision=None, allow_manifest_rebase=False, learned=None, reviewed=None):
-        """Store the facts that differ and return what was applied, as the storage in files does. Summaries are not stored.
+    def _learned_in(self, thread_id):
+        return self._thread if self.scope.execution is not None else None
 
-        *learned* says where new facts come from, by id. *reviewed* sets when facts are up for review again, which is no change of the memory.
-        """
+    def apply_changes(self, change_set, *, agent_name=None, user_id=None, expected_manifest_revision=None, allow_manifest_rebase=False):
+        """Store the facts that differ and return what was applied, as the storage in files does. Summaries are not stored."""
         self._scope_args(agent_name, user_id)
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("Invalid fact changes")
-        imported, parts = self._imported(user_id), _parts(change_set)
+        asked, parts = self._imported(user_id), _parts(change_set)
 
         async def apply(session, held):
-            if imported and not self.scope.management_write:
+            if asked and not self.scope.management_write:
                 raise AgentDenied("Memory replacement requires current management admission")
             row, before, stored = held.row, held.row.revision, []
-            expected = expected_manifest_revision
-            origins = origins_now(learned)
+            expected, imported = expected_manifest_revision, at_its_turn(asked)
             for part in parts:
                 stored += await session.run_sync(
                     memory_items.apply_changes,
@@ -479,13 +484,10 @@ class SqlMemoryStorage(ItemStorage):
                     # Only a file says which facts its owner typed. Any other caller sends facts as it read them.
                     take_by_hand=imported is not None,
                     imported=imported,
-                    learned=origins,
                 )
                 expected = row.revision
             # One change, however many parts it had.
             row.revision = min(row.revision, before + 1)
-            if reviewed:
-                await session.run_sync(memory_items.review_again, held.memory, reviewed)
             if imported:
                 _start_anew(row)
                 if row.revision != before:
@@ -493,7 +495,7 @@ class SqlMemoryStorage(ItemStorage):
             state = memory_items.document_without_items(row)
             return {"complete": False, **{key: state[key] for key in ("version", "revision", "lastUpdated")}, "upsertedFacts": stored, "deletedFactIds": list(change_set.get("deletes") or [])}
 
-        return self._call(write=True, in_session=apply, accounts=accounts_of(imported, learned))
+        return self._call(write=True, in_session=apply, accounts=(asked.by_id,) if asked else ())
 
     def save(self, memory_data, agent_name=None, *, user_id=None, expected_revision=None):
         current = self.load(agent_name, user_id=user_id)
@@ -611,13 +613,15 @@ def get_instance_memory_manager(execution, host_factory):
     return instance_memory_service(execution.authority.instances).manager(execution, base)
 
 
-def synth_clearing(manager) -> Clearing | None:
-    """When a synth's memory was cleared, as it was bound; ``None`` for a memory that is not a synth's.
+def synth_clearing(manager) -> SynthClearing | None:
+    """What a synth's memory may not learn from its run's conversation, as it was bound; ``None`` for a memory that is not a synth's.
 
     A clearing since then has raised the epoch, so this binding stores nothing any more.
     """
     bound = manager if isinstance(manager, AdmittedMemory) else getattr(manager, "_storage", None)
-    return Clearing(bound.scope.cleared_at, under_way=False) if isinstance(bound, AdmittedMemory | SqlMemoryStorage) else None
+    if not isinstance(bound, AdmittedMemory | SqlMemoryStorage):
+        return None
+    return SynthClearing(bound.scope.cleared_at, under_way=False, branched_at=bound.scope.branched_at)
 
 
 async def validate_memory_audience(execution):

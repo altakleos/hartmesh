@@ -27,7 +27,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory.backends.deermem.deermem.core.learn import Said
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     DOCUMENT_VERSION,
@@ -42,7 +41,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
 )
 from deerflow.agents.memory.clearings import not_older
 from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close_pool, pool_of
-from deerflow.agents.memory.item_storage import ItemStorage, accounts_of, importing, origins_now
+from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
 from deerflow.agents.memory.manager import MemoryManagerError, MemoryReader
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
@@ -305,17 +304,14 @@ class DatabaseMemoryStorage(ItemStorage):
         user_id: str,
         expected_manifest_revision: int | None = None,
         allow_manifest_rebase: bool = False,
-        learned: Mapping[str, Said] | None = None,
-        reviewed: Mapping[str, datetime] | None = None,
     ) -> dict[str, Any]:
-        """*learned* and *reviewed* as in ``SqlMemoryStorage``."""
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("agent_name is required for fact repository changes")
         revisions = {str(fact.get("id")): fact.get("revision") for fact in change_set.get("upserts") or []} | (change_set.get("upsertRevisions") or {})
-        imported = self._imported(user_id)
+        asked = self._imported(user_id)
 
         def store(session: Session, held: Held) -> dict[str, Any]:
-            before = held.row.revision
+            before, imported = held.row.revision, at_its_turn(asked)
             stored = memory_items.apply_changes(
                 session,
                 held,
@@ -325,10 +321,7 @@ class DatabaseMemoryStorage(ItemStorage):
                 rebase=allow_manifest_rebase,
                 take_by_hand=imported is not None,
                 imported=imported,
-                learned=origins_now(learned),
             )
-            if reviewed:
-                memory_items.review_again(session, held.memory, reviewed)
             # The memory then counts as cleared. The person's others stay as they are, also with a file for the main chat's.
             if imported and held.row.revision != before:
                 _note_cleared(session, held)
@@ -341,7 +334,7 @@ class DatabaseMemoryStorage(ItemStorage):
                 "deletedFactIds": [str(key) for key in change_set.get("deletes") or []],
             }
 
-        return self._admitted(store, agent_name, user_id, write=True, accounts=accounts_of(imported, learned))
+        return self._admitted(store, agent_name, user_id, write=True, accounts=(asked.by_id,) if asked else ())
 
     @_of_somebody
     def save(self, memory_data: dict[str, Any], agent_name: str | None = None, *, user_id: str, expected_revision: int | None = None) -> bool:

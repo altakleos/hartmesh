@@ -1132,11 +1132,12 @@ class MemoryUpdater:
         policy: str,
         usage: dict[str, Any],
         now: datetime | None = None,
+        max_facts: int | None = None,
     ) -> FactEvictionDecision:
         return select_facts_for_capacity(
             facts,
             policy=policy,
-            max_facts=self._config.max_facts,
+            max_facts=self._config.max_facts if max_facts is None else max_facts,
             usage=usage,
             now=now,
             confidence_weight=self._config.eviction_confidence_weight,
@@ -1731,10 +1732,10 @@ class MemoryUpdater:
         """
         from . import learn  # It builds on this module.
 
-        conversation = learn.number_messages(feed, thread_id=thread_id, label_senders=self._synth)
+        conversation = learn.number_messages(feed, thread_id=thread_id, label_senders=self._synth, whose=None if self._synth else user_id)
         if not conversation.text:
             return None
-        document, items = self._storage.items_to_learn(agent_name=agent_name, user_id=user_id)
+        _document, items = self._storage.items_to_learn(agent_name=agent_name, user_id=user_id)
         shown = learn.choose(items, messages, self._config, now=datetime.now(UTC))
         hints = [self._build_signal_hints(signals), _MANUAL_HINT if any(map(learn.is_manual, shown.items.values())) else ""]
         variables = {
@@ -1744,57 +1745,23 @@ class MemoryUpdater:
             **learn.sections(shown, self._config, prompts_dir=self._prompts_dir, agent_name=agent_name),
         }
         prompt = self._compose_update_prompt(variables, feed, agent_name, instruction=learn.INSTRUCTION, note=learn.tag_note(conversation))
-        current_memory = {**document, "facts": [stored.item for stored in items]}
 
         def store(content: Any, metrics: dict[str, Any]) -> bool:
-            return self._store_learned(learn.read_answer(content, shown, conversation), shown, conversation, current_memory, thread_id=thread_id, agent_name=agent_name, user_id=user_id, metrics=metrics)
+            answer = learn.read_answer(content, shown, conversation)
+            if answer.left_out:
+                metrics["answer_left_out"] = dict(answer.left_out)
+                logger.info("Left out of the memory step's answer (thread=%s): %s", thread_id, ", ".join(f"{reason} {count}" for reason, count in sorted(answer.left_out.items())))
+
+            def order(facts: list[dict[str, Any]], room: int) -> list[str]:
+                usage = self._capacity_usage(agent_name=agent_name, user_id=user_id)
+                return [fact.fact_id for fact in self._capacity_decision(facts, policy=self._config.fact_eviction_policy, usage=usage, max_facts=room).evicted]
+
+            lesson = learn.lesson_of(answer, shown, conversation, items, self._config, order=order, metrics=metrics, now=datetime.now(UTC))
+            done = self._storage.learn(lesson, thread_id=thread_id, agent_name=agent_name, user_id=user_id)
+            metrics["mutations_accepted"] = done["stored"] + done["merged"] + done["removed"]
+            return True
 
         return store, prompt
-
-    def _store_learned(self, answer: Any, shown: Any, conversation: Any, current_memory: dict[str, Any], *, thread_id: str | None, agent_name: str | None, user_id: str | None, metrics: dict[str, Any]) -> bool:
-        """Store what was read from the answer, in one change with where each new item comes from.
-
-        Everything is worked out again from the present items if somebody changed them meanwhile.
-        """
-        from . import learn
-
-        if answer.left_out:
-            metrics["answer_left_out"] = dict(answer.left_out)
-            logger.info("Left out of the memory step's answer (thread=%s): %s", thread_id, ", ".join(f"{reason} {count}" for reason, count in sorted(answer.left_out.items())))
-        for attempt in range(3):
-            facts = current_memory["facts"]
-            capacity_decisions: list[tuple[FactEvictionDecision, FactEvictionDecision | None]] = []
-            update = learn.as_update(answer, facts, conversation)
-            metrics["facts_extracted"] = len(update["newFacts"])
-            updated = self._apply_updates(
-                # Only the outer fields of an item are ever set in place.
-                {**current_memory, "facts": [dict(fact) for fact in facts]},
-                update,
-                thread_id,
-                metrics=metrics,
-                agent_name=agent_name,
-                user_id=user_id,
-                capacity_decisions=capacity_decisions,
-            )
-            try:
-                self._storage.apply_changes(
-                    _change_set(current_memory, updated),
-                    agent_name=agent_name,
-                    user_id=user_id,
-                    expected_manifest_revision=int(current_memory.get("revision") or 0),
-                    learned=learn.origins(answer, facts, updated["facts"], conversation),
-                    reviewed=learn.next_reviews(answer, shown, updated["facts"], self._config, now=datetime.now(UTC)),
-                )
-            except MemoryManifestRevisionConflict:
-                if attempt == 2:
-                    raise
-                current_memory = self.reload_memory_data(agent_name, user_id=user_id)
-                logger.info("Working out a learned change anew after somebody else changed the memory")
-                continue
-            for decision, shadow_decision in capacity_decisions:
-                self._record_capacity_decision(decision, shadow_decision, agent_name=agent_name, user_id=user_id)
-            return True
-        raise AssertionError("bounded retry of a learned change did not return or raise")
 
     def _has_manual_facts(self, memory: dict[str, Any]) -> bool:
         """Return whether ``memory`` contains any user-authored (manual) fact."""
@@ -2337,7 +2304,12 @@ class MemoryUpdater:
             basis, prompt = prepared
             if project is not None:
                 prompt = list(prompt)
-                prompt[0] = prompt[0].model_copy(update={"content": prompt[0].content + "\n\n" + project["instruction"]})
+                added = project["instruction"]
+                if by_items:
+                    from . import learn
+
+                    added += " " + learn.OTHER_IDS
+                prompt[0] = prompt[0].model_copy(update={"content": prompt[0].content + "\n\n" + added})
                 prompt[-1] = prompt[-1].model_copy(update={"content": prompt[-1].content + "\n\n" + project["context"]})
             model_name = self._config.model.model
             model = self._llm
@@ -2401,7 +2373,8 @@ class MemoryUpdater:
                     )
             if success and project is not None:
                 try:
-                    project["apply"](_parse_memory_update_response(response.content), self._config.fact_confidence_threshold)
+                    updates = learn.for_the_host(response.content) if by_items else _parse_memory_update_response(response.content)
+                    project["apply"](updates, self._config.fact_confidence_threshold)
                 except Exception:
                     # The user pool has committed. Consume this batch rather than
                     # replaying its paid extraction and user writes on every turn.

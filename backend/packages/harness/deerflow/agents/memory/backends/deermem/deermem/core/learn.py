@@ -7,7 +7,7 @@ here, never taken from the answer. Whatever names a number that was not shown, c
 of an unknown kind is left out and counted. Nothing is guessed.
 
 For a storage with ``keeps_items``. A memory in files is shown whole and answers with ids
-(``updater.py``). What an entry may change is not decided here.
+(``updater.py``). What an entry may change is decided by the storage, while it holds the memory.
 """
 
 from __future__ import annotations
@@ -17,9 +17,9 @@ import json
 import re
 import secrets
 import threading
-from collections import Counter, deque
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -29,12 +29,18 @@ from .relevance import nearest_items
 from .updater import (
     _build_consolidation_section,
     _build_staleness_section,
+    _coerce_source_confidence,
     _effective_fact_staleness_age,
     _extract_text,
     _fact_content_key,
+    _fact_scope_gate_reason,
+    _find_dedup_merge_target,
     _normalize_gate_label,
+    _normalize_memory_update_data,
     _normalize_memory_update_fact,
     _parse_fact_datetime,
+    _read_expected_valid_days,
+    _removal_scope_gate_reason,
     _safe_add_days,
     _select_consolidation_candidates,
 )
@@ -48,7 +54,7 @@ RANKED_CHARS = 40_000
 #: A longer old text is shown by its beginning and its end.
 _OLD_TEXT_CHARS = 400
 #: An answer is looked for in so much of the end of what the model wrote, at so many places.
-_ANSWER_CHARS, _ANSWER_TRIES = 500_000, 200
+_ANSWER_CHARS, _ANSWER_TRIES = 500_000, 100
 #: The longest text a storage takes (``persistence/memory_items.py``), and the category and the error
 #: beside it as JSON, so that those of twenty merged items still fit into one.
 _MAX_TEXT_BYTES, _MAX_WORDS_BYTES = 64 * 1024, 3000
@@ -75,6 +81,8 @@ INSTRUCTION = """How facts and messages are numbered here, and how to answer. Wh
 - Name a fact in one entry only. If one fact becomes two, one of them replaces it and the other is a new fact.
 - The manner in which a person likes to get answers or to work has the category "preference", not "cognitive" or "behavior".
 - There is no summary: leave out "user" and "history"."""  # noqa: E501
+#: After what the host adds of a list of its own, such as a project's.
+OTHER_IDS = 'Facts of a separate list have no number: use the "id" they are listed with.'
 
 
 # --- what is shown -------------------------------------------------------------------------
@@ -147,11 +155,12 @@ def _accepted_at(message: Any) -> str:
         return ""
 
 
-def number_messages(messages: Sequence[Any], *, thread_id: str | None, label_senders: bool) -> Conversation:
+def number_messages(messages: Sequence[Any], *, thread_id: str | None, label_senders: bool, whose: str | None = None) -> Conversation:
     """The messages as ``format_conversation_for_update`` writes them, each behind its marker.
 
     A reply has no time of its own: it gets that of the message it follows. What the host, a
     stranger or somebody unknown sent counts as a reply, since no person said it here.
+    *whose*: whose own chat this is, who then wrote what names no sender.
     """
     lines: list[str] = []
     said: dict[int, Said] = {}
@@ -166,7 +175,8 @@ def number_messages(messages: Sequence[Any], *, thread_id: str | None, label_sen
         lines.append(line)
         spoken = human and _said_by_a_person(message)
         sender = message.additional_kwargs.get(_SENDER_ID_KEY) if spoken else None
-        said[len(lines)] = Said(PERSON if spoken else REPLY, before, sender if isinstance(sender, str) and sender else None, thread_id, getattr(message, "id", None))
+        by_id = sender if isinstance(sender, str) and sender else whose if spoken else None
+        said[len(lines)] = Said(PERSON if spoken else REPLY, before, by_id, thread_id, getattr(message, "id", None))
     whole = "\n".join(lines)
     while f"#{(tag := ''.join(secrets.choice(_TAG_SIGNS) for _ in range(3)))}-" in whole:
         pass
@@ -388,12 +398,12 @@ def _whole_number(digits: str) -> int | float:
 def _first_answer(content: Any) -> dict[str, Any]:
     """The first JSON object that is an answer; thoughts, prose or a fence may stand around it. Nothing is repaired.
 
-    Each place where an object begins is tried, but only the last ``_ANSWER_TRIES`` before the
-    last ``"newFacts"``, since a text can hold any number of braces.
+    Each place where an object begins is tried, but of those before the last ``"newFacts"`` only
+    ``_ANSWER_TRIES`` at either end, since a text can hold any number of braces.
     """
     text, decoder = _extract_text(content).strip()[-_ANSWER_CHARS:], json.JSONDecoder(parse_int=_whole_number)
-    places = deque((match.start() for match in re.finditer(r'\{\s*"', text[: text.rfind('"newFacts"') + 1])), maxlen=_ANSWER_TRIES)
-    for place in places:
+    places = [match.start() for match in re.finditer(r'\{\s*"', text[: text.rfind('"newFacts"') + 1])]
+    for place in dict.fromkeys(places[:_ANSWER_TRIES] + places[-_ANSWER_TRIES:]):
         try:
             parsed, _end = decoder.raw_decode(text, place)
         except (json.JSONDecodeError, RecursionError):
@@ -408,6 +418,17 @@ def _number(value: Any) -> int | None:
     if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,8}", value.strip()):
         return int(value.strip())
     return value if type(value) is int else None
+
+
+def for_the_host(content: Any) -> dict[str, Any]:
+    """The answer for a hook that stores facts of its own from it, as ``_parse_memory_update_response`` gives it; no summary is asked for here.
+
+    What names a number is about this memory. Beside a broken new fact it would cost the hook the whole answer.
+    """
+    answer = _first_answer(content)
+    removals = answer.get("factsToRemove")
+    own = [entry for entry in removals if isinstance(entry, dict) and _number(entry.get("id")) is None] if isinstance(removals, list) else []
+    return _normalize_memory_update_data({**answer, "factsToRemove": own})
 
 
 def _fact(entry: Any) -> dict[str, Any] | None:
@@ -537,10 +558,11 @@ class _Reader:
         self.left_out["doubled"] += len(acts) - len(alone)
         return alone, set(named)
 
-    def agreeing(self, new: Sequence[New | None], removed: Sequence[Removed]) -> tuple[list[New | None], list[Removed], set[str]]:
+    def agreeing(self, new: Sequence[New | None], removed: Sequence[Removed], named: set[str]) -> tuple[list[New | None], list[Removed], set[str]]:
         """Without the entries of which one says of an item what another one denies, and all items these name.
 
-        An item can stay (``repeats``, ``covered``), get another text or go. It gets one also by
+        *named*: all that any removal names; those of them that are not in *removed* were named
+        differently there. An item can stay (``repeats``, ``covered``), get another text or go. It gets one also by
         a removal whose replacement ``restates`` it, which is the same said twice.
         """
         said: dict[str, set[Any]] = {}
@@ -551,11 +573,11 @@ class _Reader:
             by = new[entry.replacement] if entry.replacement is not None else None
             same = by is not None and by.restates == entry.id and not by.covered
             said.setdefault(entry.id, set()).add(_fact_content_key(by.fact["content"]) if same else ("goes",))
-        torn = {item_id for item_id, acts in said.items() if len(acts) > 1}
+        torn = {item_id for item_id, acts in said.items() if len(acts) > 1} | (named - {entry.id for entry in removed})
         agreed = [None if entry is not None and (entry.repeats or entry.restates) in torn else entry for entry in new]
         left = [entry for entry in removed if entry.id not in torn and (entry.replacement is None or agreed[entry.replacement] is not None)]
         self.left_out["doubled"] += agreed.count(None) - list(new).count(None) + len(removed) - len(left)
-        return agreed, left, set(said)
+        return agreed, left, named | set(said)
 
 
 def _words(value: Any) -> str:
@@ -581,8 +603,7 @@ def read_answer(content: Any, shown: Shown, conversation: Conversation) -> Answe
     new = [reader.new(entry) for entry in listed]
 
     removed, by_conversation = reader.once([reader.removed(entry, new) for entry in reader.entries(parsed.get("factsToRemove"))], set())
-    new, removed, named = reader.agreeing(new, removed)
-    by_conversation |= named
+    new, removed, by_conversation = reader.agreeing(new, removed, by_conversation)
     review = [reader.outdated(entry, shown.review) for entry in reader.entries(parsed.get("staleFactsToRemove"))]
     review += [reader.extended(entry, shown.review) for entry in reader.entries(parsed.get("staleFactsToExtend"))]
     reviewed, by_review = reader.once(review, by_conversation)
@@ -600,67 +621,223 @@ def read_answer(content: Any, shown: Shown, conversation: Conversation) -> Answe
     )
 
 
-# --- storing it --------------------------------------------------------------------------------
+# --- what is to be stored ------------------------------------------------------------------------
 
 
-def as_update(answer: Answer, facts: Iterable[Mapping[str, Any]], conversation: Conversation) -> dict[str, Any]:
-    """The answer as ``MemoryUpdater._apply_updates`` takes it, for the *facts* the memory holds now.
+@dataclass(frozen=True)
+class NewText:
+    """A new text and the ids of the items it is about: it takes the place of those in ``replaces``; ``near`` says nearly the same."""
 
-    Made anew for each try, since a page may have changed the memory meanwhile. A text that
-    repeats an item stands for that item. One that restates what an item said before
-    replaces what it says now, but only if a person said it.
+    content: str
+    category: str
+    confidence: float
+    more: dict[str, Any]
+    said: Said
+    replaces: tuple[str, ...] = ()
+    repeats: str | None = None
+    restates: str | None = None
+    covered: bool = False
+    near: str | None = None
+
+
+class Removal(NamedTuple):
+    id: str
+    said: Said
+    over: bool
+
+
+class Merge(NamedTuple):
+    """``said`` is ``None`` if it rests on no message, but only on the items."""
+
+    ids: tuple[str, ...]
+    content: str
+    category: str
+    confidence: float
+    more: dict[str, Any]
+    said: Said | None
+
+
+@dataclass(frozen=True)
+class Lesson:
+    """What one answer asks of a memory, after the installation's settings. The storage decides what of it may be done (``learn``).
+
+    ``reviewed``: when each reviewed item is up again, and how long it holds if that changed.
+    ``texts`` and ``revisions``: the items as they were before the model was asked. ``gives_way``:
+    what goes first if there is no room, ids and places in ``new``.
     """
-    now = {fact["id"]: fact for fact in facts}
-    free = {item_id for item_id, fact in now.items() if not fact.get("byHand")}
-    new: list[dict[str, Any]] = []
-    places: dict[int, int] = {}
-    removals: list[dict[str, Any]] = []
-    for place, entry in enumerate(answer.new):
-        if entry is None:
-            continue
-        fact = entry.fact
-        if entry.repeats is not None:
-            if entry.repeats not in now:
+
+    new: list[NewText]
+    removed: list[Removal]
+    outdated: list[str]
+    reviewed: dict[str, tuple[datetime, int | None]]
+    merged: list[Merge]
+    texts: dict[str, str]
+    revisions: dict[str, int]
+    gives_way: list[str | int]
+
+    @property
+    def people(self) -> set[str]:
+        said = [entry.said for entry in (*self.new, *self.removed, *self.merged) if entry.said is not None]
+        return {origin.by_id for origin in said if origin.by_id}
+
+
+def _cut(text: str, size: int) -> str:
+    return text.encode("utf-8")[:size].decode("utf-8", "ignore")
+
+
+class _Judge:
+    """Holds an answer against the installation's settings, and counts what they leave out."""
+
+    def __init__(self, answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, now: datetime):
+        self.answer, self.conversation, self.config, self.now = answer, conversation, config, now
+        self.review = [shown.items[number] for number in shown.review]
+        self.items = {stored.key: stored.item for stored in items}
+        # No text may keep itself out of its review for longer than that.
+        self.longest = int(config.staleness_age_days * config.staleness_max_lifetime_multiplier)
+        self.rejected = {
+            "facts": {"missing": 0, "scope": 0, "durability": 0, "authority": 0},
+            "summaries": {"missing": 0, "scope": 0, "authority": 0},
+            "removals": {"missing": 0, "scope": 0, "replacement": 0},
+            "consolidations": {"missing": 0, "scope": 0, "durability": 0, "authority": 0},
+        }
+        self.sure = self.near = 0
+
+    def passes(self, kind: str, reason: str | None) -> bool:
+        if reason is not None:
+            self.rejected[kind][reason] += 1
+        return reason is None
+
+    def accepted(self) -> dict[int, New]:
+        """The new texts by their places in the answer. Both filters count, whatever the other one says."""
+        found = {}
+        for place, entry in enumerate(self.answer.new):
+            if entry is not None:
+                sure = entry.fact["confidence"] >= self.config.fact_confidence_threshold
+                self.sure += sure
+                if self.passes("facts", _fact_scope_gate_reason(entry.fact)) and sure:
+                    found[place] = entry
+        return found
+
+    def changes(self) -> tuple[list[NewText], list[Removal]]:
+        accepted, removed = self.accepted(), []
+        replaces: dict[int, list[Removed]] = {}
+        for entry in self.answer.removed:
+            if not self.passes("removals", _removal_scope_gate_reason({"scope": entry.scope, "reason": entry.reason})):
                 continue
-            fact = {**fact, "content": now[entry.repeats]["content"]}
-        elif entry.restates is not None:
-            if entry.covered or entry.restates not in now or conversation.origin(entry.messages).kind != PERSON:
+            if entry.replacement is None:
+                removed.append(Removal(entry.id, self.conversation.origin(entry.messages), entry.why == OVER))
+            elif self.passes("removals", None if entry.replacement in accepted else "replacement"):
+                replaces.setdefault(entry.replacement, []).append(entry)
+
+        leaving = {entry.id for entry in (*self.answer.removed, *self.answer.outdated)}
+        targets = [fact for item_id, fact in self.items.items() if item_id not in leaving] if self.config.fact_dedup_enabled else []
+        keys = {_fact_content_key(fact["content"]) for fact in targets}
+        new: list[NewText] = []
+        for place, entry in accepted.items():
+            instead, fact, more, near = replaces.get(place, []), entry.fact, {}, None
+            if fact.get("sourceError"):
+                more["sourceError"] = fact["sourceError"]
+            if (days := _read_expected_valid_days(fact)) is not None:
+                more["expected_valid_days"] = min(days, self.longest)
+            key = _fact_content_key(fact["content"])
+            if targets and not (instead or entry.repeats or entry.restates or key in keys):
+                near = _find_dedup_merge_target(fact["content"], fact["category"], targets, threshold=self.config.fact_dedup_similarity_threshold)
+                self.near += near is not None
+            if near is not None and type(near["id"]) is int:
+                # It is nearly what another new text of this answer says.
+                new[near["id"]] = replace(new[near["id"]], confidence=max(new[near["id"]].confidence, fact["confidence"]))
                 continue
-            removals.append({"id": entry.restates, "scope": fact.get("scope"), "reason": "said again", "replacementFactIndex": len(new)})
-        places[place] = len(new)
-        new.append(fact)
-    for removal in answer.removed:
-        if removal.replacement is not None and removal.replacement not in places:
-            continue
-        paired = {} if removal.replacement is None else {"replacementFactIndex": places[removal.replacement]}
-        removals.append({"id": removal.id, "scope": removal.scope, "reason": removal.reason, **paired})
-    return {
-        "newFacts": new,
-        "factsToRemove": removals,
-        "staleFactsToRemove": [{"id": entry.id, "reason": entry.reason} for entry in answer.outdated if entry.id in free],
-        "staleFactsToExtend": [{"id": entry.id, "extend_by_days": entry.days, "reason": entry.reason} for entry in answer.extended if entry.id in free],
-        "factsToConsolidate": [{"sourceIds": list(entry.ids), "consolidated": entry.fact} for entry in answer.merged if free.issuperset(entry.ids)],
-    }
+            said = self.conversation.origin({*entry.messages, *(number for removal in instead for number in removal.messages)})
+            relations = {"replaces": tuple(removal.id for removal in instead), "repeats": entry.repeats, "restates": entry.restates, "covered": entry.covered}
+            new.append(NewText(fact["content"], fact["category"], fact["confidence"], more, said, near=near and near["id"], **relations))
+            if self.config.fact_dedup_enabled and near is None and not instead and not entry.repeats and not entry.restates:
+                targets.append({"id": len(new) - 1, "content": fact["content"], "category": fact["category"]})
+                keys.add(key)
+        return new, removed
+
+    def outdated(self) -> list[str]:
+        ids = sorted((entry.id for entry in self.answer.outdated), key=lambda item_id: _coerce_source_confidence(self.items[item_id]))
+        return ids[: self.config.staleness_max_removals_per_cycle]
+
+    def reviewed(self) -> dict[str, tuple[datetime, int | None]]:
+        """When each item that was reviewed and kept is up for review again."""
+        extended = {entry.id: min(entry.days, self.config.staleness_max_extension_days) for entry in self.answer.extended}
+        found = {}
+        for item in self.review:
+            item_id, holds = item["id"], None
+            if item_id not in self.answer.kept:
+                continue
+            days = extended.get(item_id) or _effective_fact_staleness_age(item, self.config)
+            since = _parse_fact_datetime(item.get("lastConfirmedAt", "")) or _parse_fact_datetime(item.get("createdAt", ""))
+            if item_id in extended and since is not None:
+                holds = min(int((self.now - since).total_seconds() // 86400) + days, self.config.staleness_max_extension_days)
+            again = _safe_add_days(self.now, days) or self.now + timedelta(days=self.config.staleness_age_days)
+            found[item_id] = (again, holds if holds != _read_expected_valid_days(item) else None)
+        return found
+
+    def merged(self) -> list[Merge]:
+        found: list[Merge] = []
+        for entry in self.answer.merged if self.config.consolidation_enabled else ():
+            if len(found) == self.config.consolidation_max_groups_per_cycle:
+                break
+            if len(entry.ids) > self.config.consolidation_max_sources or not self.passes("consolidations", _fact_scope_gate_reason(entry.fact)):
+                continue
+            sources = [self.items[item_id] for item_id in entry.ids]
+            confidence = min(entry.fact["confidence"], max(map(_coerce_source_confidence, sources)))
+            if confidence < self.config.fact_confidence_threshold:
+                continue
+            made = [_parse_fact_datetime(source.get("createdAt") or "") or self.now for source in sources]
+            # As old as its newest part, and up for review with the first of them.
+            ages = [_effective_fact_staleness_age(source, self.config) for source in sources]
+            due = min(_safe_add_days(at, age) or _safe_add_days(at, self.config.staleness_age_days) or at for at, age in zip(made, ages, strict=True))
+            days = max(int((due - max(made)).total_seconds() // 86400), 1)
+            more = {"createdAt": _iso(max(made)), "consolidatedAt": _iso(self.now), "consolidatedFrom": list(entry.ids), "expected_valid_days": min(days, self.longest)}
+            errors = dict.fromkeys(error for source in sources if isinstance(error := source.get("sourceError"), str) and error.strip())
+            if errors:
+                more["sourceError"] = _cut("\n".join(errors), _MAX_WORDS_BYTES)
+            said = self.conversation.origin(entry.messages) if entry.messages else None
+            found.append(Merge(entry.ids, entry.fact["content"], entry.fact["category"], confidence, more, said))
+        return found
+
+    def gives_way(self, new: Sequence[NewText], order: Callable[[list[dict[str, Any]], int], list[Any]]) -> list[str | int]:
+        """What the installation's policy drops first of all that would be there. Nobody's typing, and nothing this answer is about."""
+        places = [place for place, entry in enumerate(new) if not (entry.replaces or entry.repeats or entry.restates or entry.near)]
+        room = self.config.max_facts
+        if len(self.items) + len(places) <= room:
+            return []
+        stays = {item_id for entry in new for item_id in (*entry.replaces, entry.repeats, entry.restates, entry.near)} | {item_id for item_id, item in self.items.items() if item.get("byHand")}
+        there = [item for item_id, item in self.items.items() if item_id not in stays]
+        added = [{"id": f"+{place}", "content": new[place].content, "category": new[place].category, "confidence": new[place].confidence, "createdAt": _iso(self.now)} for place in places]
+        going = order([*there, *added], max(room - len(self.items) + len(there), 0))
+        # No item's id has this sign.
+        return [int(item_id[1:]) if item_id.startswith("+") else item_id for item_id in going]
 
 
-def origins(answer: Answer, before: Iterable[Mapping[str, Any]], after: Iterable[Mapping[str, Any]], conversation: Conversation) -> dict[str, Said]:
-    """Where each item that was added comes from, by its id. Merged ones are left to the storage."""
-    there = {fact["id"] for fact in before}
-    stated: dict[str | None, set[int]] = {}
-    for entry in answer.new:
-        if entry is not None:
-            stated.setdefault(_fact_content_key(entry.fact["content"]), set()).update(entry.messages)
-    return {fact["id"]: conversation.origin(stated.get(_fact_content_key(fact["content"]), ())) for fact in after if fact["id"] not in there and fact.get("source") != "consolidation"}
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat().removesuffix("+00:00") + "Z"
 
 
-def next_reviews(answer: Answer, shown: Shown, after: Iterable[Mapping[str, Any]], config: Any, *, now: datetime) -> dict[str, datetime]:
-    """When each item that was reviewed and kept is up for review again. One that changed since it was shown was not reviewed."""
-    extended = {entry.id: min(entry.days, config.staleness_max_extension_days) for entry in answer.extended}
-    revisions = {item["id"]: item["revision"] for item in shown.items.values()}
-    found = {}
-    for fact in after:
-        item_id = fact["id"]
-        if item_id in answer.kept and fact["revision"] == revisions[item_id]:
-            days = extended.get(item_id) or _effective_fact_staleness_age(fact, config)
-            found[item_id] = _safe_add_days(now, days) or now + timedelta(days=config.staleness_age_days)
-    return found
+def lesson_of(answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, *, order: Callable[[list[dict[str, Any]], int], list[Any]], metrics: dict[str, Any], now: datetime) -> Lesson:
+    """What the installation's settings leave of an answer to *items*. *order* gives the ids that go, the first one first, if only so many facts may stay."""
+    judge = _Judge(answer, shown, conversation, items, config, now)
+    new, removed = judge.changes()
+    named = {item["id"] for item in shown.items.values()} | {entry.near for entry in new if entry.near}
+    lesson = Lesson(
+        new=new,
+        removed=removed,
+        outdated=judge.outdated(),
+        reviewed=judge.reviewed(),
+        merged=judge.merged(),
+        texts={item_id: judge.items[item_id]["content"] for item_id in named},
+        revisions={item_id: item["revision"] for item_id, item in judge.items.items()},
+        gives_way=judge.gives_way(new, order),
+    )
+    offered = len(answer.new) - answer.new.count(None)
+    metrics["facts_extracted"] = offered
+    metrics["facts_passed_confidence"], metrics["rejected_low_confidence"] = judge.sure, offered - judge.sure
+    metrics["facts_passed_scope_gate"] = offered - sum(judge.rejected["facts"].values())
+    metrics["rejected_by_scope_gate"] = sum(sum(reasons.values()) for reasons in judge.rejected.values())
+    metrics["scope_gate_rejections"] = judge.rejected
+    if judge.near:
+        metrics["facts_merged_dedup"] = judge.near
+    return lesson
