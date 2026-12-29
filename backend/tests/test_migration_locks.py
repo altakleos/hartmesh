@@ -164,6 +164,30 @@ def test_an_upgrade_that_holds_a_table_already_lets_postgresql_end_a_circle(befo
 
 
 @pytest.mark.parametrize("before", [RELEASED], indirect=True)
+def test_only_a_table_that_others_can_use_counts_as_locked_before(before):
+    def steps(connection):
+        def locked():
+            return connection.exec_driver_sql(_helpers._LOCKED_BEFORE).scalar()
+
+        yield locked()
+        connection.execute(sa.text(f"SELECT 1 FROM {PERSON}"))
+        connection.execute(sa.text("UPDATE alembic_version SET version_num = version_num"))
+        connection.execute(sa.text("CREATE TABLE made_here (n integer PRIMARY KEY)"))
+        with connection.begin_nested():
+            connection.execute(sa.text("CREATE TABLE made_later (n integer)"))
+        connection.execute(sa.text("ALTER TABLE made_here ADD COLUMN more integer"))
+        yield locked()
+        for change in (f"ALTER TABLE {SYNTH} ADD COLUMN more integer", f"UPDATE {PERSON} SET user_id = user_id", f"CREATE TABLE points (n varchar(32) REFERENCES {CONVERSATIONS} (thread_id))"):
+            with connection.begin_nested() as step:
+                connection.execute(sa.text(change))
+                yield locked()
+                step.rollback()
+            yield locked()
+
+    assert before.run(lambda connection: list(steps(connection))) == [False, False, True, False, True, False, True, False]
+
+
+@pytest.mark.parametrize("before", [RELEASED], indirect=True)
 def test_the_upgrade_gets_its_turn_among_sessions_that_never_stop(before):
     done, worst = threading.Event(), []
 

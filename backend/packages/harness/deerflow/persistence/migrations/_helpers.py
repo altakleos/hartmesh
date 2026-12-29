@@ -252,6 +252,23 @@ LOCK_ATTEMPTS = 150
 LOCK_PAUSE_SECONDS = 0.2
 
 
+# Tables this transaction has locked against a write or has written to. Not counted
+# are those it made, which nobody else can see yet: their rows in the catalog are no
+# older than the transaction. No session uses Alembic's own table.
+_LOCKED_BEFORE = """
+SELECT EXISTS (
+    SELECT 1 FROM pg_locks AS held
+    JOIN pg_class AS relation ON relation.oid = held.relation
+    JOIN pg_attribute AS made ON made.attrelid = relation.oid AND made.attnum = -1
+    WHERE held.pid = pg_backend_pid() AND held.locktype = 'relation' AND held.granted
+      AND held.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND held.mode <> 'AccessShareLock' AND relation.relkind IN ('r', 'p')
+      AND relation.relnamespace <> 'pg_catalog'::regnamespace AND relation.relname <> 'alembic_version'
+      AND age(made.xmin) > 0
+)
+"""
+
+
 def lock_tables(connection: sa.Connection, revision: str, tables: Sequence[str]) -> None:
     """PostgreSQL: take those of these tables that exist for this revision alone, all at once or none.
 
@@ -260,12 +277,15 @@ def lock_tables(connection: sa.Connection, revision: str, tables: Sequence[str])
     would make a circle with it. So a try that fails gives back what it took, and the
     next one starts with nothing.
 
-    That holds only while the upgrade has locked nothing before: one upgrade is one
-    transaction, and trying again hides a circle from PostgreSQL. So the first
-    revision after a release takes the tables of all that follow it, and those then
-    find them taken. Only after about half a minute does the revision wait in line,
-    table by table; PostgreSQL then ends a circle, and an upgrade ended so is rolled
-    back whole. Name the tables in the order most sessions use them: few circles arise.
+    One upgrade is one transaction, so the first revision after a release takes the
+    tables of all that follow it, and those then find them taken. Name them in the
+    order most sessions use them: few circles arise while the revision waits in line,
+    table by table. It does so after about half a minute, and PostgreSQL then ends a
+    circle; an upgrade ended so is rolled back whole.
+
+    Where an earlier revision has already locked a table, as in an upgrade from an
+    older release, trying again would only hide a circle from PostgreSQL. There the
+    revision waits in line after one try.
     """
     if connection.dialect.name != "postgresql":
         return
@@ -274,7 +294,8 @@ def lock_tables(connection: sa.Connection, revision: str, tables: Sequence[str])
     if not present:
         return
     statement = f"LOCK TABLE {', '.join(present)} IN ACCESS EXCLUSIVE MODE"
-    for attempt in range(LOCK_ATTEMPTS):
+    attempts = 1 if connection.exec_driver_sql(_LOCKED_BEFORE).scalar() else LOCK_ATTEMPTS
+    for attempt in range(attempts):
         try:
             with connection.begin_nested():
                 connection.exec_driver_sql(f"{statement} NOWAIT")
