@@ -46,16 +46,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     connection = _writer()
-    inspector = sa.inspect(connection)
-    left = inspector.has_table(_LEFT)
-    columns = {table: column for table, column in ((_RECORD, "number"), (_PENDING, "renews")) if any(found["name"] == column for found in inspector.get_columns(table))}
     if connection.dialect.name == "postgresql":
-        connection.exec_driver_sql(f"LOCK TABLE {', '.join([_RECORD, _PENDING, *([_LEFT] if left else [])])} IN ACCESS EXCLUSIVE MODE")
-    asked = [f"SELECT 1 FROM {_RECORD} WHERE number > 0 OR (agent_name <> '' AND cleared_at IS NULL) LIMIT 1"] if _RECORD in columns else []
-    asked += [f"SELECT 1 FROM {_LEFT} LIMIT 1"] if left else []
+        connection.exec_driver_sql(f"LOCK TABLE {_RECORD}, {_PENDING}, {_LEFT} IN ACCESS EXCLUSIVE MODE")
+    asked = (f"SELECT 1 FROM {_RECORD} WHERE number > 0 OR (agent_name <> '' AND cleared_at IS NULL) LIMIT 1", f"SELECT 1 FROM {_LEFT} LIMIT 1")
     if any(connection.scalar(sa.text(question)) for question in asked):
         raise RuntimeError("Cannot downgrade: memories have new names, and the release before would lose what says which. Stay on this release, or restore the copy made before the upgrade.")
-    if left:
-        op.drop_table(_LEFT)
-    for table, column in columns.items():
-        op.drop_column(table, column)
+    op.drop_table(_LEFT)
+    op.drop_column(_RECORD, "number")
+    op.drop_column(_PENDING, "renews")
