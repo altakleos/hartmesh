@@ -36,6 +36,7 @@ from types import MappingProxyType, SimpleNamespace
 from typing import Any, NamedTuple
 
 from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, exists, false, func, insert, null, or_, select, text, type_coerce, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.compiler import compiles
@@ -784,19 +785,29 @@ def note_change(session: Session, held: Held, at: datetime) -> None:
     _changed(session, held.row, at)
 
 
+def _matches_items(session: Session, pairs: list[tuple[int, str]]) -> ColumnElement[bool]:
+    key = tuple_(MemoryItemRow.n, MemoryItemRow.id)
+    if session.get_bind().dialect.name != "postgresql":
+        return key.in_(pairs)
+    # PostgreSQL expands a list of pairs into one OR per item. Unnest the
+    # two arrays side by side so even a full replacement uses one small query.
+    numbers, ids = zip(*pairs, strict=True)
+    return key.in_(select(func.unnest(bindparam(None, list(numbers), type_=ARRAY(BigInteger))), func.unnest(bindparam(None, list(ids), type_=ARRAY(String)))))
+
+
 def write_planned(session: Session, planned: Planned) -> None:
     """Write these rows, and not the memory's."""
     row = MemoryItemRow
     # Expiry alone does not advance the revision. A cleanup may even have freed
     # a row number for another memory. Check unchanged items too before replying.
     if planned.expiring:
-        present = session.scalar(select(func.count()).where(_rows_in(planned.memory), tuple_(row.n, row.id).in_(planned.expiring)))
+        present = session.scalar(select(func.count()).where(_rows_in(planned.memory), _matches_items(session, planned.expiring)))
         if present != len(planned.expiring):
             from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryManifestRevisionConflict
 
             raise MemoryManifestRevisionConflict("The memory has changed")
     if planned.going:
-        session.execute(delete(row).where(_rows_in(planned.memory), tuple_(row.n, row.id).in_(planned.going)).execution_options(synchronize_session=False))
+        session.execute(delete(row).where(_rows_in(planned.memory), _matches_items(session, planned.going)).execution_options(synchronize_session=False))
     if planned.other:
         statement = update(row).where(_rows_in(planned.memory), row.id == bindparam("expected_id")).execution_options(synchronize_session=False)
         session.execute(statement, [{**item, "expected_id": item["id"]} for item in sorted(planned.other, key=lambda item: item["n"])])
