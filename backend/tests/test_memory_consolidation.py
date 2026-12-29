@@ -340,7 +340,8 @@ class TestNormalizeFactsToConsolidate:
 
 
 class TestApplyUpdatesConsolidation:
-    def test_consolidation_removes_sources_adds_merged(self):
+    def test_consolidation_removes_sources_adds_merged(self, caplog):
+        caplog.set_level("DEBUG")
         updater = _make_updater(
             max_facts=100,
             consolidation_enabled=True,
@@ -388,6 +389,7 @@ class TestApplyUpdatesConsolidation:
         assert len(consolidated) == 1
         assert "Full-stack" in consolidated[0]["content"]
         assert consolidated[0]["consolidatedFrom"] == ["fact_a", "fact_b", "fact_c"]
+        assert "merged 3 facts" in caplog.text and "Full-stack" not in caplog.text
 
     def test_max_groups_cap(self):
         """Only consolidation_max_groups_per_cycle groups are processed."""

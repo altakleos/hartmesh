@@ -263,7 +263,7 @@ async def test_items_are_made_and_written_out_beside_the_loop(memory, monkeypatc
     await fill(memory, 3)
     await memory.set(revision=1)
     for module, name in ((memory_items, "items_of"), (routes, "JSONResponse")):
-        monkeypatch.setattr(module, name, lambda *args, name=name, original=getattr(module, name): (seen.setdefault(name, set()).add(threading.get_ident() == loop), original(*args))[1])
+        monkeypatch.setattr(module, name, lambda *args, name=name, original=getattr(module, name), **options: (seen.setdefault(name, set()).add(threading.get_ident() == loop), original(*args, **options))[1])
     document = await memory.call("get_memory")
     answer = await routes._written_out(document, 201)
     assert (answer.status_code, json.loads(answer.body)) == (201, document) and len(document["facts"]) == 3
