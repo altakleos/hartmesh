@@ -119,15 +119,15 @@ def test_the_documented_command_for_one_ci_process_differs_from_that_process_onl
     (matrix,) = [line for line in workflow.splitlines() if line.strip().startswith("shard: ${{ fromJSON(") and "inputs.repository_only" in line]
     shards = len(json.loads(matrix.rpartition("|| '")[2].partition("'")[0]))
     contributing = (BACKEND_ROOT.parent / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    assert f"make test-shard SPLITS={4 * shards} GROUP=$((4*(n-1)+w))" in contributing
+    assert f"make test-shard SPLITS={shards} GROUP=n WORKER=w`" in contributing
     assert f"(`make test-shard SPLITS={shards} GROUP=n TEST_WORKERS=4`)" in contributing
 
     # Shard 4, process 3.
-    assert run_make(test_project, "test-shard", f"SPLITS={4 * shards}", "GROUP=15", parallel=False).returncode == 0
-    by_hand = json.loads((test_project / "15.started").read_text(encoding="utf-8"))
+    assert run_make(test_project, "test-shard", f"SPLITS={shards}", "GROUP=4", "WORKER=3", parallel=False).returncode == 0
+    by_hand = json.loads((test_project / "4.started").read_text(encoding="utf-8"))
     assert run_make(test_project, "test-shard", f"SPLITS={shards}", "GROUP=4", "TEST_WORKERS=4", parallel=False).returncode == 0
     launcher = json.loads((test_project / "0.started").read_text(encoding="utf-8"))
-    process = shard_workers.Worker("worker 3 of 4", shard_workers.worker_shard(f"4/{shards}", 4, 3), 3, "unit-3", "skip").command(Path("out"), launcher[launcher.index("--") + 1 :])
+    process = shard_workers.Worker("worker 3 of 4", f"4/{shards}", 3, "unit-3", "skip", 4, 3).command(Path("out"), launcher[launcher.index("--") + 1 :])
 
     # The plan is made from these arguments, so one that differs would name other files.
     assert by_hand[:2] == ["run", "pytest"] and process[1:3] == ["-m", "pytest"]

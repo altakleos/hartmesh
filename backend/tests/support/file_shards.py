@@ -5,12 +5,17 @@ ignores the others before importing them. Every pytest process derives the same
 plan from the files on disk and the recorded durations, so a file runs in exactly
 one shard.
 
-A shard is a run of consecutive files in path order, so a process always holds the
-same files in the same order, and a failure caused by an earlier file repeats.
-Shard G of N holds exactly shards (G-1)*K+1 to G*K of N*K, which is how one CI job
-runs its shard as K processes. The recorded durations only weigh the cuts: a file
-without one weighs the mean, and a file the plan never saw is still placed by its
-path.
+A shard is a run of consecutive files in path order. The recorded durations weigh
+the cuts: a file without one weighs the mean, and a file the plan never saw is
+still placed by its path.
+
+One CI job runs its shard as K processes. `--file-workers K --file-worker W` keeps
+what is dealt to process W: the shard's files, heaviest first, each to the process
+with the least so far. Path order would put one slow family of files in one
+process. The deal follows from the files and the record alone, and a process runs
+its files in path order, so a failure caused by an earlier file repeats. A listed
+file (below) runs while the other K-1 processes' cores stand idle, so with
+`--file-workers` the cuts weigh it K times over.
 
 The plan is made from the paths and `--ignore` options the run was given, so two
 runs agree only when those are the same. A file named on the command line is
@@ -31,7 +36,7 @@ import os
 import re
 import zlib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -40,6 +45,8 @@ from support import database_twins, one_test
 
 OPTION = "--file-shard"
 ALONE_OPTION = "--alone-files"
+WORKERS_OPTION = "--file-workers"
+WORKER_OPTION = "--file-worker"
 ALONE_LIST = "tests/alone_files.txt"
 DURATIONS_FILE = ".test_durations"
 
@@ -109,6 +116,18 @@ def plan(files: Iterable[str], durations: Mapping[str, float], count: int) -> di
     return assignment
 
 
+def deal(assignment: Mapping[str, int], weights: Mapping[str, float], workers: int) -> dict[str, int]:
+    """Give each shard's files to its workers, heaviest first, to the one with the least so far (the first of equals)."""
+    loads: dict[int, list[float]] = {}
+    dealt: dict[str, int] = {}
+    for path in sorted(assignment, key=lambda path: (-weights[path], path)):
+        load = loads.setdefault(assignment[path], [0.0] * workers)
+        worker = load.index(min(load))
+        load[worker] += weights[path]
+        dealt[path] = worker + 1
+    return dealt
+
+
 @dataclass(frozen=True)
 class Selection:
     index: int
@@ -117,6 +136,10 @@ class Selection:
     assignment: Mapping[str, int]
     alone: frozenset[str] = frozenset()
     phase: str | None = None
+    # One of the shard's processes, and the file each was dealt. None keeps the whole shard.
+    worker: int | None = None
+    workers: int = 1
+    dealt: Mapping[str, int] = field(default_factory=dict)
 
     def shard_of(self, path: Path) -> int:
         key = _relative(self.root, path)
@@ -130,12 +153,19 @@ class Selection:
     def _phase_keeps(self, key: str) -> bool:
         return self.phase is None or (key in self.alone) == (self.phase == "only")
 
+    def _worker_keeps(self, key: str) -> bool:
+        if self.worker is None:
+            return True
+        # A file the plan never saw was dealt to nobody, and still runs in exactly one process.
+        return (self.dealt.get(key) or zlib.crc32(key.encode("utf-8")) % self.workers + 1) == self.worker
+
     def keeps(self, path: Path) -> bool:
-        return self.shard_of(path) == self.index and self._phase_keeps(_relative(self.root, path))
+        key = _relative(self.root, path)
+        return self.shard_of(path) == self.index and self._phase_keeps(key) and self._worker_keeps(key)
 
     @property
     def kept(self) -> int:
-        return sum(shard == self.index and self._phase_keeps(key) for key, shard in self.assignment.items())
+        return sum(shard == self.index and self._phase_keeps(key) and self._worker_keeps(key) for key, shard in self.assignment.items())
 
 
 _SELECTION = pytest.StashKey[Selection]()
@@ -153,6 +183,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     one_test.add_options(parser)
     parser.addoption(OPTION, dest="file_shard", metavar="INDEX/COUNT", default=None, help="Collect only the test files planned for this shard. The plan weighs each file by its recorded durations.")
     parser.addoption(ALONE_OPTION, dest="alone_files", choices=("skip", "only"), default=None, help=f"With {OPTION}: leave out the files listed in {ALONE_LIST}, or keep only those.")
+    parser.addoption(WORKERS_OPTION, dest="file_workers", type=int, metavar="K", default=None, help=f"With {OPTION}: the shard runs as K processes.")
+    parser.addoption(WORKER_OPTION, dest="file_worker", type=int, metavar="W", default=None, help=f"With {WORKERS_OPTION}: keep only the files dealt to process W.")
 
 
 def alone_files(root: Path) -> frozenset[str]:
@@ -168,6 +200,11 @@ def pytest_configure(config: pytest.Config) -> None:
     one_test.register(config)
     value = config.getoption("file_shard", None)
     phase = config.getoption("alone_files", None)
+    workers, worker = config.getoption("file_workers", None), config.getoption("file_worker", None)
+    if worker is not None and (workers is None or not 1 <= worker <= workers):
+        raise pytest.UsageError(f"{WORKER_OPTION} needs {WORKERS_OPTION} K, with 1 <= W <= K")
+    if workers is not None and (value is None or workers < 1):
+        raise pytest.UsageError(f"{WORKERS_OPTION} needs {OPTION}, and K of at least 1")
     if value is None:
         if phase is not None:
             raise pytest.UsageError(f"{ALONE_OPTION} needs {OPTION}")
@@ -195,7 +232,14 @@ def pytest_configure(config: pytest.Config) -> None:
     missing = sorted(path for path in alone if not (root / path).is_file() or not is_test_file(Path(path).name, patterns) or _relative(root, root / path) != path or ".." in Path(path).parts)
     if missing:
         raise pytest.UsageError(f"{ALONE_LIST} lists what is not a test file, or not as the path from the root: {', '.join(missing)}")
-    config.stash[_SELECTION] = Selection(index=index, count=count, root=root, assignment=plan(files, durations, count), alone=alone, phase=phase)
+    if workers is not None:
+        durations = {node: seconds * workers if node.partition("::")[0] in alone else seconds for node, seconds in durations.items()}
+    assignment = plan(files, durations, count)
+    dealt: dict[str, int] = {}
+    if worker is not None:
+        # A listed file takes no part, so a command without --alone-files deals the rest as CI does. It then runs like a file the plan never saw.
+        dealt = deal({path: shard for path, shard in assignment.items() if path not in alone}, file_weights(files, durations), workers)
+    config.stash[_SELECTION] = Selection(index=index, count=count, root=root, assignment=assignment, alone=alone, phase=phase, worker=worker, workers=workers or 1, dealt=dealt)
 
 
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
@@ -211,4 +255,5 @@ def pytest_report_header(config: pytest.Config) -> str | None:
     if selection is None:
         return None
     phase = {None: "", "skip": ", without the files that run alone", "only": ", only the files that run alone"}[selection.phase]
-    return f"file shard {selection.index}/{selection.count}{phase}: {selection.kept} of {len(selection.assignment)} test files"
+    part = "" if selection.worker is None else f", process {selection.worker} of {selection.workers}"
+    return f"file shard {selection.index}/{selection.count}{part}{phase}: {selection.kept} of {len(selection.assignment)} test files"

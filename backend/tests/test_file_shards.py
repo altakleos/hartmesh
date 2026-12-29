@@ -132,6 +132,39 @@ def test_a_file_that_runs_alone_is_left_by_the_processes_that_run_together_and_k
     assert [kept(index, None) for index in (1, 2)] == [["tests/test_a.py"], ["tests/test_live.py", "tests/test_z.py"]]
 
 
+def test_a_shards_files_are_dealt_heaviest_first_to_the_process_with_the_least() -> None:
+    # Shard 1 in path order holds its two heavy files side by side, as one family of files would.
+    assignment = {"tests/test_a.py": 1, "tests/test_b.py": 1, "tests/test_c.py": 1, "tests/test_d.py": 1, "tests/test_e.py": 2}
+    weights = {"tests/test_a.py": 9.0, "tests/test_b.py": 8.0, "tests/test_c.py": 2.0, "tests/test_d.py": 1.0, "tests/test_e.py": 5.0}
+
+    dealt = file_shards.deal(assignment, weights, 2)
+
+    assert dealt == {"tests/test_a.py": 1, "tests/test_b.py": 2, "tests/test_c.py": 2, "tests/test_d.py": 1, "tests/test_e.py": 1}
+    assert dealt == file_shards.deal(dict(reversed(assignment.items())), weights, 2)
+
+
+def test_the_processes_of_a_shard_hold_each_of_its_files_once_the_unplanned_ones_included(tmp_path: Path) -> None:
+    assignment = {"tests/test_a.py": 1, "tests/test_b.py": 1, "tests/test_z.py": 2}
+    paths = [*assignment, *(f"tests/test_new_{index}.py" for index in range(20))]
+    selections = [file_shards.Selection(index=1, count=2, root=tmp_path, assignment=assignment, worker=worker, workers=4, dealt={"tests/test_a.py": 3, "tests/test_b.py": 1}) for worker in (1, 2, 3, 4)]
+    whole = file_shards.Selection(index=1, count=2, root=tmp_path, assignment=assignment)
+
+    for path in paths:
+        assert sum(selection.keeps(tmp_path / path) for selection in selections) == int(whole.keeps(tmp_path / path)), path
+    assert [selection.kept for selection in selections] == [1, 0, 1, 0]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [("--file-workers", "4"), ("--file-shard", "1/3", "--file-worker", "1"), ("--file-shard", "1/3", "--file-workers", "2", "--file-worker", "3"), ("--file-shard", "1/3", "--file-workers", "0")],
+)
+def test_a_process_of_a_shard_needs_the_shard_and_how_many_there_are(tmp_path: Path, arguments: tuple[str, ...]) -> None:
+    result = _run(_project(tmp_path), *arguments, "tests/")
+
+    assert result.returncode == 4, result.stdout + result.stderr
+    assert "--file-worker" in result.stderr
+
+
 @pytest.mark.parametrize("value", ["", "0/4", "5/4", "2", "2/", "/4", "a/4", "2/4/1", "-1/4", "1/0"])
 def test_a_malformed_shard_is_refused(value: str) -> None:
     with pytest.raises(ValueError):

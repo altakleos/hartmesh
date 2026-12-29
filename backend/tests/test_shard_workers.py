@@ -58,12 +58,6 @@ def _cases(report: Path) -> list[str]:
     return sorted(f"{case.get('classname')}::{case.get('name')}" for case in ET.parse(report).iter("testcase"))
 
 
-def test_a_worker_takes_its_consecutive_part_of_the_shard() -> None:
-    assert [shard_workers.worker_shard("3/16", 4, worker) for worker in (1, 2, 3, 4)] == ["9/64", "10/64", "11/64", "12/64"]
-    assert [shard_workers.worker_shard("1/1", 2, worker) for worker in (1, 2)] == ["1/2", "2/2"]
-    assert shard_workers.worker_shard("16/16", 4, 4) == "64/64"
-
-
 @pytest.mark.parametrize(
     ("codes", "expected"),
     [([0, 0, 0, 0], 0), ([0, 5, 0, 5], 0), ([5, 5], 5), ([0, 1, 0, 0], 1), ([5, 2], 1), ([0, -15], 1), ([0, 3], 1)],
@@ -81,18 +75,18 @@ def test_the_workers_together_run_every_case_once_each_as_its_own_numbered_proce
 
     printed = "\n".join(lines)
     assert result == 0, printed
-    # Shard 1 of 2 is the first four files. Its two workers hold two consecutive files each.
-    assert _cases(output / "unit-shard-1-1.xml") == [f"tests.test_m{index}::{name}" for index in (0, 1) for name in ("test_first", "test_second")]
-    assert _cases(output / "unit-shard-1-2.xml") == [f"tests.test_m{index}::{name}" for index in (2, 3) for name in ("test_first", "test_second")]
-    assert {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "seen").iterdir()} == {"test_m0": "1", "test_m1": "1", "test_m2": "2", "test_m3": "2"}
-    assert "worker 1 of 2: file shard 1/4" in printed and "worker 2 of 2: file shard 2/4" in printed
+    # Shard 1 of 2 is the first four files. They weigh the same, so its two workers are dealt them in turn.
+    assert _cases(output / "unit-shard-1-1.xml") == [f"tests.test_m{index}::{name}" for index in (0, 2) for name in ("test_first", "test_second")]
+    assert _cases(output / "unit-shard-1-2.xml") == [f"tests.test_m{index}::{name}" for index in (1, 3) for name in ("test_first", "test_second")]
+    assert {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "seen").iterdir()} == {"test_m0": "1", "test_m1": "2", "test_m2": "1", "test_m3": "2"}
+    assert "worker 1 of 2: file shard 1/2, process 1 of 2" in printed and "worker 2 of 2: file shard 1/2, process 2 of 2" in printed
     # Each process starts with the command that repeats it.
-    command = next(line for line in lines if line.startswith("worker 2 of 2: file shard 2/4, HARTMESH_TEST_WORKER=2 "))
-    assert f"-m pytest --file-shard 2/4 --alone-files skip --test-record={output / 'unit-shard-1-2.json'} --junitxml={output / 'unit-shard-1-2.xml'} -p no:cacheprovider tests/ -v" in command
+    command = next(line for line in lines if line.startswith("worker 2 of 2: file shard 1/2, process 2 of 2, HARTMESH_TEST_WORKER=2 "))
+    assert f"-m pytest --file-shard 1/2 --file-workers 2 --file-worker 2 --alone-files skip --test-record={output / 'unit-shard-1-2.json'} --junitxml={output / 'unit-shard-1-2.xml'} -p no:cacheprovider tests/ -v" in command
     # Each worker's output is printed whole, after both are done.
     first, second = printed.index("===== worker 1 of 2"), printed.index("===== worker 2 of 2")
-    assert first < printed.index("tests/test_m1.py::test_second PASSED", first) < second < printed.index("tests/test_m2.py::test_first PASSED", first)
-    assert "tests/test_m2.py::test_first PASSED" not in printed[first:second]
+    assert first < printed.index("tests/test_m2.py::test_second PASSED", first) < second < printed.index("tests/test_m1.py::test_first PASSED", first)
+    assert "tests/test_m1.py::test_first PASSED" not in printed[first:second]
     assert "exit code 0 after" in printed[:first]
 
 
@@ -122,13 +116,13 @@ def test_a_failing_worker_fails_the_shard_and_the_other_workers_still_finish(tmp
 
     printed = "\n".join(lines)
     assert result == 1, printed
-    assert "===== failed: worker 1 of 4" in printed
+    assert "===== failed: worker 2 of 4" in printed
     assert sorted(path.name for path in (tmp_path / "seen").iterdir()) == [f"test_m{index}" for index in range(8)]
     # In the Actions log a passed worker folds away and the failed one stays open.
-    assert "===== worker 1 of 4: file shard 1/4, exit code 1" in printed
+    assert "===== worker 2 of 4: file shard 1/1, process 2 of 4, exit code 1" in printed
     # The three passed workers fold away, and so does the process that found no file to run alone.
     # The retry of the failed test failed as well and stays open.
-    assert "::group::worker 2 of 4: file shard 2/4, exit code 0" in printed and printed.count("::endgroup::") == 4
+    assert "::group::worker 1 of 4: file shard 1/1, process 1 of 4, exit code 0" in printed and printed.count("::endgroup::") == 4
 
 
 def test_a_listed_file_runs_after_the_workers_in_a_process_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,16 +134,16 @@ def test_a_listed_file_runs_after_the_workers_in_a_process_of_its_own(tmp_path: 
 
     printed = "\n".join(lines)
     assert result == 0, printed
-    # Shard 2 of 2 is the last four files. The plan gave the listed one to the first worker, which leaves it.
-    assert _cases(output / "unit-shard-2-1.xml") == ["tests.test_m4::test_first", "tests.test_m4::test_second"]
-    assert _cases(output / "unit-shard-2-2.xml") == [f"tests.test_m{index}::{name}" for index in (6, 7) for name in ("test_first", "test_second")]
+    # Shard 2 of 2 is the last four files. The listed one takes no part, and the other three are dealt in turn.
+    assert _cases(output / "unit-shard-2-1.xml") == [f"tests.test_m{index}::{name}" for index in (4, 7) for name in ("test_first", "test_second")]
+    assert _cases(output / "unit-shard-2-2.xml") == ["tests.test_m6::test_first", "tests.test_m6::test_second"]
     assert _cases(output / "unit-shard-2-alone.xml") == ["tests.test_m5::test_first", "tests.test_m5::test_second"]
     # It has a worker number, and so databases, that no worker of the shard used.
-    assert {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "seen").iterdir()} == {"test_m4": "1", "test_m5": "3", "test_m6": "2", "test_m7": "2"}
+    assert {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "seen").iterdir()} == {"test_m4": "1", "test_m5": "3", "test_m6": "2", "test_m7": "1"}
     starts = [index for index, line in enumerate(lines) if line.startswith("files that run alone: file shard 2/2, HARTMESH_TEST_WORKER=3 ")]
     exits = [index for index, line in enumerate(lines) if line.startswith("worker ") and ": exit code " in line]
     assert len(starts) == 1 and len(exits) == 2 and max(exits) < starts[0]
-    assert "--file-shard 2/2 --alone-files only" in lines[starts[0]]
+    assert "--file-shard 2/2 --file-workers 2 --alone-files only" in lines[starts[0]]
     assert "===== files that run alone: file shard 2/2, exit code 0" in printed
 
     # The other shard of the two has no listed file, and passes on what its workers ran.
@@ -282,7 +276,7 @@ def test_the_printed_command_carries_the_options_the_environment_adds(tmp_path: 
     assert shard_workers.run("1/1", 2, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/"], heartbeat=0.05, write=lines.append) == 0, "\n".join(lines)
 
     # Only the value is quoted, so a shell reads the line as two settings and a command.
-    start = "worker 2 of 2: file shard 2/2, "
+    start = "worker 2 of 2: file shard 1/1, process 2 of 2, "
     printed = next(line.removeprefix(start) for line in lines if line.startswith(start))
     assert printed.startswith("PYTEST_ADDOPTS='--deselect=tests/test_m6.py:: --deselect=tests/test_m7.py::' HARTMESH_TEST_WORKER=2 ")
     assert shlex.split(printed)[:3] == ["PYTEST_ADDOPTS=--deselect=tests/test_m6.py:: --deselect=tests/test_m7.py::", "HARTMESH_TEST_WORKER=2", sys.executable]
@@ -353,7 +347,7 @@ def test_a_test_that_fails_once_runs_again_alone_and_the_shard_passes_and_lists_
     printed = "\n".join(lines)
     assert result == 0, printed
     # Each ran twice. The second run had a worker number, and so databases, that no process had used.
-    assert _runs(tmp_path, "race") == "14" and _runs(tmp_path, "timed") == "35"
+    assert _runs(tmp_path, "race") == "24" and _runs(tmp_path, "timed") == "35"
     # Nothing else of the file ran again.
     assert _runs(tmp_path, "before") == "x"
     assert _cases(tmp_path / "results" / "unit-retry-1.xml") == ["tests.test_m1::test_race"]
@@ -362,14 +356,14 @@ def test_a_test_that_fails_once_runs_again_alone_and_the_shard_passes_and_lists_
     order = [line.partition(": ")[0] + (" ends" if ": exit code " in line else " starts") for line in lines if ": exit code " in line or ("HARTMESH_TEST_WORKER=" in line and " -m pytest " in line)]
     assert order[-6:] == ["files that run alone starts", "files that run alone ends", "retry 1 of 2 starts", "retry 1 of 2 ends", "retry 2 of 2 starts", "retry 2 of 2 ends"]
     # The first failure stays readable.
-    assert "===== worker 1 of 2: file shard 1/2, exit code 1" in lines and "assert runs" in printed
+    assert "===== worker 2 of 2: file shard 1/1, process 2 of 2, exit code 1" in lines and "assert runs" in printed
     assert "===== passed on retry: tests/test_m1.py::test_race" in lines
     assert not any(line.startswith("===== failed") for line in lines)
     # The Actions log reads %25 as a per cent sign.
     assert [line for line in lines if line.startswith("::warning")] == [f"::warning title=Unit test passed on retry::{test}" for test in ("tests/test_m1.py::test_race", "tests/test_m3.py::test_timed[50%25]")]
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert summary.startswith("earlier\n")
-    assert "| `tests/test_m1.py::test_race` | worker 1 of 2 | passed |" in summary
+    assert "| `tests/test_m1.py::test_race` | worker 2 of 2 | passed |" in summary
     assert "| `tests/test_m3.py::test_timed[50%]` | files that run alone | passed |" in summary
 
 
@@ -380,8 +374,9 @@ def test_a_test_name_stays_one_short_literal_line() -> None:
 
 def test_a_test_that_fails_again_fails_the_shard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = _project(tmp_path, monkeypatch, files=4, failing=0)
-    (project / "tests" / "test_m1.py").write_text(IMPORTS + "def test_race():\n" + FAILS_ONCE.format(marker="race"), encoding="utf-8")
-    (project / "tests" / "test_m2.py").write_text(IMPORTS + "def test_late():\n" + FAILS_ONCE.format(marker="late"), encoding="utf-8")
+    # The first worker is dealt files 0 and 2, the second files 1 and 3.
+    (project / "tests" / "test_m2.py").write_text(IMPORTS + "def test_race():\n" + FAILS_ONCE.format(marker="race"), encoding="utf-8")
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + "def test_late():\n" + FAILS_ONCE.format(marker="late"), encoding="utf-8")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
 
     result, lines = _run_shard(tmp_path)
@@ -392,7 +387,7 @@ def test_a_test_that_fails_again_fails_the_shard(tmp_path: Path, monkeypatch: py
     # The other worker's only failure passed, so it is not named.
     assert _runs(tmp_path, "late") == "26"
     assert lines[-1] == "===== failed: worker 1 of 2"
-    assert "===== failed on retry: tests/test_m0.py::test_second" in lines and "===== passed on retry: tests/test_m1.py::test_race" in lines
+    assert "===== failed on retry: tests/test_m0.py::test_second" in lines and "===== passed on retry: tests/test_m2.py::test_race" in lines
     assert "| `tests/test_m0.py::test_second` | worker 1 of 2 | failed |" in (tmp_path / "summary.md").read_text(encoding="utf-8")
 
 
