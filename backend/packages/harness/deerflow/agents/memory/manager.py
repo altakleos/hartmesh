@@ -214,8 +214,21 @@ class InstanceMemoryName:
     number: int | None = None
 
 
-# Neither kind can cover a group of memories; ask with a list of names instead.
-MemoryName = PersonMemoryName | InstanceMemoryName
+@dataclass(frozen=True)
+class PersonInstanceMemoryName:
+    """The name of what one person and one persistent instance have between them alone.
+
+    It is the person's memory, whoever owns the instance, and in no answer about the
+    person's others. ``number`` as in :class:`PersonMemoryName`.
+    """
+
+    user_id: str
+    instance_id: str
+    number: int | None = None
+
+
+# No kind can cover a group of memories; ask with a list of names instead.
+MemoryName = PersonMemoryName | InstanceMemoryName | PersonInstanceMemoryName
 
 
 class MemoryNotRemoved(MemoryManagerError):

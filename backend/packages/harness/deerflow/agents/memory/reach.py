@@ -2,8 +2,9 @@
 
 A caller says whose memory it wants and gets a manager for it: a run (``for_run_sync``), a
 hand-over of a conversation (``to_learn``), whoever acts for a person (``of_person``) and the
-owner of a persistent instance (``of_instance``, ``clear_instance``). ``remove_names`` is for
-deletions. A search of several memories, which decides itself who may ask, takes its parts from
+owner of a persistent instance (``of_instance``, ``clear_instance``). What one person has with an
+instance is theirs alone (``with_synth``, ``clear_with_synth``; in a run ``with_synth_in_run``).
+``remove_names`` is for deletions. A search of several memories, which decides itself who may ask, takes its parts from
 here (``agent_instances/memory_search.py``).
 
 Only what concerns the backend itself, not one memory in it, asks ``get_memory_manager``
@@ -21,7 +22,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from langchain_core.messages import BaseMessage
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from deerflow.agent_instances import owner_gate
 from deerflow.agent_instances.contract import AgentDenied
@@ -40,6 +43,7 @@ from deerflow.agents.memory.manager import (
     MemoryNotRemoved,
     MemoryReader,
     MemoryReadError,
+    PersonInstanceMemoryName,
     PersonMemoryName,
     Readable,
     bound_for,
@@ -47,7 +51,10 @@ from deerflow.agents.memory.manager import (
 )
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
 from deerflow.config.memory_config import get_memory_config
-from deerflow.persistence.memory_clearings import Clearing, MemoryState, SynthClearing, instance_names
+from deerflow.config.paths import make_safe_user_id
+from deerflow.persistence import memory_items
+from deerflow.persistence.engine import open_session_factory
+from deerflow.persistence.memory_clearings import Clearing, MemoryState, SynthClearing, instance_names, numbers_with
 from deerflow.runtime.run_origin import sender_of_run
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.messages import SENDER_KIND_STRANGER
@@ -347,6 +354,99 @@ async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_
         logger.warning("The memory service could not be asked to remove %s (%s)", texts(names), type(error).__name__)
         return names
     return await remove_from(manager, names, seconds=seconds, announced=announced)
+
+
+# ── What a person has with a persistent instance ──────────────────────────
+# It is the person's alone, and exists where people's memories are kept in the database or under names.
+
+
+def keeps_with_synths(manager: MemoryManager) -> bool:
+    """Whether a person can have a memory with an instance in this backend."""
+    return takes_names(manager) or callable(getattr(getattr(manager, "_storage", None), "with_synth", None))
+
+
+def with_synth_in_run(execution: Any) -> MemoryManager:
+    """What the person this run answers has with its instance. Called off the loop.
+
+    Every use of it is admitted anew (``agent_instances/person_memory.py``) and raises
+    ``AgentDenied`` where the run may not. ``NotImplementedError`` if there is no such memory.
+    """
+    from deerflow.agent_instances.memory import get_person_memory_manager
+
+    return get_person_memory_manager(execution, installation)
+
+
+async def _people_with_synths() -> MemoryManager:
+    manager = await _for_a_request(asyncio.to_thread(backend_of_people))
+    if not keeps_with_synths(manager):
+        raise NotImplementedError("People have no memory with an instance under the configured memory backend")
+    return manager
+
+
+def _record():
+    if (sf := open_session_factory()) is None:
+        raise MemoryReadError("The memory could not be read.")
+    return sf
+
+
+async def synths_with(user_id: str) -> list[str]:
+    """The instances this person has a memory with, also those they have lost access to; none where there is no such memory."""
+    if (sf := open_session_factory()) is None:
+        return []
+    async with sf() as session:
+        found = list(await numbers_with(session, user_id))
+    try:
+        return found and await _people_with_synths() and found
+    except NotImplementedError:
+        return []
+
+
+async def with_synth(user_id: str, instance_id: str) -> MemoryManager:
+    """What this person has with this instance, to be read by them. The caller has checked that it acts for this person.
+
+    Their access to the instance makes no difference, nor does its owner. ``KeyError`` if there
+    is no such instance any more: its memory went with it.
+    """
+    manager = await _people_with_synths()
+    async with _record()() as session:
+        number = (await numbers_with(session, user_id, [instance_id]))[instance_id]
+    if takes_names(manager):
+        return manager.bind(write=None, read=(PersonInstanceMemoryName(make_safe_user_id(user_id), instance_id, number),))
+    return manager.with_storage(manager._storage.with_synth(user_id, instance_id, changes=True))
+
+
+async def clear_with_synth(user_id: str, instance_id: str) -> None:
+    """Clear what this person has with this instance, for them; their others stay. Somebody who stops waiting stops no step.
+
+    ``KeyError`` as in ``with_synth``. Under names it is empty from its new name on, and
+    ``MemoryNotRemoved`` says that something may be left under an earlier one, which the next
+    clearing asks for again.
+    """
+    manager, sf = await _people_with_synths(), _record()
+
+    def empty(session: Session) -> int:
+        if session.get_bind().dialect.name == "sqlite":
+            # It holds no single row, so nobody else writes from here on.
+            session.execute(text("BEGIN IMMEDIATE"))
+        # Held, and no row is made for one that is deleted.
+        if user_id not in memory_items.hold_accounts(session, [user_id]):
+            raise KeyError(instance_id)
+        return memory_items.clear_with_synth(session, user_id, instance_id).row.number
+
+    async def both() -> None:
+        async with sf() as session:
+            if instance_id not in await numbers_with(session, user_id, [instance_id]):
+                raise KeyError(instance_id)
+        if not takes_names(manager):
+            await asyncio.to_thread(manager.with_storage(manager._storage.with_synth(user_id, instance_id, changes=True)).clear_memory, user_id=user_id)
+            return
+        async with sf() as session, session.begin():
+            number = await session.run_sync(empty)
+        names = [PersonInstanceMemoryName(make_safe_user_id(user_id), instance_id, earlier) for earlier in range(number - 1, -1, -1)]
+        if left := await remove_from(manager, names, seconds=REMOVAL_SECONDS):
+            raise MemoryNotRemoved(left)
+
+    await await_drained(both())
 
 
 # ── A persistent instance's memory, for its owner ─────────────────────────

@@ -23,7 +23,7 @@ from test_memory_clearing_records import url as url
 from app.gateway.account_data import selection
 from app.gateway.account_data.register import Gone
 from deerflow.agents.memory import clearings
-from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
+from deerflow.agents.memory.manager import InstanceMemoryName, PersonInstanceMemoryName, PersonMemoryName
 from deerflow.persistence import memory_clearings
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.memory_clearings import MemoryClearings
@@ -73,7 +73,10 @@ def test_what_a_person_has_with_a_synth_is_none_of_their_agents(url):
         assert (await made.clearings.names("ann")).read == both
         await made.clearings.renew("ann")
         assert (await made.clearings.names("ann")).read == (name(number=1), name("helper", 1))
-        assert set(await made.clearings.names_so_far("ann", current=True)) == {*both, name(number=1), name("helper", 1)}
+        with_synth = {PersonInstanceMemoryName("ann", "s1", number) for number in (0, 1)}
+        assert set(await made.clearings.names_so_far("ann", current=True)) == {*both, name(number=1), name("helper", 1), *with_synth}
+        # Clearing one agent's memory asks for that agent's names alone.
+        assert await made.clearings.names_so_far("ann", "helper", current=True) == (name("helper", 1), name("helper"))
 
     run(url, body)
 

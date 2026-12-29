@@ -414,8 +414,14 @@ and has them removed after the commit, for at most 30 seconds
 (`tests/test_synth_memory_names.py`). `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
 
-`memory_search.search_memories` searches a person's own memories and those of synths
-they own in one call, under DeerMem and mem0, for the first `QUESTION_CHARS` of a question. Nothing calls it yet. A caller must itself ask for what
+What a person and a synth have between them alone (`person_memory.py`) is the person's:
+nobody else reads it, whatever happens to the synth's owner or their access. A run binds it by
+`reach.with_synth_in_run`; `may_use` is asked in `_admitted`, with the conversation held, at
+every use. The person's way is `reach.with_synth`/`clear_with_synth`, which ask no access.
+Nothing learns into it yet (`tests/test_person_memory_with_synth.py`).
+
+`memory_search.search_memories` searches a person's own memories, what they have with a synth
+and those of synths they own in one call, under DeerMem and mem0, for the first `QUESTION_CHARS` of a question. Nothing calls it yet. A caller must itself ask for what
 the owner's memory route asks for (`agents:read`, `memory:read`, no personal access
 token), pass the signed-in person as `actor`, and call on the host's event loop (from a
 run's or subagent's loop through `on_owner_loop`). Every refusal is one

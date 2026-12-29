@@ -307,9 +307,9 @@ def _rows_of(session: Session, user_id: str, *only: ColumnElement[bool]) -> list
     return list(session.scalars(select(row).where(row.user_id == user_id, *only).order_by(row.agent_name).with_for_update().execution_options(populate_existing=True)))
 
 
-def _add_row(session: Session, user_id: str, agent_name: str) -> None:
+def _add_row(session: Session, user_id: str, agent_name: str, *, cleared_at: datetime | None = None) -> None:
     insert_new = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    session.execute(insert_new(MemoryClearingRow).values(user_id=user_id, agent_name=agent_name).on_conflict_do_nothing(index_elements=["user_id", "agent_name"]))
+    session.execute(insert_new(MemoryClearingRow).values(user_id=user_id, agent_name=agent_name, cleared_at=cleared_at).on_conflict_do_nothing(index_elements=["user_id", "agent_name"]))
 
 
 def lock(session: Session, memory: Memory) -> Held:
@@ -331,9 +331,10 @@ def lock(session: Session, memory: Memory) -> Held:
     found = _rows_of(session, memory.user_id, MemoryClearingRow.agent_name.in_(wanted))
     if len(found) < len(wanted):
         _add_row(session, memory.user_id, WHOLE)
-        _rows_of(session, memory.user_id, MemoryClearingRow.agent_name == WHOLE)
+        [main] = _rows_of(session, memory.user_id, MemoryClearingRow.agent_name == WHOLE)
         if name != WHOLE:
-            _add_row(session, memory.user_id, name)
+            # One with a synth is asked by its own row alone, so that row has to know that everything was cleared before.
+            _add_row(session, memory.user_id, name, cleared_at=main.cleared_at if memory.instance_id else None)
         found = _rows_of(session, memory.user_id, MemoryClearingRow.agent_name.in_(wanted))
     return Held(memory, next(row for row in found if row.agent_name == name))
 
@@ -1169,6 +1170,18 @@ def clear(session: Session, held: Held) -> int:
     held.row.dropped = None
     _changed(session, held.row, _now())
     return gone
+
+
+def clear_with_synth(session: Session, user_id: str, instance_id: str) -> Held:
+    """Empty what this person has with this synth, and no other memory: a new number, and what was said up to now is forgotten.
+
+    One step, whoever keeps the items. For the person alone, also when they have lost access.
+    """
+    held, now = lock(session, of_person_with(user_id, instance_id)), _now()
+    held.row.number += 1
+    held.row.cleared_at = max(held.row.cleared_at or now, now)
+    clear(session, held)
+    return held
 
 
 def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:

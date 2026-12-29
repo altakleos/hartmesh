@@ -27,7 +27,7 @@ from functools import partial
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, person_memory
 from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
@@ -129,6 +129,16 @@ class MemoryScope:
     cleared_at: datetime | None = None
     # When the run's conversation was made, if it is a branch: what was said before then was said in another one.
     branched_at: datetime | None = None
+    # A run's memory of its person with the synth, not the synth's own; ``epoch`` is then its number.
+    with_person: bool = False
+
+    @property
+    def memory(self):
+        return memory_items.of_person_with(self.actor.subject_id, self.instance.id) if self.with_person else memory_items.of_bot(self.instance.id)
+
+
+def _number(held):
+    return held.row.number if held.memory.user_id else held.row.epoch
 
 
 class InstanceMemory:
@@ -141,8 +151,13 @@ class InstanceMemory:
         self._building = {}
         self._closing = False
 
-    async def bind(self, *, actor, instance_id, execution=None, management_write=False):
-        """A run uses the memory for whoever it answers; only the owner reads or changes it."""
+    async def bind(self, *, actor, instance_id, execution=None, management_write=False, with_person=False):
+        """A run uses the memory for whoever it answers; only the owner reads or changes it.
+
+        *with_person* binds what that person and the synth have between them instead, for a run only (``person_memory.py``).
+        """
+        if with_person and execution is None:
+            raise AgentDenied("What a person has with a synth is used by their runs")
         if execution is not None:
             if not isinstance(execution, AgentExecution) or execution.requester != actor or execution.instance.id != instance_id:
                 raise AgentDenied("Memory requires its admitted instance execution")
@@ -152,12 +167,12 @@ class InstanceMemory:
         identity = InstanceIdentity(**{key: getattr(view, key) for key in InstanceIdentity.__dataclass_fields__})
         async with self.agents._sf() as session:
             definition = await self.agents._stored_definition(session, view.definition_revision)
-        scope = MemoryScope(actor, identity, home.generation, 0, asyncio.get_running_loop(), definition.config["name"].lower(), execution, management_write)
+        scope = MemoryScope(actor, identity, home.generation, 0, asyncio.get_running_loop(), definition.config["name"].lower(), execution, management_write, with_person=with_person)
         async with self._admitted(scope, write=False, check_epoch=False) as (session, held):
             # Held by the admission, so this asks nothing.
             thread = await session.get(ThreadMetaRow, execution.thread_id) if execution is not None else None
             branched_at = beginning_of(None, thread.created_at) if thread is not None and thread.began_as == "branch" else None
-            scope = replace(scope, epoch=held.row.epoch, cleared_at=held.row.cleared_at, branched_at=branched_at)
+            scope = replace(scope, epoch=_number(held), cleared_at=held.row.cleared_at, branched_at=branched_at)
         return SqlMemoryStorage(self, scope)
 
     @asynccontextmanager
@@ -176,7 +191,12 @@ class InstanceMemory:
                     if thread is None or thread.incarnation != scope.execution.thread_incarnation or binding is None or binding.instance_id != scope.instance.id:
                         raise AgentDenied("Memory conversation authority changed")
                 # Whoever is written into an item is held here: an account comes before the synth.
+                if scope.with_person and write:
+                    # Whose memory it is too, so that nothing is stored while the account is being deleted.
+                    accounts = {*accounts, scope.actor.subject_id}
                 people = await session.run_sync(memory_items.hold_accounts, accounts) if accounts else {}
+                if scope.with_person and write and scope.actor.subject_id not in people:
+                    raise AgentDenied("Nothing more is remembered of this person")
                 instance = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == scope.instance.id).with_for_update())).scalar_one_or_none()
                 held = await agent_access.access(session, scope.instance.id, scope.actor.subject_id)
                 try:
@@ -198,10 +218,16 @@ class InstanceMemory:
                         raise AgentDenied("Instance memory is disabled by its definition")
                 elif write and (not scope.management_write or identity.status != "active"):
                     raise AgentDenied("Instance memory mutation requires active management admission")
-                memory = await session.run_sync(_held, identity.id, write=write)
+                if scope.with_person:
+                    memory, state = await session.run_sync(person_memory.of_run, scope.execution, write=write)
+                    # Before the first thing is kept there is no number to be raised, only the time.
+                    current = state.number == scope.epoch and state.cleared_at == scope.cleared_at
+                else:
+                    memory = await session.run_sync(_held, identity.id, write=write)
+                    current = memory.row.epoch == scope.epoch
                 if memory.row.revision < 0:
                     raise MemoryStorageCorruption("Invalid instance memory revision")
-                if write and check_epoch and memory.row.epoch != scope.epoch:
+                if write and check_epoch and not current:
                     raise AgentDenied("Queued memory belongs to a retired epoch")
                 yield session, memory._replace(people=people)
         except SpaceDenied:
@@ -267,7 +293,8 @@ class InstanceMemory:
 
         async def note():
             async with self.agents._sf() as session, session.begin():
-                await session.run_sync(memory_items.count_use, memory_items.of_bot(scope.instance.id), fact_ids, at=at, always=always)
+                memory = scope.memory if isinstance(scope, MemoryScope) else memory_items.of_bot(scope.instance.id)
+                await session.run_sync(memory_items.count_use, memory, fact_ids, at=at, always=always)
 
         async def owned():
             await await_drained(note())
@@ -411,7 +438,8 @@ class SqlMemoryStorage(ItemStorage):
         return self.scope.actor.subject_id
 
     def _items_scope(self, agent_name, user_id):
-        return {"instanceId": self.scope.instance.id}
+        of_bot = {"instanceId": self.scope.instance.id}
+        return {**of_bot, "userId": self.scope.actor.subject_id} if self.scope.with_person else of_bot
 
     def _admitted(self, work, agent_name, user_id, *, write, accounts=()):
         self._scope_args(agent_name, user_id)
@@ -448,7 +476,8 @@ class SqlMemoryStorage(ItemStorage):
 
     def _learns_from(self, thread_id):
         # Only the admission of a run holds its conversation, so that no place is kept of a deleted one.
-        return self.scope.execution is not None and thread_id == self.scope.execution.thread_id
+        # The place is the synth's: for its memory with a person none is kept.
+        return self.scope.execution is not None and not self.scope.with_person and thread_id == self.scope.execution.thread_id
 
     def get_extraction_watermark(self, thread_id, *, agent_name, user_id=None):
         self._scope_args(agent_name, user_id)
@@ -491,14 +520,14 @@ class SqlMemoryStorage(ItemStorage):
 
         async def read(session, held):
             found = await session.stream(memory_items.to_choose(held.memory, earlier=earlier), execution_options={"yield_per": _READ_AT_ONCE})
-            return held.row.epoch, [row async for part in found.partitions() for row in part]
+            return _number(held), [row async for part in found.partitions() for row in part]
 
-        epoch, rows = self._call(write=False, in_session=read)
-        return self._stored(self.scope.instance.id, rows, str(epoch), earlier=earlier)
+        number, rows = self._call(write=False, in_session=read)
+        return self._stored(self.scope.instance.id, rows, str(number), earlier=earlier)
 
     def _store_words(self, _agent_name=None, _user_id=None):
         loop = self.scope.owner_loop
-        memory_words.store_behind(loop, memory_items.of_bot(self.scope.instance.id), memory_words.on_loop(self.service.agents._sf, loop))
+        memory_words.store_behind(loop, self.scope.memory, memory_words.on_loop(self.service.agents._sf, loop))
 
     def note_given(self, used, *, agent_name=None, user_id=None):
         self.service.note_given(self.scope, used)
@@ -574,6 +603,8 @@ class SqlMemoryStorage(ItemStorage):
         It does not ask for the epoch it was bound to: of two clearings that overlap, both succeed.
         """
         self._scope_args(None, user_id)
+        if self.scope.with_person:
+            raise AgentDenied("Only the person clears what they have with a synth")
 
         def clear(session, held):
             _start_anew(held.row)
@@ -663,6 +694,24 @@ def get_instance_memory_manager(execution, host_factory):
     if type(base) is not _resolve_manager_class(config.manager_class):
         raise NotImplementedError("The configured memory backend is not the one in use")
     return instance_memory_service(execution.authority.instances).manager(execution, base)
+
+
+def get_person_memory_manager(execution, host_factory):
+    """What the person of this run has with its synth, bound for this run; ``AgentDenied`` if the run may not use it (``person_memory.py``).
+
+    Whoever is given it makes single calls: no queue is kept for it. Nothing in the product learns into it.
+    """
+    from deerflow.agents.memory import reach
+    from deerflow.config.memory_config import get_memory_config
+
+    if not execution_memory_enabled(execution, get_memory_config()):
+        raise NotImplementedError("Instance memory is disabled or the configured backend scope is unsupported")
+    base = host_factory()
+    if not reach.keeps_with_synths(base):
+        raise NotImplementedError("People have no memory with an instance under the configured memory backend")
+    service = instance_memory_service(execution.authority.instances)
+    storage = _bridge(execution.owner_loop, service.bind(actor=execution.requester, instance_id=execution.instance.id, execution=execution, with_person=True))
+    return AdmittedMemory.of(service, storage.scope, base) if takes_names(base) else base.with_storage(storage, synth=True, brief=execution.definition.soul)
 
 
 def synth_clearing(manager) -> SynthClearing | None:

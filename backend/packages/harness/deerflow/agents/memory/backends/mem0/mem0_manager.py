@@ -309,8 +309,8 @@ class Mem0Manager(MemoryManager):
             raise MemoryManagerError("This manager is bound for reading only")
         else:
             account = memory_text(self._write)
-            # may_write knows accounts only, so an instance's memory is not asked about.
-            owner = self._write.user_id if isinstance(self._write, PersonMemoryName) else None
+            # may_write knows accounts only, so an instance's own memory is not asked about.
+            owner = None if isinstance(self._write, InstanceMemoryName) else self._write.user_id
         kept = filter_messages_for_memory(messages)
         payload = [{"role": _ROLE_MAP[getattr(m, "type", "")], "content": extract_message_text(m).strip()} for m in kept if getattr(m, "type", "") in _ROLE_MAP]
         payload = [p for p in payload if p["content"]]
@@ -503,7 +503,7 @@ class Mem0Manager(MemoryManager):
                 if not isinstance(record_id, str) or not record_id:
                     raise Mem0ResponseError("mem0 search returned a result without an id")
                 fact = {**_to_fact(record), "memory": named[owner]}
-                if isinstance(named[owner], InstanceMemoryName):
+                if not isinstance(named[owner], PersonMemoryName):
                     # It can name a conversation that only its people may know of.
                     del fact["source"]
                 found.append((-fact["confidence"], owner, record_id, fact))

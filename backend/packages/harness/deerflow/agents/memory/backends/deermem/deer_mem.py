@@ -33,7 +33,7 @@ from typing import Any, ClassVar, Literal, NamedTuple
 
 from pydantic import PrivateAttr
 
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonMemoryName
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonInstanceMemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
 from .deermem.core.choose import Note, Room, choose, note_of, own_first, rank_by_words, readable, search_items, with_merged
@@ -72,7 +72,9 @@ def _memory_key(name: MemoryName) -> tuple[Any, ...]:
         return ("person", name.user_id, _resolve_agent_name(name.agent_name))
     if isinstance(name, InstanceMemoryName):
         return ("instance", name.instance_id)
-    raise TypeError("A memory is named by PersonMemoryName or InstanceMemoryName")
+    if isinstance(name, PersonInstanceMemoryName):
+        return ("person with instance", name.user_id, name.instance_id)
+    raise TypeError("A memory is named by PersonMemoryName, InstanceMemoryName or PersonInstanceMemoryName")
 
 
 class _Fact(NamedTuple):
@@ -587,6 +589,10 @@ class DeerMem(MemoryManager):
         if isinstance(name, InstanceMemoryName):
             reader = readers[name.instance_id]
             rows, found = _call_backend(reader.to_rank), reader.found
+        elif isinstance(name, PersonInstanceMemoryName):
+            # Only in the database (``with_synth_storage.py``); the host refuses the name where there is none.
+            theirs = self._storage.with_synth(name.user_id, name.instance_id)
+            rows, found = _call_backend(theirs.to_rank), theirs.found
         elif self._storage.keeps_items_of(name.user_id):
             rows, found = _call_backend(lambda: self._storage.to_rank(agent_name=_resolve_agent_name(name.agent_name), user_id=name.user_id)), self._storage.found
         else:

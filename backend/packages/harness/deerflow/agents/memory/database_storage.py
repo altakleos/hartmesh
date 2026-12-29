@@ -20,7 +20,7 @@ import functools
 import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -57,6 +57,9 @@ from deerflow.persistence.thread_meta.beginning import beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON
+
+if TYPE_CHECKING:
+    from deerflow.agents.memory.with_synth_storage import WithSynthStorage
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +288,12 @@ class DatabaseMemoryStorage(ItemStorage):
     def close(self) -> None:
         self._nobodys.close()
         close_pool(self._people.pool)
+
+    def with_synth(self, user_id: str, instance_id: str, *, changes: bool = False) -> WithSynthStorage:
+        """What this person has with this synth, for them alone; to be read, and with *changes* changed or cleared."""
+        from deerflow.agents.memory.with_synth_storage import WithSynthStorage
+
+        return WithSynthStorage(self._config, self._people, user_id, instance_id, changes=changes)
 
     # --- what ``ItemStorage`` asks --------------------------------------------------------
 

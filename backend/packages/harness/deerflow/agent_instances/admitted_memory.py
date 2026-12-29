@@ -23,7 +23,7 @@ from langchain_core.messages import BaseMessage, HumanMessage
 from pydantic import PrivateAttr
 
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryReadError, context_query_kwargs
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryReadError, PersonInstanceMemoryName, context_query_kwargs
 from deerflow.utils.messages import SENDER_ID_KEY, SENDER_NAME_KEY
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,13 @@ def with_senders(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
     return [_labelled(message) if isinstance(message, HumanMessage) else message for message in messages]
 
 
+def _name(held: Any) -> InstanceMemoryName | PersonInstanceMemoryName:
+    """What the admitted memory is called now: the instance's own, or its person's with it."""
+    if held.memory.user_id:
+        return PersonInstanceMemoryName(held.memory.user_id, held.memory.instance_id, held.row.number)
+    return InstanceMemoryName(held.memory.instance_id, held.row.epoch)
+
+
 class AdmittedMemory(MemoryManager):
     """An instance's memory, for whoever it was bound for by ``InstanceMemory``. Its calls are made off the event loop."""
 
@@ -109,8 +116,7 @@ class AdmittedMemory(MemoryManager):
 
     def admitted(self, *, write: bool = False) -> MemoryManager:
         """Check everything, then give the backend's manager for one call. Raises ``AgentDenied`` if a check refuses it."""
-        epoch = self._service.admit(self._scope, write=write, operation=lambda _session, held: held.row.epoch)
-        name = InstanceMemoryName(self._scope.instance.id, epoch)
+        name = self._service.admit(self._scope, write=write, operation=lambda _session, held: _name(held))
         return self._backend.bind(write=name if write else None, read=(name,))
 
     def admitted_call(self, operation: str, *, write: bool = False) -> Callable[..., Any]:
