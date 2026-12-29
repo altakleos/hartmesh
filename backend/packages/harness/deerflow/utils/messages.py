@@ -8,6 +8,8 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
+from deerflow.utils.thinking import without_shown_thinking
+
 ORIGINAL_USER_CONTENT_KEY = "original_user_content"
 SHARED_HISTORY_KEY = "shared_history"
 _UPLOAD_PREAMBLE = re.compile(r"<(current_uploads|uploaded_files)>[\s\S]*?</\1>\s*")
@@ -100,7 +102,7 @@ def own_messages_for_memory(messages: list[Any], imported_history: object = None
     """
     if imported_history == IMPORTED_HISTORY_UNRESOLVED:
         return []
-    own = without_imported_history(messages)
+    own = without_shown_thinking(without_imported_history(messages))
     is_copy = len(own) != len(messages) or bool(imported_history)
     if not is_copy:
         return [message for message in own if not is_failure_notice(message)]
