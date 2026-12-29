@@ -188,11 +188,14 @@ there, the answer is the fact that has it, which now counts as typed by the owne
 the `memory_add` tool returns `Duplicate fact`. If an edit gives a fact the text
 of a second one, only the second is left, and the answer no longer has the id of the first.
 
-A synth's memory keeps where each fact comes from: what a person said, a reply of the
-synth, its owner's page or an imported file. The owner sees only which of these it is,
-never who or in which conversation. A corrected fact keeps its id and its last five
-texts. The owner sees them, and a download holds them; the synth does not get them
-in a prompt, a search or a tool. Deleting a fact erases them too. Facts the owner
+A synth's memory records where a fact comes from when the owner types it, a memory tool
+writes it or a file brings it. Automatic extraction records only the conversation. The
+owner sees `manual` for facts that were typed or imported and `conversation` or
+`assignment` for all others, never who or which conversation. A fact that the owner or
+the `memory_update` tool corrects keeps its id and its last five texts; one that automatic
+extraction corrects does not keep the old text. The owner sees these texts, and a download
+holds them; the synth does not get them in a prompt, a search or a tool. Deleting a fact
+erases them too. Facts the owner
 typed or corrected are marked (`byHand`) in the owner's view and in a download, and
 an import takes the mark over. Deleting an account takes its name and id out of the
 facts of every synth; the texts stay.
@@ -234,7 +237,7 @@ Search and automatic injection use the same IDF weighting for the same
 user/agent candidate scope. Category-filtered search and injection's separate
 guaranteed/regular token budgets can still yield different final selections.
 
-Memory injection follows the configured operation mode. In `middleware` mode, DeerMem injects the user-global summaries and the selected agent's facts. Custom-agent bootstrap conversations use that agent's fact bucket as well, so setup details do not leak into the default agent's memory. In `tool` mode, the automatic `<memory>` block contains only the global `user` and `history` summaries; agent facts are retrieved explicitly through `memory_search`, avoiding duplicate automatic and tool-returned fact context. Setting `memory.injection_enabled: false` still disables the entire block in either mode. When a fact ID is already known, `memory_get(fact_id)` returns that exact fact from the current user and agent scope without searching by content. Missing or out-of-scope IDs return a not-found error; backends without the required read or agent-scope capability return an unsupported error.
+Memory injection follows the configured operation mode. In `middleware` mode, DeerMem injects the user-global summaries and the selected agent's facts. Custom-agent bootstrap conversations use that agent's fact bucket as well, so setup details do not leak into the default agent's memory. In `tool` mode, the automatic `<memory>` block contains only the global `user` and `history` summaries; agent facts are retrieved explicitly through `memory_search`, avoiding duplicate automatic and tool-returned fact context. Setting `memory.injection_enabled: false` still disables the entire block in either mode. When a fact ID is already known, `memory_get(fact_id)` returns that exact fact from the current user and agent scope without searching by content. Missing or out-of-scope IDs return a not-found error; backends without the required read or agent-scope capability return an unsupported error. In `tool` mode, what the model asks and what `memory_search` and `memory_get` answer stay in the reply being written. The chat, its events and downloads show that the model looked, without the question or the result, and a later message starts without them, so the model looks again if it needs to. The person whose chat it is still sees the model's thinking, which can mention what was found. Tracing, if an operator turns it on, still records the requests sent to the model, and those contain the question and the result.
 
 An individual Custom Agent can opt out of memory without changing the global setting. Add `memory_enabled: false` to that agent's `users/{user_id}/agents/{name}/config.yaml`. The agent still receives the current-date reminder, but DeerFlow does not inject recalled memory, queue passive or summarization-driven memory updates (including manual `/compact`), expose memory tools, or add memory-tool instructions for that agent. If an existing agent is switched off, its previously injected memory block is removed from checkpoint state before the next model call while its date reminder and conversation remain. Omitting the field (or setting it to `true`) preserves the existing global `memory` behavior.
 

@@ -179,6 +179,16 @@ def test_the_times_and_the_words_for_equal_texts_are_what_the_storage_would_writ
     assert not any(row["by_hand"] for row in rows.values()) and "byHand" not in json.dumps(read(before, "third"))
 
 
+def test_a_fact_does_not_say_itself_where_it_comes_from(before):
+    """The release before kept such fields of an imported fact, and they meant nothing."""
+    said = {"origin": {"kind": "person", "at": "2026-02-01T08:00:00Z"}, "origins": [7], "earlier": "Odd", "heldSince": {"a": 1}, "byHand": True}
+    put(before, "helper", {**DOCUMENT, "facts": [fact("helper", "told", "Lemons are round", shelf="top", **said)]})
+    before.upgrade(REVISION)
+    [row] = [row for row in before.rows(ITEMS) if row["instance_id"] == "helper"]
+    assert not said.keys() & row["data"].keys() and not row["by_hand"] and row["data"]["shelf"] == "top"
+    assert read(before, "helper")["facts"] == [fact("helper", "told", "Lemons are round", shelf="top")]
+
+
 UNREADABLE = ["[]", "7", "null", "{}", '{"facts": {"fact_b": 1}}', '{"facts": null}']
 
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 #: A person's message, a synth's reply, a page, a file, or not known.
@@ -70,11 +70,23 @@ def same_text(content: str) -> str:
 def known_origin(item: Mapping[str, Any]) -> dict[str, Any]:
     """What an item without a stored origin says of it: how it came, not who."""
     source = item.get("source")
-    kind, thread = (source.get("type"), source.get("threadId")) if isinstance(source, dict) else (source, None)
-    made = item.get("createdAt") or ""
+    kind, thread = (source.get("type"), _text(source.get("threadId"))) if isinstance(source, dict) else (source, None)
+    made = _text(item.get("createdAt")) or ""
     if kind in ("manual", "import"):
-        return Origin(HAND if kind == "manual" else IMPORT, item.get("updatedAt") or made).to_json()
+        return Origin(HAND if kind == "manual" else IMPORT, _text(item.get("updatedAt")) or made).to_json()
     return Origin(UNKNOWN, made, thread=thread).to_json()
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def stored_origin(value: Any) -> dict[str, Any] | None:
+    """An origin as it is stored, ``None`` for anything else: one odd item must not make a whole memory unreadable."""
+    if not isinstance(value, dict) or _text(value.get("kind")) not in KINDS or _text(value.get("at")) is None:
+        return None
+    by = value.get("by") if isinstance(value.get("by"), dict) else {}
+    return Origin(value["kind"], value["at"], _text(by.get("id")), _text(by.get("name")), _text(value.get("thread")), _text(value.get("message"))).to_json()
 
 
 def without_person(value: Any, person_id: str) -> Any:
@@ -92,15 +104,20 @@ def without_person(value: Any, person_id: str) -> Any:
 
 def texts_of_file(value: Any) -> list[dict[str, Any]]:
     """The old texts an imported item brings, without an origin: when each ended is all that is taken of it."""
-    found = []
-    for entry in value if isinstance(value, list) else []:
+    found, now = [], datetime.now(UTC)
+    # From the end, and no further than needed: a file can hold any number of them.
+    for entry in reversed(value) if isinstance(value, list) else ():
+        if len(found) == OLD_TEXTS:
+            break
         if isinstance(entry, dict) and isinstance(text := entry.get("content"), str) and (text := text.replace("\0", "").strip()):
             try:
-                until = datetime.fromisoformat(entry.get("until")).isoformat()
-            except (TypeError, ValueError):
+                until = datetime.fromisoformat(entry.get("until"))
+                # One to come would outlast every text that is replaced before then.
+                until = min(until if until.tzinfo else until.replace(tzinfo=UTC), now).isoformat()
+            except (TypeError, ValueError, OverflowError):
                 until = ""
             found.append({"text": text, "same": same_text(text), "changed": {"kind": UNKNOWN, "at": until}})
-    return found[-OLD_TEXTS:]
+    return found[::-1]
 
 
 # --- who sees what --------------------------------------------------------------------------

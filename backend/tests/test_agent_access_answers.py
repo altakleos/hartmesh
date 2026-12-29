@@ -81,6 +81,8 @@ ROUTES = {
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
     "memory-export": ("GET", AGENT + "/memory/export", {}),
+    "memory-items": ("GET", AGENT + "/memory/items", {}),
+    "memory-item": ("GET", AGENT + "/memory/items/missing", {}),
     "works": ("GET", AGENT + "/work", {}),
     "work": ("GET", AGENT + f"/work/{WORK}", {}),
     "work-history": ("GET", AGENT + f"/work/{WORK}/history", {}),

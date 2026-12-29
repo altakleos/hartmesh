@@ -204,6 +204,11 @@ Before changing a later authorization phase, read the [authorization RFC](../../
    [Loop detection lifecycle](../../../../../docs/LOOP_DETECTION.md) for
    fallback identity, cleanup/LRU/reset, severity ordering, and test invariants.
 32. **TokenBudgetMiddleware** - `token_budget.enabled`: run-ID budgets survive continuations; missing/invalid IDs reset invocation state. Confirm per-call usage anywhere in state (reused IDs replace earlier slots); retain child-usage deltas; clear unconfirmed calls on boundaries/errors; hard stops retain completed tool/result pairs. With token usage tracking, place CompletedSubagentUsageMiddleware after the guard: reversed `after_model` hooks backfill terminal child usage before enforcement. Keep TokenUsageMiddleware earlier so current-step attribution reflects calls retained by all guards.
+**MemoryLookupMiddleware** stands directly before content compatibility on leads, always.
+It puts what the run looked up in memory into the request and saves the answer without
+it ([rules](../memory/AGENTS.md)). What stands inside it sees the real request; everything
+outside, the state and every `after_model` hook see the saved form.
+
 **ContextBudgetMiddleware** runs after content compatibility on leads and
 after system coalescing on children. Keep physical extension observers inside
 the guard. Trim only outbound copies. Clear Responses continuation IDs after

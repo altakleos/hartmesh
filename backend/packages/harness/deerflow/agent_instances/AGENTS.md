@@ -383,7 +383,7 @@ a client writing its id. A new way of reading a synth's thread goes through
 transaction. `bind` reads epoch and time together, and a run's
 hand-overs leave out what is older (`agents/memory/clearings.py`).
 An import that changes something records the time in the transaction that raises the epoch;
-only an import says which facts were typed (`byHand`).
+only an import says which facts were typed (`byHand`) and brings old texts, without an origin.
 Uses are handed to `persistence/memory_uses.py`, without another admission.
 What `admit` runs is on the host's loop: rows become facts on the caller's thread
 (`memory_items.items_of`), and a large change goes in parts of `_AT_ONCE`, in one transaction.

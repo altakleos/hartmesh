@@ -175,6 +175,26 @@ the runtime user and agent. Named-agent reads require
 Missing and out-of-scope IDs share the same not-found response.
 `memory.injection_enabled: false` disables the complete injected block.
 
+What a run looks up stays in its process (`lookups.py`):
+
+- One `RunLookups` per run: the worker and the embedded client make it and put it
+  into the runtime context. It holds the question, the result
+  and the model's thinking from the first lookup on. Never write any of them elsewhere.
+- `take` returns the message that may be saved: a sealed eight-character argument, no
+  thinking, and the call ids in `deerflow_lookups`. The journal and
+  `MemoryLookupMiddleware` both call it and get the same message. `found` returns an
+  empty result. `restore` gives the run's own requests the originals back.
+- `live` empties the arguments in streamed pieces, and holds them until the name is whole.
+- A model call's error is logged without its text, which can quote them.
+- `without_lookups` takes the calls and results out of what later runs and summaries
+  read. It decides on the saved mark only, so an old message reads the same each time.
+- A tool is a lookup if it runs the host's function, never by its name: an installation's
+  own of that name gets an empty mark. Only `quiet_old_message` goes by the name, for
+  what was saved before marks: it changes what people are shown, not the state.
+- A tool gets the question by its call id. A run continued by another process has none.
+- Without a `RunLookups` (agents built with `create_deerflow_agent` and run by the
+  caller) lookups are saved in full.
+
 Per-user lead-agent Custom Agents may set `memory_enabled: false` in their own
 `config.yaml`. This is a complete per-agent opt-out: dynamic context remains
 date-only, passive capture is not installed, automatic and manual compaction do
@@ -184,6 +204,14 @@ agents. On the next run after an existing agent opts out, Dynamic Context emits
 `RemoveMessage` updates for its server-tagged frozen `__memory` entries while
 retaining date reminders and real user messages. Omission defaults to the
 existing enabled behavior.
+
+#### A page of a memory
+
+`page()` lists items newest first from a cursor of (made at, id); `pages.py` holds the one
+cut, its search (a piece of the text, folded) and `seen_by`, which passes items of a memory
+without origins through `for_owner` or `for_person`. Rows are read a page at a time, or for
+a search their texts in slices; other backends cut their whole `get_memory`.
+`shows_items` says that a manager's items already hold only what their reader may see.
 
 #### DeerMem storage contract
 
@@ -448,10 +476,14 @@ Honcho's `get_memory` answers somebody who asks to see the memory and raises
 `MemoryReadError` under either value, so a failed read is never an empty document.
 The memory routes answer it with 503, the download lists the memory as left out,
 and `memory_get` / `memory_add` report it with a fixed text. While a backend
-cannot be built, `reach` gives a finished run nothing to hand over to and
-`of_person` raises `MemoryReadError`; errors of a built backend pass as they are.
-Honcho answers an unknown workspace or peer with an empty representation, so every
-404 is a failure.
+cannot be built, `reach` gives a finished run nothing to hand over to,
+`of_person` and `of_instance` raise `MemoryReadError` and every memory tool
+answers with that text; errors of a built backend pass as they are. A failed
+build is raised again, without a new attempt, for `manager._BUILD_RETRY_SECONDS`
+(30, the pause between two attempts) while the settings stay the same; one that
+could end a run (operating system, database or `MemoryManagerError`) is not
+kept. Honcho answers an unknown workspace or peer with an empty representation,
+so every 404 is a failure.
 Backends declare their policy through `read_failures_are_fatal_for_config()`.
 `DynamicContextMiddleware` preserves that policy at its injection timeout.
 Policy methods must use only in-memory config. The non-loading lookup returns

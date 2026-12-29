@@ -512,7 +512,7 @@ class Mem0Manager(MemoryManager):
             # Either, like a transport error, can quote what was sent or received.
             diagnostic = str(e) if isinstance(e, Mem0ResponseError) else type(e).__name__
             logger.warning("mem0 search of several memories failed (%s)", diagnostic)
-            raise MemoryReadError(f"mem0 read failed: {diagnostic}") from None
+            raise MemoryReadError("The memory could not be read.") from None
         unique: dict[str, dict[str, Any]] = {}
         for _score, _owner, record_id, fact in sorted(found, key=lambda entry: entry[:3]):
             unique.setdefault(record_id, fact)
