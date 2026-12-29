@@ -42,7 +42,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     normalize_memory_data,
     utc_now_iso_z,
 )
-from deerflow.agents.memory.removals import takes_names
+from deerflow.agents.memory.removals import class_takes_names, takes_names
 from deerflow.persistence.agent_instances import memory_marks
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.memory_clearings import Clearing
@@ -616,7 +616,7 @@ def _keeps_instances(manager_class, config) -> bool:
     """Whether instances have a memory under this backend: one that takes names, or DeerMem with these settings."""
     from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 
-    return manager_class.takes_names() or manager_class is DeerMem and _settings_keep_instance_memory(config)
+    return class_takes_names(manager_class) or manager_class is DeerMem and _settings_keep_instance_memory(config)
 
 
 def instance_memory_backend(host_factory):

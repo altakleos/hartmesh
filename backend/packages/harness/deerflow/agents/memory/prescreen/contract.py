@@ -15,7 +15,7 @@ Host contract, consumed by the DeerMem updater through the memory-layer judge:
 
 The operator-facing modes and the pre-``enforce`` gates are documented in
 ``backend/docs/MEMORY_IMPROVEMENTS.md``; the module invariants are in
-``agents/memory/AGENTS.md``.
+``backend/docs/memory-guidance-details.md``.
 """
 
 from __future__ import annotations

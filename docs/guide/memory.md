@@ -54,6 +54,15 @@ teaches any of them. The items an agent holds are kept. An import that is refuse
 changes nothing, and a deletion that is refused, do not count. If a Gateway process dies
 in the middle of one, that memory learns nothing for ten minutes, and then it counts.
 
+With mem0, clearing gives the memory a new name there and then removes what is under
+the earlier ones. The memory is empty from the first step on. If mem0 refuses, or takes
+longer than 30 seconds, clearing reports a failure although nothing of the memory is
+shown or used any more; clear it again to remove what is left. The log names it
+("The memory service may still hold what was to be removed"). Deleting a custom agent
+removes its memory the same way, but its deletion stands if mem0 refuses: look in the
+log. Each custom agent's memory can now be read and cleared by itself with mem0, and the
+main chat uses all of them. What was stored in mem0 before stays with the main chat.
+
 DeerMem debounces pending updates independently per conversation, user, and agent.
 `memory.backend_config.debounce_seconds` sets the quiet period (default 30 seconds),
 and `max_wait_seconds` caps debounce deferral from the first pending update

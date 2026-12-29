@@ -27,7 +27,9 @@ initialized engine on failure or cancellation. A multi-query status snapshot
 still needs a real SQLite transaction or PostgreSQL REPEATABLE READ READ ONLY.
 
 `memory_clearings.py` keeps when a person's memory was cleared and how its name is
-numbered, and the names of private instances deleted with an account;
+numbered, and the names of private instances deleted with an account. A custom agent's
+row must exist before anything is written under its name (`names(write=True)`), or
+clearing everything would miss it; a read leaves no row;
 `agent_instances/memory_marks.py` how far a synth learned a conversation. Their
 times only go up, decided in the upsert. A
 column that is compared as a time uses `clock.UtcDateTime`.

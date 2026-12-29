@@ -654,7 +654,7 @@ async def test_delete_says_what_the_memory_service_did_not_remove(operator, monk
     document = await operator.run("delete", instance_id=agent.id, end_running_work=False, wait_seconds=0)
     assert document["verdict"] == "deleted" and document["memory_left"] == [f"{agent.id}.bot.2"]
     assert f"remove there: {agent.id}.bot.2" in document["note"]
-    assert [texts for _operation, _bound, texts in backend.store.calls] == [(f"{agent.id}.bot.{number}",) for number in (1, 2, 3)]
+    assert [texts for _operation, _bound, texts in backend.store.calls] == [(f"{agent.id}.bot.{number}",) for number in (3, 2, 1)]
 
 
 @pytest.mark.asyncio

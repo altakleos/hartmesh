@@ -41,6 +41,7 @@ from deerflow.config.paths import Paths
 from deerflow.persistence import engine, models  # noqa: F401 -- register the application schema
 from deerflow.persistence.agents.file import FileAgentStore
 from deerflow.persistence.base import Base
+from deerflow.persistence.memory_clearings import MemoryClearings
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 
@@ -627,3 +628,18 @@ def test_a_crash_after_the_record_leaves_an_empty_memory_and_the_next_clearing_r
         assert made.service.everything() == set()
 
     office(body)
+
+
+@both
+def test_a_clearing_in_another_process_holds_for_the_next_use_here(office, kind):
+    """Nobody keeps a name for longer than one use."""
+
+    async def body(made):
+        await made.say(TEA, "helper")
+        assert await made.seen("helper") == {TEA}
+        await MemoryClearings(made.sf).renew(ANN)
+        assert await made.seen("helper") == set() == await made.seen()
+        await made.say(RUST, "helper")
+        assert made.service.texts("ann.agent.helper.1")[0] == RUST
+
+    office(body, kind)

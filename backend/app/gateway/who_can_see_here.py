@@ -147,9 +147,10 @@ def _of_this_installation(host: str) -> bool:
 def _keeps_synths(config: AppConfig) -> bool:
     """Whether the memory in use keeps what synths remember under a name of its own."""
     from deerflow.agents.memory.manager import _resolve_manager_class
+    from deerflow.agents.memory.removals import class_takes_names
 
     try:
-        return _resolve_manager_class(config.memory.manager_class).takes_names()
+        return class_takes_names(_resolve_manager_class(config.memory.manager_class))
     except ValueError:  # A memory that isn't there keeps nothing.
         return False
 
