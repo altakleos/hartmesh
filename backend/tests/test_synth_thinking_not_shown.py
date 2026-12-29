@@ -805,7 +805,7 @@ def test_what_a_live_answer_showed_is_how_its_published_text_begins(pieces):
 
 
 @pytest.mark.asyncio
-async def test_a_run_with_one_stream_mode_has_chat_apps_take_a_preview_back_once(execution, monkeypatch):
+async def test_chat_apps_are_told_once_to_take_a_preview_back_by_a_single_stream_mode_run(execution, monkeypatch):
     class Untagged:
         async def astream(self, *args, **kwargs):
             for piece in ("quince </think>", " Done", " </think> again"):

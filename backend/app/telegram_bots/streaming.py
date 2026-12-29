@@ -126,8 +126,9 @@ class LivePresentation:
                 continue
             target = segment.anchor_message_id
             if not await self._call("delete_message", _cleanup=True, message_id=target):
-                if target == self._anchor:
+                if target == self._anchor and self._current():
                     # It stays the preview's message: what comes next, or the preview's end, takes it over.
+                    # A preview that is over gets the ellipsis instead, without its Stop button.
                     text = await self.channel._render_source(self.link, {"key": "answer.thinking", "values": {}})
                     if await self._replace_text(target, text, self._keyboard):
                         continue
@@ -314,7 +315,14 @@ class LivePresentation:
             self._dirty = self._revision != revision
 
     async def close(self):
+        """End the preview, and try once more what could not be taken back.
+
+        A turn closes its preview again once its answer is planned, which is sent apart from this.
+        """
         self.closed = True
+        for target in tuple(self._untaken):
+            if await self._remove(target):
+                self._untaken.discard(target)
 
     async def pause(self):
         # Acknowledgements from the admitted display finish before Stop freezes
@@ -357,9 +365,6 @@ class LivePresentation:
             await self.close()
             return True
         await self.pause()
-        for target in tuple(self._untaken):
-            if await self._remove(target):
-                self._untaken.discard(target)
         if not await self._settle_anchor():
             return False
         await self.close()
