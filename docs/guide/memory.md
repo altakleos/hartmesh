@@ -352,7 +352,7 @@ correction, and one that fits the message count as used when they are given, onc
 Automatic extraction skips exact duplicates at apply time.
 Legacy memory files are normalized when read or imported, including recoverable fact metadata, so older local data remains usable as the schema evolves. Frontend and backend normalization use confidence `0.5` when missing or invalid, default blank sources to `unknown`, and trim fact content. A stored confidence that cannot become a finite float, such as an unbounded JSON integer in a hand-edited file, also falls back to `0.5` instead of failing a memory read, import, prompt build or relevance ranking.
 
-In the default DeerMem `middleware` mode, automatic extraction now classifies every proposed fact by scope, durability, and authority before a deterministic write gate accepts it. The user memory pool stores only durable, descriptive user-level facts. Conversations assigned to a project can also retain durable, descriptive project facts in a separate [project pool](projects.md#project-memory). Temporary task state and one-time action permissions stay in conversation state. File-backed summaries require both user scope and descriptive authority, contradiction removals are scope-gated, and a replacement-dependent removal is applied only when its replacement actually survives validation and storage. These classification labels are extraction-only metadata, add no extra LLM call, and are not written into the fact files. The explicit CRUD tools in `memory.mode: tool` remain a separate, model-directed path. Deployments that override the bundled DeerMem prompts via `memory.backend_config.prompts_dir` must add the new classification fields to their custom templates (the `memory_update` fact/summary/removal formats and the `consolidation` consolidated-fact schema): the write gate fails closed, so an un-migrated template stops every extraction-driven fact, summary, and removal write, surfacing only through the `rejected_by_scope_gate` metrics and the high-rejection-rate warning.
+In the default DeerMem `middleware` mode, automatic extraction now classifies every proposed fact by scope, durability, and authority before a deterministic write gate accepts it. Personal memory accepts descriptive facts. Database storage also accepts short-lived personal facts with an expiry date. Conversations assigned to a project can also retain durable, descriptive project facts in a separate [project pool](projects.md#project-memory). One-time action permissions stay in the conversation. File-backed summaries require both user scope and descriptive authority, contradiction removals are scope-gated, and a replacement-dependent removal is applied only when its replacement actually survives validation and storage. These classification labels are extraction-only metadata, add no extra LLM call, and are not written into the fact files. The explicit CRUD tools in `memory.mode: tool` remain a separate, model-directed path. Deployments that override the bundled DeerMem prompts via `memory.backend_config.prompts_dir` must add the new classification fields to their custom templates (the `memory_update` fact/summary/removal formats and the `consolidation` consolidated-fact schema): the write gate fails closed, so an un-migrated template stops every extraction-driven fact, summary, and removal write, surfacing only through the `rejected_by_scope_gate` metrics and the high-rejection-rate warning.
 
 The following eviction policies apply only to file storage. The `fact_eviction_*` and `eviction_*` settings have no effect on a memory in the database, and the log says so once at the start if one of the first is set.
 
@@ -372,7 +372,11 @@ FTS5 search selects the highest combined BM25, time-decay, and confidence scores
 
 Set `memory.backend_config.retrieval_relevance_enabled: true` to opt into deterministic relevance/confidence ranking and query-aware injection. This **bypasses `retrieval_adapter` for search**, including the default FTS5/BM25 and custom adapters; indexing remains configured. `retrieval_relevance_weight` controls the blend and `retrieval_diversity_weight` enables near-duplicate penalties (default 0). Scoring uses at most the first 4096 characters and 128 tokens per query/fact. Search diversifies only up to `top_k`; injection diversifies guaranteed and regular facts independently until their token budgets are reached. Leave the feature disabled to retain the existing retrieval and injection behavior.
 
-Database memories use no file index. Search compares words, with or without this setting and without a limit of characters or tokens: the facts that hold most of what was asked come first, then the more certain ones, and accents make no difference. The setting adds the blend and the penalty.
+Database storage uses no file index. Its ranking compares the full text of
+facts with the query it receives, without the file ranker's scoring limits.
+It ignores accents and favors coverage of the query words, then confidence.
+The relevance setting adds the blend and diversity penalty. Lookup tools
+separately limit how much text reaches the ranker and the model.
 
 Lexical relevance measures IDF-weighted coverage of distinct query terms, so
 repeated partial matches cannot tie a complete match merely by saturating the
@@ -392,6 +396,9 @@ In `tool` mode the model decides when to add, change or delete a fact. A synth
 in tool mode looks facts up itself. File storage gives tool mode only the shared
 summaries. Setting `memory.injection_enabled: false` removes the initial memory
 block in both modes and the extra search tool in middleware mode.
+
+In both modes `memory_search` uses the first 2,000 characters of the query.
+Tool mode takes a result limit (default 10).
 
 In `middleware` mode an agent that is given memory can also search it while it answers, with `memory_search`: the injected block has a size limit and is made when the conversation begins, so it can be incomplete or older. Nothing has to be chosen or approved, and tool policies apply to it as to any tool. The search goes by words. It finds what this run may read, at most 10 results and about 1,500 tokens at a time, and a reply can search eight times; after that it is not offered the search any more. What shares no word with the question is not found, also with `retrieval_relevance_enabled`. The tool is missing where memory is off for the installation or the agent, with `memory.injection_enabled: false`, for subagents, and with a backend that cannot search several memories (`deermem` and `mem0` can). If the memory cannot be read, the model is told so, and with `failure_policy.read: fail_closed` the run ends. Learning goes on as before.
 
@@ -425,8 +432,10 @@ and retry.
 
 For people using the database, `migrate_memory_markdown.py` and
 `load_memory_sample.py --target` refuse to operate on files. The Gateway
-handles the move. To try sample data, import it in Settings > Memory on a
-disposable account.
+handles the move. To try the sample on a disposable account, sign in as
+that user and send the contents of `backend/docs/memory-settings-sample.json`
+as the JSON body of an authenticated `POST /api/memory/import` request.
+This replaces the main chat's facts. Leave out `agent_name`.
 
 **File storage only.** Older JSON facts move to the `__default__` Markdown
 bucket on first read. To inspect or run that file conversion from `backend/`:

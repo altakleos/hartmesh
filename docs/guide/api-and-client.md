@@ -13,10 +13,11 @@ from the main chat and custom agents. Follow `next` as the next request's
 deleting it. IDs are unique within a memory. The main chat has no agent name.
 The response's `total` includes all these memories unless you specify an agent.
 
-`GET /api/memory/export` and import each cover one memory. An unnamed
-`DeerFlowClient` reads the main chat document with `get_memory()`. Specify
-`agent_name` to read an agent's document. The terminal and embedded client
-do not move old files. [Start the upgraded Gateway first](memory.md#upgrading-to-database-storage).
+`GET /api/memory/export` and `POST /api/memory/import` each cover one memory.
+Pass `agent_name` to the `DeerFlowClient` constructor to select a custom agent.
+Omit it for the main chat. Call `client.get_memory()` without arguments.
+The terminal and embedded client do not move old files.
+[Start the upgraded Gateway first](memory.md#upgrading-to-database-storage).
 
 ## Existing-Run Stream Actions
 

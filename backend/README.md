@@ -117,21 +117,22 @@ the same item or undo a pause/cancellation observed after their initial read.
 
 ### Memory System
 
-If the local retrieval index is busy, read-only, or temporarily unavailable,
-DeerMem falls back to substring search without deleting it. Automatic index
-recreation is reserved for SQLite-confirmed corruption or a non-database file.
+The Gateway stores personal DeerMem facts in SQLite or PostgreSQL by default.
+[Back up the database and home volume before upgrading](../docs/guide/memory.md#upgrading-to-database-storage).
+Database searches rank facts directly. Only file storage uses the local
+retrieval index and falls back to substring search when it is unavailable.
 
 LLM-powered persistent context retention across conversations:
 
 - **Automatic extraction**: Analyzes conversations for user context, facts, and preferences
-- **Scope-safe writes**: Middleware extraction stores only durable, descriptive user-level facts; global summaries also require descriptive authority, while contradiction removals and consolidated facts fail closed when scope metadata is missing or task/project-local
+- **Personal facts** can be lasting or, in the database, short-lived with an expiry date. Project facts stay in project memory. Middleware checks scope before removing or consolidating facts.
 - **Atomic replacements**: A contradiction removal linked to a replacement runs only after the replacement survives scope/confidence gates, deduplication, and fact-limit trimming
-- **Structured storage**: User context (work, personal, top-of-mind), history, and confidence-scored facts
+- **Capacity** defaults to 5,000 lasting facts per database memory. Each main chat and custom agent also has room for 20 temporary facts.
 - **Debounced updates**: Batches updates to minimize LLM calls (configurable wait time)
 - **System prompt injection**: Top facts + context injected into agent prompts
 - **Run-level memory identity**: `GET /api/threads/{thread_id}/runs/{run_id}/events?event_types=context:memory` returns the SHA-256 identity of the effective hidden memory block without copying memory text into the event store
 - **Read failures**: Strict backend policies (including legacy `fail_closed`) stop the turn, including at the 5-second async injection deadline. Fail-open reads continue without new context. Timeout handling does not wait for a free worker; a timed-out read may still occupy its worker until the backend returns.
-- **Storage**: JSON file with mtime-based cache invalidation and canonical normalization for legacy sections/fact metadata
+- **File storage** keeps summaries in JSON and facts in Markdown. Database memory has no such summaries.
 
 ### Tool Ecosystem
 
@@ -171,7 +172,8 @@ to a boundary (SQLite) or causing the search to fail (PostgreSQL).
 | `PUT /api/skills/{skill_name}` | Enable or disable a skill (admin only) |
 | `POST /api/skills/install` | Install skill from `.skill` archive |
 | `GET /api/memory` | Retrieve memory data |
-| `GET /api/memory/items` | A page of the saved facts, newest first, with `before`, `limit` (100 at most) and `search` (a piece of the text); `/items/{id}` gives one. `?answer=item` on adding, changing or removing a fact answers with that fact alone |
+| `GET /api/memory/items` | A page of facts across personal memories. Use `before`, `limit` (up to 100) and `search` (part of the text). Preserve `agent_name` for `/items/{id}`. |
+| `POST /api/memory/import` | Replace main chat facts or use `agent_name` to select one agent. An empty `facts` array clears the selected facts. |
 | `POST /api/memory/reload` | Force memory reload |
 | `GET /api/memory/config` | Memory configuration; credential values in `backend_config` are masked |
 | `GET /api/memory/status` | Combined config (masked the same way) + data |

@@ -440,9 +440,7 @@ Os comandos `make` documentados na raiz invocam os arquivos `.sh` do repositóri
 
 5. **Acesse**: http://localhost:2026
 
-6. **(Opcional) Carregue dados de memória de exemplo para revisão local**: abra `Settings > Memory`, clique em **Import memory** e selecione `backend/docs/memory-settings-sample.json`. O navegador importa para a memória do usuário logado.
-
-   Para substituir a memória de todos os usuários registrados em um ambiente de revisão descartável:
+6. **(Opcional) Carregue dados de memória de exemplo para revisão local.** Em um ambiente descartável, execute o comando abaixo para substituir os fatos do chat principal de todos os usuários cadastrados.
 
    ```bash
    cd backend

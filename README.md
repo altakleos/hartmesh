@@ -195,12 +195,12 @@ connection on for it. Everyone with access sees its name. People can
 also enable their own service connections individually in the synth's Settings.
 Only a reply to that person's message can use the personal connections they enabled.
 Synths can still propose and report work in Telegram with no company connections.
-DeerMem facts and summaries use a
-separate instance scope, with current audience checks and stale-write fencing.
-A synth can draw on a shared memory that its owner manages. In a conversation
-that has always been yours alone, it can also use facts specific to you and
-that synth. Those facts stay off the owner's shared memory page. A reply may
-still mention them, so check the conversation before sharing it.
+Each synth has its own DeerMem facts. The Gateway checks who can see the
+conversation and rejects stale writes. The owner manages the shared facts.
+In middleware mode the synth can also use facts you share only with it,
+in a conversation that has always been yours alone. Those facts stay off
+the owner's shared memory page. A reply may still mention them, so check
+the conversation before sharing it.
 The synth's Files tab and direct Home file APIs accept uploads up to 64 MiB
 before or during a run, reuse identical files and preserve different files under
 numbered names. Authorized people can edit a loaded revision, create folders,
@@ -2013,7 +2013,7 @@ such a checkout, use `bash ./scripts/<name>.sh ...`.
 
 5. **Access**: http://localhost:2026
 
-6. **(Optional) Load sample memory data for local review.** To replace memory for every registered user in a disposable review environment:
+6. **(Optional) Load sample memory data for local review.** To replace main chat facts for every registered user in a disposable review environment:
 
    ```bash
    cd backend
@@ -5735,6 +5735,9 @@ in tool mode looks facts up itself. File storage gives tool mode only the shared
 summaries. Setting `memory.injection_enabled: false` removes the initial memory
 block in both modes and the extra search tool in middleware mode.
 
+In both modes `memory_search` uses the first 2,000 characters of the query.
+Tool mode takes a result limit (default 10).
+
 In `middleware` mode an agent that is given memory can also search it while it answers, with `memory_search`: the injected block has a size limit and is made when the conversation begins, so it can be incomplete or older. Nothing has to be chosen or approved, and tool policies apply to it as to any tool. The search goes by words. It finds what this run may read, at most 10 results and about 1,500 tokens at a time, and a reply can search eight times; after that it is not offered the search any more. What shares no word with the question is not found, also with `retrieval_relevance_enabled`. The tool is missing where memory is off for the installation or the agent, with `memory.injection_enabled: false`, for subagents, and with a backend that cannot search several memories (`deermem` and `mem0` can). If the memory cannot be read, the model is told so, and with `failure_policy.read: fail_closed` the run ends. Learning goes on as before.
 
 In both modes a result is the item's text, escaped, with its date and, where several memories are searched, whose it is. In `tool` mode it also has the id, because `memory_get`, `memory_update` and `memory_delete` take it. Backends other than `deermem` and `mem0` give their facts whole, as before.
@@ -5754,8 +5757,10 @@ and retry.
 
 For people using the database, `migrate_memory_markdown.py` and
 `load_memory_sample.py --target` refuse to operate on files. The Gateway
-handles the move. To try sample data, import it in Settings > Memory on a
-disposable account.
+handles the move. To try the sample on a disposable account, sign in as
+that user and send the contents of `backend/docs/memory-settings-sample.json`
+as the JSON body of an authenticated `POST /api/memory/import` request.
+This replaces the main chat's facts. Leave out `agent_name`.
 
 **File storage only.** Older JSON facts move to the `__default__` Markdown
 bucket on first read. To inspect or run that file conversion from `backend/`:
