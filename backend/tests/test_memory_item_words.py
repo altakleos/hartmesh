@@ -194,6 +194,31 @@ def test_they_are_read_in_parts(db):
 # --- a synth's runs -------------------------------------------------------------------------------
 
 
+@MEMORIES
+@pytest.mark.parametrize("why", ["a long text", "no dictionary yet"])
+def test_words_that_arrive_while_a_text_is_replaced_do_not_stay_with_the_new_one(db, memory, monkeypatch, why):
+    with db.sf.begin() as session:
+        store(session, memory, fact(1, content=KILN))
+        session.execute(update(MemoryItemRow).values(words="", cutter=""))
+    if why == "no dictionary yet":
+        monkeypatch.setattr(relevance, "cuts_at_once", lambda: False)
+    new = SHELF if why == "no dictionary yet" else "clay " * memory_items.CUT_AT_ONCE
+    real, stored = memory_items._store_one, []
+
+    def after_the_words_of_the_old_text(*args, **more):
+        # On SQLite only one writes at a time, so there they come before or after.
+        if db.dialect != "sqlite":
+            with db.sf.begin() as other:
+                stored.append(store_later(other, memory))
+        real(*args, **more)
+
+    monkeypatch.setattr(memory_items, "_store_one", after_the_words_of_the_old_text)
+    with db.sf.begin() as session:
+        change_item(session, lock(session, memory), "fact_1", content=new, origin=ORIGIN, scope=SCOPE)
+    assert stored == ([1] if db.dialect != "sqlite" else [])
+    assert words_of(db) == {"fact_1": ("", "")}
+
+
 async def written_behind():
     async with asyncio.timeout(30):
         while memory_uses.NOTES._writing:

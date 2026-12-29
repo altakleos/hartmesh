@@ -36,6 +36,7 @@ from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.orm.attributes import flag_modified
 
 from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
@@ -716,6 +717,9 @@ def _store_one(session: Session, held: Held, row: MemoryItemRow | None, item: di
     else:
         for name, value in columns.items():
             setattr(row, name, value)
+        for name in ("words", "cutter") if "words" in columns else ():
+            # Also when they are what this session read: ``store_words`` may have stored those of the old text since.
+            flag_modified(row, name)
         if anew:
             row.review_at = None
     session.flush()
