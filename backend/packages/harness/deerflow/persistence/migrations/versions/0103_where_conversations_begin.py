@@ -11,7 +11,7 @@ columns; nothing else is touched.
 import sqlalchemy as sa
 from alembic import op
 
-from deerflow.persistence.migrations._helpers import safe_add_column
+from deerflow.persistence.migrations._helpers import lock_tables, safe_add_column
 
 revision = "0103_where_conversations_begin"
 down_revision = "0102_conversations_begun_alone"
@@ -28,6 +28,8 @@ _COLUMNS = (
     ("scheduled_tasks", "standing_notes_since", sa.DateTime(timezone=True)),
     ("agent_work", "began_at", sa.DateTime(timezone=True)),
 )
+# What this and `0104_memory_items` change, in the order most sessions use them.
+_CHANGED = ("threads_meta", "scheduled_tasks", "agent_work", "memory_clearings", "agent_instance_memory")
 
 
 def _writer():
@@ -40,6 +42,7 @@ def _writer():
 
 def upgrade() -> None:
     connection = _writer()
+    lock_tables(connection, revision, _CHANGED)
     for table, column, kind in _COLUMNS:
         safe_add_column(table, sa.Column(column, kind, nullable=True))
     connection.exec_driver_sql("UPDATE scheduled_tasks SET prompt_changed_at = created_at WHERE prompt_changed_at IS NULL")

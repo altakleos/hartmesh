@@ -6306,6 +6306,36 @@ def test_delete_thread_route_removes_read_markers(tmp_path) -> None:
         asyncio.run(engine.dispose())
 
 
+def test_deleting_an_ordinary_conversation_removes_where_memories_stand_in_it(tmp_path) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from deerflow.persistence.memory_items import PersonMemoryMarkRow
+
+    app, _store, _runs, user_id, engine = _unread_app(tmp_path)
+    app.state.run_event_store = MagicMock(delete_by_thread=AsyncMock())
+    sessions = app.state.thread_read_repo._sf
+
+    async def _seed():
+        async with engine.begin() as connection:
+            await connection.run_sync(lambda sync: PersonMemoryMarkRow.metadata.create_all(sync))
+        async with sessions() as session, session.begin():
+            session.add_all(PersonMemoryMarkRow(user_id=user_id, agent_name=agent, thread_id=thread, mark=["id", "m"], handed_at=datetime(2026, 5, 1, tzinfo=UTC)) for agent, thread in (("", "gone"), ("helper", "gone"), ("", "stays")))
+
+    async def _left():
+        async with sessions() as session:
+            return list(await session.scalars(select(PersonMemoryMarkRow.thread_id)))
+
+    asyncio.run(_seed())
+    try:
+        with patch("deerflow.persistence.engine.get_session_factory", return_value=sessions), patch("app.gateway.routers.threads.get_paths", return_value=Paths(tmp_path)), TestClient(app) as client:
+            assert client.delete("/api/threads/gone").status_code == 200
+        assert asyncio.run(_left()) == ["stays"]
+    finally:
+        asyncio.run(engine.dispose())
+
+
 @pytest.mark.parametrize("delete_supported", [True, False], ids=["delete-raises", "delete-unsupported"])
 def test_delete_thread_route_keeps_owner_row_when_checkpoint_delete_fails(tmp_path, monkeypatch, caplog, delete_supported) -> None:
     """A failed checkpoint delete must not leave a checkpoint-only thread behind.

@@ -13,6 +13,8 @@ from test_agent_instances import make_instances, pending_creation
 
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryMarkRow, AgentMemoryRow
+from deerflow.persistence.memory_clearings import MemoryClearingRow
+from deerflow.persistence.memory_items import MemoryItemRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceRow
@@ -24,7 +26,7 @@ async def instances_with_memory(tmp_path, request, monkeypatch):
     """The shared synth fixture, plus the memory tables that deleting a synth empties."""
     async for fixture in make_instances(tmp_path, request, monkeypatch):
         async with fixture[2].kw["bind"].begin() as connection:
-            for table in (AgentMemoryRow.__table__, AgentMemoryMarkRow.__table__):
+            for table in (AgentMemoryRow.__table__, AgentMemoryMarkRow.__table__, MemoryClearingRow.__table__, MemoryItemRow.__table__):
                 await connection.run_sync(table.create, checkfirst=True)
         yield fixture
 

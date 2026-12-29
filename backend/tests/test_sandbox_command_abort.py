@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import selectors
 import shlex
 import shutil
@@ -148,7 +149,7 @@ def test_an_abort_between_the_start_and_the_record_reaches_a_detached_child(tmp_
     from deerflow.sandbox.local import local_sandbox
 
     detached_pid_file = tmp_path / "detached.pid"
-    other_pid_file = tmp_path / "other.pid"
+    other_began, go_on, finished = (tmp_path / name for name in ("other-began", "go-on", "finished"))
     sandbox = LocalSandbox("t")
     spawned, release = threading.Event(), threading.Event()
     tokens: list[str] = []
@@ -172,16 +173,21 @@ def test_an_abort_between_the_start_and_the_record_reaches_a_detached_child(tmp_
 
         assert sandbox.abort_running_commands(aborted_call) == 0, "the abort must land before the command is recorded"
 
-        other = _run_in_call(sandbox, f"setsid sh -c 'echo $$ > {other_pid_file}; sleep 300' & sleep 300", "other")
+        # Detached like the stopped one, so only its token tells the two apart.
+        waits = f"echo began > {other_began}; for i in $(seq 600); do [ -e {go_on} ] && break; sleep 0.1; done; echo finished > {finished}"
+        other = _run_in_call(sandbox, f"setsid sh -c '{waits}' & wait", "other")
         threads.append(other)
-        other_pid = int(_wait_for_file(other_pid_file))
+        _wait_for_file(other_began)
         release.set()
 
         # Well under the 20 s the two pipe drains take when a child holds them.
         late.join(timeout=8)
         assert not late.is_alive(), "a detached child kept the stopped call waiting"
         assert _wait_until_gone(detached_pid), "a detached child outlived the abort"
-        assert other.is_alive() and _alive(other_pid), "the stopped command's sweep reached another command"
+        assert not finished.exists()
+        go_on.touch()
+        other.join(timeout=10)
+        assert finished.exists(), "the stopped command's sweep reached another command"
     finally:
         release.set()
         sandbox.abort_running_commands()
@@ -933,7 +939,11 @@ def aio_with_processes(tmp_path):
         if process.poll() is None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, 9)
-    LocalSandbox("cleanup")._kill_processes_carrying_the_abort_tokens(set(bash.tokens))
+    # A command without secrets runs in a session, which exports its own token.
+    session_tokens = {token for _, command in shell.commands for token in re.findall(rf"^export {ABORT_TOKEN_ENV}=([\w-]+);", command)}
+    LocalSandbox("cleanup")._kill_processes_carrying_the_abort_tokens(set(bash.tokens) | session_tokens)
+    for token in session_tokens:
+        Path(f"/tmp/.deerflow-shell-{token}.pid").unlink(missing_ok=True)
     for session_id in shell.processes:
         shell.cleanup_session(session_id)
     for token in bash.tokens:
@@ -996,6 +1006,126 @@ def test_a_stop_ends_the_shell_of_a_command_with_secrets_and_not_only_its_childr
     sibling.join(timeout=10)
     assert finished.exists(), "the stop reached another call's command"
     assert not sandbox.requires_container_recycle
+
+
+def _look_in_order(shell, *, children_first: bool) -> set[str]:
+    """Make the container's looks at ``/proc`` meet the processes in this order.
+
+    A glob sorts numbers as text, so 1000 comes before its parent 999, and
+    after the numbers wrap around a parent has the higher one anyway. The order
+    a Stop meets them in must not matter.
+
+    Returns the looks that were reordered, for the test to check: a look written
+    differently would otherwise keep the table's own order unnoticed.
+    """
+    listed = f"$(ls -d /proc/[0-9]* | sort -t/ -k3 -n{'r' if children_first else ''})"
+    looks = {"shells": ("/proc/[0-9]*/cmdline", f"$(printf '%s/cmdline ' {listed})"), "all": ("in /proc/[0-9]*;", f"in {listed};")}
+    reordered: set[str] = set()
+    run = shell.exec_command
+
+    def exec_command(*, command, **kwargs):
+        for name, (as_written, in_order) in looks.items():
+            if as_written in command:
+                command = command.replace(as_written, in_order)
+                reordered.add(name)
+        return run(command=command, **kwargs)
+
+    shell.exec_command = exec_command
+    return reordered
+
+
+@sweep_runs_here
+@pytest.mark.parametrize("children_first", [True, False], ids=["children-first", "parents-first"])
+@pytest.mark.parametrize(
+    "script",
+    [
+        "(sleep 60; echo subshell >> {went_on})\necho shell >> {went_on}",
+        "set -m\n(sleep 60; echo subshell >> {went_on})\necho shell >> {went_on}",
+        "bash -c 'sleep 60; echo nested >> {went_on}'\necho shell >> {went_on}",
+    ],
+    ids=["subshell", "job-control", "nested-script"],
+)
+def test_no_further_statement_starts_in_whatever_order_a_stop_meets_the_processes(tmp_path, aio_with_processes, script, children_first):
+    """A shell that sees its child end, or merely stop under job control, goes on."""
+    sandbox, bash = aio_with_processes
+    reordered = _look_in_order(sandbox._client.shell, children_first=children_first)
+    began, went_on = tmp_path / "began", tmp_path / "went-on"
+    worker = _run_in_call(sandbox, f"echo $$ > {began}\n" + script.format(went_on=went_on), "stopped", env=_SECRET)
+    _wait_for_file(began)
+    _wait_for(lambda: _sleeps_carrying(bash.tokens[0]))
+
+    assert sandbox.abort_running_commands("stopped") == 1
+
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert not went_on.exists(), went_on.read_text()
+    assert not sandbox.requires_container_recycle
+    assert reordered == {"shells", "all"}
+
+
+@sweep_runs_here
+@pytest.mark.parametrize("children_first", [True, False], ids=["children-first", "parents-first"])
+@pytest.mark.parametrize("env", [_SECRET, None], ids=["with-secrets", "persistent-shell"])
+def test_a_stop_ends_a_child_only_while_its_parent_cannot_go_on(tmp_path, aio_with_processes, env, children_first):
+    """When a child is ended, its parent is already stopped or gone.
+
+    The parent's state is read by the sweep itself, just before it ends the
+    child, so this does not depend on whether the parent would have been quick
+    enough to write its next line.
+    """
+    sandbox, _ = aio_with_processes
+    shell = sandbox._client.shell
+    reordered = _look_in_order(shell, children_first=children_first)
+    began, went_on, seen = (tmp_path / name for name in ("began", "went-on", "seen"))
+    worker = _run_in_call(sandbox, f"bash -c 'sleep 60 & echo $$ $! > {began}; wait; echo nested >> {went_on}'", "stopped", env=env)
+    parent, child = _wait_for_file(began).split()
+    look = f'kill() {{ if [ "$1 $2" = "-9 {child}" ]; then cat /proc/{parent}/stat >> {seen} 2>/dev/null || echo gone >> {seen}; fi; command kill "$@"; }}; '
+    run = shell.exec_command
+    shell.exec_command = lambda *, command, **kwargs: run(command=look + command, **kwargs)
+
+    assert sandbox.abort_running_commands("stopped") == 1
+
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    states = [line.rsplit(") ", 1)[-1].split()[0] for line in seen.read_text().splitlines()]
+    assert states and set(states) <= {"T", "Z", "gone"}, states
+    assert not went_on.exists(), went_on.read_text()
+    assert not sandbox.requires_container_recycle
+    assert reordered == ({"shells", "all"} if env else {"all"})
+
+
+@sweep_runs_here
+@pytest.mark.parametrize("env", [_SECRET, None], ids=["with-secrets", "persistent-shell"])
+def test_a_stop_waits_for_a_process_that_takes_a_while_to_end(tmp_path, aio_with_processes, env):
+    """A process with much memory is still there a moment after it is killed.
+
+    Here the kill itself is held back, so the sweep's first look finds it alive.
+    """
+    sandbox, _ = aio_with_processes
+    shell = sandbox._client.shell
+    began = tmp_path / "began"
+    worker = _run_in_call(sandbox, f"sleep 60 & echo $! > {began}; wait", "stopped", env=env)
+    child = int(_wait_for_file(began))
+    slow = f'kill() {{ if [ "$1 $2" = "-9 {child}" ]; then (sleep 0.5; command kill "$@") >/dev/null 2>&1 & else command kill "$@"; fi; }}; '
+    run = shell.exec_command
+    shell.exec_command = lambda *, command, **kwargs: run(command=slow + command, **kwargs)
+
+    assert sandbox.abort_running_commands("stopped") == 1
+
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert _wait_until_gone(child)
+    assert not sandbox.requires_container_recycle
+
+
+def _sleeps_carrying(token: str) -> bool:
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if (process / "cmdline").read_bytes() == b"sleep\x0060\x00" and f"{ABORT_TOKEN_ENV}={token}".encode() in (process / "environ").read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
 
 
 @sweep_runs_here

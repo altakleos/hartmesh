@@ -876,7 +876,7 @@ async def test_a_run_and_every_route_answer_with_a_single_thread_for_files(potte
         ("hand-over", 27, 17),
         ("read", 22, 22),
         ("clear", 32, 32),
-        ("delete", 59, None),
+        ("delete", 60, None),
     ],
 )
 async def test_how_often_each_use_asks_the_database(pottery, use, under_names, under_the_default):

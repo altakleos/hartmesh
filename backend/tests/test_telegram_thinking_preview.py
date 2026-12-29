@@ -24,6 +24,8 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging 
 
 from app.telegram_bots.model_source import ModelSource
 from app.telegram_bots.producer import OutboxSender
+from app.telegram_bots.progress import WithdrawnPreview
+from app.telegram_bots.streaming import LivePresentation
 from deerflow.agent_instances.thinking_view import LiveThinking
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
@@ -41,6 +43,7 @@ CASES = {
     "space-after": ("<think>quince</think> The answer.\n\n", False),
     "space-before": ("\n\n The answer. <think>quince</think>", False),
     "no-opening-tag": ("quince weighed \n</think>\n\n The answer.", True),
+    "blank-lines": ("\n\nThe answer.", False),
 }
 
 
@@ -92,12 +95,31 @@ class Turn:
         #: How many pieces arrive before the stream waits; ``None`` sends all at once.
         self.held = held
         self.frames = None
+        #: Set once the live preview has acted on a withdrawal.
+        self.taken = asyncio.Event()
+        #: How often the run's stream was opened.
+        self.joins = 0
+
+    async def until(self, condition, *, flush=True):
+        """Let the turn go on until ``condition`` holds."""
+        async with asyncio.timeout(60):
+            while not condition():
+                await self.advance(flush=flush)
 
     async def __aenter__(self):
         s = self.s = await stack(self.db, self.monkeypatch, self.tmp_path, live_presentation=True)
         s.services.config = s.services.config.model_copy(update={"streaming": self.mode})
         s.services.model_source = ModelSource(read_output=s.services.publications.read_output)
         _answer_every_call(s.e.request, self.monkeypatch)
+        self.keep_the_chat()
+        preview = LivePresentation.preview
+
+        async def watched(presentation, value):
+            await preview(presentation, value)
+            if type(value) is WithdrawnPreview:
+                self.taken.set()
+
+        self.monkeypatch.setattr(LivePresentation, "preview", watched)
 
         async def deliver(**kwargs):
             return await s.e.channel.send_part(**{key: value for key, value in kwargs.items() if key != "link_id"})
@@ -106,6 +128,7 @@ class Turn:
 
         async def answer(request):
             if request.url.path.endswith("/join") and self.frames is not None:
+                self.joins += 1
 
                 async def body():
                     yield event_stream(self.frames[: self.held])
@@ -168,17 +191,44 @@ class Turn:
             await self.advance()
         return row
 
+    def keep_the_chat(self):
+        """The messages that stand in the chat, by id; a call to a refused endpoint changes nothing."""
+        self.chat, self.keyboards, self.refused, self.flooded = {}, {}, set(), []
+        request = self.s.e.request
+        answered = request.do_request
+
+        async def do_request(url, method, request_data=None, **kwargs):
+            endpoint = url.rsplit("/", 1)[-1]
+            parameters = request_data.parameters if request_data else {}
+            if endpoint in self.flooded:
+                self.flooded.remove(endpoint)
+                return 429, json.dumps({"ok": False, "error_code": 429, "description": "Too Many Requests: retry after 1", "parameters": {"retry_after": 1}}).encode()
+            if endpoint in self.refused:
+                reason = "message can't be " + ("deleted" if endpoint == "deleteMessage" else "edited")
+                return 400, json.dumps({"ok": False, "error_code": 400, "description": "Bad Request: " + reason}).encode()
+            status, body = await answered(url, method, request_data, **kwargs)
+            if status == 200 and endpoint == "sendMessage":
+                sent = json.loads(body)["result"]["message_id"]
+                self.chat[sent], self.keyboards[sent] = parameters["text"], str(parameters.get("reply_markup"))
+            elif status == 200 and endpoint == "editMessageText":
+                edited = parameters["message_id"]
+                self.chat[edited], self.keyboards[edited] = parameters["text"], str(parameters.get("reply_markup"))
+            elif status == 200 and endpoint == "editMessageReplyMarkup":
+                self.keyboards[parameters["message_id"]] = str(parameters.get("reply_markup"))
+            elif status == 200 and endpoint == "deleteMessage":
+                self.chat.pop(parameters["message_id"], None)
+            return status, body
+
+        self.monkeypatch.setattr(request, "do_request", do_request)
+
     def standing(self):
-        """The last text of each message that stands in the chat, by its id; new messages apart."""
-        edited, sent = {}, []
-        for call in self.calls():
-            if call.endpoint == "editMessageText":
-                edited[call.parameters["message_id"]] = call.parameters["text"]
-            elif call.endpoint == "deleteMessage":
-                edited.pop(call.parameters["message_id"], None)
-            elif call.endpoint == "sendMessage":
-                sent.append(call.parameters["text"])
-        return [*edited.values(), *sent]
+        return list(self.chat.values())
+
+
+def assert_nothing_waits(turn):
+    """No placeholder and no Stop button stands beside the answer."""
+    assert not any("Thinking" in text for text in turn.standing()), turn.standing()
+    assert not any("Stop" in turn.keyboards[identity] for identity in turn.chat), turn.keyboards
 
 
 def assert_answered_once(turn):
@@ -208,12 +258,9 @@ async def test_the_answer_arrives_once_after_it_was_shown_being_written(db, monk
 async def test_thinking_already_shown_is_taken_back_when_the_answer_turns_out_to_start_later(db, monkeypatch, tmp_path, mode):
     raw, _ = CASES["no-opening-tag"]
     async with Turn(db, monkeypatch, tmp_path, raw, mode, held=3) as turn:
-        async with asyncio.timeout(30):
-            while not turn.shown("quince"):  # Nothing tells yet that this is thinking.
-                await turn.advance()
+        await shows_the_thinking(turn)
         turn.release.set()
-        for _ in range(5):
-            await turn.advance()
+        await turn.until(turn.taken.is_set)
         turn.finish()
         await turn.delivered()
         assert_answered_once(turn)
@@ -240,3 +287,156 @@ async def test_a_restart_after_the_preview_still_delivers_the_answer_once(db, mo
             await recovery.stop()
         replies = [call.parameters["text"] for call in turn.calls() if call.endpoint == "sendMessage" and ANSWER in call.parameters.get("text", "")]
         assert len(replies) == 1, replies
+
+
+async def shows_the_thinking(turn):
+    await turn.until(lambda: turn.shown("quince"))  # Nothing tells yet that this is thinking.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["draft", "edit"])
+async def test_a_run_that_ends_before_the_stream_has_caught_up_still_takes_its_preview_back(db, monkeypatch, tmp_path, mode):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, mode, held=3) as turn:
+        await shows_the_thinking(turn)
+        presentation = only_turn(turn.s).presentation
+        turn.finish()
+        await turn.until(lambda: presentation.closed)
+        turn.release.set()
+        await turn.delivered()
+        await turn.until(turn.taken.is_set)
+        assert_answered_once(turn)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["draft", "edit"])
+async def test_what_follows_the_withdrawal_does_not_show_the_thinking_again(db, monkeypatch, tmp_path, mode):
+    async with Turn(db, monkeypatch, tmp_path, "quince weighed </think> The answer.", mode, held=0) as turn:
+        turn.held = next(number for number, (event, _) in enumerate(turn.frames, 1) if event == "custom")
+        await turn.until(turn.taken.is_set)
+        # Until here the words could be sent: nothing told yet that they were thinking.
+        before, opened = len(turn.calls()), turn.joins
+        turn.release.set()
+        await turn.until(lambda: turn.joins > opened)  # Every frame of the held stream has been read.
+        for _ in range(3):
+            await turn.advance()
+        later = [call.parameters.get("text", "") for call in turn.calls()[before:]]
+        assert not any("quince" in text for text in later), later
+        turn.finish()
+        await turn.delivered()
+        assert_answered_once(turn)
+
+
+@pytest.mark.asyncio
+async def test_a_preview_telegram_will_not_delete_leaves_no_placeholder_behind(db, monkeypatch, tmp_path):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
+        await shows_the_thinking(turn)
+        turn.refused = {"deleteMessage"}
+        turn.release.set()
+        await turn.until(turn.taken.is_set)
+        [kept] = [identity for identity, text in turn.chat.items() if "Thinking" in text]
+        assert "h1:" in turn.keyboards[kept], turn.keyboards  # It can still be stopped from.
+        turn.finish()
+        await turn.delivered()
+        assert_answered_once(turn)
+        assert_nothing_waits(turn)
+
+
+@pytest.mark.asyncio
+async def test_a_preview_telegram_would_not_change_is_taken_back_when_the_preview_closes(db, monkeypatch, tmp_path):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
+        await shows_the_thinking(turn)
+        turn.refused = {"deleteMessage", "editMessageText"}
+        turn.release.set()
+        await turn.until(turn.taken.is_set)
+        assert any("quince" in text for text in turn.standing())
+        turn.refused = set()
+        turn.finish()
+        await turn.delivered()
+        assert_answered_once(turn)
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_part_of_a_long_preview_telegram_will_not_delete_holds_an_ellipsis(db, monkeypatch, tmp_path):
+    # Longer than one message holds, so the preview goes on in a second one.
+    raw = ("quince" * 40 + " ") * 25 + "</think> The answer."
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=0) as turn:
+        turn.held = next(number for number, (event, _) in enumerate(turn.frames, 1) if event == "custom") - 2
+        await turn.until(lambda: sum("quince" in text for text in turn.standing()) == 2)
+        first, _second = [identity for identity, text in turn.chat.items() if "quince" in text]
+        turn.refused = {"deleteMessage"}
+        turn.release.set()
+        await turn.until(turn.taken.is_set)
+        assert turn.chat[first] == "…", turn.chat
+        turn.finish()
+        await turn.delivered()
+        assert_answered_once(turn)
+
+
+async def ends_before_the_stream_has_caught_up(turn):
+    presentation = only_turn(turn.s).presentation
+    turn.finish()
+    await turn.until(lambda: presentation.closed)
+
+
+@pytest.mark.asyncio
+async def test_a_preview_that_is_over_keeps_no_placeholder_and_no_stop_button(db, monkeypatch, tmp_path):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
+        await shows_the_thinking(turn)
+        turn.refused = {"deleteMessage"}
+        await ends_before_the_stream_has_caught_up(turn)
+        turn.release.set()
+        await turn.delivered()
+        await turn.until(turn.taken.is_set)
+        assert_answered_once(turn)
+        assert_nothing_waits(turn)
+
+
+@pytest.mark.asyncio
+async def test_what_an_ended_preview_could_not_take_back_is_tried_again_once_the_answer_is_planned(db, monkeypatch, tmp_path):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
+        await shows_the_thinking(turn)
+        await ends_before_the_stream_has_caught_up(turn)
+        turn.refused = {"deleteMessage", "editMessageText"}
+        presentation = only_turn(turn.s).presentation
+        withdraw = presentation._withdraw
+
+        async def then_allowed(value):
+            await withdraw(value)
+            turn.refused = set()
+
+        monkeypatch.setattr(presentation, "_withdraw", then_allowed)
+        turn.release.set()
+        await turn.delivered()
+        assert_answered_once(turn)
+        assert_nothing_waits(turn)
+
+
+@pytest.mark.asyncio
+async def test_a_preview_given_up_on_leaves_no_placeholder_telegram_will_not_delete(db, monkeypatch, tmp_path):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
+        await shows_the_thinking(turn)
+        turn.refused = {"deleteMessage"}
+        turn.release.set()
+        await turn.until(turn.taken.is_set)
+        await only_turn(turn.s).presentation.abandon()
+        assert_nothing_waits(turn)
+
+
+@pytest.mark.asyncio
+async def test_a_deletion_telegram_rate_limits_is_repeated_once_the_named_seconds_have_passed(db, monkeypatch, tmp_path):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
+        await shows_the_thinking(turn)
+        [shown] = [identity for identity, text in turn.chat.items() if "quince" in text]
+        turn.flooded = ["deleteMessage"]
+        turn.release.set()
+        # The bot waits out the rate limit on the test's clock, which only ``advance`` moves. A flush
+        # in the same step would wait for that deletion to finish, so the clock would never move again.
+        await turn.until(turn.taken.is_set, flush=False)
+        assert not turn.flooded and shown not in turn.chat, turn.chat

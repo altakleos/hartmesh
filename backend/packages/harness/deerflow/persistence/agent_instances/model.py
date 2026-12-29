@@ -160,6 +160,12 @@ class AgentMemoryRow(Base):
     document: Mapped[dict] = mapped_column(JSON)
     # What was said up to then is forgotten; None: never cleared.
     cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # The state of the items as rows (``memory_items``); as in ``MemoryClearingRow``.
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    deleted_said_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    dropped: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class AgentMemoryMarkRow(Base):
