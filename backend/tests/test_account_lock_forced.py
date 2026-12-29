@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import operation
 from fastapi import Request
-from sqlalchemy import event, select, text
+from sqlalchemy import event, select, text, update
 from sqlalchemy import inspect as inspect_database
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.util import await_only
@@ -38,7 +38,10 @@ from app.gateway.chat_storage import _snapshot
 from app.gateway.conversation_file_import import CapturedFile, MyFileSource, _SourceRole, _spaces
 from app.gateway.routers import agent_home
 from app.gateway.search_corpus import GatewaySearchCorpus
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryOwnerGone
+from deerflow.agents.memory.database_storage import PeoplesMemories
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.persistence import memory_items
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
@@ -50,7 +53,14 @@ from deerflow.runtime.runs.manager import RunManager
 from deerflow.spaces.contract import Permission, PrincipalRef
 
 pytestmark = pytest.mark.asyncio
-KINDS = [(name, re.compile(pattern)) for name, pattern in LOCKS]
+# Whoever holds a person's memories takes nothing after them but the items. Only the removal of an
+# account does, at a different place in each of its two steps; it holds the account all the while.
+MEMORIES = (
+    ("memories", r"^(INSERT INTO|UPDATE) memory_clearings |FROM memory_clearings.* FOR "),
+    ("remembered items", r"^(INSERT INTO|UPDATE) memory_items|FROM memory_items.* FOR "),
+)
+OF_MEMORIES = [name for name, _ in MEMORIES]
+KINDS = [(name, re.compile(pattern)) for name, pattern in (*LOCKS, *MEMORIES)]
 PATH = ContextVar("path", default=None)
 # How each transaction of an import begins: the Home and the source by their ids, the Home once more, the conversation, the synth.
 ONCE = ["spaces", "spaces", "spaces", "conversations", "synths"]
@@ -149,6 +159,28 @@ async def world(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
                     await connection.execute(statement)
             await connection.rollback()
 
+    async def remember(with_synth):
+        """A save into what the person has with a synth, admitted as ``PeoplesMemories`` does; here on a connection of this engine."""
+
+        def save(session):
+            pool = SimpleNamespace(write=lambda work, seconds: work(session))
+
+            def store(session):
+                memory_items.lock(session, memory_items.of_person(actor.subject_id))
+                held = memory_items.lock(session, memory_items.of_person_with(actor.subject_id, with_synth))
+                fact = {"id": f"fact_{next(names)}", "content": "The shop opens at nine", "category": "context"}
+                memory_items.apply_changes(session, held, {"upserts": [fact]}, scope={}, expected_revision=held.row.revision)
+
+            PeoplesMemories(pool).write(actor.subject_id, store, with_synth=with_synth)
+
+        async with sf.begin() as session:
+            await session.run_sync(save)
+
+    async def forget():
+        """A clearing of everything the person's memories hold."""
+        async with sf.begin() as session:
+            await session.run_sync(lambda sync: PeoplesMemories(SimpleNamespace(write=lambda work: work(sync))).empty(actor.subject_id, lambda sync: memory_items.clear_person(sync, actor.subject_id)))
+
     begin = account_work.begin
 
     async def begins(*args, **options):
@@ -163,6 +195,7 @@ async def world(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
     try:
         yield SimpleNamespace(
             engine=engine,
+            private=private,
             shared=shared,
             turn_on=turn_on,
             turn_off=lambda: repo.disable_identity(LOCAL_ACCOUNT_ISSUER, actor.subject_id, actor=OPERATOR),
@@ -172,6 +205,8 @@ async def world(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
                 "add a colleague": add_colleague,
                 "rename the conversation": lambda: threads.update_display_name(chats["shared"], f"Name {next(names)}", user_id=actor.subject_id),
                 "read the context": lambda: authority.context_admission(execution),
+                "remember with a synth": lambda: remember(private.id),
+                "clear the memories": forget,
                 "turn off": lambda: repo.disable_identity(LOCAL_ACCOUNT_ISSUER, actor.subject_id, actor=OPERATOR),
                 "turn on": lambda: repo.enable_identity(LOCAL_ACCOUNT_ISSUER, actor.subject_id, actor=OPERATOR),
                 "delete the account": lambda: command.run("release-seat", account_id=actor.subject_id),
@@ -196,6 +231,11 @@ async def _waits_or_ends(world, others, waiting):
 
 def _in_order(path):
     taken = list(dict.fromkeys(path.locks))
+    if path.name in ("remember with a synth", "clear the memories"):
+        whole = ["users", *(["synths"] if path.name.startswith("remember") else []), *OF_MEMORIES]
+        assert taken == whole[: len(taken)], (path.name, path.locks)
+        return
+    taken = [name for name in taken if name not in OF_MEMORIES]
     assert taken == sorted(taken, key=ORDER.index), (path.name, path.locks)
 
 
@@ -210,6 +250,8 @@ def _in_order(path):
         ("delete the account's rows", "turn off"),
         ("delete the account's rows", "add a colleague"),
         ("delete the account's rows", "admit a large job"),
+        *(("remember with a synth", other) for other in ("delete the account's rows", "delete, taken back", "add a colleague", "clear the memories")),
+        *(("clear the memories", other) for other in ("delete the account's rows", "delete, taken back")),
         *(("delete, taken back", other) for other in ("turn off", "turn on", "index a message", "add a colleague", "rename the conversation", "admit a large job", "delete the account's rows")),
     ],
 )
@@ -238,6 +280,15 @@ async def test_two_paths_stopped_after_every_lock_both_finish(world, one, other,
         if len(first.locks) < stop:
             assert stop > 2, "it was stopped after more than one lock"
             return
+
+
+async def test_nothing_is_remembered_with_a_deleted_synth(world):
+    remember = world.paths["remember with a synth"]
+    await remember()
+    async with world.engine.begin() as connection:
+        await connection.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == world.private.id).values(status="deleted"))
+    with pytest.raises(MemoryOwnerGone):
+        await remember()
 
 
 async def _file_of(world, account_storage, monkeypatch, place):  # noqa: F811 (shared fixture)

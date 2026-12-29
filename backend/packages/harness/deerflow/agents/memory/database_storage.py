@@ -6,8 +6,9 @@ that does it. A clearing and an import set their time in that transaction too, s
 there is no moment with the one and not the other, and ``clearings.py`` records
 nothing beside it (``records_clearings``).
 
-Order of the locks of a write: the person's account, shared; the row of the main
-chat's memory; the memory's own. A synth's memory with one person comes after both.
+Order of the locks of a write, as the removal of an account takes them: the person's
+account, shared; the synth, if it is about what they have with one, shared; the row of
+the main chat's memory; the memory's own.
 
 Nobody's memory is here yet: ``kept_in_database`` says where people's memories are.
 """
@@ -42,6 +43,7 @@ from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, read_now
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
 from deerflow.persistence.user.model import UserRow
@@ -90,18 +92,30 @@ class PeoplesMemories:
     def read[T](self, work: Callable[[Session], T]) -> T:
         return self.pool.read(work)
 
-    def write[T](self, user_id: str, work: Callable[[Session], T], *, seconds: float = WAIT_SECONDS) -> T:
-        """Store what *work* does, with the account held, so that its deletion comes before or after."""
+    def write[T](self, user_id: str, work: Callable[[Session], T], *, with_synth: str | None = None, seconds: float = WAIT_SECONDS) -> T:
+        """Store what *work* does, with the account held, so that its deletion comes before or after.
+
+        *with_synth* is for what the person has with that synth, and holds the synth in the same way.
+        """
 
         def admitted(session: Session) -> T:
             require_account(session, user_id, hold=True)
+            if with_synth is not None:
+                status = session.scalar(select(AgentInstanceRow.status).where(AgentInstanceRow.id == with_synth).with_for_update(read=True))
+                if status in (None, "deleted"):
+                    raise MemoryOwnerGone("Nothing more is remembered with this synth")
             return work(session)
 
         return self.pool.write(admitted, seconds=seconds)
 
-    def empty[T](self, work: Callable[[Session], T]) -> T:
-        """A write that only takes away: the removal of a deleted account makes it too."""
-        return self.pool.write(work)
+    def empty[T](self, user_id: str, work: Callable[[Session], T]) -> T:
+        """A write that only takes away. It holds the account too, and the removal of a deleted one makes it as well."""
+
+        def held(session: Session) -> T:
+            session.execute(select(UserRow.id).where(UserRow.id == user_id).with_for_update(read=True))
+            return work(session)
+
+        return self.pool.write(held)
 
 
 def require_account(session: Session, user_id: str, *, hold: bool = False) -> None:
@@ -286,7 +300,7 @@ class DatabaseMemoryStorage(MemoryStorage):
             memory_items.clear(session, held)
             return memory_items.read_document(session, memory)
 
-        return self._cleared(clear)
+        return self._cleared(user_id, clear)
 
     @_of_somebody
     def clear_all(self, *, user_id: str) -> dict[str, Any]:
@@ -298,17 +312,17 @@ class DatabaseMemoryStorage(MemoryStorage):
                 _now(row, "cleared_at")
             return memory_items.read_document(session, of_person(user_id))
 
-        return self._cleared(clear)
+        return self._cleared(user_id, clear)
 
-    def _cleared(self, clear: Callable[[Session], dict[str, Any]]) -> dict[str, Any]:
-        document = self._people.empty(clear)
+    def _cleared(self, user_id: str, clear: Callable[[Session], dict[str, Any]]) -> dict[str, Any]:
+        document = self._people.empty(user_id, clear)
         self._people.pool.checkpoint()
         return document
 
     @_of_somebody
     def settle_writes(self, *, user_id: str) -> None:
         # Every write into a memory of this person's holds the main chat's row until it is stored.
-        self._people.empty(lambda session: memory_items.lock(session, of_person(user_id)) and None)
+        self._people.empty(user_id, lambda session: memory_items.lock(session, of_person(user_id)) and None)
 
     # --- learning ------------------------------------------------------------------------
 

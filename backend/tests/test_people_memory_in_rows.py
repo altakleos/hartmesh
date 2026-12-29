@@ -288,6 +288,11 @@ def test_after_the_account_was_deleted_nothing_is_stored(memory, db):
     assert texts(memory, user_id=BEN) == texts(memory, user_id="nobody-signs-in") == [SECRET]
 
 
+def test_a_save_with_a_synth_that_is_not_there_stores_nothing(memory):
+    with pytest.raises(MemoryOwnerGone):
+        memory._storage._people.write(ANN, lambda session: pytest.fail("let in"), with_synth="s1")
+
+
 def test_a_save_that_waits_while_the_account_is_deleted_leaves_no_row(process, db):
     saving, removing = process(), process()
     with ThreadPoolExecutor(1) as threads:
@@ -519,7 +524,7 @@ def short(monkeypatch):
     monkeypatch.setattr(database_pool, "WAIT_SECONDS", SOON)
     monkeypatch.setattr(database_pool, "READ_SECONDS", SOON)
     monkeypatch.setattr(MemoryPool.write, "__kwdefaults__", {"seconds": SOON})
-    monkeypatch.setattr(database_storage.PeoplesMemories.write, "__kwdefaults__", {"seconds": SOON})
+    monkeypatch.setitem(database_storage.PeoplesMemories.write.__kwdefaults__, "seconds", SOON)
 
 
 def _refused(call):
