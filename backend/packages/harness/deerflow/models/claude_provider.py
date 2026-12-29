@@ -33,6 +33,7 @@ from pydantic import Field, PrivateAttr, SecretStr, field_validator
 
 from deerflow.models.anthropic import FilteredChatAnthropic
 from deerflow.models.credential_loader import OAUTH_ANTHROPIC_BETAS, is_oauth_token
+from deerflow.models.preserved_thinking import PreservedThinking
 from deerflow.utils.retry_after import retry_after_hint_ms
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ _DEFAULT_BILLING_HEADER = "x-anthropic-billing-header: cc_version=2.1.85.351; cc
 OAUTH_BILLING_HEADER = os.environ.get("ANTHROPIC_BILLING_HEADER", _DEFAULT_BILLING_HEADER)
 
 
-class ClaudeChatModel(ChatAnthropic):
+class ClaudeChatModel(PreservedThinking, ChatAnthropic):
     """ChatAnthropic with OAuth Bearer auth, prompt caching, and smart thinking.
 
     Config example:
