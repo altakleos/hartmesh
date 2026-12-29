@@ -835,6 +835,9 @@ With `run_events.backend: db`, caller-supplied ISO 8601 event timestamps are nor
 
 Run event streams include `run.terminal` for the owning worker's confirmed final
 Run status, while `run.end` continues to describe each root graph completion.
+The run events API omits messages stored as plain text in `run.end` snapshots
+for every reader, including administrators. These copies can contain private
+memory searches. The run messages API provides the conversation.
 Terminal publication is best effort; event persistence failure does not undo the
 Run outcome or prevent stream completion. Recovery with built-in SQL Run and Event stores
 sharing an engine uses one pooled connection for each guarded event write, so it
