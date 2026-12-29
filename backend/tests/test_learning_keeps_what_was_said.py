@@ -19,6 +19,7 @@ import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB
 from langchain_core.messages import HumanMessage
 from sqlalchemy import select, update
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from test_agent_instances import instances as instances
 from test_learning_step_sees_numbers import FORM, LATER_THAN_ANY, NEW_PIER, NOW, OLD_PIER, Step, fact, minute, reply, run, said, use
 from test_synth_memory_names import pottery as pottery
@@ -26,12 +27,13 @@ from test_synth_memory_origin import add, fill, in_a_reply, statements, whole
 
 from deerflow.agents.memory import tools
 from deerflow.agents.memory.clearings import messages_to_learn
-from deerflow.persistence import memory_items
+from deerflow.persistence import memory_items, memory_learned
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.memory_clearings import Clearing, SynthClearing
 from deerflow.persistence.memory_item_fields import HAND, PERSON, REPLY, Origin
 from deerflow.persistence.memory_items import MemoryItemRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
 
 THIRD_PIER = "The ferry leaves from pier 12"
@@ -70,12 +72,15 @@ class Synths:
         async with self.pottery.sf() as session, session.begin():
             await session.execute(update(AgentMemoryRow).where(AgentMemoryRow.instance_id == self.pottery.synth.id).values(**values))
 
-    async def talk(self, messages, answer, *, began=NOW - timedelta(days=1), began_as=None, made=None):
-        """A conversation that began then, handed over and learned from."""
+    async def talk(self, messages, answer, *, began=NOW - timedelta(days=1), began_as=None, made=None, read=None):
+        """A conversation that began then, handed over and learned from. *read*: another one that was read in it."""
         runtime = await self.pottery.run(BOB)
         thread = runtime.context["thread_id"]
         async with self.pottery.sf() as session, session.begin():
             await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread).values(began_at=began, began_as=began_as, created_at=made or began))
+        if read is not None:
+            # As ``read_conversation`` does before it gives anything.
+            assert await ThreadMetaRepository(self.pottery.sf).take_beginning_of(thread, read)
         during, failed = self.model.during, []
 
         def noting(step):
@@ -361,6 +366,131 @@ async def test_an_item_that_is_to_say_again_what_another_one_says_goes_into_that
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("number,left", [(1, 1), (2, 2)], ids=["a person", "a reply"])
+async def test_an_item_may_be_named_twice_for_the_text_of_another_one(memory, number, left):
+    """Both as the one that says it again and as the one it replaces, which is the same."""
+    await corrected(memory)
+    await memory.add("Pier 4 has the ferry", Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    await memory.talk([person("It is 4 after all"), reply("Fine")], lambda shown: instead("Pier 4 has the ferry", number, restates=pier(shown))(pier(shown)))
+    assert len(await memory.items()) == left
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [ValueError("no"), DataError("no", None, Exception()), IntegrityError("no", None, Exception())], ids=["code", "data", "constraint"])
+@pytest.mark.parametrize("fails", ["change_item", "add_item", "_held_against", "remove_item", "_store_one"])
+async def test_one_entry_that_cannot_be_stored_leaves_the_others(memory, monkeypatch, caplog, fails, error):
+    """The answer was paid for, and to refuse it whole would ask for it again."""
+    await use(memory.pottery, memory.model, **MERGING)
+    for text in (OLD_PIER, "The oven is cold", "The bell is loud", "Shelf one is full", "Shelf two is full", "Shelf three is full"):
+        await memory.add(text, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    wanted, real = {"change_item": THIRD_PIER, "add_item": SCALES, "remove_item": "", "_held_against": "The bell is loud", "_store_one": "All full"}[fails], getattr(memory_learned, fails)
+
+    def failing(session, held, *args, **more):
+        done = real(session, held, *args, **more)
+        if wanted in repr((session, args, more.get("content"))):
+            raise error
+        return done
+
+    monkeypatch.setattr(memory_learned, fails, failing)
+
+    def answer(shown):
+        gone = [{"id": shown.facts[OLD_PIER], **REMOVAL, "replacementFactIndex": 0}, {"id": shown.facts["The bell is loud"], **REMOVAL, "from": [1], "why": "over"}]
+        return {**merge("All full", "Shelf one is full", "Shelf two is full", "Shelf three is full")(shown), "newFacts": [new(THIRD_PIER, 1), new(SCALES, 1), new("The lamp is blue", 1)], "factsToRemove": gone}
+
+    await memory.talk([person("All that"), reply("Fine")], answer)
+    stored = {item["content"] for item in await memory.items()}
+    expected = {THIRD_PIER, SCALES, "The lamp is blue", "The oven is cold", "All full"}
+    without_it = {"change_item": {OLD_PIER}, "add_item": set(), "remove_item": {"The bell is loud"}, "_held_against": {"The bell is loud"}, "_store_one": {"Shelf one is full", "Shelf two is full", "Shelf three is full"}}[fails]
+    assert stored == (expected - {wanted}) | without_it
+    [line] = [record.getMessage() for record in caplog.records if "could not be stored" in record.getMessage()]
+    assert type(error).__name__ in line and "pier 12" not in caplog.text and "The bell" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_entry_that_fails_half_way_is_not_counted(memory, monkeypatch):
+    texts = ("Shelf one is full", "Shelf two is full")
+    ids = [await memory.add(text, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True) for text in texts]
+    change, store, counts = memory_learned.change_item, memory_learned.store_lesson, []
+
+    def failing(session, held, item_id, **more):
+        if item_id == ids[1]:
+            raise ValueError("no")
+        return change(session, held, item_id, **more)
+
+    monkeypatch.setattr(memory_learned, "change_item", failing)
+    monkeypatch.setattr(memory_learned, "store_lesson", lambda *args, **more: counts.append(store(*args, **more)) or counts[-1])
+    gone = lambda shown: [{"id": shown.facts[text], **REMOVAL, "replacementFactIndex": 0} for text in texts]  # noqa: E731
+    await memory.talk([person("Both"), reply("Fine")], lambda shown: {"newFacts": [new("Both are full", 1), new(SCALES, 1)], "factsToRemove": gone(shown)})
+    assert [item["content"] for item in await memory.items()] == [*texts, SCALES]
+    assert counts == [{"stored": 1}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [OperationalError("locked", None, Exception()), ConnectionResetError()], ids=["locked", "gone"])
+async def test_a_database_that_fails_leaves_nothing_of_the_answer(memory, monkeypatch, error):
+    """So that the same step can come again."""
+    await corrected(memory)
+    before, real = await memory.items(), memory_learned.add_item
+
+    def failing(session, held, content, **more):
+        done = real(session, held, content, **more)
+        if content == SCALES:
+            raise error
+        return done
+
+    monkeypatch.setattr(memory_learned, "add_item", failing)
+    await memory.talk([person("All that"), reply("Fine")], lambda _shown: {"newFacts": [new("The lamp is blue", 1), new(SCALES, 1)]})
+    assert await memory.items() == before
+
+
+@pytest.mark.asyncio
+async def test_a_text_that_this_save_has_just_corrected_can_be_said_again_by_a_later_message(memory):
+    item_id = await memory.add(SCALES, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    answer = lambda shown: {**instead("The scales are old", 1)(shown.facts[SCALES]), "newFacts": [new("The scales are old", 1), new(SCALES, 3)]}  # noqa: E731
+    await memory.talk([person("They are old"), reply("Fine"), said("No, new", at=6, id="m2")], answer)
+    [item] = await memory.items()
+    assert (item["id"], item["content"], [old["text"] for old in item["earlier"]]) == (item_id, SCALES, ["The scales are old"])
+
+
+def texts_of(items):
+    return {item["content"]: [old["text"] for old in item.get("earlier", ())] for item in items}
+
+
+@pytest.mark.asyncio
+async def test_replies_do_not_push_out_what_a_person_corrected(memory):
+    """Else the oldest of the five old texts could be learned as something new."""
+    await corrected(memory)
+    signs = [f"Sign {number} points to the ferry" for number in range(6)]
+    for sign in signs:
+        await memory.add(sign, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+
+    def answer(shown):
+        return {"newFacts": [new(NEW_PIER, 2)], "factsToRemove": [{"id": shown.facts[sign], **REMOVAL, "from": [2], "replacementFactIndex": 0} for sign in signs]}
+
+    await memory.talk([person("Which pier?"), reply(NEW_PIER)], answer)
+    assert texts_of(await memory.items()) == {NEW_PIER: [OLD_PIER, *signs[:4]]}
+    # Nor when a person's own correction needs a place.
+    await memory.talk([person("No, 12", at=6), reply("Fine")], lambda shown: instead(THIRD_PIER, 1)(pier(shown)))
+    assert texts_of(await memory.items()) == {THIRD_PIER: [OLD_PIER, *signs[1:4], NEW_PIER]}
+    before = await memory.items()
+    await memory.talk([person("Which pier?", at=7), reply(OLD_PIER)], lambda _shown: {"newFacts": [new(OLD_PIER, 2)]})
+    assert await memory.items() == before
+
+
+@pytest.mark.asyncio
+async def test_a_reply_pushes_out_only_what_replies_corrected(memory):
+    """An item that nobody holds: its first old text is a person's, so it stays."""
+    item_id = await memory.add("Sign 0", Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    async with memory.pottery.sf() as session, session.begin():
+        old = {"text": OLD_PIER, "same": memory_items.same_text(OLD_PIER), "origin": {"kind": "person", "at": minute(-9)}, "changed": {"kind": "hand", "at": minute(-8)}}
+        await session.execute(update(MemoryItemRow).values(earlier=[old]))
+    for number in range(1, 8):
+        await memory.talk([person("Which?", at=number), reply(f"Sign {number}")], lambda shown, number=number: instead(f"Sign {number}", 2)(shown.facts[f"Sign {number - 1}"]))
+    [item] = await memory.items()
+    assert item["id"] == item_id and texts_of([item]) == {"Sign 7": [OLD_PIER, "Sign 3", "Sign 4", "Sign 5", "Sign 6"]}
+
+
+@pytest.mark.asyncio
 async def test_a_reply_does_not_lead_a_free_item_back_into_another_one(memory):
     item_id = await memory.add(OLD_PIER, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
     await memory.write(memory_items.change_item, item_id, content=NEW_PIER, origin=Origin(REPLY, minute(1)), learned=True)
@@ -587,6 +717,19 @@ async def test_what_was_deleted_is_not_learned_again_from_a_conversation_that_be
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reads", [True, False])
+async def test_a_new_chat_that_read_an_old_one_does_not_bring_back_what_was_deleted(memory, reads):
+    old = await memory.talk([person("The scales?"), reply(SCALES)], lambda _shown: {"newFacts": [new(SCALES, 2)]}, began=EARLIER)
+    [item] = await memory.items()
+    assert (await memory.pottery.ask("DELETE", f"/facts/{item['id']}")).status_code == 200
+    since = {"began": datetime.now(UTC), "read": old if reads else None}
+    await memory.talk([person("What did we say?", at=LATER_THAN_ANY), reply(SCALES)], lambda _shown: {"newFacts": [new(SCALES, 2)]}, **since)
+    assert [item["content"] for item in await memory.items()] == ([] if reads else [SCALES])
+    await memory.talk([person("They are new", at=LATER_THAN_ANY), reply("Fine")], lambda _shown: {"newFacts": [new(SCALES, 1)]}, **since)
+    assert [item["content"] for item in await memory.items()] == [SCALES]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("began,began_as,learned", [(EARLIER, None, False), (EARLIER, "side_chat", False), (EARLIER, "launch", True), (LATER, None, True)])
 async def test_after_a_clearing_only_a_launch_goes_on_teaching_without_a_persons_word(memory, began, began_as, learned):
     await memory.set_row(cleared_at=DELETED)
@@ -761,6 +904,28 @@ async def test_a_merge_does_not_reword_what_is_held_by_what_changes_it_in_no_oth
     ids = await three(memory)
     await memory.talk([person("On Mondays?", at=at), reply("Closed on Mondays")], merge("Closed on Mondays, open from noon", "Closed on Tuesdays", "Open from noon", **{"from": [number]}))
     assert [item["id"] for item in await memory.items()] == list(ids)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meanwhile", ["one went", "both went", "one was repeated"])
+@pytest.mark.parametrize("numbers", [{"from": [2]}, {}], ids=["a reply", "no message"])
+async def test_no_reply_merges_what_was_not_left_as_it_was_shown(memory, caplog, meanwhile, numbers):
+    texts = ("Shelf one is full", "Shelf two is full", "Shelf three is full")
+    await use(memory.pottery, memory.model, **MERGING)
+    ids = [await memory.add(text, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True) for text in texts]
+
+    async def change():
+        if meanwhile == "one was repeated":
+            # In a way that leaves the text and the hold: only the revision says so.
+            await memory.write(memory_items.change_item, ids[0], confidence=0.7, origin=Origin(REPLY, minute(1)), learned=True)
+        for item_id in {"one went": ids[:1], "both went": ids[:2]}.get(meanwhile, ()):
+            await memory.write(memory_items.remove_item, item_id, origin=Origin(PERSON, minute(1), by_id="alice"), learned=True, over=True)
+
+    during(memory, change)
+    await memory.talk([person("Hello"), reply("Both")], merge("One and two are full", *texts[:2], **numbers))
+    left = {"one went": texts[1:], "both went": texts[2:], "one was repeated": texts}[meanwhile]
+    assert tuple(item["content"] for item in await memory.items()) == left
+    assert "could not be stored" not in caplog.text
 
 
 @pytest.mark.asyncio

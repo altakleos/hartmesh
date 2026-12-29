@@ -22,13 +22,15 @@ is left out.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from deerflow.persistence.memory_item_fields import HAND, OTHER_ORIGINS, PERSON, UNKNOWN, Origin, same_text
@@ -60,6 +62,8 @@ from deerflow.persistence.memory_items import (
     where,
 )
 
+logger = logging.getLogger(__name__)
+
 #: ``threads_meta.began_as`` of a conversation that a timed task starts.
 LAUNCH = "launch"
 
@@ -71,15 +75,15 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
     """
     before, save = held.row.revision, _Save(session, held, lesson, scope, began, began_as)
     # By how long each item was held before this save, which can itself make one a person's.
-    going = save.may_go()
+    for removal in lesson.removed:
+        save.each(save.judge, removal)
     for place, new in enumerate(lesson.new):
-        save.take(place, new)
-    for item_id, origin, over in going:
-        if _one(session, held.memory, MemoryItemRow.id == item_id) is not None:
-            save.note(remove_item(session, held, item_id, origin=origin, learned=True, over=over, judged=True).outcome)
-    save.review()
+        save.each(save.take, place, new)
+    for removal in save.going:
+        save.each(save.remove, *removal)
+    save.each(save.review)
     for merged in lesson.merged:
-        save.merge(merged)
+        save.each(save.merge, merged)
     save.done[STORED] += len(save.added) - save.give_way(limit, notes)
     held.row.revision = min(held.row.revision, before + 1)
     session.flush()
@@ -98,6 +102,8 @@ class _Save:
         self.done: Counter[str] = Counter()
         #: The ids of new items by their places in the lesson.
         self.added: dict[int, str] = {}
+        #: What is to go: the item, for whom, and whether it is over.
+        self.going: list[tuple[str, Origin, bool]] = []
         #: Which items say or said each text, by its hash. Read once: a search for one old text reads every item.
         self.says: dict[str, list[str]] = {}
         self.said: dict[str, list[str]] = {}
@@ -105,6 +111,20 @@ class _Save:
         if lesson.new or lesson.merged:
             for item_id, same, earlier in session.execute(select(row.id, row.same, row.earlier).where(where(held.memory)).order_by(row.n)):
                 self.keep(item_id, same, earlier)
+
+    def each(self, store: Callable[..., None], *entry: Any) -> None:
+        """One entry of the answer, whole or not at all. If it cannot be stored, the others still are: refusing the answer would ask for it again."""
+        done = self.done.copy()
+        try:
+            with self.session.begin_nested():
+                store(*entry)
+        except Exception as error:
+            if isinstance(error, OSError) or (isinstance(error, SQLAlchemyError) and not isinstance(error, (DataError, IntegrityError))):
+                # The database, not the entry: nothing is stored, and the step comes again.
+                raise
+            self.done = done
+            # Its words, and those of the error, can be somebody's.
+            logger.warning("Part of what a conversation teaches could not be stored (%s in %s)", type(error).__name__, store.__name__)
 
     def origin(self, said: Any) -> Origin:
         """What no message states is from now, when it is this change's turn."""
@@ -181,7 +201,7 @@ class _Save:
             else:
                 self.note(add_item(session, self.held, there.text, origin=origin, scope=self.scope, learned=True, **words).outcome)
             if self.may_store(origin):
-                if new.restates is not None and origin.kind == PERSON and not new.covered and self.meant(about[new.restates], origin):
+                if new.restates is not None and origin.kind == PERSON and not new.covered and new.restates not in targets and self.meant(about[new.restates], origin):
                     targets.append(new.restates)
                 self.join(targets, to, origin)
             return
@@ -215,21 +235,23 @@ class _Save:
         self.added[place] = add_item(session, self.held, new.content, origin=origin, scope=self.scope, learned=True, fresh=True, more=more, **words).id
         self.keep(self.added[place], key, None)
 
-    def may_go(self) -> list[tuple[str, Origin, bool]]:
-        going = []
-        for removal in self.lesson.removed:
-            row, origin = self.there(removal.id), self.origin(removal.said)
-            if row is None and origin.kind == PERSON and not removal.over:
-                # It went by itself, but now somebody wants it forgotten.
-                note_deletion(self.held, at=self.at, said=_when(origin.at) if origin.at else self.at)
-                _changed(self.session, self.held.row, self.at)
-            if not self.meant(row, origin):
-                continue
-            if _held_against(_whole(row, row.data, row.earlier), origin):
-                self.note(REFUSED)
-            else:
-                going.append((removal.id, origin, removal.over))
-        return going
+    def judge(self, removal: Any) -> None:
+        """Whether the item may go."""
+        row, origin = self.there(removal.id), self.origin(removal.said)
+        if row is None and origin.kind == PERSON and not removal.over:
+            # It went by itself, but now somebody wants it forgotten.
+            note_deletion(self.held, at=self.at, said=_when(origin.at) if origin.at else self.at)
+            _changed(self.session, self.held.row, self.at)
+        if not self.meant(row, origin):
+            return
+        if _held_against(_whole(row, row.data, row.earlier), origin):
+            self.note(REFUSED)
+        else:
+            self.going.append((removal.id, origin, removal.over))
+
+    def remove(self, item_id: str, origin: Origin, over: bool) -> None:
+        if self.there(item_id) is not None:
+            self.note(remove_item(self.session, self.held, item_id, origin=origin, learned=True, over=over, judged=True).outcome)
 
     def _unchanged(self, ids: Iterable[str]) -> set[str]:
         """Those that are as they were read before the model was asked. Typed ones were not up for any of this then, and typing one raises its revision."""
@@ -276,7 +298,7 @@ class _Save:
             return
         rows = session.scalars(select(row).where(where(memory), row.id.in_(merged.ids)).order_by(row.n)).all()
         as_read = self._unchanged(merged.ids) == set(merged.ids)
-        if not as_read and (said is None or any(part.by_hand or not self.meant(part, said) for part in rows)):
+        if not as_read and (said is None or said.kind != PERSON or any(part.by_hand or not self.meant(part, said) for part in rows)):
             return
         parts = [_whole(part, part.data, part.earlier) for part in rows]
         if said is not None and any(_held_against(part, said) for part in parts):

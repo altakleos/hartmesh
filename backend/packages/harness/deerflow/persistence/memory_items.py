@@ -607,18 +607,23 @@ def _clean(content: str) -> str:
 
 
 def _old_texts(*texts: Mapping[str, Any], without: str) -> list[dict[str, Any]]:
-    """The last of these, which come in the order they were replaced; none twice, and not the one that is true (again)."""
+    """The last of these, which come in the order they were replaced; none twice, and not the one that is true (again).
+
+    Those that only learning from a reply replaced (``free``) go first, so that replies cannot push out what a person corrected.
+    """
     latest: dict[str, dict[str, Any]] = {}
     for old in texts:
-        latest.pop(old["same"], None)
-        latest[old["same"]] = dict(old)
+        before = latest.pop(old["same"], old)
+        latest[old["same"]] = {key: value for key, value in old.items() if key != "free" or "free" in before}
     latest.pop(without, None)
-    return list(latest.values())[-OLD_TEXTS:]
+    kept = list(latest.values())
+    going = sorted(range(len(kept)), key=lambda place: "free" not in kept[place])[: max(len(kept) - OLD_TEXTS, 0)]
+    return [old for place, old in enumerate(kept) if place not in going]
 
 
-def _replaced(whole: Mapping[str, Any], changed: dict[str, Any]) -> dict[str, Any]:
-    """The text an item has now, as one of its old ones."""
-    old = {"text": whole["content"], "same": same_text(whole["content"]), "origin": whole["origin"], "changed": changed}
+def _replaced(whole: Mapping[str, Any], changed: dict[str, Any], *, free: bool = False) -> dict[str, Any]:
+    """The text an item has now, as one of its old ones. *free*: whoever changes it holds nothing (``_holds``)."""
+    old = {"text": whole["content"], "same": same_text(whole["content"]), "origin": whole["origin"], "changed": changed, **({"free": True} if free else {})}
     return {**old, "origins": whole["origins"]} if whole.get("origins") else old
 
 
@@ -769,7 +774,7 @@ def change_item(
             for name in ("sourceError", "origins", "expected_valid_days", "lastConfirmedAt", "confirmationCount"):
                 after.pop(name, None)
             after.update({name: value for name, value in more.items() if name != "sourceError"})
-            after["earlier"] = _old_texts(*whole.get("earlier", ()), _replaced(whole, _told(origin, held)), without=key)
+            after["earlier"] = _old_texts(*whole.get("earlier", ()), _replaced(whole, _told(origin, held), free=not _holds(origin, learned)), without=key)
     if after == before:
         return Done(THERE, item_id)
     _store_one(session, held, row, *_split(after), scope=scope, at=at, anew=anew)
@@ -793,8 +798,12 @@ def _merge(session, held, row, twin, *, origin, scope, at, category, confidence,
         after["category"] = without_nul(category).strip() or "context"
     if confidence is not None:
         after["confidence"] = confidence
-    both = sorted((*whole.get("earlier", ()), *gone.get("earlier", ())), key=lambda old: _when(old["changed"]["at"]))
-    after["earlier"] = _old_texts(*both, _replaced(gone, _told(origin, held)), without=twin.same)
+    stay, free = whole.get("earlier", ()), not _holds(origin, learned)
+    come = (*gone.get("earlier", ()), _replaced(gone, _told(origin, held), free=free))
+    if free:
+        # No old text makes room for these.
+        come = [old for old in come if old["same"] not in {its["same"] for its in stay}][: OLD_TEXTS - len(stay)]
+    after["earlier"] = _old_texts(*sorted((*stay, *come), key=lambda old: _when(old["changed"]["at"])), without=twin.same)
     session.delete(row)
     session.flush()
     _store_one(session, held, twin, *_split(after), scope=scope, at=at)
