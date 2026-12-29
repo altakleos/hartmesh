@@ -17,14 +17,26 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Stored, digest
+from deerflow.agents.memory.backends.deermem.deermem.core.learn import Said, StoredItem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items
-from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_run, known_origin
+from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, UNKNOWN, Origin, for_run, known_origin
 from deerflow.persistence.memory_items import Held, MemoryItemRow
 
 # Set while an import runs: its one change replaces the memory, and its answer has the host's fields.
 importing: ContextVar[bool] = ContextVar("memory_import", default=False)
+
+
+def origins_now(learned: Mapping[str, Said] | None) -> dict[str, Origin]:
+    """Where learned items come from, by their ids, for a change whose turn it is: a message has its own time, and what no message states is from now."""
+    now = datetime.now(UTC).isoformat()
+    return {id_: Origin(**{**said._asdict(), "at": now if said.kind == UNKNOWN else said.at}) for id_, said in (learned or {}).items()}
+
+
+def accounts_of(imported: Origin | None, learned: Mapping[str, Said] | None) -> set[str]:
+    """The people whom a change names, who must not be deleted while it is stored."""
+    return {imported.by_id} if imported else {said.by_id for said in (learned or {}).values() if said.by_id}
 
 
 class ItemStorage(MemoryStorage):
@@ -118,6 +130,17 @@ class ItemStorage(MemoryStorage):
     def read_item(self, item_id, *, agent_name=None, user_id=None):
         found = self._admitted(lambda session, held: memory_items.read_items(session, held.memory, memory_items.findable(item_id), whole=True), agent_name, user_id, write=False)
         return self.as_shown(found[0]) if found else None
+
+    # ── The learning step ────────────────────────────────────────────────
+    def items_to_learn(self, *, agent_name=None, user_id=None):
+        """The memory without its items, and all of them whole for the step that learns; what it shows a model is its own affair."""
+
+        def read(session, held):
+            state = held.row if held.row is not None else memory_items.read_state(session, held.memory)
+            return memory_items.document_without_items(state), memory_items.read_rows(session, held.memory, whole=True, also=(MemoryItemRow.review_at, MemoryItemRow.words, MemoryItemRow.cutter))
+
+        document, rows = self._admitted(read, agent_name, user_id, write=False)
+        return document, [StoredItem(item, row.review_at, row.words, row.cutter) for row, item in zip(rows, memory_items.items_of(rows, whole=True), strict=True)]
 
     # ── A page ───────────────────────────────────────────────────────────
     def page(self, *, before, search, limit, agent_name=None, user_id=None):

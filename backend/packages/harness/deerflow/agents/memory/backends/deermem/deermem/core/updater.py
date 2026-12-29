@@ -931,6 +931,9 @@ def _escape_memory_for_prompt(memory: Any) -> Any:
     return memory
 
 
+_MANUAL_HINT = "NOTE: Facts marked [MANUAL] are high-trust user-authored edits. Update them only when the new conversation is an explicit, unambiguous correction; otherwise preserve them as-is."
+
+
 def _memory_with_manual_markers(memory: Any) -> Any:
     """Return a deep copy of ``memory`` with ``[MANUAL]`` prefixed onto the
     content of manually-authored facts (``source.type == "manual"``).
@@ -1033,6 +1036,20 @@ def _accept_removals(
             continue
         accepted.add(fact_id)
     return accepted, rejected
+
+
+def _change_set(current_memory: dict[str, Any], updated_memory: dict[str, Any]) -> dict[str, Any]:
+    """What differs in the facts of the two, as ``MemoryStorage.apply_changes`` takes it."""
+    current_by_id = {str(fact.get("id")): fact for fact in current_memory.get("facts", [])}
+    updated_by_id = {str(fact.get("id")): fact for fact in updated_memory.get("facts", [])}
+    changed = {fact_id: fact for fact_id, fact in updated_by_id.items() if current_by_id.get(fact_id) != fact}
+    gone = [fact_id for fact_id in current_by_id if fact_id not in updated_by_id]
+    return {
+        "upserts": [copy.deepcopy(fact) for fact in changed.values()],
+        "upsertRevisions": {fact_id: (int(current_by_id[fact_id].get("revision") or 1) if fact_id in current_by_id else None) for fact_id in changed},
+        "deletes": gone,
+        "deleteRevisions": {fact_id: int(current_by_id[fact_id].get("revision") or 1) for fact_id in gone},
+    }
 
 
 class MemoryUpdater:
@@ -1638,8 +1655,7 @@ class MemoryUpdater:
         display_memory = current_memory
         if self._has_manual_facts(current_memory):
             display_memory = _memory_with_manual_markers(current_memory)
-            manual_hint = "NOTE: Facts marked [MANUAL] are high-trust user-authored edits. Update them only when the new conversation is an explicit, unambiguous correction; otherwise preserve them as-is."
-            correction_hint = (correction_hint + "\n" + manual_hint).strip() if correction_hint else manual_hint
+            correction_hint = (correction_hint + "\n" + _MANUAL_HINT).strip()
 
         # ── Build staleness review section ──
         staleness_section = ""
@@ -1668,9 +1684,18 @@ class MemoryUpdater:
             "staleness_review_section": staleness_section,
             "consolidation_section": consolidation_section,
         }
+        return current_memory, self._compose_update_prompt(variables, messages, agent_name)
+
+    def _compose_update_prompt(self, variables: dict[str, str], messages: list[Any], agent_name: str | None, *, instruction: str = "", note: str = "") -> list[Any]:
+        """The configured prompt with these variables, and what is added to it for this run.
+
+        ``instruction`` goes behind the configured instructions, whoever wrote them;
+        ``note`` holds for this call only and stands with the data.
+        """
+        config = self._config
         prompt = load_prompt_messages("memory_update", variables, agent_name=agent_name, prompts_dir=self._prompts_dir)
         # Per-run notes are data, not part of the cached system text.
-        notes = "\n\n".join(note for note in (_memory_language_preference(messages), _imported_history_note(messages)) if note)
+        notes = "\n\n".join(text for text in (_memory_language_preference(messages), _imported_history_note(messages), note) if text)
         if notes:
             for index, message in enumerate(prompt):
                 if message.type == "human":
@@ -1686,15 +1711,90 @@ class MemoryUpdater:
                     break
             else:
                 raise ValueError("Memory prompt overlays require a system message in the configured chat template")
-        if self._synth:
-            # After the configured instructions: whom each turn names, then the owner's brief.
+        # After the configured instructions; for a synth, whom each turn names, then the owner's brief.
+        added = [text for text in (instruction, synth_instructions(self._brief) if self._synth else "") if text]
+        if added:
             for index, message in enumerate(prompt):
                 if message.type == "system":
-                    prompt[index] = message.model_copy(update={"content": message.content + "\n\n" + synth_instructions(self._brief)})
+                    prompt[index] = message.model_copy(update={"content": "\n\n".join([message.content, *added])})
                     break
             else:
                 raise ValueError("A synth's memory step requires a system message in the configured chat template")
-        return current_memory, prompt
+        return prompt
+
+    def _learn_from_items(self, messages: list[Any], feed: list[Any], *, thread_id: str | None, agent_name: str | None, user_id: str | None, signals: frozenset[str]) -> tuple[Any, list[Any]] | None:
+        """For a storage with ``keeps_items``: the prompt, and what stores the answer to it.
+
+        ``messages`` is the whole conversation that was handed over, which decides which items
+        are near; ``feed`` is what is new in it. The answer is stored by calling the first
+        with the model's text and the metrics.
+        """
+        from . import learn  # It builds on this module.
+
+        conversation = learn.number_messages(feed, thread_id=thread_id, label_senders=self._synth)
+        if not conversation.text:
+            return None
+        document, items = self._storage.items_to_learn(agent_name=agent_name, user_id=user_id)
+        shown = learn.choose(items, messages, self._config, now=datetime.now(UTC))
+        hints = [self._build_signal_hints(signals), _MANUAL_HINT if any(map(learn.is_manual, shown.items.values())) else ""]
+        variables = {
+            "current_memory": learn.facts_text(shown),
+            "conversation": conversation.text,
+            "correction_hint": "\n".join(filter(None, hints)),
+            **learn.sections(shown, self._config, prompts_dir=self._prompts_dir, agent_name=agent_name),
+        }
+        prompt = self._compose_update_prompt(variables, feed, agent_name, instruction=learn.INSTRUCTION, note=learn.tag_note(conversation))
+        current_memory = {**document, "facts": [stored.item for stored in items]}
+
+        def store(content: Any, metrics: dict[str, Any]) -> bool:
+            return self._store_learned(learn.read_answer(content, shown, conversation), shown, conversation, current_memory, thread_id=thread_id, agent_name=agent_name, user_id=user_id, metrics=metrics)
+
+        return store, prompt
+
+    def _store_learned(self, answer: Any, shown: Any, conversation: Any, current_memory: dict[str, Any], *, thread_id: str | None, agent_name: str | None, user_id: str | None, metrics: dict[str, Any]) -> bool:
+        """Store what was read from the answer, in one change with where each new item comes from.
+
+        Everything is worked out again from the present items if somebody changed them meanwhile.
+        """
+        from . import learn
+
+        if answer.left_out:
+            metrics["answer_left_out"] = dict(answer.left_out)
+            logger.info("Left out of the memory step's answer (thread=%s): %s", thread_id, ", ".join(f"{reason} {count}" for reason, count in sorted(answer.left_out.items())))
+        for attempt in range(3):
+            facts = current_memory["facts"]
+            capacity_decisions: list[tuple[FactEvictionDecision, FactEvictionDecision | None]] = []
+            update = learn.as_update(answer, facts, conversation)
+            metrics["facts_extracted"] = len(update["newFacts"])
+            updated = self._apply_updates(
+                # Only the outer fields of an item are ever set in place.
+                {**current_memory, "facts": [dict(fact) for fact in facts]},
+                update,
+                thread_id,
+                metrics=metrics,
+                agent_name=agent_name,
+                user_id=user_id,
+                capacity_decisions=capacity_decisions,
+            )
+            try:
+                self._storage.apply_changes(
+                    _change_set(current_memory, updated),
+                    agent_name=agent_name,
+                    user_id=user_id,
+                    expected_manifest_revision=int(current_memory.get("revision") or 0),
+                    learned=learn.origins(answer, facts, updated["facts"], conversation),
+                    reviewed=learn.next_reviews(answer, shown, updated["facts"], self._config, now=datetime.now(UTC)),
+                )
+            except MemoryManifestRevisionConflict:
+                if attempt == 2:
+                    raise
+                current_memory = self.reload_memory_data(agent_name, user_id=user_id)
+                logger.info("Working out a learned change anew after somebody else changed the memory")
+                continue
+            for decision, shadow_decision in capacity_decisions:
+                self._record_capacity_decision(decision, shadow_decision, agent_name=agent_name, user_id=user_id)
+            return True
+        raise AssertionError("bounded retry of a learned change did not return or raise")
 
     def _has_manual_facts(self, memory: dict[str, Any]) -> bool:
         """Return whether ``memory`` contains any user-authored (manual) fact."""
@@ -1817,14 +1917,7 @@ class MemoryUpdater:
                     user_id=user_id,
                     capacity_decisions=capacity_decisions,
                 )
-                current_by_id = {str(fact.get("id")): fact for fact in current_memory.get("facts", [])}
-                updated_by_id = {str(fact.get("id")): fact for fact in updated_memory.get("facts", [])}
-                change_set = {
-                    "upserts": [copy.deepcopy(fact) for fact_id, fact in updated_by_id.items() if current_by_id.get(fact_id) != fact],
-                    "upsertRevisions": {fact_id: (int(current_by_id[fact_id].get("revision") or 1) if fact_id in current_by_id else None) for fact_id, fact in updated_by_id.items() if current_by_id.get(fact_id) != fact},
-                    "deletes": [fact_id for fact_id in current_by_id if fact_id not in updated_by_id],
-                    "deleteRevisions": {fact_id: int(current_by_id[fact_id].get("revision") or 1) for fact_id in current_by_id if fact_id not in updated_by_id},
-                }
+                change_set = _change_set(current_memory, updated_memory)
                 summaries_changed = updated_memory.get("user", {}) != current_memory.get("user", {}) or updated_memory.get("history", {}) != current_memory.get("history", {})
                 if summaries_changed:
                     change_set["summaries"] = {
@@ -2228,19 +2321,20 @@ class MemoryUpdater:
                 logger.info("Memory extraction skipped by the pre-screen (thread=%s)", thread_id)
                 return True
             model_hints = getattr(verdict, "hints", None)
-            prepared = self._prepare_update_prompt(
-                messages=feed_messages,
-                agent_name=agent_name,
-                # Hints can invite contextual review; neither lexical nor model
-                # signals authorize an automatic confirmation of a stored fact.
-                signals=frozenset(feed_signals) | (model_hints if isinstance(model_hints, frozenset) else frozenset()),
-                user_id=user_id,
-                conversation_text=batch_text,
-            )
+            # Hints can invite contextual review; neither lexical nor model
+            # signals authorize an automatic confirmation of a stored fact.
+            hints = frozenset(feed_signals) | (model_hints if isinstance(model_hints, frozenset) else frozenset())
+            # One that keeps single items is shown a part of them, with numbers in place of ids.
+            by_items = self._storage.keeps_items_of(user_id) is True
+            if by_items:
+                prepared = self._learn_from_items(messages, feed_messages, thread_id=thread_id, agent_name=agent_name, user_id=user_id, signals=hints)
+            else:
+                prepared = self._prepare_update_prompt(messages=feed_messages, agent_name=agent_name, signals=hints, user_id=user_id, conversation_text=batch_text)
             if prepared is None:
                 return False
 
-            current_memory, prompt = prepared
+            # What the answer is applied to: the memory as it was read, or what stores it.
+            basis, prompt = prepared
             if project is not None:
                 prompt = list(prompt)
                 prompt[0] = prompt[0].model_copy(update={"content": prompt[0].content + "\n\n" + project["instruction"]})
@@ -2293,15 +2387,18 @@ class MemoryUpdater:
                 model_name=model_name,
             )
             with learning_from(feed_messages, agent_name):
-                success = self._finalize_update(
-                    current_memory=current_memory,
-                    response_content=response.content,
-                    thread_id=thread_id,
-                    agent_name=agent_name,
-                    user_id=user_id,
-                    metrics=metrics,
-                    signals=frozenset(feed_signals),
-                )
+                if by_items:
+                    success = basis(response.content, metrics)
+                else:
+                    success = self._finalize_update(
+                        current_memory=basis,
+                        response_content=response.content,
+                        thread_id=thread_id,
+                        agent_name=agent_name,
+                        user_id=user_id,
+                        metrics=metrics,
+                        signals=frozenset(feed_signals),
+                    )
             if success and project is not None:
                 try:
                     project["apply"](_parse_memory_update_response(response.content), self._config.fact_confidence_threshold)

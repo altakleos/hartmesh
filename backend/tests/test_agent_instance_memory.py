@@ -623,13 +623,15 @@ async def test_synth_memory_correction_at_the_cap_keeps_every_unrelated_fact(ins
     base = DeerMem(backend_config={"storage_path": str(tmp_path / "private"), "token_counting": "char", "max_facts": 10})
     manager = base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
     scope = {"agent_name": "analyst", "user_id": "alice"}
-    ids = [(await asyncio.to_thread(manager.create_fact, f"Supplier {number} is paid monthly", confidence=0.9, **scope))[1] for number in range(10)]
+    for number in range(10):
+        await asyncio.to_thread(manager.create_fact, f"Supplier {number} is paid monthly", confidence=0.9, **scope)
     label = {"scope": "user", "durability": "durable", "authority": "descriptive", "category": "context"}
     answer = {
         "user": {},
         "history": {},
         "newFacts": [{"content": "Supplier 0 is paid weekly", "confidence": 0.95, **label}],
-        "factsToRemove": [{"id": ids[0], "scope": "user", "reason": "corrected", "replacementFactIndex": 0}],
+        # The number under which it is shown the first of them.
+        "factsToRemove": [{"id": 1, "scope": "user", "reason": "corrected", "replacementFactIndex": 0}],
     }
     manager._updater._llm = SimpleNamespace(invoke=lambda *args, **kwargs: SimpleNamespace(content=json.dumps(answer)))
     messages = [HumanMessage(content="Supplier 0 is paid weekly now."), AIMessage(content="Noted: weekly from now on.")]
