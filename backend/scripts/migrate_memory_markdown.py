@@ -21,6 +21,7 @@ from typing import Any
 from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, memory_file_path
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import DOCUMENT_VERSION, FileMemoryStorage
+from deerflow.agents.memory.database_storage import people_in_database
 from deerflow.config.runtime_paths import runtime_home
 
 
@@ -103,6 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if people_in_database():
+        print("People's memory is kept in the database. The Gateway moves what is in memory files there when it starts, so there is nothing to do here.")
+        return 0
     storage_path = (args.storage_path or runtime_home()).resolve()
     config = DeerMemConfig(storage_path=str(storage_path))
     user_ids = discover_user_ids(storage_path) if args.all_users else list(dict.fromkeys(args.user_ids or []))

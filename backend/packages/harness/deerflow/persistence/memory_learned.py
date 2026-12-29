@@ -22,13 +22,13 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, delete, func, not_, select
 from sqlalchemy.orm import Session
 
-from deerflow.persistence.memory_item_fields import HAND, OTHER_ORIGINS, PERSON, UNKNOWN, Origin, same_text
+from deerflow.persistence.memory_item_fields import EXPIRES_AT, HAND, OTHER_ORIGINS, PERSON, SHORT_LIVED_DAYS, UNKNOWN, Origin, same_text
 from deerflow.persistence.memory_items import (
     MERGED,
     REFUSED,
@@ -51,13 +51,16 @@ from deerflow.persistence.memory_items import (
     add_item,
     change_item,
     deletions_of,
+    drop_run_out,
     is_going,
+    keep_short,
     lock,
     make_room,
     note_dropped,
     once_said,
     remove_item,
     review_again,
+    takes_short_lived,
     where,
 )
 
@@ -74,6 +77,8 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
 
     *began* and *began_as* are the conversation's (``thread_meta/beginning.py``). *limit* and *notes* as in ``make_room``.
     """
+    # Also when there is nothing to learn: it goes with the next save.
+    drop_run_out(session, held)
     save = _Save(session, held, lesson, scope, began, began_as, placed or (lambda item_id: (held.memory, item_id)))
     # By how long each item was held before this save, which can itself make one a person's.
     going = save.may_go()
@@ -86,6 +91,8 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
     for merged in lesson.merged:
         save.merge(merged)
     save.done[STORED] += len(save.added) - save.give_way(limit, notes)
+    if takes_short_lived(held.memory):
+        keep_short(session, held)
     for one, before in save.held_by.values():
         one.row.revision = min(one.row.revision, before + 1)
     session.flush()
@@ -109,8 +116,9 @@ class _Save:
         one_cleared = getattr(shared, "one_cleared_at", None)
         self.only_people = one_cleared is not None and began < one_cleared and began_as != LAUNCH
         self.done: Counter[str] = Counter()
-        #: The ids of new items by their places in the lesson.
+        #: The ids of new items by their places in the lesson, and those of them that are short-lived.
         self.added: dict[int, str] = {}
+        self.short: set[str] = set()
 
     def origin(self, said: Any) -> Origin:
         """What no message states is from now, when it is this change's turn."""
@@ -163,11 +171,23 @@ class _Save:
         """One new text, and the items it is to replace."""
         session, held, origin = self.session, self.held, self.origin(new.said)
         key, words = same_text(new.content), {"category": new.category, "confidence": new.confidence}
+        more, ends = new.more, {}
+        if new.short and takes_short_lived(held.memory):
+            days = min(more.get("expected_valid_days") or SHORT_LIVED_DAYS, SHORT_LIVED_DAYS)
+            more = {name: value for name, value in more.items() if name != "expected_valid_days"}
+            ends = {EXPIRES_AT: (self.at + timedelta(days=days)).isoformat()}
+
+        def as_it_lasts(row: MemoryItemRow) -> dict[str, Any]:
+            """A lasting item stays one. A short-lived one that is learned as lasting becomes lasting."""
+            if not ends:
+                return {"more": more, "lasting": True}
+            return {"more": {**more, **ends} if row.expires_at is not None else more}
+
         targets = [row for item_id in new.replaces if (row := self.as_shown(item_id)) is not None]
 
         there = _saying(session, held, key) if new.repeats is None else self.as_shown(new.repeats)
         if there is not None:
-            self.note(add_item(session, self.holder(there), there.text, origin=origin, scope=there.data.get("scope") or self.scope, learned=True, **words).outcome)
+            self.note(add_item(session, self.holder(there), there.text, origin=origin, scope=there.data.get("scope") or self.scope, learned=True, more=ends, **words).outcome)
             if self.may_store(origin):
                 self.join(targets, there, origin)
             return
@@ -182,13 +202,13 @@ class _Save:
         if corrected is None and new.restates is not None and (corrected := self.as_shown(new.restates)) is None:
             return
         if corrected is not None:
-            if not new.covered and self.change(corrected, origin, content=new.content, restates=True, more=new.more, **words):
+            if not new.covered and self.change(corrected, origin, content=new.content, restates=True, **as_it_lasts(corrected), **words):
                 self.join(targets, corrected, origin)
             return
         if new.replaces:
             # If nothing says any more what was corrected, there is nothing left to correct.
             for row in targets:
-                self.change(row, origin, content=new.content, more=new.more, **words)
+                self.change(row, origin, content=new.content, **as_it_lasts(row), **words)
             return
         if new.near is not None and (near := self.as_shown(new.near)) is not None:
             # It is another text, so it does not say who said this one, nor since when.
@@ -196,7 +216,9 @@ class _Save:
                 self.note(change_item(session, self.holder(near), near.id, origin=origin, scope=near.data.get("scope") or self.scope, confidence=new.confidence).outcome)
             near.used_at = self.at
             return
-        self.added[place] = add_item(session, held, new.content, origin=origin, scope=self.scope, learned=True, fresh=True, more=new.more, **words).id
+        self.added[place] = add_item(session, held, new.content, origin=origin, scope=self.scope, learned=True, fresh=True, more={**more, **ends}, **words).id
+        if ends:
+            self.short.add(self.added[place])
 
     def may_go(self) -> list[tuple[str, Origin, bool]]:
         going = []
@@ -274,14 +296,15 @@ class _Save:
         over = self.session.scalar(select(func.count()).select_from(row).where(where(memory), row.expires_at.is_(None))) - limit
         if over <= 0:
             return 0
-        new = set(self.added.values())
+        # The short-lived take no part in the limit.
+        new = set(self.added.values()) - self.short
         order = [self.added.get(key) if isinstance(key, int) else key for key in self.lesson.gives_way]
         free = self._unchanged([key for key in order if key is not None]) | new
         going = [key for key in order if key in free][:over]
         if going:
             self._delete(going)
             note_dropped(self.held, going, limit, most=notes)
-        left = [key for key in self.added.values() if key not in going]
+        left = [key for key in self.added.values() if key in new and key not in going]
         # What has changed meanwhile can leave too little in that order.
         without = make_room(self.session, self.held, limit, new=left, notes=notes).without
         if without:

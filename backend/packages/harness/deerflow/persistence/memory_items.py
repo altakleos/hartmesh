@@ -42,7 +42,24 @@ from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingPendingRow, MemoryClearingRow, memory_name
-from deerflow.persistence.memory_item_fields import BY_HAND, HAND, HOST_FIELDS, IMPORT, OLD_TEXTS, OTHER_ORIGINS, PERSON, Origin, known_origin, same_text, stored_origin, texts_of_file, without_person
+from deerflow.persistence.memory_item_fields import (
+    BY_HAND,
+    EXPIRES_AT,
+    HAND,
+    HOST_FIELDS,
+    IMPORT,
+    OLD_TEXTS,
+    OTHER_ORIGINS,
+    PERSON,
+    SHORT_LIVED_AT_MOST,
+    Origin,
+    end_of_file_item,
+    known_origin,
+    same_text,
+    stored_origin,
+    texts_of_file,
+    without_person,
+)
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.storable_text import without_nul
@@ -189,10 +206,24 @@ def of_person_with(user_id: str, instance_id: str) -> Memory:
     return Memory(instance_id, make_safe_user_id(user_id), "")
 
 
-def where(memory: Memory) -> ColumnElement[bool]:
-    """The items of this memory and of no other."""
+def _rows_in(memory: Memory) -> ColumnElement[bool]:
+    """Every row of this memory, also of an item that has run out."""
     row = MemoryItemRow
     return and_(row.instance_id == memory.instance_id, row.user_id == memory.user_id, row.agent_name == memory.agent_name)
+
+
+def _not_run_out(now: datetime) -> ColumnElement[bool]:
+    return or_(MemoryItemRow.expires_at.is_(None), MemoryItemRow.expires_at > now)
+
+
+def where(memory: Memory) -> ColumnElement[bool]:
+    """The items of this memory and of no other. A short-lived one that has run out is none any more."""
+    return and_(_rows_in(memory), _not_run_out(_now()))
+
+
+def takes_short_lived(memory: Memory) -> bool:
+    """Only a person's own memories keep items for a time."""
+    return bool(memory.user_id) and not memory.instance_id
 
 
 def all_of(memory: Memory) -> ColumnElement[bool]:
@@ -204,7 +235,7 @@ def all_of(memory: Memory) -> ColumnElement[bool]:
         raise ValueError("Only a person has several memories")
     row, pending = MemoryItemRow, MemoryClearingPendingRow
     going = select(pending.agent_name).where(pending.user_id == memory.user_id)
-    return and_(row.instance_id == "", row.user_id == memory.user_id, row.agent_name.not_in(going))
+    return and_(row.instance_id == "", row.user_id == memory.user_id, row.agent_name.not_in(going), _not_run_out(_now()))
 
 
 def is_going(session: Session, memory: Memory) -> bool:
@@ -303,7 +334,7 @@ def _changed(session: Session, row: MemoryClearingRow | AgentMemoryRow, at: date
 
 # --- reading -------------------------------------------------------------------------------
 
-_KEPT = (MemoryItemRow.id, MemoryItemRow.text, MemoryItemRow.category, MemoryItemRow.confidence, MemoryItemRow.revision, MemoryItemRow.by_hand, MemoryItemRow.data)
+_KEPT = (MemoryItemRow.id, MemoryItemRow.text, MemoryItemRow.category, MemoryItemRow.confidence, MemoryItemRow.revision, MemoryItemRow.by_hand, MemoryItemRow.expires_at, MemoryItemRow.data)
 _WHOLE = (*_KEPT, MemoryItemRow.earlier, MemoryItemRow.held_since)
 
 
@@ -314,6 +345,9 @@ def _item(row: Any, data: dict[str, Any]) -> dict[str, Any]:
         item.pop(field, None)
     if row.by_hand:
         item[BY_HAND] = True
+    item.pop(EXPIRES_AT, None)
+    if row.expires_at is not None:
+        item[EXPIRES_AT] = row.expires_at.isoformat()
     return item
 
 
@@ -481,8 +515,9 @@ def _columns(item: dict[str, Any], at: datetime, host: Mapping[str, Any]) -> dic
         "used_at": at,
         "by_hand": BY_HAND in item,
         "held_since": _moment(host["heldSince"], at) if host.get("heldSince") else None,
+        "expires_at": _moment(item[EXPIRES_AT], at) if item.get(EXPIRES_AT) else None,
         "earlier": earlier,
-        "data": {**{key: value for key, value in item.items() if key not in ("id", "content", "category", "confidence", "revision", BY_HAND)}, **{key: host[key] for key in ("origin", "origins") if host.get(key)}},
+        "data": {**{key: value for key, value in item.items() if key not in ("id", "content", "category", "confidence", "revision", BY_HAND, EXPIRES_AT)}, **{key: host[key] for key in ("origin", "origins") if host.get(key)}},
     }
 
 
@@ -536,7 +571,8 @@ def apply_changes(
 
     The ``HOST_FIELDS`` count for nothing either; an item that is there keeps its own.
     Only an import, which *imported* says who made and when, takes the old texts of its
-    file. Its items come from it and are held from then on.
+    file. Its items come from it and are held from then on. In a person's memory it also
+    takes when its short-lived items end; otherwise an item keeps the end it has.
     """
     from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryFactRevisionConflict, MemoryManifestRevisionConflict, _normalize_fact
 
@@ -565,6 +601,9 @@ def apply_changes(
     if len(going) < len(deletes) or going & incoming.keys():
         raise ValueError("Two changes to one fact")
 
+    if imported is not None:
+        # A file can bring the id of one that has run out, whose row is still there.
+        drop_run_out(session, held)
     there = {item["id"]: (n, item) for n, item in _found(session, held.memory, going | incoming.keys(), whole=True)}
     revisions = changes.get("deleteRevisions") or {}
     for key in going:
@@ -582,6 +621,13 @@ def apply_changes(
         said = item.pop(BY_HAND, None) is True
         if said if take_by_hand else existing is not None and BY_HAND in existing:
             item[BY_HAND] = True
+        ends = item.pop(EXPIRES_AT, None)
+        if imported is None:
+            ends = existing and existing.get(EXPIRES_AT)
+        else:
+            ends = end_of_file_item(ends) if takes_short_lived(held.memory) else None
+        if ends:
+            item[EXPIRES_AT] = ends
         item["revision"] = expected or 1
         as_before = imported is None or (host.get("origin", {}).get("kind") == IMPORT and [old["same"] for old in host.get("earlier", ())] == [old["same"] for old in brought[key]])
         if existing is not None and as_before and _identical(item, existing) and _settled(existing, scope):
@@ -607,6 +653,8 @@ def apply_changes(
         session.execute(insert(MemoryItemRow), new)
     if going or other or new:
         _changed(session, held.row, at)
+    if imported is not None and takes_short_lived(held.memory):
+        keep_short(session, held)
     return stored
 
 
@@ -794,6 +842,12 @@ def add_item(
         if origin.kind == HAND or (learned and origin.kind == PERSON and _newer(origin, whole["origin"])):
             there, scope = _where_it_is(session, held, row, scope)
             item, host = _split(_take_origin(whole, origin, held, learned=learned))
+            # Typed, or said as lasting, it is lasting. Said again for a time, it lasts to the later end.
+            ends = (more or {}).get(EXPIRES_AT)
+            if origin.kind == HAND or ends is None:
+                item.pop(EXPIRES_AT, None)
+            elif EXPIRES_AT in item:
+                item[EXPIRES_AT] = max(item[EXPIRES_AT], ends, key=_when)
             _store_one(session, there, row, item, host, scope=scope, at=at)
             _changed(session, there.row, at)
         elif learned:
@@ -841,13 +895,15 @@ def change_item(
     learned: bool = False,
     restates: bool = False,
     more: Mapping[str, Any] = MappingProxyType({}),
+    lasting: bool = False,
 ) -> Done:
     """Change an item; its old text is kept with it. ``KeyError`` if there is none; a conflict if it has another *revision*.
     *more*: further fields of the contract, which belong to the new text.
 
     If another item has the new text already, this one goes into it. *learned*: a held item
     is changed only by what a person said after it was held; if the new text only
-    *restates* what was said before, by nothing but a person.
+    *restates* what was said before, by nothing but a person. An item with an end loses
+    it where the change was made by hand, or with *lasting*.
     """
     row, at = _named_one(session, held.memory, item_id, revision), _now()
     whole = _whole(row, row.data, row.earlier)
@@ -873,6 +929,8 @@ def change_item(
                 after.pop(name, None)
             after.update(more)
             after["earlier"] = _old_texts(*whole.get("earlier", ()), _replaced(whole, _told(origin, held)), without=key)
+    if lasting or (origin.kind == HAND and after != before):
+        after.pop(EXPIRES_AT, None)
     if after == before:
         return Done(THERE, item_id)
     _store_one(session, held, row, *_split(after), scope=scope, at=at, anew=anew)
@@ -892,6 +950,9 @@ def _merge(session, held, row, twin, *, origin, scope, at, category, confidence,
         after["heldSince"] = max(held_since, key=_when)
     if BY_HAND in gone:
         after[BY_HAND] = True
+    # One that lasts is not lost in one that ends.
+    if origin.kind == HAND or EXPIRES_AT not in gone:
+        after.pop(EXPIRES_AT, None)
     if category is not None:
         after["category"] = without_nul(category).strip() or "context"
     if confidence is not None:
@@ -986,7 +1047,7 @@ def forget_synths(session: Session, instance_ids: Collection[str]) -> None:
 
 def clear(session: Session, held: Held) -> int:
     """Delete the items of this memory, and the notes of what was dropped. When it was cleared, its number or epoch is for the caller to set."""
-    gone = session.execute(delete(MemoryItemRow).where(where(held.memory)).execution_options(synchronize_session=False)).rowcount
+    gone = session.execute(delete(MemoryItemRow).where(_rows_in(held.memory)).execution_options(synchronize_session=False)).rowcount
     held.row.dropped = None
     _changed(session, held.row, _now())
     return gone
@@ -1004,6 +1065,25 @@ def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:
         row.dropped = None
         _changed(session, row, at)
     return rows
+
+
+def drop_run_out(session: Session, held: Held) -> None:
+    """Delete what has run out in this person's memories; the main chat's row is held with any of them.
+
+    No revision changes: no reader was shown these any more. A synth's memory has none.
+    """
+    if takes_short_lived(held.memory):
+        row = MemoryItemRow
+        session.execute(delete(row).where(row.user_id == held.memory.user_id, row.instance_id == "", row.expires_at <= _now()).execution_options(synchronize_session=False))
+
+
+def keep_short(session: Session, held: Held) -> None:
+    """Hold the limit of short-lived items: the oldest go. That is no deletion somebody asked for, so no time is kept."""
+    row = MemoryItemRow
+    beyond = select(row.n).where(where(held.memory), row.expires_at.is_not(None)).order_by(row.made_at.desc(), row.n.desc()).offset(SHORT_LIVED_AT_MOST)
+    if going := session.scalars(beyond).all():
+        session.execute(delete(row).where(row.n.in_(going)).execution_options(synchronize_session=False))
+        _changed(session, held.row, _now())
 
 
 def note_dropped(held: Held, ids: Sequence[str], limit: int, *, most: int | None = None) -> None:

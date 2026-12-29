@@ -1282,11 +1282,14 @@ class MemoryUpdater:
             for fact in incoming_facts:
                 fact["id"] = str(fact.get("id") or f"fact_{uuid.uuid4().hex}")
                 fact["confidence"] = _coerce_source_confidence(fact)
+            # Short-lived facts, which only a memory in rows is handed, count toward no limit.
+            short = [fact for fact in incoming_facts if fact.get("expiresAt")]
             incoming_facts, capacity_decision, shadow_decision = self._select_for_capacity(
-                incoming_facts,
+                [fact for fact in incoming_facts if not fact.get("expiresAt")],
                 agent_name=agent_name,
                 user_id=user_id,
             )
+            incoming_facts = [*incoming_facts, *short]
             current_by_id = {str(fact.get("id")): fact for fact in current.get("facts", []) if isinstance(fact, dict)}
             upsert_revisions = {fact["id"]: (int(current_by_id[fact["id"]].get("revision") or 1) if fact["id"] in current_by_id else None) for fact in incoming_facts}
             # Backup revisions describe the exported snapshot; writes use the
@@ -1745,7 +1748,7 @@ class MemoryUpdater:
             "correction_hint": "\n".join(filter(None, hints)),
             **learn.sections(shown, self._config, prompts_dir=self._prompts_dir, agent_name=agent_name),
         }
-        prompt = self._compose_update_prompt(variables, feed, agent_name, instruction=learn.instruction(shown), note=learn.tag_note(conversation))
+        prompt = self._compose_update_prompt(variables, feed, agent_name, instruction=learn.instruction(shown, short_lived=not self._synth), note=learn.tag_note(conversation))
 
         def store(content: Any, metrics: dict[str, Any]) -> bool:
             answer = learn.read_answer(content, shown, conversation)
@@ -1757,7 +1760,7 @@ class MemoryUpdater:
                 usage = self._capacity_usage(agent_name=agent_name, user_id=user_id)
                 return [fact.fact_id for fact in self._capacity_decision(facts, policy=self._config.fact_eviction_policy, usage=usage, max_facts=room).evicted]
 
-            lesson = learn.lesson_of(answer, shown, conversation, items, self._config, order=order, metrics=metrics, now=datetime.now(UTC))
+            lesson = learn.lesson_of(answer, shown, conversation, items, self._config, order=order, metrics=metrics, now=datetime.now(UTC), short_lived=not self._synth)
             done = self._storage.learn(lesson, thread_id=thread_id, agent_name=agent_name, user_id=user_id)
             metrics["mutations_accepted"] = done["stored"] + done["merged"] + done["removed"]
             return True

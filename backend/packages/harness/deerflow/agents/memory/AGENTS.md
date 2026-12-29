@@ -366,6 +366,9 @@ kind of an origin, never by what a text says. An entry on an item whose text has
 since it was shown is left out. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
 add a case there before you change a rule.
 
+A person's memory in rows has no summary, and keeps passing matters for a while only:
+[details](../../../../../docs/memory-guidance-details.md#items-kept-for-a-time).
+
 Contradiction removals include `id`, `scope`, `reason`, and optional `replacementFactIndex`.
 Task-scoped and project-scoped removals fail closed.
 A paired removal requires its replacement to pass every write gate.

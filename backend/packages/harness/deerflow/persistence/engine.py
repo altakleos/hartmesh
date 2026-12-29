@@ -13,8 +13,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import sqlite3
+import threading
 from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
@@ -89,6 +92,9 @@ _session_factory: async_sessionmaker[AsyncSession] | None = None
 _engine_loop: asyncio.AbstractEventLoop | None = None
 # An engine was open here and is closed: unlike "never had one", what it held is not known now.
 _closed = False
+# The addresses whose schema this process has brought to the current version.
+_brought_up: set[str] = set()
+_bringing_up = threading.Lock()
 
 # SQLSTATE invalid_catalog_name: the database named in the URL does not exist.
 _MISSING_DATABASE_SQLSTATE = "3D000"
@@ -376,7 +382,76 @@ async def init_engine(
         else:
             raise
 
+    _brought_up.add(url)
     logger.info("Persistence engine initialized: backend=%s", backend)
+
+
+async def _bring_up_with_own_engine(config, url: str) -> None:
+    from deerflow.persistence.bootstrap import bootstrap_schema
+
+    backend = config.backend
+    if backend == "sqlite":
+        from sqlalchemy import event
+
+        await asyncio.to_thread(os.makedirs, config.sqlite_dir or ".", exist_ok=True)
+        engine = create_async_engine(url, json_serializer=_json_serializer, connect_args=SQLITE_CONNECT_ARGS, hide_parameters=True)
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def _as_the_hosts(dbapi_conn, _record):  # noqa: ARG001 -- SQLAlchemy contract
+            cursor = dbapi_conn.cursor()
+            try:
+                for pragma in ("journal_mode=WAL", "synchronous=NORMAL", "foreign_keys=ON", "busy_timeout=30000"):
+                    cursor.execute(f"PRAGMA {pragma};")
+            finally:
+                cursor.close()
+
+        try:
+            await bootstrap_schema(engine, backend=backend)
+        finally:
+            await await_drained(engine.dispose())
+        return
+
+    from sqlalchemy.schema import CreateSchema
+
+    from deerflow.persistence.postgres_schema import build_asyncpg_connect_args
+
+    schema = config.postgres_schema
+    kwargs = _postgres_engine_kwargs(
+        echo=config.echo_sql,
+        pool_size=config.pool_size,
+        pool_recycle=config.pool_recycle,
+        command_timeout=config.command_timeout,
+        connect_args=build_asyncpg_connect_args(schema),
+    )
+    for again in (False, True):
+        engine = create_async_engine(url, **kwargs)
+        try:
+            if schema:
+                async with engine.begin() as conn:
+                    await conn.execute(CreateSchema(schema, if_not_exists=True))
+            await bootstrap_schema(engine, backend=backend, postgres_schema=schema)
+            return
+        except Exception as exc:
+            if again or not _is_missing_database_error(exc):
+                raise
+            await _auto_create_postgres_db(url)
+        finally:
+            await await_drained(engine.dispose())
+
+
+def bring_schema_up_to_date(config) -> None:
+    """For a program without the Gateway, which may be the first to open the database after an upgrade.
+
+    With an engine of its own, on a thread of its own, and once for each process. A process
+    whose engine was opened here has done it. Raises if it cannot; the next call tries again.
+    """
+    url = config.app_sqlalchemy_url
+    with _bringing_up:
+        if url in _brought_up:
+            return
+        with ThreadPoolExecutor(1, thread_name_prefix="schema") as thread:
+            thread.submit(asyncio.run, _bring_up_with_own_engine(config, url)).result()
+        _brought_up.add(url)
 
 
 async def init_engine_from_config(config, *, existing_only: bool = False, read_only: bool = False) -> None:
