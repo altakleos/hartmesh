@@ -509,6 +509,8 @@ class DatabaseMemoryStorage(ItemStorage):
             held = memory_items.lock(session, memory)
             held.row.number += 1
             _note_cleared(session, held)
+            if held.row.files != memory_files.CLEARED_ALL:
+                held.row.files = memory_files.MOVED
             memory_items.clear(session, held)
             return memory_items.read_document(session, memory)
 
@@ -522,6 +524,9 @@ class DatabaseMemoryStorage(ItemStorage):
             for row in memory_items.clear_person(session, user_id):
                 row.number += 1
                 _now(row, "cleared_at")
+                # The main row covers even agents whose files have never been seen.
+                if row.agent_name == WHOLE:
+                    row.files = memory_files.CLEARED_ALL
             return memory_items.read_document(session, of_person(user_id))
 
         return self._cleared(user_id, clear)

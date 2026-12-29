@@ -80,7 +80,7 @@ class MemoryClearingRow(Base):
     # In a custom agent's, ``one_cleared_at`` is when the last agent of that name was deleted.
     one_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     main_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
-    # What became of this memory's files: '', 'moved' or 'kept'.
+    # What became of this memory's files: '', 'moved', 'kept', or 'cleared_all' on the main row for every memory.
     files: Mapped[str] = mapped_column(String(16), default="", server_default="")
 
 
