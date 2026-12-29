@@ -23,3 +23,6 @@ class ThreadMetaRow(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
+    # Both empty for a conversation that began when it was made; see ``beginning.py``.
+    began_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    began_as: Mapped[str | None] = mapped_column(String(16), nullable=True)

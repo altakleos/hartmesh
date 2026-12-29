@@ -8,12 +8,14 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import and_, case, column, select, table, text, update
+from sqlalchemy import and_, case, column, func, or_, select, table, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 
 from deerflow.persistence.json_compat import json_match
 from deerflow.persistence.thread_meta.base import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, InvalidMetadataFilterError, ThreadMetaStore, _ProjectFilterUnset
+from deerflow.persistence.thread_meta.beginning import OLD, Beginning, conversation_began, shared_source
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.terminal import TerminalRoot, terminal_roots
 from deerflow.runtime.user_context import AUTO, DEFAULT_USER_ID, _AutoSentinel, resolve_user_id
@@ -74,7 +76,7 @@ class ThreadMetaRepository(ThreadMetaStore):
 
     @staticmethod
     def _row_to_dict(row: ThreadMetaRow) -> dict[str, Any]:
-        d = row.to_dict()
+        d = row.to_dict(exclude={"began_at", "began_as"})
         d["metadata"] = dict(d.pop("metadata_json", None) or {})
         project_id = d.pop("project_id", None)
         if project_id is not None:
@@ -96,6 +98,7 @@ class ThreadMetaRepository(ThreadMetaStore):
         display_name: str | None = None,
         metadata: dict | None = None,
         project_id: str | None = None,
+        beginning: Beginning | None = None,
         admission=None,
     ) -> dict:
         # Auto-resolve user_id from contextvar when AUTO; explicit None
@@ -138,6 +141,9 @@ class ThreadMetaRepository(ThreadMetaStore):
                 created_at=now,
                 updated_at=now,
             )
+            if beginning is not None:
+                row.began_as = beginning.kind
+                row.began_at = await self._began(session, beginning, resolved_user_id)
             from deerflow.persistence.agent_instances.model import AgentConversationRow
 
             if self.instance_authority is not None and await session.get(AgentConversationRow, thread_id) is not None:
@@ -152,6 +158,60 @@ class ThreadMetaRepository(ThreadMetaStore):
             created = self._row_to_dict(row)
             await session.commit()
             return created
+
+    async def _began(self, session, beginning: Beginning, user_id: str | None) -> datetime:
+        if beginning.at is not None:
+            return datetime.fromisoformat(beginning.at) if isinstance(beginning.at, str) else beginning.at
+        if beginning.publication is not None:
+            return await conversation_began(session, shared_source(beginning.publication))
+        if beginning.source is None:
+            return OLD
+        usable = []
+        # A side chat's source is named by the client; a branch's was admitted with the request.
+        if beginning.kind == "side_chat" and user_id is not None:
+            usable.append(self._usable_by(user_id))
+        return await conversation_began(session, beginning.source, *usable)
+
+    def _usable_by(self, user_id: str):
+        """The conversations this person may use, as one condition: what is not theirs reads as absent."""
+        if self.instance_authority is not None:
+            return self.instance_authority.usable_by(user_id)
+        return ThreadMetaRow.user_id == user_id
+
+    async def take_beginning(self, thread_id: str, beginning: Beginning, *, user_id: str | None = None) -> None:
+        """Record ``beginning`` for a conversation that already has its row; it never moves it forward."""
+        mine = func.coalesce(ThreadMetaRow.began_at, ThreadMetaRow.created_at)
+        async with self._sf() as session:
+            began = await self._began(session, beginning, user_id)
+            started_as = {} if beginning.kind is None else {"began_as": beginning.kind}
+            # Nothing is written where the record would stay as it is.
+            moves = mine > began
+            changes = moves if beginning.kind is None else or_(moves, ThreadMetaRow.began_as.is_distinct_from(beginning.kind))
+            await session.execute(
+                update(ThreadMetaRow)
+                .where(ThreadMetaRow.thread_id == thread_id, changes)
+                .values(**started_as, began_at=case((mine > began, began), else_=ThreadMetaRow.began_at), updated_at=ThreadMetaRow.__table__.c.updated_at)
+                .execution_options(synchronize_session=False)
+            )
+            await session.commit()
+
+    async def take_beginning_of(self, thread_id: str, source_thread_id: str) -> bool:
+        source = aliased(ThreadMetaRow)
+        of_source = select(source.thread_id).where(source.thread_id == source_thread_id)
+        began = of_source.with_only_columns(func.coalesce(source.began_at, source.created_at)).scalar_subquery()
+        mine = func.coalesce(ThreadMetaRow.began_at, ThreadMetaRow.created_at)
+        # One statement, so a read never moves the beginning forward. It changes no
+        # value where the reader is already the older of the two, and no activity.
+        stmt = (
+            update(ThreadMetaRow)
+            .where(ThreadMetaRow.thread_id == thread_id, of_source.exists())
+            .values(began_at=case((mine > began, began), else_=ThreadMetaRow.began_at), updated_at=ThreadMetaRow.__table__.c.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+        async with self._sf() as session:
+            result = await session.execute(stmt)
+            await session.commit()
+            return result.rowcount == 1
 
     async def claim_unowned(self, thread_id: str, owner: str) -> bool:
         if self.instance_authority is not None and await self.instance_authority.binding(thread_id) is not None:
