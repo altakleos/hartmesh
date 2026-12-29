@@ -5,12 +5,14 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
+from test_agent_instance_memory import stored_memory
 from test_agent_instances import instances as instances
 from test_cleared_synth_memory_stays_cleared import clear, contents, row
 from test_synth_learns_once import BOXES, LABELS, MONDAYS, Synth, compact, said
 
 from deerflow.agent_instances.memory import SqlMemoryStorage
 from deerflow.agents.memory.manager import MemoryConflictError
+from deerflow.persistence import memory_items
 
 
 async def import_into(synth, *facts):
@@ -44,21 +46,28 @@ async def test_the_time_and_the_epoch_are_recorded_with_the_import_or_not_at_all
     before = await row(synth)
     call, steps, loop = SqlMemoryStorage._call, [], asyncio.get_running_loop()
 
+    async def seen():
+        found = await row(synth)
+        return found.epoch, found.cleared_at is not None, [fact["content"] for fact in (await stored_memory(synth.sf, synth.agent.id))["facts"]]
+
     def stepwise(storage, **options):
         result = call(storage, **options)
         if options["write"]:
-            found = asyncio.run_coroutine_threadsafe(row(synth), loop).result(10)
-            steps.append((found.epoch, found.cleared_at is not None, [fact["content"] for fact in found.document["facts"]]))
+            steps.append(asyncio.run_coroutine_threadsafe(seen(), loop).result(10))
         return result
 
     with patch.object(SqlMemoryStorage, "_call", stepwise):
         await import_into(synth, MONDAYS)
     assert steps == [(before.epoch + 1, True, [MONDAYS])]
 
-    stored = await row(synth)
-    with patch("deerflow.agent_instances.memory._document", side_effect=lambda value, _id, incoming=False: (_ for _ in ()).throw(ValueError("too large")) if incoming else value):
-        with pytest.raises(ValueError, match="too large"):
-            await import_into(synth, BOXES)
+    stored, change = await row(synth), memory_items.apply_changes
+
+    def changed_and_then_failed(*args, **options):
+        assert change(*args, **options)
+        raise ValueError("too late")
+
+    with patch.object(memory_items, "apply_changes", changed_and_then_failed), pytest.raises(ValueError, match="too late"):
+        await import_into(synth, BOXES)
     kept = await row(synth)
     assert (kept.epoch, kept.cleared_at, await contents(synth)) == (stored.epoch, stored.cleared_at, [MONDAYS])
 

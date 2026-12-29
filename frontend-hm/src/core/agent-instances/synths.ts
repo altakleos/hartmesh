@@ -439,12 +439,3 @@ export function deleteConversation(threadId: string, signal?: AbortSignal) {
     { method: "DELETE", signal },
   );
 }
-
-// Memory --------------------------------------------------------------------
-
-export function removeMemoryProfile(id: string, signal?: AbortSignal) {
-  return request<void>(`${instanceBaseURL(id)}/memory/profile`, {
-    method: "DELETE",
-    signal,
-  });
-}

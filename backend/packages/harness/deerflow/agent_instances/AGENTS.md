@@ -350,9 +350,9 @@ workers before scope cleanup; never inspect requester paths or upload contents.
 Public skill scope is read-only and excludes private/legacy/integration storage,
 including late activation and primed caches. Capture bounded public bytes and record
 their native revision separately from live host activation. Home copies are mutable
-data, not authority or immutable execution evidence. Instance DeerMem facts and
-all summaries use SQL through the portable storage port, under current
-access to the synth. Never substitute user IDs or disk indexes. A synth has one
+data, not authority or immutable execution evidence. Instance DeerMem facts are rows
+of `persistence/memory_items.py`, reached through the portable storage port under current
+access to the synth; no summary is stored, whoever sends one. Never substitute user IDs or disk indexes. A synth has one
 memory, used in every run whoever sends it, and read or changed only by its owner
 (`owner_gate.py`; the memory routes answer `not-owner`, and `ownerless` on a synth
 without an owner). `InstanceMemory.manager` binds a run's manager as a synth's
@@ -375,10 +375,14 @@ apps showed stays the start of `answer_text`, which the receipt covers, or is ta
 rows when read. A stored answer is not replaced by
 a client writing its id. A new way of reading a synth's thread goes through
 `without_hidden_context`.
-`clear_all` records `cleared_at` with the new epoch, then empties the document in a second
-transaction, so the time stays if that fails. `bind` reads both together, and a run's
-hand-overs leave out what is older (`agents/memory/clearings.py`). `clear_summaries` records none.
-An import that changes something records the time in the transaction that raises the epoch.
+`clear_all` raises the epoch, records `cleared_at` and removes the facts in one
+transaction. `bind` reads epoch and time together, and a run's
+hand-overs leave out what is older (`agents/memory/clearings.py`).
+An import that changes something records the time in the transaction that raises the epoch;
+only an import says which facts were typed (`byHand`).
+Uses are handed to `persistence/memory_uses.py`, without another admission.
+What `admit` runs is on the host's loop: rows become facts on the caller's thread
+(`memory_items.items_of`), and a large change goes in parts of `_AT_ONCE`, in one transaction.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale

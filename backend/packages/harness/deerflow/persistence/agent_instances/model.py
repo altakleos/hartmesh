@@ -151,16 +151,15 @@ class AgentInstanceJobRow(Base):
 
 
 class AgentMemoryRow(Base):
-    """Platform memory belongs to an instance, including every summary field."""
+    """The state of an instance's memory; its facts are rows of ``memory_items``. It keeps no summary."""
 
     __tablename__ = "agent_instance_memory"
     __table_args__ = (CheckConstraint("epoch >= 1 AND epoch <= 2147483647", name="ck_agent_memory_epoch"),)
     instance_id: Mapped[str] = mapped_column(String(32), ForeignKey("agent_instances.id"), primary_key=True)
     epoch: Mapped[int] = mapped_column(Integer)
-    document: Mapped[dict] = mapped_column(JSON)
     # What was said up to then is forgotten; None: never cleared.
     cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
-    # The state of the items as rows (``memory_items``); as in ``MemoryClearingRow``.
+    # As in ``MemoryClearingRow``.
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)

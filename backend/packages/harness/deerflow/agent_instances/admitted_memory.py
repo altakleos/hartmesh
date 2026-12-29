@@ -109,7 +109,7 @@ class AdmittedMemory(MemoryManager):
 
     def admitted(self, *, write: bool = False) -> MemoryManager:
         """Check everything, then give the backend's manager for one call. Raises ``AgentDenied`` if a check refuses it."""
-        epoch = self._service.admit(self._scope, write=write, operation=lambda row: row.epoch)
+        epoch = self._service.admit(self._scope, write=write, operation=lambda _session, held: held.row.epoch)
         name = InstanceMemoryName(self._scope.instance.id, epoch)
         return self._backend.bind(write=name if write else None, read=(name,))
 

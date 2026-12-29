@@ -616,8 +616,8 @@ default to `off`, which constructs nothing. Before changing either, read
 
 `agent_instances/memory.py` supplies the host SQL scope; DeerMem `with_storage`
 rebuilds updater/queue/retrieval wiring through its portable port without local
-file initialization. Facts and all summaries belong to an instance, never a
-fake user or a renamed user bucket. Runtime tools, injection, capture and
+file initialization. Facts belong to an instance, never a
+fake user or a renamed user bucket; no summary is stored. Runtime tools, injection, capture and
 compaction share typed admission and generation/epoch fencing; unsupported
 backend scope is explicit. SQL search uses lexical/relevance ranking without
 disk indexes. Keep the backend portable and legacy contracts unchanged. See

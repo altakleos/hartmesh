@@ -478,9 +478,7 @@ async def test_changing_one_fact_and_importing_are_not_supported_and_change_noth
     held = pottery.service.everything()
     for method, path, options in CHANGES:
         assert (await pottery.ask(method, path, **options)).status_code == 501, (method, path)
-    assert await pottery.epoch() == 1 and pottery.service.everything() == held
-    assert (await pottery.ask("DELETE", "/profile")).status_code == 204
-    assert await pottery.epoch() == 1 and await pottery.seen() == {GLAZE}
+    assert await pottery.epoch() == 1 and pottery.service.everything() == held and await pottery.seen() == {GLAZE}
 
 
 async def test_an_import_is_refused_also_where_the_backend_has_one(pottery):
@@ -630,24 +628,6 @@ async def test_a_process_that_ends_after_the_record_leaves_an_empty_memory(potte
     assert await pottery.seen() == set() and pottery.service.everything()
     await pottery.clear()
     assert pottery.service.everything() == set()
-
-
-async def test_a_default_copy_that_cannot_be_emptied_fails_the_clearing_and_the_service_is_still_asked(pottery, monkeypatch):
-    await pottery.use(INVENTED)
-    await pottery.tell(GLAZE)
-    original, calls = InstanceMemory.admit, []
-
-    def second_fails(self, scope, **options):
-        calls.append(options)
-        if len(calls) == 2:
-            raise OSError("the database is away")
-        return original(self, scope, **options)
-
-    with monkeypatch.context() as broken:
-        broken.setattr(InstanceMemory, "admit", second_fails)
-        response = await pottery.ask("DELETE")
-    assert (response.status_code, response.json()["detail"]) == (500, "Failed to clear memory data.")
-    assert pottery.service.everything() == set() and await pottery.seen() == set()
 
 
 @both
@@ -869,13 +849,14 @@ async def test_a_run_and_every_route_answer_with_a_single_thread_for_files(potte
 @pytest.mark.parametrize(
     ("use", "under_names", "under_the_default"),
     [
-        ("prompt, first", 58, 58),
-        ("prompt, again", 27, 27),
-        ("tool search", 27, 27),
+        # The default backend's items are read by a statement of their own.
+        ("prompt, first", 58, 59),
+        ("prompt, again", 27, 28),
+        ("tool search", 27, 28),
         # The default backend only queues here and asks later, when it learns.
-        ("hand-over", 27, 17),
-        ("read", 22, 22),
-        ("clear", 32, 32),
+        ("hand-over", 28, 17),
+        ("read", 22, 23),
+        ("clear", 26, 26),
         ("delete", 60, None),
     ],
 )

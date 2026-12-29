@@ -57,7 +57,7 @@ class Database:
     def admit(self, *synths):
         """What the admission of a synth's memory makes."""
         with self.sf.begin() as session:
-            session.add_all(AgentMemoryRow(instance_id=synth, epoch=1, document=create_empty_memory()) for synth in synths)
+            session.add_all(AgentMemoryRow(instance_id=synth, epoch=1) for synth in synths)
 
     def rows(self, model=MemoryItemRow):
         with self.sf() as session:
@@ -351,12 +351,18 @@ def test_texts_that_the_default_backend_tells_apart_are_not_the_same(left, right
         fact(1, note="\ud800"),
         fact(1, content=" "),
         fact(1, content="\x00"),
+        fact("a\x00b"),
+        fact("\ud800"),
+        fact("é"),
         fact(1, category="x" * 3_000_000),
         fact(1, note="x" * 5_000_000),
         fact(1, note="é" * (32 * 1024)),
         fact(1, notes=["x" * 60 * 1024] * 2),
     ],
-    ids=["too long", "too long in bytes", "a long id", "no number", "half a sign", "no text", "only a NUL", "a long category", "a long field", "a field too long in bytes", "long fields"],
+    ids=(
+        ["too long", "too long in bytes", "a long id", "no number", "half a sign", "no text", "only a NUL", "a NUL in the id", "half a sign in the id", "another letter in the id"]
+        + ["a long category", "a long field", "a field too long in bytes", "long fields"]
+    ),
 )
 def test_what_cannot_be_kept_is_refused_and_nothing_is_written(db, wrong):
     with db.sf() as session:
@@ -585,7 +591,7 @@ def test_the_main_chats_row_is_locked_first_and_the_items_last(db):
         apply_changes(session, held, {"upserts": [fact(3, content="c"), fact(1, content="a")], "upsertRevisions": {"fact_1": 1, "fact_3": 1}}, scope={}, expected_revision=1)
         clear_person(session, "ann")
     of_rows = [index for index, (statement, _parameters) in enumerate(asked) if statement.startswith("SELECT") and "FROM memory_clearings" in statement]
-    writes = [index for index, (statement, _parameters) in enumerate(asked) if statement.startswith(("UPDATE memory_items", "DELETE FROM memory_items"))]
+    writes = [index for index, (statement, _parameters) in enumerate(asked) if statement.startswith(("UPDATE memory_items", "DELETE FROM memory_items")) and "WHERE 0" not in statement]
     assert "ORDER BY memory_clearings.agent_name" in asked[of_rows[0]][0] and of_rows[0] < writes[0]
     if db.dialect == "postgresql":
         assert all(statement.endswith("FOR UPDATE") for statement, _parameters in (asked[index] for index in of_rows))

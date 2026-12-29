@@ -894,10 +894,6 @@ export interface Translations {
       };
     };
     memory: {
-      profileTitle: string;
-      profileNote: (name: string) => string;
-      profileRemove: string;
-      profileRemoveBody: (name: string) => string;
       off: (name: string) => string;
     };
     company: {

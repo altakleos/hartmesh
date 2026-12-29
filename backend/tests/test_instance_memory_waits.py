@@ -114,7 +114,6 @@ async def every_route(host):
     exported = await answer("GET", "/export")
     assert (await answer("DELETE", f"/facts/{made}"))["facts"] == []
     assert len((await answer("POST", "/import", json={"document": exported}))["facts"]) == 1
-    await answer("DELETE", "/profile", 204)
     assert len((await answer("GET"))["facts"]) == 1
     assert (await answer("DELETE"))["facts"] == []
 

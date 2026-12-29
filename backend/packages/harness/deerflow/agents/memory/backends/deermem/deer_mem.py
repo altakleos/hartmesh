@@ -390,7 +390,7 @@ class DeerMem(MemoryManager):
         injection_agent = None if self.mode == "tool" else _resolve_agent_name(agent_name)
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=injection_agent, user_id=user_id))
         if self._synth:
-            # An earlier profile of one person, kept for its owner to read and remove, is in front of no run.
+            # Many people talk to it, so no summary of one is in front of a run, whatever the storage gives.
             memory_data = {**memory_data, "user": {}, "history": {}}
         relevance_enabled = self._config.retrieval_relevance_enabled and bool(query and query.strip())
         corpus_idf = None

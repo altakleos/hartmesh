@@ -70,7 +70,7 @@ def test_the_upgrade_adds_what_is_at_its_start_and_changes_nothing_else(before):
 
 
 def test_a_fresh_database_has_the_same_shape(template, before):
-    before.upgrade(REVISION)
+    before.upgrade("head")
     fresh = template.blank()
     fresh.run(Base.metadata.create_all)
     assert _shape(fresh) == _shape(before)

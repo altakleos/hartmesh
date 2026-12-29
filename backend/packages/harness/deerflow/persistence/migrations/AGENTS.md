@@ -1,5 +1,8 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0105_synth_memories_in_rows`: each synth's facts move from `document` into rows; the column goes, and summaries with it.
+What cannot be read is left out and logged without text. A synth's fact blocks downgrade.
+
 `0104_memory_items`: memories' items and a person's marks as rows, and a revision for each memory; all start empty.
 A stored item or mark, or a note of what was deleted, dropped or moved, blocks downgrade.
 
