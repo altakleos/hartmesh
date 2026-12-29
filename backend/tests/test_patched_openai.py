@@ -1,10 +1,10 @@
 """Tests for deerflow.models.patched_openai.PatchedChatOpenAI.
 
-These tests verify that _restore_tool_call_signatures correctly re-injects
-``thought_signature`` onto tool-call objects stored in
-``additional_kwargs["tool_calls"]``, covering id-based matching, positional
-fallback, camelCase keys, and several edge-cases, and that a signature returns
-to a service that requires it after whole and streamed replies.
+They cover what is stored from whole and streamed replies for a signed call, in
+``additional_kwargs["tool_calls"]``, and that each signature returns to a
+stand-in service that requires it. They also cover how
+``_restore_tool_call_signatures`` matches stored entries to the calls of a
+request (by ``id``, else by position), including older whole raw calls.
 """
 
 from __future__ import annotations
@@ -335,6 +335,14 @@ def test_streamed_reply_with_a_response_format_keeps_its_signature():
     # LangChain then reads the stream through the SDK's helper, which wraps each frame.
     service = _SigningService([_call(1, _google("A=="))])
     _round_trip(service, streamed=True, response_format={"type": "json_object"})
+
+
+def test_an_entry_without_a_matching_id_goes_to_the_call_at_its_index():
+    # The only signed call is the second one; the request names both anew.
+    orig = _ai_msg_with_raw_tool_calls([{"id": "call_old", "index": 1, **_google("B==")}])
+    payload = {"role": "assistant", "content": None, "tool_calls": [PAYLOAD_TC_1.copy(), PAYLOAD_TC_2.copy()]}
+    _restore_tool_call_signatures(payload, orig)
+    assert payload["tool_calls"] == [PAYLOAD_TC_1, {**PAYLOAD_TC_2, **_google("B==")}]
 
 
 def test_older_saved_call_gives_its_signature_back_and_a_removed_one_stays_removed():
