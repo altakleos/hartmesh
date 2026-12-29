@@ -40,6 +40,7 @@ from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command, Overwrite, StateSnapshot
 
+from deerflow.agent_instances.thinking_view import LiveThinking
 from deerflow.agents.goal_state import GoalEvaluation, GoalState
 from deerflow.agents.interaction_policy import RunInteractionPolicy, resolve_run_interaction_policy
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
@@ -2514,6 +2515,9 @@ async def _run_agent(
         # of one low-frequency put() per step on the hot stream loop. Flushed in
         # the finally block so buffered steps survive abort/exception paths too.
         subagent_events = _SubagentEventBuffer(event_store, thread_id, run_id)
+        # A synth's thinking is shown to nobody, and a ``<think>`` element in the
+        # answer's text can reach the stream in pieces: one memory for the run.
+        live_thinking = LiveThinking() if ctx.agent_execution is not None else None
 
         def _get_goal_evaluator_model() -> Any:
             nonlocal goal_evaluator_model
@@ -2600,7 +2604,7 @@ async def _run_agent(
                                     if scope_ids is not None:
                                         llm_error_fallback_message = llm_error_fallback_message or _extract_llm_error_fallback_message(chunk, scope_ids)
                                 sse_event = _lg_mode_to_sse_event(single_mode)
-                                single_payload = _serialize_preview_chunk(chunk, mode=single_mode, output_capture=output_capture)
+                                single_payload = _serialize_preview_chunk(chunk, mode=single_mode, output_capture=output_capture, thinking=live_thinking)
                                 if single_mode == "values" and seq_stamper is not None:
                                     single_payload = await seq_stamper.stamp(single_payload)
                                 await bridge.publish(run_id, sse_event, single_payload)
@@ -2666,6 +2670,7 @@ async def _run_agent(
                                 subagent_events=subagent_events,
                                 seq_stamper=seq_stamper,
                                 output_capture=output_capture,
+                                thinking=live_thinking,
                             )
                             if not namespace and mode == "messages" and partial_assistant_response is not None:
                                 partial_assistant_response.observe(chunk)
@@ -2695,7 +2700,7 @@ async def _run_agent(
                 if file_tool_chunk_batcher is not None:
                     try:
                         for publish_chunk in file_tool_chunk_batcher.finish():
-                            await bridge.publish(run_id, "messages", _serialize_preview_chunk(publish_chunk, mode="messages"))
+                            await bridge.publish(run_id, "messages", _serialize_preview_chunk(publish_chunk, mode="messages", thinking=live_thinking))
                     except Exception:
                         if stream_error is None:
                             raise
@@ -5276,11 +5281,13 @@ def _preview_publication_id(record):
     return identity if type(identity) is str and len(identity) == 32 and all(character in "0123456789abcdef" for character in identity) else None
 
 
-def _serialize_preview_chunk(chunk, *, mode, output_capture=None):
+def _serialize_preview_chunk(chunk, *, mode, output_capture=None, thinking=None):
+    """``thinking`` is a synth run's ``LiveThinking``, which notes what of each live piece may be shown."""
     payload = serialize_for_stream(chunk, mode=mode)
     if mode == "messages":
         stamp = output_capture.preview_span(chunk) if output_capture is not None else None
-        return attach_preview_span(payload, stamp)
+        payload = attach_preview_span(payload, stamp)
+        return thinking.note(payload) if thinking is not None else payload
     return payload
 
 
@@ -5306,6 +5313,7 @@ async def _publish_stream_item(
     subagent_events: Any,
     seq_stamper: Any = None,
     output_capture: Any = None,
+    thinking: Any = None,
 ) -> None:
     """Publish one stream frame, preserving the subgraph namespace.
 
@@ -5320,15 +5328,15 @@ async def _publish_stream_item(
         return
     sse_event = _compose_sse_event(_lg_mode_to_sse_event(mode), namespace)
     if namespace:
-        await bridge.publish(run_id, sse_event, _serialize_preview_chunk(chunk, mode=mode))
+        await bridge.publish(run_id, sse_event, _serialize_preview_chunk(chunk, mode=mode, thinking=thinking))
         return
     if file_tool_chunk_batcher is not None and mode != "messages":
         pending_chunks = file_tool_chunk_batcher.finish() if mode == "values" else file_tool_chunk_batcher.flush()
         for publish_chunk in pending_chunks:
-            await bridge.publish(run_id, "messages", _serialize_preview_chunk(publish_chunk, mode="messages"))
+            await bridge.publish(run_id, "messages", _serialize_preview_chunk(publish_chunk, mode="messages", thinking=thinking))
     chunks_to_publish = file_tool_chunk_batcher.push(chunk) if mode == "messages" and file_tool_chunk_batcher is not None else [chunk]
     for publish_chunk in chunks_to_publish:
-        payload = _serialize_preview_chunk(publish_chunk, mode=mode, output_capture=output_capture)
+        payload = _serialize_preview_chunk(publish_chunk, mode=mode, output_capture=output_capture, thinking=thinking)
         if mode == "values" and seq_stamper is not None:
             # Root frames only: a subagent's snapshot is not part of this
             # thread's feed ordering (the namespaced branch returned above).

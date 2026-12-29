@@ -15,6 +15,8 @@ from app.gateway.request_path import get_request_route_path
 from deerflow.agent_instances.contract import AgentDenied, AssignmentConversation
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.hidden_context import is_hidden_context, without_hidden_context
+from deerflow.agent_instances.thinking_view import LIVE_CONTENT_KEY, message_without_thinking
+from deerflow.runtime.runs.preview import PREVIEW_SPAN_KEY
 from deerflow.spaces.contract import PrincipalRef
 
 logger = logging.getLogger(__name__)
@@ -153,13 +155,32 @@ async def require_run_cancellation(request, record, *, action="interrupt"):
     return actor.subject_id
 
 
-def _frame_without_context(frame: str) -> str | None:
-    """One server-sent frame, its data without any hidden message, or None for a frame that is such a message.
+def _message_frame(pair: list, *, channel_reader: bool) -> list:
+    """A live ``[message, metadata]`` frame as it may be sent.
+
+    The run noted beside a piece what of its text is not thinking. The channel service checks each
+    piece of its own runs against a digest of the text as published, so it keeps that text.
+    """
+    message, metadata = pair
+    checked = channel_reader and PREVIEW_SPAN_KEY in metadata
+    message = message_without_thinking(message, inline=not checked)
+    if LIVE_CONTENT_KEY in metadata:
+        metadata = dict(metadata)
+        shown = metadata.pop(LIVE_CONTENT_KEY)
+        if not checked:
+            message = {**message, "content": shown}
+    return [message, metadata]
+
+
+def _frame_without_context(frame: str, *, channel_reader: bool = False) -> str | None:
+    """One server-sent frame, its data without any hidden message or thinking, or None for a frame that is a hidden message.
 
     A frame that holds none is returned as it came. A message frame is a pair, the message and where it came from,
     so a hidden message takes its frame with it instead of leaving half a pair.
     """
     lines = frame.split("\n")
+    # ``messages``, and ``messages|<namespace>`` of a subagent's graph.
+    live = any(line.startswith("event:") and line[6:].strip().split("|", 1)[0] == "messages" for line in lines)
     for index, line in enumerate(lines):
         if not line.startswith("data:"):
             continue
@@ -169,18 +190,21 @@ def _frame_without_context(frame: str) -> str | None:
             continue
         if isinstance(data, list) and data and is_hidden_context(data[0]):
             return None
-        cleaned = without_hidden_context(data)
+        if live and isinstance(data, list) and len(data) == 2 and all(isinstance(part, dict) for part in data):
+            cleaned = [without_hidden_context(part, thinking=True) for part in _message_frame(data, channel_reader=channel_reader)]
+        else:
+            cleaned = without_hidden_context(data)
         if cleaned != data:
             lines[index] = "data: " + json.dumps(cleaned, default=str, ensure_ascii=False)
     return "\n".join(lines)
 
 
-def _chunk_without_context(chunk):
+def _chunk_without_context(chunk, *, channel_reader: bool = False):
     """A chunk of a stream about a synth's thread; None when nothing of it may be sent. Every kind of frame is covered."""
     text = chunk.decode("utf-8", errors="replace") if isinstance(chunk, bytes) else chunk
     if not isinstance(text, str) or "data:" not in text:
         return chunk
-    frames = [_frame_without_context(frame) for frame in text.split("\n\n")]
+    frames = [_frame_without_context(frame, channel_reader=channel_reader) for frame in text.split("\n\n")]
     cleaned = "\n\n".join(frame for frame in frames if frame is not None)
     if cleaned == text:
         return chunk
@@ -211,6 +235,8 @@ def guard_response(request, response):
     if thread_id is None or iterator is None or not response.headers.get("content-type", "").startswith(("text/event-stream", "application/x-ndjson")):
         return response
 
+    channel_reader = getattr(request.state, "auth_source", None) == AUTH_SOURCE_INTERNAL
+
     async def admitted_body():
         stream = OpenStream.of_request(request)
         try:
@@ -219,7 +245,7 @@ def guard_response(request, response):
                     await _require_still(request, thread_id, stream)
                 except HTTPException:
                     return
-                if (cleaned := _chunk_without_context(chunk)) is not None:
+                if (cleaned := _chunk_without_context(chunk, channel_reader=channel_reader)) is not None:
                     yield cleaned
         finally:
             stream.over()

@@ -366,7 +366,12 @@ gives it to the model as data in the call's own copy, which keeps the person's t
 its original so that neither the checkpoint nor the journal holds the line
 (`tests/test_synth_sender_names.py`). `hidden_context.py` leaves the memory and the
 reminders out of every read of a synth's thread, streams included; it knows them by the
-host's flag alone, never by an id, which the sender chooses.
+host's flag alone, never by an id, which the sender chooses. The same walk takes out the
+model's thinking (`thinking_view.py`), found by structure, for every reader, the owner
+too; stored checkpoints and events keep it. A `<think>` element can be split over live
+pieces, so a synth's run notes beside each piece what may be shown; the channel service
+keeps the published text of its own previews, which it checks by digest. A new way of
+reading a synth's thread goes through `without_hidden_context`.
 `clear_all` records `cleared_at` with the new epoch, then empties the document in a second
 transaction, so the time stays if that fails. `bind` reads both together, and a run's
 hand-overs leave out what is older (`agents/memory/clearings.py`). `clear_summaries` records none.
