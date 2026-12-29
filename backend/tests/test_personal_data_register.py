@@ -17,6 +17,7 @@ import zipfile
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -231,7 +232,7 @@ def test_what_leads_to_other_files_goes_after_them():
 
 # Found by the person although the row also names a conversation: only this person
 # uses the row, so it goes even from a conversation that stays.
-THEIR_OWN_IN_ANY_CONVERSATION = {"feedback", "thread_model_choices", "thread_read_markers", "tool_approvals", "service_questions", "scheduled_tasks", "scheduled_task_events", "channel_conversations"}
+THEIR_OWN_IN_ANY_CONVERSATION = {"feedback", "person_memory_marks", "thread_model_choices", "thread_read_markers", "tool_approvals", "service_questions", "scheduled_tasks", "scheduled_task_events", "channel_conversations"}
 
 
 def test_what_belongs_to_a_conversation_is_not_found_by_the_person(database):
@@ -312,6 +313,14 @@ ROWS = (
     ("agent_instances", {"id": "s-ben", "owner_id": "ben", "creator_id": "ann", "sharing": "private", "home_id": "p-ben"}, False),
     ("agent_instance_memory", {"instance_id": "s-ann"}, True),
     ("agent_instance_memory", {"instance_id": "s-team"}, False),
+    ("memory_items", {"n": 1, "id": "1", "instance_id": "", "user_id": "ann"}, True),
+    ("memory_items", {"n": 2, "id": "2", "instance_id": "", "user_id": "ben"}, False),
+    ("memory_items", {"n": 3, "id": "3", "instance_id": "s-ann", "user_id": ""}, True),
+    ("memory_items", {"n": 4, "id": "4", "instance_id": "s-team", "user_id": ""}, False),
+    ("memory_items", {"n": 5, "id": "5", "instance_id": "s-team", "user_id": "ann"}, True),
+    ("memory_items", {"n": 6, "id": "6", "instance_id": "s-team", "user_id": "ben"}, False),
+    ("person_memory_marks", {"user_id": "ann", "thread_id": "t-both"}, True),
+    ("person_memory_marks", {"user_id": "ben", "thread_id": "t-both"}, False),
     ("instance_memory_names_left", {"account_id": "ann", "instance_id": "s-ann"}, True),
     ("instance_memory_names_left", {"account_id": "ben", "instance_id": "s-ben"}, False),
     ("agent_instance_memory_marks", {"instance_id": "s-ann", "thread_id": "t-new"}, True),
@@ -493,6 +502,7 @@ def test_a_deletion_leaves_nothing_of_the_person_and_everything_of_the_others(da
         ("service_connections", "scheduled_tasks", "channel_connections", "account_returned_work"),
         ("service_connections", "scheduled_tasks", "channel_connections", "identity_holds", "personal_access_tokens", "password_links", "administrator_sources"),
         ("account_returned_work", "password_links"),
+        ("memory_clearings_pending", "memory_clearings", "agent_instance_memory", "memory_items"),
     ],
 )
 def test_what_an_account_that_is_off_waits_for_goes_in_the_order_everybody_keeps(names):
@@ -620,6 +630,46 @@ def test_a_deletion_and_a_turn_of_a_synth_do_not_block_each_other(busy):
         await deletion.commit()
 
     assert _meet(busy, work) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("theirs", ["ann", "their synth"])
+def test_a_deletion_and_whoever_changes_a_memory_do_not_block_each_other(busy, theirs):
+    """Whoever changes a memory holds its row and takes its items as they come; whoever changes several takes the items by their number."""
+    owner, name, row = ("", "ann", ("memory_clearings", "user_id = 'ann' AND agent_name = 'zz'")) if theirs == "ann" else ("s-ann", "", ("agent_instance_memory", "instance_id = 's-ann'"))
+
+    def two_items(connection):
+        tables = sa.MetaData()
+        tables.reflect(connection, only=["memory_items", "memory_clearings"])
+        connection.execute(sa.text("DELETE FROM memory_clearings WHERE user_id = 'ann'"))
+        connection.execute(tables.tables["memory_clearings"].insert(), [{"user_id": "ann", "agent_name": agent} for agent in ("", "zz")])
+        items, now = tables.tables["memory_items"], datetime.now(UTC)
+        connection.execute(items.delete())
+        same = {"instance_id": owner, "user_id": name, "agent_name": "", "text": "x", "same": "x", "category": "c", "confidence": 1, "revision": 1, "made_at": now, "used_at": now, "data": {}}
+        connection.execute(items.insert(), [{**same, "n": number, "id": str(number)} for number in (901, 902)])
+
+    def take(what):
+        return sa.text(f"SELECT 1 FROM {what[0]} WHERE {what[1]} FOR UPDATE")
+
+    first, second = ("memory_items", "n = 901"), ("memory_items", "n = 902")
+    # The first is stored after the second from now on.
+    busy.run(two_items)
+    busy.run(lambda connection: connection.execute(sa.text("UPDATE memory_items SET text = 'y' WHERE n = 901")) and None)
+
+    def works(taken):
+        async def work(deletion, colleague, until_it_waits):
+            await colleague.execute(take(taken[0]))
+            task = asyncio.create_task(deletion.run_sync(_delete, GONE))
+            assert await until_it_waits(task)
+            for what in taken[1:]:
+                await colleague.execute(take(what))
+            await colleague.rollback()
+            await task
+            await deletion.rollback()
+
+        return work
+
+    _meet(busy, works([row, second, first]))
+    _meet(busy, works([first, second]))
 
 
 def test_only_what_nobody_else_uses_is_allowed(database):

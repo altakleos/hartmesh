@@ -16,6 +16,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from deerflow.persistence.agent_instances.model import AgentMemoryMarkRow
+from deerflow.persistence.memory_items import PersonMemoryMarkRow
 
 
 async def read_mark(session: AsyncSession, instance_id: str, thread_id: str) -> list[str] | None:
@@ -44,4 +45,6 @@ async def drop_oldest_marks(session: AsyncSession, instance_id: str, keep: int) 
 
 
 async def forget_marks_of_thread(session: AsyncSession, thread_id: str) -> None:
-    await session.execute(delete(AgentMemoryMarkRow).where(AgentMemoryMarkRow.thread_id == thread_id))
+    """The conversation is gone: no memory keeps a place in it, a synth's or a person's."""
+    for row in (AgentMemoryMarkRow, PersonMemoryMarkRow):
+        await session.execute(delete(row).where(row.thread_id == thread_id))

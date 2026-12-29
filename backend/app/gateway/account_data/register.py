@@ -97,6 +97,9 @@ class Table:
     plain: str = ""
     # Tables that go first, besides those that lead to this one or point at it.
     after: tuple[str, ...] = ()
+    # The primary key of a large table that is found in more than one way: each way then
+    # asks for itself and by its own index, which PostgreSQL does not do for an OR.
+    key: str = ""
     # Set for a table only one of the two databases has.
     only_on: str | None = None
     # Stays because no column says whose it is: the operator is told to look.
@@ -265,10 +268,22 @@ TABLES: tuple[Table, ...] = (
         "When the person cleared their memory. Stays until the memory itself is gone (``removal``).",
         found={"user_id": PERSON},
         people="user_id agent_name",
-        plain="cleared_at number",
+        plain="cleared_at number revision changed_at deleted_at deleted_said_at dropped one_cleared_at main_cleared_at files",
         after=("memory_clearings_pending",),
     ),
     Table("memory_clearings_pending", GOES, "The same, for a change that is under way.", found={"user_id": PERSON}, people="user_id agent_name", plain="token started_at renews"),
+    Table(
+        "memory_items",
+        GOES,
+        "One item of a memory: the person's own, what they have with a synth, or a private synth's. An item of a synth others use stays.",
+        found={"user_id": PERSON, "instance_id": SYNTH},
+        people="user_id agent_name text words same category earlier data",
+        plain="n instance_id id cutter confidence revision made_at used_at by_hand held_since review_at expires_at",
+        # As whoever changes an item takes them.
+        after=("memory_clearings", "agent_instance_memory"),
+        key="n",
+    ),
+    Table("person_memory_marks", GOES, "Where learning into this person's memory stands for a conversation; goes with either.", found={"user_id": PERSON, "thread_id": CHAT}, people="user_id agent_name thread_id", plain="mark handed_at"),
     Table("instance_memory_names_left", GOES, "What the memories of the person's private synths are called. Until the memory is gone (``removal``).", found={"account_id": PERSON}, people="account_id", plain="id instance_id epoch"),
     Table("thread_read_versions", GOES, _OWN, found={"user_id": PERSON}, people="user_id", plain="version"),
     Table("thread_model_choices", GOES, "The model and thinking time this person chose for a chat; others have their own rows.", found={"user_id": PERSON, "thread_id": CHAT}, people="thread_id user_id", plain="model_name mode changed_at"),
@@ -483,7 +498,7 @@ TABLES: tuple[Table, ...] = (
         plain="revision",
     ),
     Table("agent_instance_grants", GOES, "This person's access. Access they gave to others stays.", found={"user_id": PERSON, "instance_id": SYNTH}, people="user_id shared_by seen_at", plain="instance_id shared_at"),
-    Table("agent_instance_memory", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="document", plain="instance_id epoch cleared_at"),
+    Table("agent_instance_memory", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="document", plain="instance_id epoch cleared_at revision changed_at deleted_at deleted_said_at dropped", after=("memory_clearings",)),
     Table("agent_instance_memory_marks", GOES, "Where learning into a synth's memory stands for a conversation; goes with either.", found={"thread_id": CHAT, "instance_id": SYNTH}, people="thread_id", plain="instance_id mark handed_at"),
     Table(
         "agent_lifecycle_operations",

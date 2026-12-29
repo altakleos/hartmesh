@@ -41,6 +41,8 @@ a warning is enough for operators to notice and decide.
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -244,3 +246,64 @@ def safe_drop_column(table: str, column_name: str) -> None:
         return
     with op.batch_alter_table(table) as batch:
         batch.drop_column(column_name)
+
+
+LOCK_ATTEMPTS = 150
+LOCK_PAUSE_SECONDS = 0.2
+
+
+# Tables this transaction has locked against a write or has written to. Not counted
+# are those it made, which nobody else can see yet: their rows in the catalog are no
+# older than the transaction. No session uses Alembic's own table.
+_LOCKED_BEFORE = """
+SELECT EXISTS (
+    SELECT 1 FROM pg_locks AS held
+    JOIN pg_class AS relation ON relation.oid = held.relation
+    JOIN pg_attribute AS made ON made.attrelid = relation.oid AND made.attnum = -1
+    WHERE held.pid = pg_backend_pid() AND held.locktype = 'relation' AND held.granted
+      AND held.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND held.mode <> 'AccessShareLock' AND relation.relkind IN ('r', 'p')
+      AND relation.relnamespace <> 'pg_catalog'::regnamespace AND relation.relname <> 'alembic_version'
+      AND age(made.xmin) > 0
+)
+"""
+
+
+def lock_tables(connection: sa.Connection, revision: str, tables: Sequence[str]) -> None:
+    """PostgreSQL: take those of these tables that exist for this revision alone, all at once or none.
+
+    A Gateway of the release before may still be working, and removing an account there
+    uses such tables in more than one order. Waiting for one while holding another
+    would make a circle with it. So a try that fails gives back what it took, and the
+    next one starts with nothing.
+
+    One upgrade is one transaction, so the first revision after a release takes the
+    tables of all that follow it, and those then find them taken. Name them in the
+    order most sessions use them: few circles arise while the revision waits in line,
+    table by table. It does so after about half a minute, and PostgreSQL then ends a
+    circle; an upgrade ended so is rolled back whole.
+
+    Where an earlier revision has already locked a table, as in an upgrade from an
+    older release, trying again would only hide a circle from PostgreSQL. There the
+    revision waits in line after one try.
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    there = set(sa.inspect(connection).get_table_names())
+    present = [table for table in tables if table in there]
+    if not present:
+        return
+    statement = f"LOCK TABLE {', '.join(present)} IN ACCESS EXCLUSIVE MODE"
+    attempts = 1 if connection.exec_driver_sql(_LOCKED_BEFORE).scalar() else LOCK_ATTEMPTS
+    for attempt in range(attempts):
+        try:
+            with connection.begin_nested():
+                connection.exec_driver_sql(f"{statement} NOWAIT")
+            return
+        except sa.exc.DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) != "55P03":  # lock_not_available
+                raise
+        if attempt == 0:
+            logger.info("%s: waiting for other database sessions to finish", revision)
+        time.sleep(LOCK_PAUSE_SECONDS)
+    connection.exec_driver_sql(statement)

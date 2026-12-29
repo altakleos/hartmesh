@@ -51,6 +51,7 @@ from deerflow.persistence.managed_subagents.model import ManagedSubagentRow
 from deerflow.persistence.mcp_oauth_tokens.model import McpOAuthTokenRow
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
 from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow
+from deerflow.persistence.memory_items import MemoryItemRow, PersonMemoryMarkRow
 from deerflow.persistence.model_choices import ModelChoiceEvent, ModelDefaultChoice, ModelRowSwitch
 from deerflow.persistence.model_key_states import ModelKeyNote, ModelKeyState, ModelKeyStateEvent
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
@@ -104,6 +105,8 @@ __all__ = [
     "InstanceMemoryNameLeftRow",
     "MemoryClearingPendingRow",
     "MemoryClearingRow",
+    "MemoryItemRow",
+    "PersonMemoryMarkRow",
     "ServiceQuestionRow",
     "ShareArtifactRow",
     "ThreadShareRow",

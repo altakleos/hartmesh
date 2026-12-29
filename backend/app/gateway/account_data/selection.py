@@ -15,12 +15,13 @@ from app.gateway.account_data.register import ALL_OTHERS, TABLES, Decision, Gone
 from app.gateway.auth.account_acts import DELETED
 from deerflow.agent_instances.conversation_people import here
 from deerflow.agent_instances.ownership import person_key
-from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryRow
 from deerflow.persistence.agent_instances.proposals import AgentProposalRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
-from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingPendingRow, MemoryClearingRow
+from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
+from deerflow.persistence.memory_items import MemoryItemRow, in_order
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.service_connections.model import ServiceSignInRow
 from deerflow.persistence.service_connections.sql import released_sign_ins
@@ -261,6 +262,9 @@ def rows(table: Table, gone: Gone, *, of_chats: bool = False) -> sa.ColumnElemen
         else:
             parent, parent_column = whose.split(".")
             matches.append(here.in_(sa.select(sa.column(parent_column)).select_from(sa.table(parent)).where(rows(_ENTRIES[parent], gone, of_chats=of_chats))))
+    if table.key and len(matches) > 1:
+        key = sa.column(table.key)
+        matches = [key.in_(sa.union_all(*(sa.select(key).select_from(sa.table(table.name)).where(match) for match in matches)))]
     only = _ONLY.get(table.name)
     return sa.and_(sa.or_(sa.false(), *matches), only(gone) if only else sa.true())
 
@@ -291,7 +295,10 @@ def _locks(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Select]]:
         # As whoever reads or clears a memory takes them: a delete takes rows in whatever order they are stored.
         pending, done = MemoryClearingPendingRow, MemoryClearingRow
         yield pending.__tablename__, sa.select(pending.token).where(rows(_ENTRIES[pending.__tablename__], gone)).order_by(pending.token).with_for_update()
-        yield done.__tablename__, sa.select(done.user_id).where(rows(_ENTRIES[done.__tablename__], gone), done.agent_name == WHOLE).with_for_update()
+        yield done.__tablename__, sa.select(done.user_id).where(rows(_ENTRIES[done.__tablename__], gone)).order_by(done.agent_name).with_for_update()
+        synth, items = AgentMemoryRow, _ENTRIES[MemoryItemRow.__tablename__]
+        yield synth.__tablename__, sa.select(synth.instance_id).where(rows(_ENTRIES[synth.__tablename__], gone)).order_by(synth.instance_id).with_for_update()
+        yield items.name, in_order(rows(items, gone))
 
 
 def statements(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Executable]]:
@@ -299,8 +306,9 @@ def statements(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Executable]]:
 
     The first ones only lock, in the one order of ``persistence/user/AGENTS.md``: the
     person's connect codes and key, the Spaces, the conversations, the account, the
-    synths; and last the changes under way of the person's memory and its main chat's
-    row. Whoever else holds one of those waits only for the next of them. In another
+    synths; and last the changes under way of the person's memory, the rows of their
+    memories, the main chat's first, those of the synths' and the items. Whoever
+    else holds one of those waits only for the next of them. In another
     order this and a turn of a synth, or turning an account off, could wait for each
     other. Each later statement then sees who came before the lock;
     that needs READ COMMITTED, the default. SQLite has no such lock, so there the

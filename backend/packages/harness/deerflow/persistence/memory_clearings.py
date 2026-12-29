@@ -33,7 +33,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import Boolean, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, literal, or_, select, type_coerce, union_all, update
+from sqlalchemy import JSON, Boolean, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, literal, or_, select, type_coerce, union_all, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Row
@@ -50,6 +50,8 @@ if TYPE_CHECKING:
     from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 
 WHOLE = ""
+# How the row of a person's memory with a synth is named (``memory_items``); no agent's name has a dot.
+WITH_SYNTH = "with."
 # DeerMem's name for the memory of the main chat, which a caller may give instead of none.
 _MAIN_CHAT = "__default__"
 # A provisional row older than this is left by a process that died; it counts.
@@ -64,6 +66,19 @@ class MemoryClearingRow(Base):
     agent_name: Mapped[str] = mapped_column(String(255))
     cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     number: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # The rest is the state of the items in the database (``memory_items``).
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # The last deletion, and when the message was sent that asked for it.
+    deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    deleted_said_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # Notes of the items dropped to make room: ids, never a text.
+    dropped: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # In the main chat's row: the last clearing of one agent's memory alone, and of the main chat's alone.
+    one_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    main_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # What became of this memory's files: '', 'moved' or 'kept'.
+    files: Mapped[str] = mapped_column(String(16), default="", server_default="")
 
 
 class MemoryClearingPendingRow(Base):
@@ -280,7 +295,8 @@ def _clearing(rows: Sequence[Row], names: set[str]) -> Clearing:
 
 
 def _numbers(rows: Sequence[Row]) -> dict[str, int]:
-    return {row.agent_name: row.number for row in rows if row.kind == "done"}
+    """The number of each memory that has names: the main chat's and each custom agent's."""
+    return {row.agent_name: row.number for row in rows if row.kind == "done" and not row.agent_name.startswith(WITH_SYNTH)}
 
 
 async def read_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:

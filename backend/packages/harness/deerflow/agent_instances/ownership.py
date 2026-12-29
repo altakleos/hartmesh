@@ -30,9 +30,9 @@ from deerflow.persistence.agent_instances.model import (
     AgentInstanceRow,
     AgentLifecycleRow,
     AgentMemoryMarkRow,
-    AgentMemoryRow,
     SynthLibraryEntryRow,
 )
+from deerflow.persistence.memory_items import forget_synths
 from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -363,14 +363,15 @@ async def remove_sharing(session, user_id) -> int:
 
 
 async def forget(session, instance_ids, *, person: str | None = None, others=()) -> None:
-    """Remove a deleted synth's tasks, memories, library entries, kept job and personal connection grants, also those waiting for an account.
+    """Remove a deleted synth's tasks, memories (also what people had with it), library entries, kept job and personal connection grants, also those waiting for an account.
 
     A ``person`` who leaves with it names the ``others`` they were the owner of, see ``timed_tasks.forget``.
     """
     await jobs.forget(session, instance_ids)
     await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.agent_instance_id.in_(instance_ids)))
     await timed_tasks.forget(session, instance_ids, person=person, others=others)
-    for model in (AgentMemoryRow, AgentMemoryMarkRow, SynthLibraryEntryRow, HeldConnectionGrantRow):
+    await session.run_sync(forget_synths, instance_ids)
+    for model in (AgentMemoryMarkRow, SynthLibraryEntryRow, HeldConnectionGrantRow):
         await session.execute(delete(model).where(model.instance_id.in_(instance_ids)))
 
 
