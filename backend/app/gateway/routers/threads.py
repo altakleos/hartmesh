@@ -1394,7 +1394,7 @@ async def _branch_thread_with_reservation(
         "new_thread_id": new_thread_id,
     }
     owner = synth.actor.subject_id if synth is not None else get_trusted_internal_owner_user_id(request) or get_effective_user_id()
-    from deerflow.agent_instances.areas import BRANCH_BEING_MADE
+    from deerflow.persistence.run.model import BRANCH_BEING_MADE
 
     async with reserve_checkpoint_write(request, new_thread_id, user_id=owner, metadata={BRANCH_BEING_MADE: True}) as reservation:
         writes = BranchWrites(get_run_manager(request), reservation)
