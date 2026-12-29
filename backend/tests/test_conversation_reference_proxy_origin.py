@@ -48,7 +48,7 @@ def _app() -> FastAPI:
     async def create_run(request: Request, body: dict) -> dict:
         request.state.auth = AuthContext(SimpleNamespace(id="alice", system_role="user"), ["runs:read"])
         try:
-            _, ids = prepare_conversation_reader(body["references"], request=request, user_id="alice", run_context=run_context, run_manager=manager, app_config=config)
+            _, ids = prepare_conversation_reader(body["references"], request=request, user_id="alice", run_context=run_context, run_manager=manager, app_config=config, reading_thread_id="current")
         except HTTPException as exc:
             return {"status": exc.status_code}
         return {"status": 200, "ids": list(ids)}

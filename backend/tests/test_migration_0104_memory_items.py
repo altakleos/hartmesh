@@ -12,7 +12,7 @@ from test_migration_0100_memory_clearings import _add
 from deerflow.persistence import models  # noqa: F401 -- register the application schema
 from deerflow.persistence.base import Base
 
-PREVIOUS = "0102_conversations_begun_alone"
+PREVIOUS = "0103_where_conversations_begin"
 REVISION = "0104_memory_items"
 ITEMS, MARKS, PERSON, SYNTH = "memory_items", "person_memory_marks", "memory_clearings", "agent_instance_memory"
 AT_START = {"revision": 0, "changed_at": None, "deleted_at": None, "deleted_said_at": None, "dropped": None}

@@ -32,6 +32,7 @@ def site(tmp_path, monkeypatch):
     app.dependency_overrides[get_config] = lambda: SimpleNamespace(uploads=SimpleNamespace(auto_convert_documents=False))
     rows = {name: {"thread_id": name, "user_id": owner, "incarnation": name} for name in ("earlier", "later")}
     app.state.thread_store.get = AsyncMock(side_effect=lambda name, **kw: rows.get(name))
+    app.state.thread_store.take_beginning_of = AsyncMock(return_value=True)
     record = {"thread_id": "earlier", "run_id": "answer", "status": "success", "user_id": owner}
     app.state.run_store = SimpleNamespace(get=AsyncMock(return_value=record))
     events = [{"content": {"presented_files": [OUTPUT, "/mnt/user-data/outputs/gone.txt"], "paths": ["/mnt/user-data/outputs/draft.txt"]}}]

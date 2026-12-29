@@ -45,7 +45,7 @@ def _setup(*, user_id="alice", permissions=("runs:read",), enabled=True, tool_ou
     ctx = SimpleNamespace(event_store=events, thread_store=threads)
 
     def prepare(references):
-        return prepare_conversation_reader(references, request=request, user_id=user_id, run_context=ctx, run_manager=manager, app_config=config)
+        return prepare_conversation_reader(references, request=request, user_id=user_id, run_context=ctx, run_manager=manager, app_config=config, reading_thread_id="current")
 
     return prepare, events, threads, manager, request
 
@@ -108,7 +108,7 @@ async def test_scheduled_reader_uses_explicit_owner_without_http_authority():
     await threads.create("foreign", user_id="bob")
     await threads.create("shared", user_id=None)
     await _put(events, "previous report", thread="owned")
-    reader, ids = prepare_scheduled_conversation_reader(["owned", "foreign", "shared"], owner_user_id="alice", run_context=context, run_manager=manager, app_config=config)
+    reader, ids = prepare_scheduled_conversation_reader(["owned", "foreign", "shared"], owner_user_id="alice", run_context=context, run_manager=manager, app_config=config, reading_thread_id="current")
     assert ids == ("owned", "foreign", "shared")
     assert json.loads(await reader(thread_id="owned"))["messages"][0]["text"] == "previous report"
     for target in ("foreign", "shared", "unlisted"):
@@ -116,7 +116,7 @@ async def test_scheduled_reader_uses_explicit_owner_without_http_authority():
     await threads.delete("owned", user_id="alice")
     assert json.loads(await reader(thread_id="owned"))["status"] == "unavailable"
     config.tools = []
-    assert prepare_scheduled_conversation_reader(["owned"], owner_user_id="alice", run_context=context, run_manager=manager, app_config=config) is None
+    assert prepare_scheduled_conversation_reader(["owned"], owner_user_id="alice", run_context=context, run_manager=manager, app_config=config, reading_thread_id="current") is None
 
 
 def test_scheduled_reader_rejects_urls_and_missing_owner():
@@ -125,7 +125,7 @@ def test_scheduled_reader_rejects_urls_and_missing_owner():
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "tools": [{"name": "read_conversation", "group": "conversation", "use": "deerflow.tools.conversation:read_conversation"}]})
     for references, owner in ((["https://example.com/workspace/chats/source"], "alice"), (["source"], "")):
         with pytest.raises(ValueError):
-            prepare_scheduled_conversation_reader(references, owner_user_id=owner, run_context=SimpleNamespace(), run_manager=AsyncMock(), app_config=config)
+            prepare_scheduled_conversation_reader(references, owner_user_id=owner, run_context=SimpleNamespace(), run_manager=AsyncMock(), app_config=config, reading_thread_id="current")
 
 
 def test_reader_pages_visible_text_and_keeps_source_unchanged():
