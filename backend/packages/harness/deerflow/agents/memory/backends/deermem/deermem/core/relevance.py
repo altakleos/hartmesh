@@ -366,6 +366,27 @@ def _prepare_query(query: str, *, without_common: bool) -> _Query | None:
     return _Query(text, {word: place for place, word in enumerate(words)})
 
 
+class _Matches(dict):
+    """A word of an item to the wanted words it stands for, worked out once for each word."""
+
+    def __init__(self, wanted: set[str], *, without_common: bool):
+        super().__init__()
+        self._wanted = wanted
+        self._without_common = without_common
+        # A wanted word of four characters or more also matches by its beginning.
+        self._by_head: dict[str, list[str]] = {}
+        for word in wanted:
+            if len(word) >= _PREFIX_MATCH_MIN_CHARS:
+                self._by_head.setdefault(_HEAD(word), []).append(word)
+
+    def __missing__(self, own: str) -> tuple[str, ...]:
+        found = [own] if own in self._wanted else []
+        if len(own) >= _PREFIX_MATCH_MIN_CHARS and not (self._without_common and is_common_word(own)):
+            found += [word for word in self._by_head.get(_HEAD(own), ()) if word != own and (word.startswith(own) or own.startswith(word))]
+        self[own] = tuple(found)
+        return self[own]
+
+
 def _rank_each(
     slices: Iterable[Iterable[RankItem]],
     queries: Sequence[_Query],
@@ -374,18 +395,22 @@ def _rank_each(
     limit: int | None,
     also: Callable[[RankItem], Iterable[str]] | None,
 ) -> list[list[tuple[float, RankItem]]]:
-    """``rank_items`` for several queries at once, reading ``slices`` a single time."""
+    """``rank_items`` for several queries at once, reading ``slices`` a single time.
+
+    The items are looked through once. Each query then adds up the weights of its
+    words over the items that hold them, so a query costs its words, not the items.
+    """
     wanted: set[str] = set().union(*(query.words for query in queries))
-    # A wanted word of four characters or more also matches by its beginning.
-    by_head: dict[str, list[str]] = {}
-    for word in wanted:
-        if len(word) >= _PREFIX_MATCH_MIN_CHARS:
-            by_head.setdefault(_HEAD(word), []).append(word)
+    matches = _Matches(wanted, without_common=without_common)
     # An item none of whose words begins like a wanted one cannot hold or share one.
     heads = {_HEAD(word) for word in wanted}
 
     held = dict.fromkeys(wanted, 0)
-    near: list[list[tuple[RankItem, set[str], bool]]] = [[] for _ in queries]
+    kept: list[RankItem] = []
+    #: A wanted word to the places in ``kept`` of the items it matches.
+    matched_by: dict[str, list[int]] = {word: [] for word in wanted}
+    #: For each query, the places of the items that hold it whole, or stand whole in it.
+    quoted: list[list[int]] = [[] for _ in queries]
     current = cutter()
     joined = "\0".join(query.text for query in queries)
     count = 0
@@ -396,7 +421,6 @@ def _rank_each(
             bodies = [body for body in map(fold, texts) if body]
             if not bodies:
                 continue
-            # The places of the queries that hold a text of the item whole, or stand whole in it.
             inside: set[int] = set()
             for body in bodies:
                 # Looked for once in all queries together; most bodies are in none of them.
@@ -412,45 +436,45 @@ def _rank_each(
             words = (stored or " ".join(_cut_folded(bodies[0]))).split(" ")
             for body in bodies[1:]:
                 words += _cut_folded(body)
-            exact: set[str] = set()
             matched: set[str] = set()
             if not heads.isdisjoint(map(_HEAD, words)):
                 have = set(words)
-                exact = wanted & have
-                matched = set(exact)
-                for own in have:
-                    if len(own) < _PREFIX_MATCH_MIN_CHARS or (without_common and is_common_word(own)):
-                        continue
-                    matched.update(word for word in by_head.get(_HEAD(own), ()) if word.startswith(own) or own.startswith(word))
-                for word in exact:
+                for word in wanted & have:
                     held[word] += 1
+                matched = set().union(*map(matches.__getitem__, have))
             if not matched and not inside:
                 continue
-            for place, (query, candidates) in enumerate(zip(queries, near)):
-                hits = query.words.keys() & matched
-                found = place in inside
-                if hits or found:
-                    candidates.append((item, hits, found))
+            for word in matched:
+                matched_by[word].append(len(kept))
+            for place in inside:
+                quoted[place].append(len(kept))
+            kept.append(item)
 
     # The weights of ``build_idf``; a word that no item holds weighs 1.
     weights = {word: (math.log((count + 1) / (frequency + 1)) + 1.0) ** 2 if frequency else 1.0 for word, frequency in held.items()}
+    # Between equal scores: confidence, then key. The sort by score below keeps this order.
+    order = [(-_confidence_value(item.confidence), item.key, place) for place, item in enumerate(kept)]
+    order = [place for *_, place in sorted(order)]
     ranked = []
-    for query, candidates in zip(queries, near):
+    for query, found in zip(queries, quoted):
+        sums = [0.0] * len(kept)
+        for place in found:
+            sums[place] = 1.0
         # Added up in the order of ``lexical_relevance``, so the scores are the same to the last bit.
-        totals = []
-        for total in (0.0, 1.0):
-            for word in query.words:
-                total += weights[word]
-            totals.append(total)
-        scored = []
-        for item, hits, found in candidates:
-            weight = 1.0 if found else 0.0
-            for word in sorted(hits, key=query.words.__getitem__):
-                weight += weights[word]
-            scored.append((-math.sqrt(weight / totals[found]), -_confidence_value(item.confidence), item.key, item))
-        order = itemgetter(0, 1, 2)
-        best = sorted(scored, key=order) if limit is None else heapq.nsmallest(limit, scored, key=order)
-        ranked.append([(-score, item) for score, _, _, item in best])
+        total, total_quoted = 0.0, 1.0
+        for word in query.words:
+            weight = weights[word]
+            total += weight
+            total_quoted += weight
+            for place in matched_by[word]:
+                sums[place] += weight
+        divisor = total or 1.0  # A query without words matches only by being quoted.
+        scores = [math.sqrt(part / divisor) if part else 0.0 for part in sums]
+        for place in found:
+            scores[place] = math.sqrt(sums[place] / total_quoted)
+        matching = filter(scores.__getitem__, order)
+        best = sorted(matching, key=scores.__getitem__, reverse=True) if limit is None else heapq.nlargest(limit, matching, key=scores.__getitem__)
+        ranked.append([(scores[place], kept[place]) for place in best])
     return ranked
 
 
