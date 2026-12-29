@@ -1,9 +1,10 @@
 """A memory backend that cannot be built costs no reply, and reading answers as after a failed read."""
 
+import gc
 import json
 import logging
 import threading
-import time
+import weakref
 from types import SimpleNamespace
 
 import httpx
@@ -14,6 +15,7 @@ from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
+from sqlalchemy.exc import SQLAlchemyError
 from test_agent_conversation_http import app_for
 from test_agent_instance_memory import setup_memory
 from test_agent_instances import ALICE, create
@@ -22,9 +24,9 @@ from test_agent_instances import instances as instances
 from app.gateway.routers import memory as memory_routes
 from deerflow.agents import memory
 from deerflow.agents.lead_agent.prompt import _get_memory_context
-from deerflow.agents.memory import get_memory_manager, reset_memory_manager, tools
+from deerflow.agents.memory import MemoryReadError, get_memory_manager, reset_memory_manager, tools
 from deerflow.agents.memory import manager as manager_module
-from deerflow.agents.memory.backends.mem0.client import Mem0Client
+from deerflow.agents.memory.backends.mem0.client import Mem0Client, Mem0ResponseError
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.memory_config import MemoryConfig, get_memory_config, set_memory_config
 
@@ -44,14 +46,16 @@ def mem0(monkeypatch: pytest.MonkeyPatch):
     set_memory_config(before)
 
 
-def later(monkeypatch):
-    """As if the time in which a failed build is kept had passed."""
-    monkeypatch.setattr(manager_module, "_BUILD_RETRY_SECONDS", 0.0)
+def clock(monkeypatch) -> list[float]:
+    """The time the factory sees, which only the test moves."""
+    now = [1000.0]
+    monkeypatch.setattr(manager_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
 
 
 def fail_to_build(times: int = 1):
     for _ in range(times):
-        with pytest.raises(Exception, match="500"):
+        with pytest.raises(Mem0ResponseError):
             get_memory_manager()
 
 
@@ -89,6 +93,7 @@ def test_the_reply_stands_without_an_event_loop(mem0, caplog):
 
 
 def test_reading_answers_503_until_the_backend_can_be_built(mem0, monkeypatch):
+    now = clock(monkeypatch)
     mem0.down = True
     app = make_authed_test_app()
     app.include_router(memory_routes.router)
@@ -97,7 +102,7 @@ def test_reading_answers_503_until_the_backend_can_be_built(mem0, monkeypatch):
         assert response.status_code == 503
         assert response.json() == {"detail": "The memory could not be read. Try again later."}
         mem0.down = False
-        later(monkeypatch)
+        now[0] += 31
         assert client.get("/api/memory").status_code == 200
 
 
@@ -134,39 +139,59 @@ async def test_an_error_of_a_built_backend_is_not_hidden(mem0, monkeypatch, how)
         assert client.get("/api/memory").status_code == 500
 
 
+class CountedLock:
+    """The factory's lock, which says when *callers* have come to it."""
+
+    def __init__(self, callers: int) -> None:
+        self.lock, self.callers, self.came = threading.Lock(), callers, []
+        self.all_came = threading.Event()
+
+    def __enter__(self):
+        self.came.append(1)
+        if len(self.came) == self.callers:
+            self.all_came.set()
+        self.lock.acquire()
+
+    def __exit__(self, *_):
+        self.lock.release()
+
+
 def test_callers_at_once_wait_for_one_attempt(mem0, monkeypatch):
+    lock = CountedLock(5)
+    monkeypatch.setattr(manager_module, "_manager_lock", lock)
     asked_service = []
 
     def slow_and_down(client):
         asked_service.append(1)
-        time.sleep(0.2)
-        raise ConnectionError("no answer")
+        assert lock.all_came.wait(timeout=10)
+        raise Mem0ResponseError("no answer")
 
     monkeypatch.setattr(Mem0Client, "ping", slow_and_down)
-    together, failed = threading.Barrier(5), []
+    failed = []
 
     def one():
-        together.wait()
         try:
             get_memory_manager()
-        except ConnectionError as error:
+        except Mem0ResponseError as error:
             failed.append(error)
 
     threads = [threading.Thread(target=one) for _ in range(5)]
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(timeout=10)
+        thread.join(timeout=20)
     assert len(failed) == 5 and len(asked_service) == 1
 
 
-def test_a_failed_build_is_tried_again_after_a_while(mem0, monkeypatch):
+def test_a_failed_build_is_tried_again_after_30_seconds(mem0, monkeypatch):
+    now = clock(monkeypatch)
     mem0.down = True
     fail_to_build(3)
     mem0.down = False
+    now[0] += 29
     fail_to_build()
     assert len(mem0.calls) == 1
-    later(monkeypatch)
+    now[0] += 2
     assert get_memory_manager() is get_memory_manager()
     assert len(mem0.calls) == 2
 
@@ -224,3 +249,56 @@ def test_a_memory_tool_gives_the_fixed_text_while_the_backend_cannot_be_built(me
     assert said[0].getMessage() == UNBUILT
     assert [record.exc_info for record in said] == [None] * len(said)
     assert "500" not in caplog.text and SAID not in caplog.text
+
+
+@pytest.mark.parametrize("error", [OSError("disk"), SQLAlchemyError("database"), MemoryReadError("record")], ids=lambda error: type(error).__name__)
+def test_an_error_that_can_end_a_run_is_not_kept(mem0, monkeypatch, error):
+    ping = Mem0Client.ping
+    failures = [error]
+
+    def once(client):
+        if failures:
+            raise failures.pop()
+        ping(client)
+
+    monkeypatch.setattr(Mem0Client, "ping", once)
+    with pytest.raises(type(error)):
+        get_memory_manager()
+    assert get_memory_manager() is get_memory_manager()
+
+
+class Held:
+    """What a caller has at hand while it asks for the memory."""
+
+
+def test_a_kept_failure_holds_nothing_of_a_caller_and_is_new_for_each(mem0):
+    mem0.down = True
+    raised = []
+
+    def caller():
+        held = Held()
+        try:
+            try:
+                raise KeyError(held)
+            except KeyError:
+                get_memory_manager()
+        except Mem0ResponseError as error:
+            raised.append(error)
+        return weakref.ref(held)
+
+    caller()  # The one that tries.
+    later_callers = [caller(), caller()]
+    assert raised[1] is not raised[2]
+    raised.clear()
+    gc.collect()
+    assert [ref() for ref in later_callers] == [None, None]
+
+
+def test_a_search_that_fails_in_a_built_backend_gives_the_fixed_text(mem0):
+    set_memory_config(MemoryConfig(manager_class="mem0", backend_config={"failure_policy": {"read": "fail_closed"}}))
+    reset_memory_manager()
+    get_memory_manager()
+    mem0.down = True
+    runtime = SimpleNamespace(context={"user_id": "alice"}, tool_call_id="c1", state={})
+    answer = tools.memory_search_tool.func(runtime=runtime, query=SAID)
+    assert json.loads(answer) == {"error": "The memory could not be read."}

@@ -34,6 +34,7 @@ from types import ModuleType
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy.exc import SQLAlchemyError
 
 from deerflow.config.memory_config import get_memory_config
 
@@ -59,12 +60,13 @@ _manager_lock = threading.Lock()
 # rebuild only the judge when memory.prescreen / memory.signal_classification
 # changes. None = no manager built yet (or reset).
 _memory_judge_signature: str | None = None
-# A build that failed, when it did and with which settings. For this long, calls with the same
-# settings raise the same error without trying: each attempt can wait for a service's time
-# limit, and attempts take turns on _manager_lock, so the waits of callers would add up.
-# A service that comes back is used at most this long after.
+# A build that failed: when, with which settings, and the class of its error. For this long,
+# calls with the same settings raise an error of that class without trying: each attempt can
+# wait for a service's time limit, and attempts take turns on _manager_lock, so the waits of
+# callers would add up. A service that comes back is used at most this long after.
+# The error itself is not kept: its traceback holds what its caller had at hand.
 _BUILD_RETRY_SECONDS = 30.0
-_failed_build: tuple[float, tuple, Exception] | None = None
+_failed_build: tuple[float, tuple, type[Exception]] | None = None
 _instance_execution = ContextVar("memory_instance_execution", default=None)
 
 
@@ -1405,6 +1407,20 @@ def resolve_deermem_storage_path(backend_config: Mapping[str, Any]) -> str:
 
 
 # ── Singleton factory ─────────────────────────────────────────────────────
+def _ends_a_run(error: Exception) -> bool:
+    """Whether a run can fail for *error*. Such a failed build is not kept: it would fail every run that follows."""
+    return isinstance(error, OSError | SQLAlchemyError | MemoryManagerError)
+
+
+def _as_before(kind: type[Exception]) -> Exception:
+    """A new error for a build that failed a moment ago, of its class where that can be made from a text."""
+    text = "The memory backend could not be built a moment ago"
+    try:
+        return kind(text)
+    except Exception:  # noqa: BLE001 -- its class wants more than a text
+        return RuntimeError(f"{text} ({kind.__name__})")
+
+
 def _get_host_memory_manager() -> MemoryManager:
     """Return the singleton :class:`MemoryManager` for the active config.
 
@@ -1439,9 +1455,9 @@ def _get_host_memory_manager() -> MemoryManager:
         manager_class = cfg.manager_class
         settings = (manager_class, cfg.mode, dict(cfg.backend_config or {}))
         if _failed_build is not None:
-            failed_at, tried, error = _failed_build
+            failed_at, tried, kind = _failed_build
             if tried == settings and time.monotonic() - failed_at < _BUILD_RETRY_SECONDS:
-                raise error.with_traceback(None)
+                raise _as_before(kind)
         cls = _resolve_manager_class(manager_class)
         backend_config = dict(cfg.backend_config or {})
         backend_config["storage_path"] = resolve_deermem_storage_path(backend_config)
@@ -1458,7 +1474,8 @@ def _get_host_memory_manager() -> MemoryManager:
         try:
             _memory_manager = cls.from_config(backend_config, mode=cfg.mode, **host_hooks)
         except Exception as error:
-            _failed_build = (time.monotonic(), settings, error)
+            if not _ends_a_run(error):
+                _failed_build = (time.monotonic(), settings, type(error))
             raise
         _failed_build = None
         _memory_judge_signature = _judging_config_signature(cfg)

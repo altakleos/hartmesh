@@ -83,7 +83,8 @@ and the log names the error's class. A person's and a synth's memory pages
 answer 503, clearing answers 500, and the memory tools say that the memory
 could not be read. A failed build is tried again 30 seconds later at the
 earliest, or at once when the memory settings change, so callers do not each
-wait for the service's time limit.
+wait for the service's time limit. An operating system or database error at the
+build is not kept: the next call tries again.
 
 Two cases differ: a build that fails with an operating system or database error
 still ends a person's run in an error, and under `failure_policy.read:

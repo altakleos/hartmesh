@@ -472,8 +472,10 @@ cannot be built, `reach` gives a finished run nothing to hand over to,
 `of_person` and `of_instance` raise `MemoryReadError` and every memory tool
 answers with that text; errors of a built backend pass as they are. A failed
 build is raised again, without a new attempt, for `manager._BUILD_RETRY_SECONDS`
-while the settings stay the same. Honcho answers an unknown workspace or peer
-with an empty representation, so every 404 is a failure.
+(30, the pause between two attempts) while the settings stay the same; one that
+could end a run (operating system, database or `MemoryManagerError`) is not
+kept. Honcho answers an unknown workspace or peer with an empty representation,
+so every 404 is a failure.
 Backends declare their policy through `read_failures_are_fatal_for_config()`.
 `DynamicContextMiddleware` preserves that policy at its injection timeout.
 Policy methods must use only in-memory config. The non-loading lookup returns
