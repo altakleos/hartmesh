@@ -17,8 +17,9 @@ its files in path order, so a failure caused by an earlier file repeats. A liste
 file (below) runs while the other K-1 processes' cores stand idle, so with
 `--file-workers` the cuts weigh it K times over.
 
-The plan is made from the paths and `--ignore` options the run was given, so two
-runs agree only when those are the same. A file named on the command line is
+The plan is made from the paths and `--ignore` options the run was given, and from
+whether it names `--file-workers` (the weighing above), so two runs agree only
+when those are the same. A file named on the command line is
 collected by every shard: pytest does not ask about paths it was given.
 
 tests/alone_files.txt lists files that fail beside busy neighbours, for example
@@ -96,7 +97,8 @@ def file_weights(files: Iterable[str], durations: Mapping[str, float]) -> dict[s
         if path in known:
             known[path] += float(seconds)
             recorded.add(path)
-    mean = sum(known[path] for path in recorded) / len(recorded) if recorded else 1.0
+    # Summed in path order: each process derives the deal itself, and a set's order differs between them.
+    mean = sum(known[path] for path in sorted(recorded)) / len(recorded) if recorded else 1.0
     return {path: known[path] if path in recorded else mean for path in files}
 
 

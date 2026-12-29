@@ -65,7 +65,7 @@ def run_make(project: Path, *args: str, fail_group: str = "", parallel: bool = T
     }
     # Make exports command-line variables to pytest. This copied project must
     # exercise its own defaults, not the outer test runner's shard/job settings.
-    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "TEST_WORKERS", "TEST_OUTPUT", "SPLITS", "GROUP", "DURATIONS_FILE"):
+    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "TEST_WORKERS", "TEST_OUTPUT", "SPLITS", "GROUP", "WORKER", "DURATIONS_FILE"):
         env.pop(name, None)
     return subprocess.run([MAKE, *args], cwd=project, env=env, capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
 
@@ -88,6 +88,14 @@ def test_make_test_runs_all_four_shards_and_reports_any_failure(test_project: Pa
         assert "tests/support/shard_workers.py" not in args
         assert "--splits" not in args and "--group" not in args
         assert "--store-durations" not in args
+
+
+def test_make_test_runs_whole_shards_even_when_one_process_is_named(test_project: Path) -> None:
+    result = run_make(test_project, "test", "WORKER=1")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    for group in range(1, 5):
+        assert "--file-worker" not in json.loads((test_project / f"{group}.started").read_text(encoding="utf-8"))
 
 
 def test_ci_can_still_run_one_shard(test_project: Path) -> None:
