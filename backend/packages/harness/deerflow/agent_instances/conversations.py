@@ -475,25 +475,32 @@ class AgentConversations:
 
     @staticmethod
     async def _words_of(session, instance_id, work_id):
-        """From when an assignment's words are, and ``launch`` for a timed one; None where it is not the synth's.
+        """From when an assignment's words are, and how it began; None where it is not the synth's.
 
-        A timed assignment keeps the words its task had when it was made. Should
-        the task's have changed since, from when its own are is no longer told
-        anywhere, and it counts from the day the task was made.
+        One handed on keeps where the conversation it came from began. A timed one
+        is a ``launch``: it keeps the words its task had when it was made, the
+        prompt and "done when". Should one of the task's have changed since, from
+        when its own are is no longer told anywhere, and they count from the day
+        the task was made.
         """
         from deerflow.persistence.agent_instances.work import AgentWorkRow
         from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
         from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
         work, piece, task = AgentWorkRow, ScheduledTaskPieceRow, ScheduledTaskRow
-        query = select(work.created_at, piece.occurrence_id, task.prompt_changed_at, task.created_at).outerjoin(piece, piece.work_id == work.id).outerjoin(task, task.id == piece.task_id)
+        query = (
+            select(work.created_at, work.began_at, work.success_criteria, piece.occurrence_id, task.prompt_changed_at, task.done_when_changed_at, task.created_at)
+            .outerjoin(piece, piece.work_id == work.id)
+            .outerjoin(task, task.id == piece.task_id)
+        )
         found = (await session.execute(query.where(work.id == work_id, work.instance_id == instance_id))).one_or_none()
         if found is None:
             return None
-        made, occurrence_id, changed, task_made = (beginning_of(None, value) if isinstance(value, datetime) else value for value in found)
+        made, handed_on, done_when, occurrence_id, *changed, task_made = (beginning_of(None, value) if isinstance(value, datetime) else value for value in found)
         if occurrence_id is None:
-            return made, None
-        return (changed if changed is not None and changed <= made else task_made or made), "launch"
+            return (made, None) if handed_on is None else (handed_on, "branch")
+        carried = changed if done_when else changed[:1]
+        return min(moment if moment is not None and moment <= made else task_made or made for moment in carried), "launch"
 
     @staticmethod
     async def _nobody_elses(session, thread_id, user_id) -> bool:

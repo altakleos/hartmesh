@@ -24,11 +24,11 @@ OLD = datetime(1970, 1, 1, tzinfo=UTC)
 
 @dataclass(frozen=True)
 class Beginning:
-    """What a new conversation is started as: ``branch``, ``side_chat`` or ``launch``.
+    """What a new conversation is started as: ``branch``, ``side_chat``, ``launch`` or nothing.
 
-    It begins at ``at``, or where ``source`` began, or, for a conversation
-    continued from a shared copy, where the one ``publication`` was taken from did. the source of a branch or of a side chat
-    can't be found, the new conversation is old.
+    It begins at ``at``, or else where ``source`` began. One continued from a
+    shared copy begins where the conversation began that ``publication`` was taken
+    from. A source that can't be found makes the new conversation old.
     """
 
     kind: str | None

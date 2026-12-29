@@ -249,6 +249,8 @@ class TimedTasks:
                 value = value or None
             if value != getattr(row, column):
                 setattr(row, column, value)
+                if column == "done_when":
+                    task.done_when_changed_at = datetime.now(UTC)
                 words[key] = (value or "") if key == "success_criteria" else changes[key]
         return words
 

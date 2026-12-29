@@ -1,4 +1,4 @@
-"""Three columns: two empty ones for conversations, and for tasks the day they were made."""
+"""Empty columns, and for tasks the day their prompt was written."""
 
 import pytest
 from alembic import command
@@ -10,7 +10,9 @@ from deerflow.persistence.base import Base
 
 PREVIOUS = "0102_conversations_begun_alone"
 REVISION = "0103_where_conversations_begin"
-THREADS, TASKS = "threads_meta", "scheduled_tasks"
+THREADS, TASKS, WORK = "threads_meta", "scheduled_tasks", "agent_work"
+MOMENTS = ("goal_changed_at", "stop_condition_changed_at", "done_when_changed_at", "standing_notes_since")
+ADDED = ((THREADS, ("began_at", "began_as")), (TASKS, ("prompt_changed_at", *MOMENTS)), (WORK, ("began_at",)))
 
 
 @pytest.fixture(scope="module")
@@ -49,9 +51,9 @@ def test_the_upgrade_adds_the_columns_and_fills_the_tasks_from_the_day_they_were
     assert threads and tasks
     before.upgrade(REVISION)
     assert before.rows(THREADS) == [{**row, "began_at": None, "began_as": None} for row in threads]
-    assert before.rows(TASKS) == [{**row, "prompt_changed_at": row["created_at"]} for row in tasks]
+    assert before.rows(TASKS) == [{**row, **dict.fromkeys(MOMENTS), "prompt_changed_at": row["created_at"]} for row in tasks]
     after = before.contents()
-    others = {THREADS, TASKS, "alembic_version"}
+    others = {THREADS, TASKS, WORK, "alembic_version"}
     assert {table: rows for table, rows in after.items() if table not in others} == {table: rows for table, rows in earlier.items() if table not in others}
 
     command.stamp(before.config, PREVIOUS)
@@ -63,7 +65,7 @@ def test_a_fresh_database_has_the_same_columns(template, before):
     before.upgrade("head")
     fresh = template.blank()
     fresh.run(Base.metadata.create_all)
-    for table, added in ((THREADS, ("began_at", "began_as")), (TASKS, ("prompt_changed_at",))):
+    for table, added in ADDED:
         for column in added:
             assert _shape(fresh, table)[column] == _shape(before, table)[column]
 

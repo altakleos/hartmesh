@@ -27,7 +27,7 @@ _OWNERS = frozenset({"priority", "due_at", "review_required"})
 ANSWERS = frozenset({"human_response", "input", "decide"})
 HELD_BY = "held_by"
 # Whose an assignment is and what was opened of it is no part of its history.
-_ASIDE = frozenset({"open_to_everyone", "giver_id", "news_from", "opened_key", "opened_by"})
+_ASIDE = frozenset({"open_to_everyone", "giver_id", "news_from", "opened_key", "opened_by", "began_at"})
 
 
 def _date(value):

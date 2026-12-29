@@ -372,7 +372,7 @@ async def _ensure_thread_metadata_locked(
             if unscoped.get("user_id") != owner_user_id:
                 await run_capture_io(lambda: thread_store.update_owner(record.thread_id, owner_user_id, user_id=None))
             existing = await run_capture_io(lambda: thread_store.get(record.thread_id))
-    changed = (getattr(run_ctx, "scheduled_task_runtime", None) or {}).get("prompt_changed_at")
+    changed = (getattr(run_ctx, "scheduled_task_runtime", None) or {}).get("texts_since")
     if existing is None:
         if require_existing_thread:
             raise LookupError(f"Thread {record.thread_id} was deleted during run admission")
@@ -4383,7 +4383,7 @@ async def launch_scheduled_thread_run(
     origin: dict[str, Any] | None = None,
     title: str | None = None,
     scheduled_launch_claim: ScheduledLaunchClaim | None = None,
-    prompt_changed_at: str | None = None,
+    texts_since: str | None = None,
 ) -> dict[str, Any]:
     """Start one scheduled occurrence as an internal run.
 
@@ -4450,9 +4450,9 @@ async def launch_scheduled_thread_run(
         scheduled_task_runtime = {"task_id": task_id, "occurrence_id": scheduled_task_run_id, "user_id": owner_user_id}
         if (metadata or {}).get("scheduled_context_mode") == "fresh_thread_per_run" and isinstance((metadata or {}).get("scheduled_goal_objective"), str):
             scheduled_task_runtime["goal_objective"] = metadata["scheduled_goal_objective"]
-        if prompt_changed_at is not None:
+        if texts_since is not None:
             # A conversation this launch makes begins there, not now.
-            scheduled_task_runtime["prompt_changed_at"] = prompt_changed_at
+            scheduled_task_runtime["texts_since"] = texts_since
     idempotency_key = f"scheduled-task:{scheduled_task_run_id}" if isinstance(scheduled_task_run_id, str) else None
     # Non-HTTP entry point: the lifespan scheduler calls this with a synthetic
     # request, so TraceMiddleware never runs. The scope is opened per launch,

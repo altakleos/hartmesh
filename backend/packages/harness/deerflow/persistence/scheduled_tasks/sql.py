@@ -28,6 +28,7 @@ from deerflow.persistence.scheduled_tasks.model import (
     SYNTH_CONTEXT_MODE,
     TERMINAL_RUN_STATUSES,
     TERMINAL_TASK_STATUSES,
+    TEXT_MOMENTS,
     ScheduledTaskRow,
     occurrence_is_of,
     shown_to,
@@ -141,7 +142,7 @@ def _lease_is_alive(lease_expires_at: datetime | None, *, now: datetime, grace_s
 
 # Task columns that ``_row_to_dict`` serializes as ISO strings and that every
 # write path must coerce back (``_coerce_datetime``) before binding.
-_TIMESTAMP_KEYS = frozenset({"created_at", "updated_at", "next_run_at", "last_run_at", "lease_expires_at", "end_at", "prompt_changed_at"})
+_TIMESTAMP_KEYS = frozenset({"created_at", "updated_at", "next_run_at", "last_run_at", "lease_expires_at", "end_at", *TEXT_MOMENTS})
 
 
 def _coerce_datetime(value: datetime | str | None) -> datetime | None:
@@ -546,6 +547,8 @@ class ScheduledTaskRepository:
             own_name = bool(updates["title"])
         if not own_name:
             updates["title"] = task_name(updates.get("prompt", row.prompt)) or row.title
+        if done_when != kept:
+            row.done_when_changed_at = datetime.now(UTC)
         if details is not None:
             details.own_name, details.done_when = own_name, done_when
         elif not own_name or done_when is not None:
@@ -564,8 +567,8 @@ class ScheduledTaskRepository:
     ) -> dict[str, Any] | None:
         if updates.get("goal_objective") is not None:
             normalize_goal_objective(updates["goal_objective"])
-        # The row sets it from the prompt; nothing else does.
-        updates = {key: value for key, value in updates.items() if key != "prompt_changed_at"}
+        # They follow the texts; no caller says them.
+        updates = {key: value for key, value in updates.items() if key not in TEXT_MOMENTS}
         async with self._sf() as session:
             quota_transition = updates.get("status") in ACTIVE_TASK_STATUSES
             on = None

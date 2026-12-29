@@ -402,3 +402,120 @@ async def test_what_a_scheduled_run_reads_of_the_one_before_is_recorded_in_its_o
     assert json.loads(await given.conversation_reader(thread_id=earlier))["status"] == "ok"
 
     assert (await row(thread_id)).began_at == LONG_AGO
+
+
+# ── Every text that a launch carries has its age ──────────────────────────
+
+# The task's column for a text, the moment kept beside it, and a text.
+CARRIED = (
+    ("goal_objective", "goal_changed_at", "Every page is current"),
+    ("stop_condition", "stop_condition_changed_at", "the list is empty"),
+    ("standing_notes", "standing_notes_since", ["Skip the archive"]),
+    ("done_when", "done_when_changed_at", "The list is sent"),
+)
+TEXTS = [text for text, _moment, _words in CARRIED]
+
+
+async def change(task, **updates):
+    assert await ScheduledTaskRepository(get_session_factory()).update(task, user_id=ANN, updates=updates)
+
+
+async def write(task, text, words):
+    """The text, written as the product writes it."""
+    tasks = ScheduledTaskRepository(get_session_factory())
+    if text == "standing_notes":
+        for note in words:
+            assert await tasks.append_standing_note(task, user_id=ANN, note=note)
+    else:
+        await change(task, **{text: words})
+
+
+async def moved(task, **columns):
+    async with get_session_factory()() as session, session.begin():
+        await session.execute(update(ScheduledTaskRow).where(ScheduledTaskRow.id == task).values(**columns))
+
+
+@pytest.mark.parametrize(("text", "moment", "words"), CARRIED, ids=TEXTS)
+async def test_a_launch_begins_with_the_oldest_text_that_it_carries(store, text, moment, words):
+    await task_of("weekly")
+    await write("weekly", text, words)
+    await moved("weekly", **{moment: LONG_AGO})
+
+    thread_id, _ = await dispatch(store, "weekly")
+
+    found = await row(thread_id)
+    assert (found.began_at, found.began_as) == (LONG_AGO, "launch")
+
+
+@pytest.mark.parametrize(("text", "moment", "words"), CARRIED, ids=TEXTS)
+async def test_the_text_of_an_existing_task_counts_from_when_the_task_was_made(store, text, moment, words):
+    await task_of("weekly")
+    await write("weekly", text, words)
+    # As the upgrade leaves it: no moment beside the text, and the prompt changed since.
+    await moved("weekly", created_at=LONG_AGO, **{moment: None})
+
+    thread_id, _ = await dispatch(store, "weekly")
+
+    assert (await row(thread_id)).began_at == LONG_AGO
+
+
+@pytest.mark.parametrize(("text", "moment", "words"), CARRIED, ids=TEXTS)
+async def test_a_text_added_later_counts_from_then(store, text, moment, words):
+    await task_of("weekly", created_at=LONG_AGO)
+    before = datetime.now(UTC)
+    await write("weekly", text, words)
+
+    thread_id, _ = await dispatch(store, "weekly")
+
+    assert (await row(thread_id)).began_at >= before - timedelta(minutes=5)
+    assert (await row(thread_id)).began_at != LONG_AGO
+
+
+@pytest.mark.parametrize(("text", "moment", "words"), [case for case in CARRIED if case[0] != "standing_notes"], ids=[text for text in TEXTS if text != "standing_notes"])
+async def test_a_text_that_was_taken_away_does_not_count(store, text, moment, words):
+    await task_of("weekly")
+    await write("weekly", text, words)
+    await change("weekly", **{text: None})
+    await moved("weekly", **{moment: LONG_AGO})
+
+    thread_id, _ = await dispatch(store, "weekly")
+
+    assert (await row(thread_id)).began_at > LONG_AGO
+
+
+@pytest.mark.parametrize(("text", "moment", "words"), CARRIED, ids=TEXTS)
+async def test_saving_a_text_unchanged_is_no_change_and_no_client_moves_its_moment(store, text, moment, words):
+    await task_of("weekly")
+    await write("weekly", text, words)
+    await moved("weekly", **{moment: LONG_AGO})
+
+    if text != "standing_notes":
+        await change("weekly", **{text: words})
+    await change("weekly", **{moment: datetime.now(UTC)})
+    await change("weekly", **{moment: None})
+
+    async with get_session_factory()() as session:
+        found = getattr(await session.get(ScheduledTaskRow, "weekly"), moment)
+    assert found.replace(tzinfo=UTC) == LONG_AGO
+
+
+async def test_a_later_note_leaves_the_notes_as_old_as_the_first_one(store):
+    await task_of("weekly")
+    await write("weekly", "standing_notes", ["Skip the archive"])
+    await moved("weekly", standing_notes_since=LONG_AGO)
+    await write("weekly", "standing_notes", ["And the drafts"])
+
+    thread_id, _ = await dispatch(store, "weekly")
+
+    assert (await row(thread_id)).began_at == LONG_AGO
+
+
+async def test_a_task_in_an_existing_chat_brings_the_age_of_its_oldest_text(store):
+    await made(store, "chat")
+    await task_of("weekly", context_mode="reuse_thread", thread_id="chat")
+    await write("weekly", "standing_notes", ["Skip the archive"])
+    await moved("weekly", standing_notes_since=LONG_AGO)
+
+    await dispatch(store, "weekly")
+
+    assert (await row("chat")).began_at == LONG_AGO

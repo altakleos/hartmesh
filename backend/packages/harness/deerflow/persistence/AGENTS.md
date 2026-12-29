@@ -129,10 +129,13 @@ into a conversation records it in the same transaction, or before the text is gi
   question carries the parent's words;
 - `read_conversation` and the attachment tools: the earlier of the two
   (`take_beginning_of`); unwritten, nothing is given;
-- a launch that makes its conversation and a synth's timed assignment:
-  `scheduled_tasks.prompt_changed_at`, set when `prompt` differs (empty: the task's
-  `created_at`); a task in an existing chat moves it back to that; any other
-  assignment: when it was made;
+- a scheduled launch: the oldest of the texts it carries (prompt, goal, stop rule,
+  "done when", standing notes), each since its `scheduled_tasks` moment (empty: the
+  task's `created_at`; unchanged saves keep it; no caller sets one). A new
+  conversation is a `launch` there; an existing chat moves back to it;
+- a synth's assignment: when it was made; a timed one, its prompt and "done when"
+  as above; one handed on (`derive`): `branch`, where the source conversation
+  began, kept in `agent_work.began_at` in that transaction;
 - a row written for a conversation that was there before it: `EARLIER` (1970). Every
   `create` of a row must say which it is.
 

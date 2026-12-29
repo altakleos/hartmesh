@@ -1,10 +1,11 @@
-"""Keep where a conversation begins, and when a task's prompt last changed.
+"""Keep where a conversation begins, and since when a task's texts are what they are.
 
 `0103_where_conversations_begin` follows `0102_conversations_begun_alone`.
 ``threads_meta.began_at`` and ``began_as`` start empty: an existing conversation
 began when its row was made. ``scheduled_tasks.prompt_changed_at`` is filled with
-the day each task was made, in one statement. Downgrade drops the three columns;
-nothing else is touched.
+the day each task was made, in one statement; the moments beside its other texts
+and ``agent_work.began_at`` start empty, which says the same. Downgrade drops the
+columns; nothing else is touched.
 """
 
 import sqlalchemy as sa
@@ -21,6 +22,11 @@ _COLUMNS = (
     ("threads_meta", "began_at", sa.DateTime(timezone=True)),
     ("threads_meta", "began_as", sa.String(16)),
     ("scheduled_tasks", "prompt_changed_at", sa.DateTime(timezone=True)),
+    ("scheduled_tasks", "goal_changed_at", sa.DateTime(timezone=True)),
+    ("scheduled_tasks", "stop_condition_changed_at", sa.DateTime(timezone=True)),
+    ("scheduled_tasks", "done_when_changed_at", sa.DateTime(timezone=True)),
+    ("scheduled_tasks", "standing_notes_since", sa.DateTime(timezone=True)),
+    ("agent_work", "began_at", sa.DateTime(timezone=True)),
 )
 
 
