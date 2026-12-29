@@ -305,11 +305,14 @@ def read_items(session: Session, memory: Memory, ids: Collection[str] | None = N
     return [item for _n, item in _found(session, memory, None if ids is None else set(ids), whole=whole)]
 
 
-def read_rows(session: Session, memory: Memory, *, whole: bool = False) -> Sequence[Any]:
-    """The first half of ``read_items``, for a caller whose session is on an event loop. ``items_of`` is the slow half, for a thread."""
+def read_rows(session: Session, memory: Memory, *, whole: bool = False, also: Sequence[Any] = ()) -> Sequence[Any]:
+    """The first half of ``read_items``, for a caller whose session is on an event loop. ``items_of`` is the slow half, for a thread.
+
+    *also*: further columns, which the caller takes from the rows itself.
+    """
     as_text = (MemoryItemRow.data, MemoryItemRow.earlier)
     kept = (cast(column, Text).label(column.key) if any(column is json_column for json_column in as_text) else column for column in (_WHOLE if whole else _KEPT))
-    return session.execute(select(*kept).where(where(memory)).order_by(MemoryItemRow.n)).all()
+    return session.execute(select(*kept, *also).where(where(memory)).order_by(MemoryItemRow.n)).all()
 
 
 def items_of(rows: Sequence[Any], *, whole: bool = False) -> list[dict[str, Any]]:
@@ -414,7 +417,18 @@ def _settled(item: dict[str, Any], scope: dict[str, str | None]) -> bool:
     return item.get("scope") == scope and bool(item.get("createdAt") and item.get("updatedAt")) and isinstance(title, str) and title == title.strip() != ""
 
 
-def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scope: dict[str, str | None], expected_revision: int, rebase: bool = False, take_by_hand: bool = False, imported: Origin | None = None) -> list[dict[str, Any]]:
+def apply_changes(
+    session: Session,
+    held: Held,
+    changes: dict[str, Any],
+    *,
+    scope: dict[str, str | None],
+    expected_revision: int,
+    rebase: bool = False,
+    take_by_hand: bool = False,
+    imported: Origin | None = None,
+    learned: Mapping[str, Origin] = MappingProxyType({}),
+) -> list[dict[str, Any]]:
     """Store a change set of the memory contract: one item, or a whole changed memory.
 
     Only the rows that differ are written, and then the memory's revision; if none
@@ -429,7 +443,8 @@ def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scop
 
     The ``HOST_FIELDS`` count for nothing either; an item that is there keeps its own.
     Only an import, which *imported* says who made and when, takes the old texts of its
-    file. Its items come from it and are held from then on.
+    file. Its items come from it and are held from then on. *learned* says of new items by
+    their id where the host found that a conversation says them; what a person said holds.
     """
     from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryFactRevisionConflict, MemoryManifestRevisionConflict, _normalize_fact
 
@@ -487,6 +502,8 @@ def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scop
         elif existing is not None and same_text(item["content"]) != same_text(existing["content"]):
             # Nobody said where the other text comes from: its ``source`` is all there is.
             host = {name: value for name, value in host.items() if name not in ("origin", "origins")}
+        elif existing is None and (origin := learned.get(key)) is not None:
+            host = _from_there(origin, held, learned=True)
         if existing is None:
             new.append({**held.memory._asdict(), **_columns(item, at, host)})
         elif item != existing or not as_before:
@@ -501,6 +518,13 @@ def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scop
     if going or other or new:
         _changed(session, held.row, at)
     return stored
+
+
+def review_again(session: Session, memory: Memory, when: Mapping[str, datetime]) -> None:
+    """Note when each of these items is up for review again. No revision changes, since no reader is shown it."""
+    row = MemoryItemRow
+    for at in sorted(set(when.values())):
+        session.execute(update(row).where(where(memory), row.id.in_([id_ for id_, its in when.items() if its == at])).values(review_at=at).execution_options(synchronize_session=False))
 
 
 # --- one item ------------------------------------------------------------------------------
@@ -526,6 +550,11 @@ def _newer(origin: Origin, than: Mapping[str, Any]) -> bool:
 def _holds(origin: Origin, learned: bool) -> bool:
     """Whether learning may change a text from there only for a person's later message."""
     return not learned or origin.kind == PERSON
+
+
+def _from_there(origin: Origin, held: Held, *, learned: bool) -> dict[str, Any]:
+    """What the host keeps of a new item: where it comes from, and since when it is held."""
+    return {"origin": _told(origin, held), **({"heldSince": origin.at} if _holds(origin, learned) else {})}
 
 
 def _held_against(whole: Mapping[str, Any], origin: Origin, *, restates: bool = False) -> bool:
@@ -666,7 +695,7 @@ def add_item(
         "source": _source_of(origin, learned),
         **({BY_HAND: True} if origin.kind == HAND else {}),
     }
-    host = {"origin": _told(origin, held), **({"heldSince": origin.at} if _holds(origin, learned) else {})}
+    host = _from_there(origin, held, learned=learned)
     _store_one(session, held, None, item, host, scope=scope, at=at)
     room = make_room(session, held, limit, new=[item_id], notes=notes) if limit is not None else Room((), 0)
     if room.without:

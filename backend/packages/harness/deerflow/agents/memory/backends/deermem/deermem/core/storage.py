@@ -622,6 +622,9 @@ class MemoryStorage(abc.ABC):
     # True for a storage that stores single items, knows for whom it is bound, and gives
     # only what that reader may see. It then has ``shown`` (the whole memory), ``as_shown``
     # (one item it loaded), ``add_item``, ``change_item``, ``remove_item`` and ``read_item``.
+    # For the learning step (``learn.py``) it has ``items_to_learn``, and ``apply_changes``
+    # takes ``learned`` (where each new item comes from) and ``reviewed`` (when each item
+    # that was reviewed is up for review again).
     keeps_items: bool = False
 
     def before_extraction(self, user_id: str | None = None) -> None:
