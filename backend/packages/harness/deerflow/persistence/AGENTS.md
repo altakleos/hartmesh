@@ -139,6 +139,12 @@ into a conversation records it in the same transaction, or before the text is gi
   Empty or the task's `created_at`: it came with the task, so it is no newer than the
   task or the conversation in `origin_thread_id`. A new conversation is a `launch`
   there; an existing chat moves back to it;
+- words that reach somewhere else keep their age: a chat that is shown a task's texts
+  takes it; a new task or assignment naming its source (`words_from`: a copy, a
+  synth's suggestion) keeps it for texts that are the source's, compared by the
+  host, trimmed (named `unaltered` and not shown to be: 1970); unaltered words
+  that a web chat proposed take that chat's (`thread_id`, if the person reads it),
+  as does an assignment confirmed in a chat app (`words_began`);
 - a synth's assignment: when it was made; a timed one, its prompt and "done when"
   as above; one handed on (`derive`): `branch`, where the source conversation
   began, kept in `agent_work.began_at` in that transaction;

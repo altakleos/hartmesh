@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal, TypedDict
 from pydantic import AfterValidator, ConfigDict, Field, StrictBool, model_validator
 
 from deerflow.agent_instances.task_name import task_name
-from deerflow.agent_instances.work_contract import DelegateWork, FinishLine, Key, Revision, Statement, StrictModel, WorkSource
+from deerflow.agent_instances.work_contract import DelegateWork, FinishLine, Key, Revision, Statement, StrictModel, WordsFrom, WorkSource
 from deerflow.persistence.user.directory import clean_display_name
 
 # Why an act on a synth's task, or going on with one of its pieces, is refused.
@@ -131,6 +131,7 @@ class MakeTask(TaskAct):
     open_to_everyone: StrictBool = False
     # Null names the task after its words.
     name: Name | None = None
+    words_from: WordsFrom | None = None
     schedule_type: ScheduleType
     schedule_spec: Times
     timezone: str = Field(min_length=1, max_length=64)

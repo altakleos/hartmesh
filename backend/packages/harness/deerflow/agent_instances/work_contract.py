@@ -118,11 +118,31 @@ class ConversationFiles(StrictModel):
         return [WorkSource.relative_path(path) for path in value]
 
 
+class WordsFrom(StrictModel):
+    """Where a new task's words were taken from: a task, an assignment or a conversation."""
+
+    task_id: str | None = Field(default=None, min_length=1, max_length=64)
+    work_id: Key | None = None
+    # The conversation in which the words were proposed.
+    thread_id: str | None = Field(default=None, min_length=1, max_length=64)
+    # The words are the synth's suggestion on the assignment in ``work_id``.
+    suggestion: StrictBool = False
+    # Which texts are sent as they were there.
+    unaltered: list[Literal["words", "done"]] = Field(default_factory=list, max_length=2)
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if sum(named is not None for named in (self.task_id, self.work_id, self.thread_id)) != 1 or self.suggestion and self.work_id is None:
+            raise ValueError("Name one source for the words")
+        return self
+
+
 class DelegateWork(AssignmentFields):
     operation_id: Key
     objective: Statement
     success_criteria: FinishLine
     conversation_files: ConversationFiles | None = None
+    words_from: WordsFrom | None = None
 
     @model_validator(mode="after")
     def bounded_sources(self):
