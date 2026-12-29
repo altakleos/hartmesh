@@ -3771,7 +3771,8 @@ class RunManager:
 
         def ended(task: asyncio.Task) -> None:
             self._releases.discard(task)
-            if not task.cancelled() and (error := task.exception()) is not None:
+            # Also takes the error, so that none is reported as never retrieved.
+            if not task.cancelled() and (error := task.exception()) is not None and not self._shutting_down.is_set():
                 logger.warning("A thread operation release ended with %s", type(error).__name__)
 
         task = asyncio.ensure_future(release)
@@ -4964,14 +4965,13 @@ class RunManager:
                 raise result
 
     async def _end_releases(self, deadline: float) -> None:
-        """Give releases under way the rest of the shutdown budget, then cancel them.
+        """Give releases under way the rest of the shutdown budget.
 
-        A cancelled one is not awaited; its row is left to orphan reconciliation.
+        One still under way is left running, not cancelled: closing a locked SQLite
+        connection that is cancelled here and again by the closing loop never ends.
         """
         if self._releases:
-            _, pending = await asyncio.wait(set(self._releases), timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
-            for task in pending:
-                task.cancel()
+            await asyncio.wait(set(self._releases), timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
 
     async def resolve_shutdown_interrupt(self, record: RunRecord, *, bound_batch: bool = False) -> None:
         """Close the read-to-signal gap only once a worker starts cancellation.

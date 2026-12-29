@@ -8,6 +8,9 @@ refuses is the reservation the making holds in it.
 """
 
 import asyncio
+import os
+import subprocess
+import sys
 from itertools import count
 
 import pytest
@@ -244,7 +247,7 @@ async def released_at_last(stored, go):
 
 @pytest.mark.asyncio
 async def test_a_request_cancelled_before_the_release_does_not_wait_for_a_stuck_database(stored, monkeypatch):
-    """With the limit as it is."""
+    """The only case that waits out the real limit, so one that grows fails here."""
     reached, go = stuck(monkeypatch, stored.app.state.run_store, "delete_thread_operation")
     inside = asyncio.Event()
 
@@ -363,7 +366,7 @@ async def test_an_admission_queued_behind_a_cancelled_one_is_not_refused(stored,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("answers", [True, False], ids=["the database answers", "it does not"])
-async def test_shutdown_ends_a_release_that_was_left_running(stored, monkeypatch, short_limit, answers):
+async def test_shutdown_waits_its_time_for_a_release_that_was_left_running(stored, monkeypatch, short_limit, answers):
     manager = stored.app.state.run_manager
     reached, go = stuck(monkeypatch, stored.app.state.run_store, "delete_thread_operation")
     task = reserve(stored)
@@ -376,10 +379,10 @@ async def test_shutdown_ends_a_release_that_was_left_running(stored, monkeypatch
         asyncio.get_running_loop().call_later(0.05, go.set)
     async with asyncio.timeout(20):
         await manager.shutdown(timeout=10 if answers else 0.05)
-    if not answers:
-        await until(lambda: all(release.done() for release in left))
-    assert all(release.done() for release in left)
-    assert await held(stored, "source", "made") == (not answers, False)
+    assert all(release.done() for release in left) is answers
+    assert not any(release.cancelling() for release in left)
+    go.set()
+    await until(lambda: all(release.done() for release in left))
 
 
 @pytest.mark.asyncio
@@ -405,3 +408,52 @@ async def test_a_late_release_forgets_nothing_that_failed_after_it(stored, monke
     assert manager._pending_operation_releases == {"source": owed}
     monkeypatch.setattr(store, "delete_thread_operation", remove)
     await released_at_last(stored, go)
+
+
+SHUTDOWN_WITH_A_LOCKED_FILE = """
+import asyncio, logging, sqlite3, sys
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunRow
+from deerflow.persistence.run.sql import RunRepository
+from deerflow.runtime import RunManager, ThreadOperationKind
+from deerflow.runtime.runs import manager as manager_module
+
+logging.basicConfig(level=logging.ERROR)
+manager_module._CANCELLED_RELEASE_SECONDS = 0.1
+
+
+async def main():
+    engine = create_async_engine(f"sqlite+aiosqlite:///{sys.argv[1]}", connect_args={"timeout": 2})
+    tables = [RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]
+    async with engine.begin() as connection:
+        await connection.run_sync(lambda c: RunRow.metadata.create_all(c, tables=tables))
+    manager = RunManager(store=RunRepository(async_sessionmaker(engine, expire_on_commit=False)))
+    inside = asyncio.Event()
+
+    async def use():
+        async with manager.reserve_thread_operation("thread", kind=ThreadOperationKind.branch, user_id="bob"):
+            inside.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(use())
+    await inside.wait()
+    # Another writer holds the file from here until the process is gone.
+    writer = sqlite3.connect(sys.argv[1], isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    task.cancel()
+    await asyncio.wait({task})
+    await manager.shutdown(timeout=0.1)
+    await engine.dispose()
+    assert manager._releases, "the release was over before the loop closed"
+
+
+asyncio.run(main())
+print("the loop ended")
+"""
+
+
+def test_the_process_ends_when_another_writer_holds_a_sqlite_file_through_shutdown(tmp_path):
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    done = subprocess.run([sys.executable, "-c", SHUTDOWN_WITH_A_LOCKED_FILE, str(tmp_path / "runs.sqlite")], env=env, capture_output=True, text=True, timeout=90)
+    assert (done.returncode, done.stdout) == (0, "the loop ended\n"), done.stderr
+    assert "Task was destroyed" not in done.stderr and "never retrieved" not in done.stderr and "Traceback" not in done.stderr, done.stderr
