@@ -33,6 +33,7 @@ from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage, MemoryStorageCorruption, handed_over_at, normalize_memory_data
+from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.agents.memory.removals import class_takes_names, takes_names
 from deerflow.persistence import memory_items, memory_uses
 from deerflow.persistence.agent_instances import memory_marks
@@ -51,6 +52,8 @@ MAX_MARK_CHARS = 1024  # a message's id, which its sender can choose
 _USE_NOTED_WITHIN = 60
 # How many facts of one change the host's loop works on before it serves others.
 _AT_ONCE = 200
+# How many texts a search reads with one statement.
+_SEARCHED_AT_ONCE = 1000
 _replacement = ContextVar("instance_memory_replacement", default=None)
 
 # The owner's routes wait here for the host's loop. To answer, the loop can need
@@ -416,6 +419,44 @@ class SqlMemoryStorage(MemoryStorage):
         self._scope_args(agent_name, user_id)
         found = self._call(write=False, operation=lambda session, held: memory_items.read_items(session, held.memory, memory_items.findable(item_id), whole=True))
         return self.as_shown(found[0]) if found else None
+
+    def page(self, *, before, search, limit, agent_name=None, user_id=None):
+        """A page of the items, the newest first, as this reader may see them."""
+        self._scope_args(agent_name, user_id)
+        most, query = self._config.max_facts, searched(search)
+        found, after, counts, rows = 0, None, None, []
+        if query:
+            listed = self._listed()
+            counts = (len(listed), sum(row.expires_at is None for row in listed), sum(row.expires_at is None and row.by_hand for row in listed))
+            page, found, after = cut((Entry(row.made_at, row.n, row.id, row.text) for row in listed), before=before, query=query, limit=limit)
+            if page:
+                numbers = [entry.order for entry in page]
+                rows = self._call(write=False, operation=lambda session, held: memory_items.rows_numbered(session, held.memory, numbers))
+        else:
+
+            def read(session, held):
+                return memory_items.page_counts(session, held.memory), memory_items.page_rows(session, held.memory, before=before, limit=limit + 1)
+
+            counts, rows = self._call(write=False, operation=read)
+            found, more, rows = counts[0], len(rows) > limit, rows[:limit]
+            after = mark_of(rows[-1].made_at, rows[-1].id) if more else None
+        total, lasting, typed = counts
+        items = [self.as_shown(item) for item in memory_items.items_of(rows, whole=True)]
+        return MemoryPage(items=items, found=found, total=total, limit=most, full=lasting >= most, only_by_hand=lasting >= most and typed == lasting, next=after)
+
+    def _listed(self):
+        """Every item's text and its place in the list. Read a slice at a time, so the loop serves others between two."""
+
+        async def read(session, held):
+            listed, after = [], None
+            while True:
+                part = await session.run_sync(memory_items.text_rows, held.memory, after=after, limit=_SEARCHED_AT_ONCE)
+                listed += part
+                if len(part) < _SEARCHED_AT_ONCE:
+                    return listed
+                after = part[-1]
+
+        return self._call(write=False, in_session=read)
 
     @property
     def _items_scope(self):

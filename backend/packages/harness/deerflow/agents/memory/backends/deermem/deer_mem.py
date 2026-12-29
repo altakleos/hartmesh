@@ -842,6 +842,20 @@ class DeerMem(MemoryManager):
         )
         return _compat_document(memory_data)
 
+    # A page. A storage without ``keeps_items`` has it cut from the whole memory.
+    @property
+    def shows_items(self) -> bool:
+        return self._storage.keeps_items
+
+    @property
+    def item_limit(self) -> int | None:
+        return self._config.max_facts
+
+    def page(self, *, before=None, search=None, limit=100, agent_name=None, user_id=None):
+        if not self._storage.keeps_items:
+            return super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+        return self._items("page", before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+
     # One item. A storage without ``keeps_items`` has the operations above do it.
     def _items(self, operation: str, *args: Any, agent_name: str | None, user_id: str | None, **more: Any) -> Any:
         return _call_backend(lambda: getattr(self._storage, operation)(*args, agent_name=_resolve_agent_name(agent_name), user_id=user_id, **more))

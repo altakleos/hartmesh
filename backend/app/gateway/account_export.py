@@ -155,7 +155,7 @@ async def memory_export_document(user_id: str, *, agent_name: str | None = None)
         if exc.status_code == 501:
             return None
         raise
-    return memory_router.MemoryResponse(**memory_data).model_dump(mode="json", exclude_none=True)
+    return await asyncio.to_thread(lambda: memory_router.memory_response(memory_data).model_dump(mode="json", exclude_none=True))
 
 
 async def preferences_export_document(user_id: str) -> dict[str, Any] | None:

@@ -632,6 +632,8 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
         "change_item": lambda: storage.change_item("f", "Toner is in the attic", None, None, **scope),
         "remove_item": lambda: storage.remove_item("f", **scope),
         "read_item": lambda: storage.read_item("f", **scope),
+        "page": lambda: storage.page(before=None, search=None, limit=1, **scope),
+        "page of a search": lambda: storage.page(before=None, search="toner", limit=1, **scope),
         "get_fact_usage": lambda: storage.get_fact_usage(**scope),
         "record_capacity_eviction": lambda: storage.record_capacity_eviction(decision, max_facts=1, **scope),
     }
@@ -646,6 +648,12 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
             pytest.fail(name)
         in_any_epoch += [] if admit.call_args.kwargs["check_epoch"] else [name]
     assert shop.statements == 0 and in_any_epoch == ["clear_all"]
+    # Nor does the name of another memory reach one, whatever is done with items.
+    for scope in ({"agent_name": "analyst", "user_id": "ann"}, {"agent_name": "other", "user_id": "bob"}):
+        for name in ("add_item", "change_item", "remove_item", "read_item", "page", "page of a search", "get_fact_usage", "record_capacity_eviction"):
+            with pytest.raises(AgentDenied, match="cannot change the admitted instance scope"):
+                await asyncio.to_thread(operations[name])
+                pytest.fail(name)
 
 
 @pytest.mark.asyncio

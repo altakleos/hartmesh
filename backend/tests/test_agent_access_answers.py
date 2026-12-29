@@ -81,6 +81,8 @@ ROUTES = {
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
     "memory-export": ("GET", AGENT + "/memory/export", {}),
+    "memory-items": ("GET", AGENT + "/memory/items", {}),
+    "memory-item": ("GET", AGENT + "/memory/items/missing", {}),
     "works": ("GET", AGENT + "/work", {}),
     "work": ("GET", AGENT + f"/work/{WORK}", {}),
     "work-history": ("GET", AGENT + f"/work/{WORK}/history", {}),
@@ -504,6 +506,7 @@ def _recorded_routes():
             .replace("/sample-mail", "/{service_id}")
             .replace("/job/files/0", "/job/files/{number}")
             .replace("/facts/missing", "/facts/{fact_id}")
+            .replace("/items/missing", "/items/{fact_id}")
             .replace("/sharing/carol", "/sharing/{user_id}"),
         )
         for method, path, _ in ROUTES.values()
