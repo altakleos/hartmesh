@@ -279,6 +279,12 @@ def search_for_run(runtime: Runtime, query: str, limit: int = _MOST_RESULTS) -> 
 
 def _whose_in(runtime: Runtime, manager: MemoryManager) -> Callable[[dict[str, Any]], str | None]:
     """Says of a fact whose it is, or nothing where this run reads one memory."""
+    from deerflow.agent_instances.conversations import execution_of
+    from deerflow.agents.memory.manager import current_memory_execution
+
+    # Private synth hits already carry their source. Only a person's own run can read other agents.
+    if execution_of(runtime) is not None or current_memory_execution() is not None:
+        return lambda fact: None
     agent_name, user_id = _resolve_scope(runtime)
     # Only a backend that keeps items reads a person's other memories beside the run's own.
     several = getattr(manager, "shows_items", False) is True and any(memory.kind == OTHERS for memory in reach.readable(runtime, user_id=user_id, agent_name=agent_name))
