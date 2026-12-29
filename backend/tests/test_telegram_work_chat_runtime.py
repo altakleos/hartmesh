@@ -62,7 +62,7 @@ async def test_installed_list_detail_start_uses_original_sdk_controls_and_separa
     owner = await installed_work_runtime(e)
     e.acts = owner.host.acts
     await prepare_startable(e, monkeypatch)
-    e.clock.advance(1)  # The fresh record must precede the list's frozen horizon.
+    e.clock.advance_past(e.work["created_at"], seconds=1)  # The fresh record must precede the list's frozen horizon.
     try:
         assert await e.channel.handle_update(make_update(6111, account=e.link.chat_id, text="/work"))
         await e.channel._drain_ingress()

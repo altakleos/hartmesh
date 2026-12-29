@@ -319,6 +319,23 @@ test("a task that could not be started says why on its page", async () => {
   expect(screen.getByRole("button", { name: "Work on this" })).toBeTruthy();
 });
 
+test("a task made from a suggestion says whose words it holds", async () => {
+  server.work = work({
+    suggestion: { id: "s", statement: "Count the crates" },
+  });
+  await panel(`&work=${WORK}`);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "New task from this" }),
+  );
+  await form();
+  server.answers = [json({ work: work(), refused: null }, 201)];
+  press("Start");
+  await waitFor(() => expect(server.sent).toHaveLength(1));
+  expect(server.sent[0]!.body).toMatchObject({
+    words_from: { work_id: WORK, suggestion: true, unaltered: ["words"] },
+  });
+});
+
 test("a task without a time is changed in the same form", async () => {
   server.work = work();
   await panel(`&work=${WORK}&assignment=edit`);
@@ -444,6 +461,7 @@ test("a proposal in a conversation opens the form over it, filled in", async () 
   expect(server.sent[0]!.body).toMatchObject({
     conversation_files: { thread_id: "thread", paths: ["outputs/a.txt"] },
     success_criteria: "Report gaps",
+    words_from: { thread_id: "thread", unaltered: ["words", "done"] },
   });
   expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
   expect(screen.getByRole("link").getAttribute("href")).toContain(WORK);

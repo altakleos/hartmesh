@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -34,7 +34,7 @@ from deerflow.persistence.scheduled_tasks.model import (
     shown_to,
     task_shown_to,
 )
-from deerflow.persistence.thread_meta.beginning import conversation_began
+from deerflow.persistence.thread_meta.beginning import OLD, conversation_began, conversations_began
 from deerflow.persistence.user.access import SCHEDULE_HOLD, AccountIsOff, IdentityHoldRow, account_stays_on
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED, RUN_ERROR_INTERRUPTED
@@ -159,6 +159,36 @@ def written_with_the_task(moment: datetime | None, created_at: datetime) -> bool
     return moment is None or abs(_aware(moment) - _aware(created_at)) < timedelta(seconds=1)
 
 
+async def texts_since(repo: Any, task: Mapping[str, Any], done_when: str | None, began: Mapping[str, datetime] | None = None) -> datetime | None:
+    """The oldest of a task's texts, from the task as the repository gave it.
+
+    A text that came with the task is no newer than the task, nor than the
+    conversation that the task was made in. ``began`` holds the beginnings of
+    those conversations where a caller has read them for several tasks at once.
+    """
+    carried = (
+        ("prompt_changed_at", True),
+        ("goal_changed_at", task.get("goal_objective")),
+        ("stop_condition_changed_at", task.get("stop_condition")),
+        ("done_when_changed_at", done_when),
+        ("standing_notes_since", task.get("standing_notes")),
+    )
+    created = datetime.fromisoformat(task["created_at"]) if task.get("created_at") else None
+    moments, came_with_the_task = [], False
+    for key, words in carried:
+        if not words:
+            continue
+        moment = datetime.fromisoformat(task[key]) if task.get(key) else None
+        if created is not None and written_with_the_task(moment, created):
+            moment, came_with_the_task = created, True
+        if moment is not None:
+            moments.append(moment)
+    if came_with_the_task and task.get("origin_thread_id") is not None:
+        origin = task["origin_thread_id"]
+        moments.append(await repo.conversation_began(origin) if began is None else began.get(origin, OLD))
+    return min(moments) if moments else None
+
+
 def _coerce_datetime(value: datetime | str | None) -> datetime | None:
     """Convert serialized task timestamps back before binding DateTime fields."""
     if value is None or isinstance(value, datetime):
@@ -271,6 +301,7 @@ class ScheduledTaskRepository:
         details: NewTaskDetails | None = None,
         session: AsyncSession | None = None,
         written_in: str | None = None,
+        words_from: Any | None = None,
     ) -> dict[str, Any]:
         """Make a task, and ``details`` beside it in the same transaction.
 
@@ -280,7 +311,8 @@ class ScheduledTaskRepository:
         A synth's task (``SYNTH_CONTEXT_MODE``) always has details that name the synth.
 
         ``written_in`` is the conversation whose words the texts are; a task's own
-        form names none, and they count from now.
+        form names none, and they count from now. ``words_from`` (a ``WordsFrom``)
+        says where a form took its words from; unaltered ones keep their age.
         """
         for_synth = context_mode == SYNTH_CONTEXT_MODE
         if for_synth != (details is not None and details.instance_id is not None):
@@ -331,6 +363,13 @@ class ScheduledTaskRepository:
                 ("standing_notes_since", standing_notes),
             ):
                 setattr(row, moment, since if words else None)
+            if words_from is not None:
+                from deerflow.agent_instances.words_from import words_since
+
+                kept = await words_since(session, words_from, user_id, prompt, done_when)
+                for moment, older in zip(("prompt_changed_at", "done_when_changed_at"), kept, strict=True):
+                    if older is not None:
+                        setattr(row, moment, older)
             session.add(row)
             await session.flush()
             if details is not None:
@@ -1303,6 +1342,11 @@ class ScheduledTaskRepository:
         """When a task's conversation began; one without a row counts as old."""
         async with self._sf() as session:
             return await conversation_began(session, thread_id)
+
+    async def conversations_began(self, thread_ids: Collection[str]) -> dict[str, datetime]:
+        """``conversation_began`` for several tasks' conversations in one query."""
+        async with self._sf() as session:
+            return await conversations_began(session, thread_ids)
 
     async def append_standing_note(self, task_id: str, *, user_id: str, note: str, origin_thread_id: str | None = None, written_in: str | None = None) -> dict[str, Any] | None:
         """Append one standing note; ``origin_thread_id`` additionally scopes the task when given.

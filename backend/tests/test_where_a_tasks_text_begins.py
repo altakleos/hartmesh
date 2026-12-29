@@ -20,6 +20,7 @@ from app.gateway.routers import scheduled_tasks as routes
 from deerflow.agents.interaction_policy import RunInteractionMode, RunInteractionPolicy
 from deerflow.config.app_config import AppConfig
 from deerflow.persistence.engine import get_session_factory
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import TEXT_MOMENTS, ScheduledTaskRow
 from deerflow.persistence.thread_meta.beginning import OLD
@@ -58,7 +59,7 @@ def tool(store, monkeypatch):
         )
         answer = await capability.manage(action=action, request=fields)
         assert "error" not in answer, answer
-        return answer["task"]["task_id"] if "task_id" in answer.get("task", {}) else answer["task"]["id"]
+        return answer.get("task", {}).get("id")
 
     return manage
 
@@ -251,3 +252,54 @@ async def test_a_change_in_a_chat_takes_one_statement_more_than_one_in_the_form(
         sent[name] = asked.sent
 
     assert len(sent["chat"]) == len(sent["form"]) + 1
+
+
+# ── A conversation that reads a task's texts ──────────────────────────────
+
+
+@pytest.mark.parametrize("action", ["list", "pause"])
+async def test_a_chat_that_reads_a_tasks_texts_is_as_old_as_they_are(store, tool, action):
+    await made(store, "new")
+    await task_of("weekly", prompt_changed_at=LONG_AGO)
+    await moved("weekly", origin_thread_id="new")
+
+    await tool("new", action, **({} if action == "list" else {"task_id": "weekly"}))
+
+    assert (await row("new")).began_at == LONG_AGO
+
+
+async def test_a_chat_that_reads_no_older_text_stays_as_it_was(store, tool):
+    await made(store, "new")
+    before = (await row("new")).began_at
+    task = await created_in(tool, "new")
+
+    await tool("new", "list")
+
+    assert (await row("new")).began_at == before, task
+
+
+@pytest.mark.parametrize("count", [1, 50])
+async def test_a_list_asks_for_the_beginnings_of_its_tasks_chats_once(store, tool, count):
+    await made(store, "new")
+    for index in range(count):
+        await made(store, f"chat-{index}")
+        await stored_before(f"task-{index}", origin_thread_id="new")
+        async with get_session_factory()() as session, session.begin():
+            session.add(ScheduledTaskRunRow(id=f"run-{index}", task_id=f"task-{index}", thread_id="new", scheduled_for=LONG_AGO, trigger="scheduled", status="success", created_at=LONG_AGO))
+        # Finished tasks are listed too, and none of them counts against the limit on active ones.
+        await moved(f"task-{index}", origin_thread_id=f"chat-{index}", status="completed")
+
+    with Statements() as asked:
+        await tool("new", "list")
+
+    assert len([statement for statement in asked.sent if statement.startswith("SELECT threads_meta.began_at")]) == 1
+
+
+async def test_a_note_joins_older_ones_no_newer_than_the_chat_the_task_came_from(store):
+    await old_chat(store)
+    await made(store, "new")
+    await stored_before("weekly", origin_thread_id="old", stop_condition=None, standing_notes=["Skip the drafts"])
+
+    await tasks().append_standing_note("weekly", user_id=ANN, note="Skip the archive", written_in="new")
+
+    assert (await moments("weekly"))["standing_notes_since"] == LONG_AGO

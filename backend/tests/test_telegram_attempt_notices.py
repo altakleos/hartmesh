@@ -302,7 +302,7 @@ async def test_protected_interruption_show_uses_acknowledged_teaser(work_deliver
         writer.add(TelegramInstancePolicyRow(instance_id=e.link.agent_ref, policy="protected", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
     await prepare(e, item=item)
     message(e.channel.bot.request, identity=2831)
-    clock.advance(2)
+    clock.advance_past(item.created_at, seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     async with e.db.sessions() as reader:

@@ -49,7 +49,11 @@ import {
   type SynthTaskDetail,
   type TaskAct,
 } from "@/core/synth-tasks/api";
-import { copyOf, type TaskDraft } from "@/core/synth-tasks/form";
+import {
+  copyOf,
+  fromSuggestion,
+  type TaskDraft,
+} from "@/core/synth-tasks/form";
 import { useOpened } from "@/core/synth-tasks/hooks";
 import { isRefused, whyRefused } from "@/core/synth-tasks/refusals";
 import { taskBox } from "@/core/tasks/box";
@@ -555,8 +559,16 @@ function Page({
                       besides,
                       withdrawn: !!task.withdrawn,
                       edit,
-                      suggest: (words) =>
-                        startNew({ who: synth.id, when: "now", words }, synth),
+                      suggest: (words, work) =>
+                        startNew(
+                          {
+                            who: synth.id,
+                            when: "now",
+                            words,
+                            from: fromSuggestion(work, words),
+                          },
+                          synth,
+                        ),
                     },
                   }}
                   instance={synth}
