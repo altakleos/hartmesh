@@ -2375,10 +2375,13 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
                 if current is None or current.get("incarnation") != incarnation:
                     raise HTTPException(409, "The conversation changed before it could be renamed")
             if isinstance(values.get("messages"), list):
-                current_values = (await accessor.aget(read_config)).values or {}
-                kept = keep_stored_sender_kinds(values["messages"], current_values.get("messages") or [])
+                # One read for the stored messages and the metadata the write keeps.
+                before = await accessor.aget(read_config)
+                kept = keep_stored_sender_kinds(values["messages"], (before.values or {}).get("messages") or [])
                 updates["messages"] = Overwrite(kept) if "messages" in reducer_fields else kept
-            source_metadata = await accessor.aget_metadata(read_config)
+                source_metadata = before.metadata
+            else:
+                source_metadata = await accessor.aget_metadata(read_config)
             update_config = {
                 **read_config,
                 "configurable": dict(read_config.get("configurable", {})),

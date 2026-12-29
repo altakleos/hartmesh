@@ -4874,7 +4874,8 @@ def test_update_thread_state_overwrites_reducer_fields_and_writes_last_values_di
         aget_metadata=AsyncMock(
             return_value={CHECKPOINT_AGENT_NAME_METADATA_KEY: "stateless-worker"},
         ),
-        aget=AsyncMock(return_value=snapshot),
+        # One read before the write serves the stored messages and their metadata.
+        aget=AsyncMock(side_effect=[SimpleNamespace(values={}, metadata={CHECKPOINT_AGENT_NAME_METADATA_KEY: "stateless-worker"}), snapshot]),
     )
 
     async def build_accessor(_request, *, thread_id, as_node, checkpoint_id=None):
@@ -4917,10 +4918,7 @@ def test_update_thread_state_overwrites_reducer_fields_and_writes_last_values_di
     assert updates["artifacts"].value == ["artifact-1"]
     assert updates["title"] == "Renamed"
     assert as_node == "manual_state_update"
-    accessor.aget_metadata.assert_awaited_once_with(
-        {"configurable": {"thread_id": "state-overwrite", "checkpoint_ns": ""}},
-    )
-    # Messages written by a client are compared with the stored ones first, for their sender.
+    accessor.aget_metadata.assert_not_awaited()
     assert accessor.aget.await_args_list == [call({"configurable": {"thread_id": "state-overwrite", "checkpoint_ns": ""}}), call(updated_config)]
     assert response.json()["checkpoint_id"] == "ckpt-updated"
 

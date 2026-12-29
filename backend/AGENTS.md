@@ -184,9 +184,12 @@ run's input, and a client's state write, carry no key.
 Human messages of a run's input, and the run's context, also carry `sender_kind`
 (`app/gateway/sender_kinds.py`): `person`, `host`, `stranger` (GitHub) or
 `unknown`. Read anything but `person` as not a person's own words; a missing key
-is a host note or a message from before the stamp. Repeats keep the stored value,
-a stranger's also through resume; a state write keeps it or writes `unknown`.
-The key is server-owned in message metadata and in the context.
+is a host note or a message from before the stamp. Forwarded Telegram text is
+`person`, like pasted text. A repeat, a message given with a stored id and an edit
+that changes no word keep the stored value or its absence, a stranger's also
+through resume; a state write does too. Changed text under a stored id is
+`unknown`, a stranger's stays `stranger`. An input with no human message runs for
+the last one's sender. The key is server-owned in message metadata and context.
 
 ## Development Workflow
 

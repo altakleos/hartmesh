@@ -52,7 +52,7 @@ from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
-from app.gateway.sender_kinds import keep_sender_kind, sender_kind, stamp_sender_kind, stored_sender_kind
+from app.gateway.sender_kinds import keep_given_sender_kinds, keep_sender_kind, sender_kind, stamp_sender_kind, stored_sender_kind
 from app.gateway.storable_text import make_storable, refuse_unstorable
 from app.gateway.utils import sanitize_log_param
 from app.gateway.who_can_see_here import bind_for_the_ai
@@ -156,7 +156,9 @@ from deerflow.utils.messages import (
     SHARED_HISTORY_KEY,
     SUBTASK_INSTRUCTION_KEY,
     UNTRUSTED_INPUT_KEY,
+    get_original_user_content_text,
     message_to_text,
+    strip_injected_user_message_id_suffix,
 )
 from deerflow.utils.thread_id import validate_thread_id
 
@@ -2581,6 +2583,37 @@ class RepeatedMessage(NamedTuple):
     knowledge_scope: object | None = None
     accepted_at: str | None = None
     sender_kind: str | None = None
+    source_id: str | None = None
+    messages: list[Any] | None = None  # What the state held, where it was read.
+
+
+async def _stored_messages(request: Request, thread_id: str, *, checkpoint_id: str | None = None, checkpoint_ns: str = "") -> list[Any]:
+    """The messages of the selected checkpoint, or of the head."""
+    checkpoint_kwargs: dict[str, Any] = {}
+    if checkpoint_id is not None:
+        checkpoint_kwargs["checkpoint_id"] = checkpoint_id
+    if checkpoint_ns:
+        checkpoint_kwargs["checkpoint_ns"] = checkpoint_ns
+    accessor, config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id, **checkpoint_kwargs)
+    try:
+        snapshot = await accessor.aget(config)
+    except Exception as exc:
+        logger.exception("Failed to read the messages of thread %s", sanitize_log_param(thread_id))
+        raise HTTPException(status_code=500, detail="Failed to read the conversation") from exc
+    values = getattr(snapshot, "values", None)
+    messages = values.get("messages") if isinstance(values, Mapping) else None
+    return messages if isinstance(messages, list) else []
+
+
+def _last_user_message(messages: list[Any], *, before_id: str | None = None) -> Any | None:
+    """The last user turn of *messages*, or the last one before the message *before_id*.
+
+    Interrupted assistant output may never reach a checkpoint: then it is the last one.
+    """
+    if before_id is not None:
+        index = next((index for index, message in enumerate(messages) if _message_identifier(message) == before_id), len(messages))
+        messages = messages[:index]
+    return next((message for message in reversed(messages) if _is_checkpoint_user_message(message)), None)
 
 
 async def _recover_run_knowledge_scope(
@@ -2641,9 +2674,9 @@ async def _recover_run_knowledge_scope(
             None,
         )
     if source is None:
-        return RepeatedMessage()
+        return RepeatedMessage(messages=messages)
     additional_kwargs = _message_additional_kwargs(source)
-    return RepeatedMessage(additional_kwargs.get(KNOWLEDGE_SCOPE_KEY), stored_time(additional_kwargs), stored_sender_kind(additional_kwargs))
+    return RepeatedMessage(additional_kwargs.get(KNOWLEDGE_SCOPE_KEY), stored_time(additional_kwargs), stored_sender_kind(additional_kwargs), _message_identifier(source), messages)
 
 
 async def _resend_scope(request: Request, thread_id: str, message: HumanMessage) -> RepeatedMessage:
@@ -3414,14 +3447,48 @@ async def _start_run(
         if repeats:
             # The same message once more, so it keeps its time. An edited one is new.
             keep_accepted(graph_input, repeated.accepted_at)
-        # So does its sender. Work that is picked up again is that message's too,
-        # and what a stranger started stays theirs when somebody answers it.
-        if (repeats or graph_input is None) and run_sender == SENDER_KIND_PERSON:
-            run_sender = repeated.sender_kind or SENDER_KIND_UNKNOWN
-        if (repeats or graph_input is None or isinstance(graph_input, Command)) and repeated.sender_kind == SENDER_KIND_STRANGER:
+        # So does its sender, and the sender of an edit that changes no word. Work
+        # that is picked up again, or a run that says nothing new, is the last
+        # message's, and what a stranger started stays theirs when somebody answers it.
+        said = [message for message in scope_graph_input.get("messages") or [] if isinstance(message, HumanMessage)]
+        silent = isinstance(graph_input, dict) and not said and not repeats
+        # A queued input's id is the host's own, of a message that is new.
+        given = [] if getattr(request.state, "queued_accepted_at", None) is not None else [message for message in said if message.id in given_message_ids]
+        edited = replay_kind == "edit" and isinstance(target_message_id, str) and bool(target_message_id) and current_human_message is not None
+        run_checkpoint = {key: value for key in ("checkpoint_id", "checkpoint_ns") if (value := (config.get("configurable") or {}).get(key))}
+        stored = repeated.messages
+        if stored is None and (silent or given or edited):
+            stored = await _stored_messages(request, thread_id, **(run_checkpoint if silent else {}))
+        source_kind, source_id, again = repeated.sender_kind, repeated.source_id, repeats
+        if silent or edited:
+            source = _last_user_message(stored, before_id=target_message_id if edited else None)
+            source_kind = stored_sender_kind(_message_additional_kwargs(source)) if source is not None else None
+            if edited and source is not None:
+                words = get_original_user_content_text(current_human_message.content).strip()
+                again = words == get_original_user_content_text(getattr(source, "content", None), _message_additional_kwargs(source)).strip()
+                source_id = None  # The edited message has an id of its own.
+        answers = repeats or again or silent or graph_input is None
+        requester = run_sender
+        if answers and run_sender == SENDER_KIND_PERSON:
+            run_sender = source_kind or SENDER_KIND_UNKNOWN
+        if (answers or isinstance(graph_input, Command)) and source_kind == SENDER_KIND_STRANGER:
             run_sender = SENDER_KIND_STRANGER
-        if repeats:
-            keep_sender_kind(graph_input, run_sender)
+        if again:
+            # A message from before the stamp stays one.
+            keep_sender_kind(graph_input, None if source_kind is None and requester == SENDER_KIND_PERSON else run_sender)
+        # A message with a stored id replaces that one, so it says what that one said.
+        others = [message for message in given if not (again and source_id and strip_injected_user_message_id_suffix(message.id) == strip_injected_user_message_id_suffix(source_id))]
+        if others:
+            found = keep_given_sender_kinds(others, stored)
+            if len(found) < len(others) and run_checkpoint:
+                earlier = await _stored_messages(request, thread_id, **run_checkpoint)
+                found += keep_given_sender_kinds([message for message in others if message not in found], earlier)
+            if current_human_message in found:
+                kind = stored_sender_kind(current_human_message.additional_kwargs)
+                if kind == SENDER_KIND_STRANGER:
+                    run_sender = SENDER_KIND_STRANGER
+                elif run_sender == SENDER_KIND_PERSON:
+                    run_sender = kind or SENDER_KIND_UNKNOWN
         # Match lead-agent assembly: runtime context overrides configurable.
         # Older API/channel callers may name an agent through context while
         # retaining lead_agent as their routing assistant ID.
