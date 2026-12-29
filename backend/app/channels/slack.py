@@ -598,7 +598,7 @@ class SlackChannel(Channel):
         The claim comes before anything the sender can see. ``SlackIntake`` keeps
         what must outlast a try, and this channel.
         """
-        began = time.monotonic()
+        began, taken_in = time.monotonic(), time.time()
         if self._retired or not self._running:
             return
         if not self.accepts_message(event.get("ts")) or event.get("bot_id"):
@@ -627,7 +627,7 @@ class SlackChannel(Channel):
                 await confirm()
                 return
 
-        inbound = self._message_of(event, team_id=self.team_id, text=text, files=files)
+        inbound = self._message_of(event, team_id=self.team_id, text=text, files=files, taken_in=taken_in)
 
         async def take_in(taken: Callable[[], None]) -> None:
             if connecting:
@@ -963,6 +963,7 @@ class SlackChannel(Channel):
             logger.exception("Error processing Slack event")
 
     def _handle_message_event(self, event: dict, *, team_id: str | None = None) -> None:
+        taken_in = time.time()
         if not self.accepts_message(event.get("ts")):
             return
         if event.get("bot_id"):
@@ -984,7 +985,7 @@ class SlackChannel(Channel):
             codes, connecting = self._posted_codes(text)
             if codes or connecting:
                 if not (self._loop and self._loop.is_running()) or not self._submit_threadsafe_coroutine(
-                    self._handle_posted_codes(event, team_id=team_id, text=text, codes=codes, connecting=connecting),
+                    self._handle_posted_codes(event, team_id=team_id, text=text, codes=codes, connecting=connecting, taken_in=taken_in),
                     self._loop,
                     name="posted_connect_codes",
                     msg_id=event.get("ts"),
@@ -992,7 +993,7 @@ class SlackChannel(Channel):
                     logger.info("[Slack] main loop stopped before a posted connection code could be tied")
                 return
 
-        self._continue_message_event(event, team_id=team_id, text=text)
+        self._continue_message_event(event, team_id=team_id, text=text, taken_in=taken_in)
 
     def _event_text(self, event: dict) -> str:
         text = event.get("text", "").strip()
@@ -1007,13 +1008,13 @@ class SlackChannel(Channel):
         """Whether only the bot and the sender read it. Direct channel IDs begin with D."""
         return event.get("channel_type") == "im" or str(event.get("channel") or "").startswith("D")
 
-    async def _handle_posted_codes(self, event: dict, *, team_id: str | None, text: str, codes: list[str], connecting: bool) -> None:
+    async def _handle_posted_codes(self, event: dict, *, team_id: str | None, text: str, codes: list[str], connecting: bool, taken_in: float) -> None:
         account = str(event.get("user") or "")
         await self._tie_posted_codes(codes, account=account, workspace_id=team_id)
         if not connecting:
             # Ordinary chat: it goes on, off the loop as on the SDK's thread.
             if not self._retired:
-                await asyncio.to_thread(self._continue_message_event, event, team_id=team_id, text=text)
+                await asyncio.to_thread(self._continue_message_event, event, team_id=team_id, text=text, taken_in=taken_in)
             return
         await self._refuse_posted_code(event, team_id=team_id)
 
@@ -1029,7 +1030,7 @@ class SlackChannel(Channel):
             self._refused_posts.popitem(last=False)
         await self._post_connection_reply(channel_id, reply, str(event.get("thread_ts") or event.get("ts") or ""))
 
-    def _continue_message_event(self, event: dict, *, team_id: str | None, text: str) -> None:
+    def _continue_message_event(self, event: dict, *, team_id: str | None, text: str, taken_in: float) -> None:
         # Ignore platform subtypes we do not handle as chat.
         # file_share is a user upload (optional caption + files[]) and must not
         # be dropped just because Slack sets subtype.
@@ -1065,7 +1066,7 @@ class SlackChannel(Channel):
             logger.debug("Ignoring message from non-allowed user: %s", user_id)
             return
 
-        inbound = self._message_of(event, team_id=team_id, text=text, files=files)
+        inbound = self._message_of(event, team_id=team_id, text=text, files=files, taken_in=taken_in)
         channel_id, thread_ts = inbound.chat_id, inbound.thread_ts
 
         if self._loop and self._loop.is_running():
@@ -1096,7 +1097,7 @@ class SlackChannel(Channel):
                 reservation.release()
                 logger.info("[Slack] main loop stopped before reserved inbound could be scheduled")
 
-    def _message_of(self, event: dict, *, team_id: str | None, text: str, files: list[dict[str, Any]]) -> InboundMessage:
+    def _message_of(self, event: dict, *, team_id: str | None, text: str, files: list[dict[str, Any]], taken_in: float) -> InboundMessage:
         thread_ts = event.get("thread_ts") or event.get("ts", "")
         if is_known_channel_command(text):
             msg_type = InboundMessageType.COMMAND
@@ -1120,6 +1121,7 @@ class SlackChannel(Channel):
                 "client_msg_id": event.get("client_msg_id"),
             },
             sent=event.get("ts"),
+            taken_in=taken_in,
         )
         inbound.topic_id = thread_ts
         return inbound

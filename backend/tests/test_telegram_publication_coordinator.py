@@ -81,6 +81,9 @@ async def test_real_sql_handoff_is_once_with_exact_private_context(coordinator_e
     message = e.bus.get_inbound_nowait()
     e.bus.inbound_task_done()
     assert message.text == "  First input α\n\nsecond input\n"
+    # One turn of two messages, taken in when the first of them was.
+    assert e.origins[0].accepted_at < e.origins[1].accepted_at
+    assert message.created_at == e.origins[0].accepted_at.timestamp()
     assert (message.channel_name, message.owner_user_id, message.connection_id, message.workspace_id, message.topic_id) == ("telegram", e.link.owner_user_id, e.link.connection_id, str(e.link.bot_id), None)
     assert (message.chat_id, message.user_id, message.thread_ts) == (str(e.link.chat_id), str(e.link.telegram_user_id), "701")
     assert message.execution_required is True

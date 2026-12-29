@@ -215,6 +215,8 @@ class TelegramSupervisor:
         self._restarts: dict[str, asyncio.Task] = {}
         self._deaths: dict[tuple[str, int], deque[float]] = defaultdict(deque)
         self._death_observed = WeakKeyDictionary()
+        # A bot's next poller gets what the last one did not confirm once more, and it is no newer for that.
+        self._arrivals: dict[tuple[str, int], dict[int, datetime]] = defaultdict(dict)
         self._unsupported: set[str] = set()
         self._subscribed = False
         self._listener = self.dispatch_outbound
@@ -1095,6 +1097,7 @@ class TelegramSupervisor:
             discard_intent=intent,
             backlog=ResumeBacklog(since, drained=captured.notices.get(RESUME_NOTICE_KEY) == since.isoformat()) if since is not None else None,
             on_drained=drained,
+            arrivals=self._arrivals[(identity, channel.link.bot_id)],
             clock=self._clock,
             sleep=self._sleep,
         )

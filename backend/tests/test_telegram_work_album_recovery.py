@@ -1,5 +1,6 @@
 """Recovery choices retain every actual album member and its original quotes."""
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -9,6 +10,7 @@ from test_telegram_work_album_answers import collected_album
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
+from app.telegram_bots.arrivals import handling
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow, TelegramOutboxRow
 
@@ -138,12 +140,13 @@ async def test_album_send_new_preserves_all_actual_inputs_in_one_publication(wor
                 return result
 
             monkeypatch.setattr(turns, "_prepare_once", prepare_chat)
-            await press_work(e, callback, message_id=910)
+            arrived = datetime(2026, 3, 4, tzinfo=UTC)
+            with handling(e.link.id, 2901, arrived):
+                await press_work(e, callback, message_id=910)
             assert reads == [True, True]
             if caption:
                 # An independently saved ordinary file in the same scope must be
                 # collectible; a pending album cannot pin the whole chat.
-                from datetime import UTC, datetime, timedelta
 
                 from telegram import Document, Message, Update
                 from test_telegram_inbox import incoming
@@ -254,6 +257,9 @@ async def test_album_send_new_preserves_all_actual_inputs_in_one_publication(wor
                     assert [mark["message_id"] for mark in owner["inputs"]] == [900, 901]
                     assert owner["inputs"][0]["sanitized_input"].get("reply_to_message_id") is None
                     assert owner["inputs"][1]["sanitized_input"]["reply_to_message_id"] == 801
+                    if not retry_path:
+                        # The choice sends the album, so it counts from when the press came in.
+                        assert sent.created_at == arrived.timestamp() < datetime.fromisoformat(owner["pressed_at"]).timestamp()
             else:
                 assert not started and e.bus.inbound_queue.empty()
                 async with e.db.sessions() as reader:

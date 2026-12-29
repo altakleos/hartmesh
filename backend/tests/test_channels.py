@@ -2185,8 +2185,8 @@ class TestChannelManager:
 
             history_by_checkpoint: dict[tuple[str, str], list[str]] = {}
 
-            async def _runs_wait(thread_id, assistant_id, *, input, config, context, multitask_strategy=None, metadata=None, on_disconnect=None):
-                del assistant_id, context  # unused in this test, kept for signature parity
+            async def _runs_wait(thread_id, assistant_id, *, input, config, context, multitask_strategy=None, metadata=None, on_disconnect=None, headers=None):
+                del assistant_id, context, headers  # unused in this test, kept for signature parity
 
                 checkpoint_ns = config.get("configurable", {}).get("checkpoint_ns")
                 key = (thread_id, str(checkpoint_ns))
@@ -11798,7 +11798,7 @@ class TestTelegramSendRetry:
             def build(self):
                 return fake_app
 
-        def fake_command_handler(command, callback):
+        def fake_command_handler(command, callback, block=True):
             return SimpleNamespace(kind="command", command=command, callback=callback)
 
         def fake_message_handler(filter_expr, callback):

@@ -271,7 +271,7 @@ async def test_slow_inbound_work_does_not_block_heartbeats(monkeypatch):
                 if count >= 3:
                     heartbeats_received.set()
 
-    async def slow_inbound(frame):
+    async def slow_inbound(frame, taken_in):
         entered.set()
         await release.wait()
 

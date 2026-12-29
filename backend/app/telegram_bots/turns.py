@@ -322,7 +322,7 @@ class ChatTurns:
             return None
         text = "\n\n".join(value for value, _files in parts if value)
         if fresh.owner_callback_id is not None or any("submission" in row.route_basis for row in origins):
-            text, _kwargs, files = await self.services.outbox.inbox.read_publication_message(fresh, guard=guard)
+            text, _kwargs, files, _said_at = await self.services.outbox.inbox.read_publication_message(fresh, guard=guard)
         if file not in files:
             return None
         guard.current()

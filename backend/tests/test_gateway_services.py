@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
+from app.gateway.services import RepeatedMessage
 from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY
@@ -3448,7 +3449,7 @@ async def test_recover_knowledge_scope_skips_hidden_conversation_reference_messa
             target_message_id=target_message_id,
         )
 
-    assert recovered == source_scope
+    assert recovered.knowledge_scope == source_scope
 
 
 @pytest.mark.asyncio
@@ -3587,7 +3588,7 @@ async def test_static_resume_preserves_input_and_recovers_source_scope(_stub_app
         )
     )
     request = _make_start_run_request(RunManager(store=MemoryRunStore()))
-    recover_scope = AsyncMock(return_value=source_scope)
+    recover_scope = AsyncMock(return_value=RepeatedMessage(source_scope))
     captured = {}
 
     async def fake_run_agent(*_args, **kwargs):
@@ -3636,8 +3637,8 @@ async def test_static_resume_recovers_selected_checkpoint_scope(_stub_app_config
         return accessor, read_config
 
     with patch("app.gateway.services.build_thread_checkpoint_state_accessor", side_effect=build_accessor):
-        scope = await _recover_run_knowledge_scope(SimpleNamespace(), thread_id="scope-history", target_message_id=None, checkpoint_id=selected["configurable"]["checkpoint_id"])
-    assert scope == source_scope
+        recovered = await _recover_run_knowledge_scope(SimpleNamespace(), thread_id="scope-history", target_message_id=None, checkpoint_id=selected["configurable"]["checkpoint_id"])
+    assert recovered.knowledge_scope == source_scope
 
 
 @pytest.mark.parametrize(
@@ -3719,7 +3720,7 @@ async def test_clarification_reply_scope_uses_current_selection_or_recovers_when
     )
     request = _make_start_run_request(RunManager(store=MemoryRunStore()))
     captured: dict[str, object] = {}
-    recover_scope = AsyncMock(return_value={"version": 1, "mode": "disabled"})
+    recover_scope = AsyncMock(return_value=RepeatedMessage({"version": 1, "mode": "disabled"}))
 
     async def fake_run_agent(*_args, **kwargs):
         captured["graph_input"] = kwargs["graph_input"]
@@ -3823,11 +3824,13 @@ async def test_edit_replay_scope_uses_current_selection_or_recovers_when_omitted
     request = _make_start_run_request(RunManager(store=MemoryRunStore()))
     captured: dict[str, object] = {}
     recover_scope = AsyncMock(
-        return_value={
-            "version": 1,
-            "mode": "selected",
-            "dataset_ids": ["dataset-source"],
-        }
+        return_value=RepeatedMessage(
+            {
+                "version": 1,
+                "mode": "selected",
+                "dataset_ids": ["dataset-source"],
+            }
+        )
     )
 
     async def fake_run_agent(*_args, **kwargs):
@@ -4209,9 +4212,10 @@ def test_start_run_preserves_internal_injection_markers(_stub_app_config):
         )
     )
 
-    from deerflow.utils.messages import UNTRUSTED_INPUT_KEY
+    from deerflow.utils.messages import ACCEPTED_AT_KEY, UNTRUSTED_INPUT_KEY
 
-    assert graph_input["messages"][0].additional_kwargs == {"hide_from_ui": True}
+    kwargs = graph_input["messages"][0].additional_kwargs
+    assert kwargs == {"hide_from_ui": True, ACCEPTED_AT_KEY: kwargs[ACCEPTED_AT_KEY]}
     assert UNTRUSTED_INPUT_KEY not in graph_input["messages"][0].additional_kwargs
 
 

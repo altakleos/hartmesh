@@ -231,8 +231,9 @@ class TelegramChannel(Channel):
         # Build the application
         app = ApplicationBuilder().token(bot_token).build()
 
-        # Command handlers
-        app.add_handler(CommandHandler("start", self._cmd_start))
+        # Command handlers. The welcome is sent beside the others: a message
+        # behind it would only come in once Telegram has taken the welcome.
+        app.add_handler(CommandHandler("start", self._cmd_start, block=False))
         app.add_handler(CommandHandler("bootstrap", self._cmd_generic))
         app.add_handler(CommandHandler("new", self._cmd_generic))
         app.add_handler(CommandHandler("status", self._cmd_generic))
