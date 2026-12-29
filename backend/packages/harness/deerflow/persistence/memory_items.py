@@ -336,8 +336,8 @@ def document_without_items(state: Any) -> dict[str, Any]:
     return document
 
 
-def read_document(session: Session, memory: Memory) -> dict[str, Any]:
-    """The whole memory as the contract gives it, without a summary.
+def read_document(session: Session, memory: Memory, *, whole: bool = False) -> dict[str, Any]:
+    """The whole memory as the contract gives it, without a summary; *whole* as in ``read_items``.
 
     The revision is read first: with a change in between, the items are newer than
     it says, and a save that rests on them is refused instead of undoing the change.
@@ -345,7 +345,7 @@ def read_document(session: Session, memory: Memory) -> dict[str, Any]:
     row = MemoryClearingRow if memory.user_id else AgentMemoryRow
     this = (row.user_id == memory.user_id, row.agent_name == _named(memory)) if memory.user_id else (row.instance_id == memory.instance_id,)
     state = session.execute(select(row.revision, row.changed_at).where(*this)).one_or_none()
-    return {**document_without_items(state), "facts": read_items(session, memory)}
+    return {**document_without_items(state), "facts": read_items(session, memory, whole=whole)}
 
 
 # --- writing -------------------------------------------------------------------------------
@@ -916,8 +916,8 @@ def page_rows(session: Session, memory: Memory, *, before: tuple[datetime, str] 
     return session.execute(select(MemoryItemRow.n, MemoryItemRow.made_at, *columns, *_AS_TEXT).where(*conditions).order_by(*_LISTED).limit(limit)).all()
 
 
-def text_rows(session: Session, memory: Memory, *, after: Any = None, limit: int) -> Sequence[Any]:
-    """What a search looks through, *limit* items at a time: hand the last row of one call to the next as *after*."""
+def text_rows(session: Session, memory: Memory, *, after: Any = None, limit: int | None = None) -> Sequence[Any]:
+    """What a search looks through, all or *limit* items at a time: hand the last row of one call to the next as *after*."""
     conditions = [where(memory)]
     if after is not None:
         conditions.append(_listed_after(memory, after.made_at, after.n))

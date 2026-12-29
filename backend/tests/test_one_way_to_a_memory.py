@@ -44,6 +44,7 @@ from deerflow.agents.memory import reach, tools
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption
 from deerflow.agents.memory.backends.noop.noop_manager import NoopMemoryManager
+from deerflow.agents.memory.item_storage import ItemStorage
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName, memory_execution_scope
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
@@ -637,7 +638,7 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
         "get_fact_usage": lambda: storage.get_fact_usage(**scope),
         "record_capacity_eviction": lambda: storage.record_capacity_eviction(decision, max_facts=1, **scope),
     }
-    own = {name for name, value in vars(SqlMemoryStorage).items() if callable(value) and not name.startswith("_")}
+    own = {name for name, value in {**vars(ItemStorage), **vars(SqlMemoryStorage)}.items() if callable(value) and not name.startswith("_")}
     # The first two read nothing, the third goes through the others, and the last notes the time of a use that was admitted.
     assert own - set(operations) == {"configure", "as_shown", "replace_from_import", "record_fact_accesses"}
     shop.monkeypatch.setattr(InstanceMemory, "admit", admit := MagicMock(side_effect=AgentDenied("closed")))

@@ -624,6 +624,10 @@ class MemoryStorage(abc.ABC):
     # (one item it loaded), ``add_item``, ``change_item``, ``remove_item``, ``read_item`` and ``page``.
     keeps_items: bool = False
 
+    def keeps_items_of(self, user_id: str | None) -> bool:
+        """``keeps_items`` for this caller's memory; a storage can keep that of nobody in particular another way."""
+        return self.keeps_items
+
     def before_extraction(self, user_id: str | None = None) -> None:
         """Optional scope admission before any judging or model call."""
 
