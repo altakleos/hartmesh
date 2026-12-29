@@ -23,10 +23,10 @@ from deerflow.agent_instances.memory import instance_memory_service
 from deerflow.agent_instances.owner_gate import require_owner
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agents.memory import reach
-from deerflow.agents.memory.backends.deermem.deer_mem import _resolve_agent_name
-from deerflow.agents.memory.backends.deermem.deermem.core.paths import validate_agent_name
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
+from deerflow.agents.memory.removals import takes_names
 from deerflow.config.agents_api_config import get_agents_api_config
+from deerflow.config.agents_config import validate_agent_name
 from deerflow.spaces.contract import InvalidPrincipal, SpaceDenied
 from deerflow.utils.file_io import await_drained, run_file_io
 
@@ -61,6 +61,10 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
     the answer. Raises ``NotImplementedError`` without ``agents``, and where the
     configured backend has no ``search_memories`` of its own.
 
+    A backend that takes names is asked for the names the memories have now, whatever
+    numbers ``memories`` carry. After its answer everything is looked up once more: a memory
+    that was cleared or taken away meanwhile refuses the call.
+
     A cancelled call first lets the check that is running finish: cut off in the
     middle, a check can lose its database connection to the pool for good.
     """
@@ -78,16 +82,51 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
         def ask():
             # Never the backend of a run this may be called in.
             backend = reach.installation() if base is None else base
-            return backend.search_memories(query, names, top_k, category=category, instance_readers=readers)
+            if takes_names(backend):
+                return backend, None
+            return backend, backend.search_memories(query, names, top_k, category=category, instance_readers=readers)
 
         # From here on a cancelled caller leaves at once. A search still waiting for its
         # thread is dropped then; one that runs only reads, and its answer goes nowhere.
-        return await asyncio.get_running_loop().run_in_executor(_SEARCHES, contextvars.copy_context().run, ask)
+        backend, answer = await _on_a_search_thread(ask)
+        if answer is None:
+            answer = await _by_name(agents, backend, query, names, top_k, category, actor, sorted(readers))
+        return answer
     except _REFUSALS as exc:
         kind = type(exc).__name__
     # Raised out here so that it does not carry the host's own answer, which names the instance.
     logger.info("Refused a search of several memories (%s)", kind)
     raise MemorySearchRefused
+
+
+async def _on_a_search_thread(call):
+    return await asyncio.get_running_loop().run_in_executor(_SEARCHES, contextvars.copy_context().run, call)
+
+
+async def _by_name(agents, backend, query, names, top_k, category, actor, instance_ids):
+    """Ask a backend that takes names; a result's ``memory`` is again what the caller named."""
+    agent_names = [_agent(name.agent_name) for name in names if isinstance(name, PersonMemoryName)]
+
+    async def now():
+        """The names the memories have now. Binding an instance's admits it as the instance now is."""
+        persons = await await_drained(reach.person_names(actor.subject_id, agent_names)) if agent_names else []
+        instances = {}
+        for instance_id in instance_ids:
+            storage = await await_drained(instance_memory_service(agents).bind(actor=actor, instance_id=instance_id))
+            instances[instance_id] = InstanceMemoryName(instance_id, storage.scope.epoch)
+        return persons, instances
+
+    # Every memory is admitted before anything is sent.
+    sent = persons, instances = await now()
+    persons = iter(persons)
+    used = {}
+    for name in names:
+        used.setdefault(next(persons) if isinstance(name, PersonMemoryName) else instances[name.instance_id], name)
+    # A service can be slow to answer, so not on the few threads of the searches.
+    answer = await asyncio.to_thread(backend.search_memories, query, list(used), top_k, category=category)
+    if await now() != sent:
+        raise AgentDenied("A memory was cleared while it was searched")
+    return [{**result, "memory": used[result["memory"]]} for result in answer]
 
 
 async def _admitted(agents, actor, names):
@@ -131,12 +170,20 @@ async def _admitted(agents, actor, names):
     return base, readers
 
 
+def _agent(agent_name: str | None) -> str | None:
+    """A custom agent's one spelling, ``None`` for the main chat; ``ValueError`` for what can name neither."""
+    if agent_name is None:
+        return None
+    spelled = agent_name.lower()
+    return None if spelled == "__default__" else validate_agent_name(spelled)
+
+
 def _is_own(name, actor) -> bool:
     """Whether this names a memory of the person who asks, by an agent name the backend accepts."""
     if not isinstance(name, PersonMemoryName) or name.user_id != actor.subject_id or not isinstance(name.agent_name, str | None):
         return False
     try:
-        validate_agent_name(_resolve_agent_name(name.agent_name))
+        _agent(name.agent_name)
     except ValueError:
         return False
     return True

@@ -20,6 +20,8 @@ import sqlalchemy as sa
 # t-last was begun by Ben, who left it. t-job is an assignment of the shared synth.
 CHATS = {"t-ann": {"ann"}, "t-own": {"ann"}, "t-last": {"ann"}, "t-old": {"ann"}, "t-both": {"ann", "ben"}, "t-job": {"ann", "ben"}, "t-ben": {"ben"}}
 SYNTHS = {"s-ann": {"ann"}, "s-team": {"ann", "ben"}, "s-ben": {"ben"}}
+# Under which instance id the memory of a deleted one was noted: a memory's name takes no other kind of id.
+KEPT = {"s-ann": "a" * 32, "s-ben": "e" * 32}
 # u-* are the people's own. The files of u-ann are proved gone; those of p-ann are not yet.
 SPACES = {"p-ann": {"ann"}, "u-ann": {"ann"}, "p-team": {"ann", "ben"}, "p-company": {"ann", "ben"}, "p-ben": {"ben"}, "u-ben": {"ben"}}
 PEOPLE = ("ann", "ben")
@@ -141,7 +143,7 @@ class Company:
             )
             # Noted for a private synth only, under the account that had it.
             if synth != "s-team":
-                add("instance_memory_names_left", users, instance_id=synth, account_id=own)
+                add("instance_memory_names_left", users, instance_id=KEPT[synth], epoch=2, account_id=own)
             work = {"instance_id": synth, "creator_id": own, "definition_revision": revision, "assignment_revision": 1, "revision": 1, "priority": "normal", "responsibility": WORDS, "sources": [WORDS]}
             texts = dict.fromkeys(("objective", "success_criteria", "progress", "next_action"), WORDS)
             done = {"outcome_id": "o", "outcome_assignment_revision": 1, "outcome": {"text": WORDS}}

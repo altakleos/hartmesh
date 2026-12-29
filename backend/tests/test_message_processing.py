@@ -107,7 +107,8 @@ def _make_deermem(tmp_path) -> DeerMem:
 
 def test_prepare_update_missing_role_returns_none(tmp_path):
     m = _make_deermem(tmp_path)
-    assert m._prepare_update([_human("only human")]) is None
+    filtered, _signals = m._prepare_update([_human("only human")])
+    assert [message.content for message in filtered] == ["only human"]
     assert m._prepare_update([_ai("only ai")]) is None
     assert m._prepare_update([]) is None
 

@@ -4215,7 +4215,7 @@ def test_start_run_preserves_internal_injection_markers(_stub_app_config):
     from deerflow.utils.messages import ACCEPTED_AT_KEY, UNTRUSTED_INPUT_KEY
 
     kwargs = graph_input["messages"][0].additional_kwargs
-    assert kwargs == {"hide_from_ui": True, ACCEPTED_AT_KEY: kwargs[ACCEPTED_AT_KEY]}
+    assert kwargs == {"hide_from_ui": True, ACCEPTED_AT_KEY: kwargs[ACCEPTED_AT_KEY], "sender_kind": "unknown"}
     assert UNTRUSTED_INPUT_KEY not in graph_input["messages"][0].additional_kwargs
 
 
@@ -7094,9 +7094,11 @@ async def test_employee_worker_receives_only_its_host_admitted_connection_origin
         assert error.value.status_code == expected
         assert context == {}
     else:
-        await _capture_start_run_graph_input(body, captured_context=context)
+        graph = await _capture_start_run_graph_input(body, captured_context=context)
         origin = context["execution"].connection_origin
         assert (origin.kind if origin else None) == expected
+        sender = {"web": "person", "assignment": "host", "telegram": "person", "internal": "unknown"}[source]
+        assert graph["messages"][0].additional_kwargs["sender_kind"] == sender
 
 
 def test_external_messages_cannot_supply_durable_context_metadata():

@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import PRIVATE, AgentDenied
+from deerflow.agent_instances import agent_access, areas
+from deerflow.agent_instances.contract import PRIVATE, AgentDenied, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
@@ -105,6 +105,9 @@ async def add(authority, *, actor, instance_id, thread_id, person_id):
             raise PeopleRefusal("synth-private")
         if binding.kind != "conversation":
             raise PeopleRefusal(f"{binding.kind}-conversation", **({"work_id": binding.work_id} if binding.kind == "assignment" else {}))
+        # Somebody in it would keep an unfinished branch from being removed when its making fails.
+        if await areas.being_made(session, thread_id):
+            raise ResidentFilesBusy(synth.name)
         if await agent_access.access(session, instance_id, person_id) is None:
             raise PeopleRefusal("no-access", user_id=person_id)
         try:

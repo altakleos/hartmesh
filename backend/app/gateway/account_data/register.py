@@ -262,7 +262,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "memory_clearings",
         GOES,
-        "When the person cleared their memory. Stays until it is gone (``removal``).",
+        "When the person cleared their memory. Stays until the memory itself is gone (``removal``).",
         found={"user_id": PERSON},
         people="user_id agent_name",
         plain="cleared_at number revision changed_at deleted_at deleted_said_at dropped one_cleared_at main_cleared_at files",

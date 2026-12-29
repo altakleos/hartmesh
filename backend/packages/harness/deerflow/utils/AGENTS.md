@@ -107,6 +107,41 @@ which takes a whole message and uses different list/mapping semantics.
 Regression coverage lives in `tests/test_utils_messages.py`,
 `tests/test_subagent_executor.py`, and `tests/test_task_continuity.py`.
 
+### Removed Thinking (`thinking.py`)
+
+The one place that takes a model's thinking out of messages. Add a new
+provider's field, block or signature there. Nothing calls `without_thinking`
+yet, and a message without its mark is sent as before.
+
+- `without_thinking(value, shown=...)` returns copies and sets
+  `deerflow_thinking_gone`. Do not use it on a running tool loop, where the
+  services require the thinking. Claude accepts no gap between kept blocks;
+  `models/preserved_thinking.py` makes it skip the ones after a gap.
+- `shown=True` keeps the text the page shows in `shown_thinking`, for a chat
+  with one reader. The serializer, `hide_context` and the embedded client return
+  it as `reasoning_content`. No adapter sends it; branches and the memory drop it.
+  Both fields are server-owned.
+- `past_calls_as_text` runs in `ModelContentCompatibilityMiddleware`, for the
+  model that answers. Claude and native Gemini keep a call that has lost its
+  thinking, unless a person's message directly follows its results: they count
+  that call into the running turn. Every other case becomes a plain-text record.
+  Decide on the list as it is sent: empty answers, failure notices and system
+  messages do not part neighbours. For chat-completions services a record and
+  the answer beside it become one message; some templates refuse two in a row.
+  `PatchedChatDeepSeek` fills a missing `reasoning_content` with an empty one on
+  every answer of a request that holds a marked one.
+- `with_removals_kept` runs on what a client writes (`POST /state`, run input):
+  for the same message id the stored mark and kept text win.
+- Tool arguments and artifacts are opaque: never walk into them, and expect any
+  JSON type under `type` elsewhere.
+- Decide from the saved messages alone, never from the current run, so that an
+  old message reads the same in every later request.
+
+Coverage: `tests/test_thinking_gone.py`, with a stand-in for each service's rules,
+and `tests/test_thinking_gone_run_input.py`.
+
+### Text From Model Responses
+
 `llm_text.py::extract_response_text` ignores content blocks with non-string
 `type` values, including lists and mappings, while retaining adjacent text and
 output-text blocks. Tests cover extraction and the one-shot input-polish path

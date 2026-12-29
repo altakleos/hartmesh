@@ -86,11 +86,12 @@ jobs:
       # order, into shards weighed by real wall-clock cost from
       # backend/.test_durations (read-only for shards, so concurrent jobs never
       # race writes on it). A shard collects only its own files and runs them as
-      # four pytest processes, one per runner core, each with a fixed quarter of
-      # the files and its own PostgreSQL and Redis databases. A process always
-      # holds the same files in the same order, so a failure caused by an
-      # earlier file repeats. The files that backend/tests/alone_files.txt
-      # lists run after the four, in a fifth process. Every test runs
+      # four pytest processes, one per runner core, each with its own PostgreSQL
+      # and Redis databases. The files are dealt to the four heaviest first and
+      # each runs its own in path order. The same files and record give the same
+      # deal, so a failure caused by an earlier file repeats. The files that
+      # backend/tests/alone_files.txt lists run after the four, in a fifth
+      # process. Every test runs
       # exactly once, except that up to five failed tests each run once more by
       # themselves and are listed in the summary. Fail-fast is off so a failing
       # shard reports its tests without cancelling its peers.
@@ -179,6 +180,8 @@ jobs:
 
       - name: Run unit tests of backend (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         working-directory: backend
+        # A very slow runner has left a 7-minute shard half done after 21. PR and queue runs skip the SQLite twins and take under 15 minutes; a run that keeps them has taken 21.
+        timeout-minutes: ${{ inputs.sqlite_twins == 'skip' && 25 || 35 }}
         env:
           # Expose the job's Postgres service to the cross-pod dedupe integration
           # tests (issue #4120), which read DEDUPE_TEST_POSTGRES_URL. Without this

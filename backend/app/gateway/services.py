@@ -26,8 +26,9 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from deerflow_extension_api import PROVENANCE_KEYS
 from fastapi import HTTPException, Request
-from langchain_core.messages import BaseMessage, ChatMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, ChatMessage, HumanMessage, RemoveMessage, SystemMessage
 from langchain_core.messages.utils import convert_to_messages
+from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
 from langgraph.types import Command
 
 from app.gateway import chat_model_choice, first_page
@@ -47,11 +48,12 @@ from app.gateway.internal_auth import (
     get_trusted_internal_owner_user_id,
 )
 from app.gateway.knowledge_scope_admission import admit_message_knowledge_scope
-from app.gateway.message_times import acceptance_time, keep_accepted, stamp_accepted, stored_time, without_accepted_times
+from app.gateway.message_times import acceptance_time, keep_accepted, stamp_accepted, stored_time, without_admission_stamps
 from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
+from app.gateway.sender_kinds import keep_given_sender_kinds, keep_sender_kind, sender_kind, stamp_sender_kind, stored_sender_kind
 from app.gateway.storable_text import make_storable, refuse_unstorable
 from app.gateway.utils import sanitize_log_param
 from app.gateway.who_can_see_here import bind_for_the_ai
@@ -146,12 +148,20 @@ from deerflow.utils.messages import (
     IMPORTED_HISTORY_KEY,
     ORIGINAL_USER_CONTENT_KEY,
     SENDER_ID_KEY,
+    SENDER_KIND_HOST,
+    SENDER_KIND_KEY,
+    SENDER_KIND_PERSON,
+    SENDER_KIND_STRANGER,
+    SENDER_KIND_UNKNOWN,
     SENDER_NAME_KEY,
     SHARED_HISTORY_KEY,
     SUBTASK_INSTRUCTION_KEY,
     UNTRUSTED_INPUT_KEY,
+    get_original_user_content_text,
     message_to_text,
+    strip_injected_user_message_id_suffix,
 )
+from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, with_removals_kept
 from deerflow.utils.thread_id import validate_thread_id
 
 if TYPE_CHECKING:
@@ -183,6 +193,7 @@ async def reserve_checkpoint_write(
     thread_id: str,
     *,
     user_id: str | None = None,
+    metadata: dict | None = None,
 ) -> AsyncIterator[RunRecord]:
     """Serialize an out-of-run checkpoint writer against all thread operations."""
     run_manager = get_run_manager(request)
@@ -194,6 +205,7 @@ async def reserve_checkpoint_write(
             thread_id,
             kind=ThreadOperationKind.checkpoint_write,
             user_id=user_id,
+            **({"metadata": metadata} if metadata else {}),
         ) as reservation:
             yield reservation
 
@@ -236,6 +248,8 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             SENDER_NAME_KEY,
             # When a message was accepted: the Gateway says that as well.
             ACCEPTED_AT_KEY,
+            # And its `sender_kind`: a person, the host or a stranger.
+            SENDER_KIND_KEY,
             "imported_files",
             PRESENTED_FILES_KEY,
             PRESENTED_BY_KEY,
@@ -265,6 +279,9 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             SUBAGENT_ACCEPTANCE_VERDICT_KEY,
             UNTRUSTED_INPUT_KEY,
             SUBTASK_INSTRUCTION_KEY,
+            # Only the host says that a message lost its thinking, and what a reader was shown of it.
+            THINKING_GONE_KEY,
+            SHOWN_THINKING_KEY,
             "run_input_id",
             "run_input_source",
             "origin_task_id",
@@ -1297,6 +1314,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: frozenset[str] = (
             "is_internal",
             "authz_attributes",
             "channel_user_id",
+            SENDER_KIND_KEY,
             "is_subagent",
             "agent_id",
             "__run_loop_detection_recorder",
@@ -2571,6 +2589,45 @@ class RepeatedMessage(NamedTuple):
 
     knowledge_scope: object | None = None
     accepted_at: str | None = None
+    sender_kind: str | None = None
+    source_id: str | None = None
+    messages: list[Any] | None = None  # What the state held, where it was read.
+
+
+async def _stored_messages(request: Request, thread_id: str, *, checkpoint_id: str | None = None, checkpoint_ns: str = "") -> list[Any]:
+    """The messages of the selected checkpoint, or of the head."""
+    checkpoint_kwargs: dict[str, Any] = {}
+    if checkpoint_id is not None:
+        checkpoint_kwargs["checkpoint_id"] = checkpoint_id
+    if checkpoint_ns:
+        checkpoint_kwargs["checkpoint_ns"] = checkpoint_ns
+    accessor, config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id, **checkpoint_kwargs)
+    try:
+        snapshot = await accessor.aget(config)
+    except Exception as exc:
+        logger.exception("Failed to read the messages of thread %s", sanitize_log_param(thread_id))
+        raise HTTPException(status_code=500, detail="Failed to read the conversation") from exc
+    values = getattr(snapshot, "values", None)
+    messages = values.get("messages") if isinstance(values, Mapping) else None
+    return messages if isinstance(messages, list) else []
+
+
+def _last_user_message(messages: list[Any], *, before_id: str | None = None) -> Any | None:
+    """The last user turn of *messages*, or the last one before the message *before_id*.
+
+    Interrupted assistant output may never reach a checkpoint: then it is the last one.
+    """
+    if before_id is not None:
+        index = next((index for index, message in enumerate(messages) if _message_identifier(message) == before_id), len(messages))
+        messages = messages[:index]
+    return next((message for message in reversed(messages) if _is_checkpoint_user_message(message)), None)
+
+
+def _merged_messages(stored: list[Any], written: list[Any]) -> list[Any]:
+    """What the conversation holds once a run's input is merged into *stored*."""
+    identifiers = {_message_identifier(message) for message in stored} | {REMOVE_ALL_MESSAGES}
+    # A removal of what is not there fails the run itself; here it changes nothing.
+    return add_messages(list(stored), [message for message in written if not isinstance(message, RemoveMessage) or message.id in identifiers])
 
 
 async def _recover_run_knowledge_scope(
@@ -2580,27 +2637,29 @@ async def _recover_run_knowledge_scope(
     target_message_id: str | None,
     checkpoint_id: str | None = None,
     checkpoint_ns: str = "",
+    messages: list[Any] | None = None,
 ) -> RepeatedMessage:
     """Recover the source turn's scope, and its time, from the selected checkpoint or head."""
-    checkpoint_kwargs: dict[str, Any] = {}
-    if checkpoint_id is not None:
-        checkpoint_kwargs["checkpoint_id"] = checkpoint_id
-    if checkpoint_ns:
-        checkpoint_kwargs["checkpoint_ns"] = checkpoint_ns
-    accessor, config = await build_thread_checkpoint_state_accessor(
-        request,
-        thread_id=thread_id,
-        **checkpoint_kwargs,
-    )
-    try:
-        snapshot = await accessor.aget(config)
-    except Exception as exc:
-        logger.exception("Failed to recover knowledge scope for thread %s", sanitize_log_param(thread_id))
-        raise HTTPException(status_code=500, detail="Failed to recover knowledge scope") from exc
-    values = getattr(snapshot, "values", None)
-    messages = values.get("messages") if isinstance(values, Mapping) else None
-    if not isinstance(messages, list):
-        messages = []
+    if messages is None:
+        checkpoint_kwargs: dict[str, Any] = {}
+        if checkpoint_id is not None:
+            checkpoint_kwargs["checkpoint_id"] = checkpoint_id
+        if checkpoint_ns:
+            checkpoint_kwargs["checkpoint_ns"] = checkpoint_ns
+        accessor, config = await build_thread_checkpoint_state_accessor(
+            request,
+            thread_id=thread_id,
+            **checkpoint_kwargs,
+        )
+        try:
+            snapshot = await accessor.aget(config)
+        except Exception as exc:
+            logger.exception("Failed to recover knowledge scope for thread %s", sanitize_log_param(thread_id))
+            raise HTTPException(status_code=500, detail="Failed to recover knowledge scope") from exc
+        values = getattr(snapshot, "values", None)
+        messages = values.get("messages") if isinstance(values, Mapping) else None
+        if not isinstance(messages, list):
+            messages = []
 
     source: Any | None = None
     if target_message_id:
@@ -2631,9 +2690,9 @@ async def _recover_run_knowledge_scope(
             None,
         )
     if source is None:
-        return RepeatedMessage()
+        return RepeatedMessage(messages=messages)
     additional_kwargs = _message_additional_kwargs(source)
-    return RepeatedMessage(additional_kwargs.get(KNOWLEDGE_SCOPE_KEY), stored_time(additional_kwargs))
+    return RepeatedMessage(additional_kwargs.get(KNOWLEDGE_SCOPE_KEY), stored_time(additional_kwargs), stored_sender_kind(additional_kwargs), _message_identifier(source), messages)
 
 
 async def _resend_scope(request: Request, thread_id: str, message: HumanMessage) -> RepeatedMessage:
@@ -2647,7 +2706,7 @@ async def _resend_scope(request: Request, thread_id: str, message: HumanMessage)
     source = await prepare_resend(thread_id, ResendRequest(message_id=notice), request)
     if message_to_text(message) != source.text or data.get("files", []) != source.files or data.get(KNOWLEDGE_SCOPE_KEY) != source.knowledge_scope:
         raise HTTPException(409, "The input no longer matches")
-    return RepeatedMessage(source.knowledge_scope, source.accepted_at)
+    return RepeatedMessage(source.knowledge_scope, source.accepted_at, source.sender_kind)
 
 
 def _current_human_message(graph_input: object) -> HumanMessage | None:
@@ -3230,10 +3289,12 @@ async def _start_run(
         request_input = _canonical_run_record_input(body.input, graph_input) if idempotency_key else None
         knowledge_default_request_hash = hashlib.sha256(json.dumps(request_input, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if idempotency_key else None
         queued_attachments = getattr(request.state, "queued_input_attachments", None)
+        run_sender = sender_kind(request, origin, work=work_attempt is not None, publication=publication is not None)
         given_message_ids = {message.id for message in graph_input.get("messages") or [] if isinstance(message, BaseMessage) and message.id} if isinstance(graph_input, dict) else set()
         if isinstance(graph_input, dict):
             graph_input = _assign_missing_run_input_message_ids(graph_input, thread_id=thread_id, idempotency_key=idempotency_key)
             graph_input = stamp_accepted(graph_input, accepted_at)
+            graph_input = stamp_sender_kind(graph_input, run_sender)
             if instance_execution is not None:
                 from app.gateway.message_senders import stamp_senders
 
@@ -3348,6 +3409,19 @@ async def _start_run(
             return await require_own_changes(request, thread_id, instance_execution.requester.subject_id, body=body, config=config, metadata=run_metadata, graph_input=graph_input, given_ids=given_message_ids)
 
         read_history = await own_changes()
+        run_checkpoint = {key: value for key in ("checkpoint_id", "checkpoint_ns") if (value := (config.get("configurable") or {}).get(key))}
+        # What the conversation holds, read once for each checkpoint asked for.
+        reads: dict[tuple[str | None, str | None], list[Any]] = {}
+
+        async def stored_at(checkpoint: dict[str, Any]) -> list[Any]:
+            key = (checkpoint.get("checkpoint_id"), checkpoint.get("checkpoint_ns"))
+            if key not in reads:
+                reads[key] = await _stored_messages(request, thread_id, **checkpoint)
+            return reads[key]
+
+        # A message with a saved answer's id replaces it: thinking that was removed stays removed.
+        if given_message_ids and any(isinstance(message, AIMessage) and message.id in given_message_ids for message in graph_input["messages"]):
+            graph_input = {**graph_input, "messages": with_removals_kept(graph_input["messages"], await stored_at(run_checkpoint))}
         replay_kind = run_metadata.get("replay_kind")
         target_message_id = run_metadata.get("regenerate_from_message_id")
         scope_graph_input = graph_input if isinstance(graph_input, dict) else {"messages": []}
@@ -3382,6 +3456,8 @@ async def _start_run(
                 request,
                 thread_id=thread_id,
                 target_message_id=(target_message_id if isinstance(target_message_id, str) else None),
+                # The head may have been read for the input's own ids already.
+                **({"messages": reads[None, None]} if graph_input is not None and (None, None) in reads else {}),
                 **recovery_checkpoint,
             )
             if is_scope_recovery
@@ -3398,9 +3474,68 @@ async def _start_run(
             # even when two browser tabs use different request keys.
             identity = json.dumps([thread_id, reply_kwargs["resend_of"]]).encode()
             idempotency_key = "chat-resend:" + hashlib.sha256(identity).hexdigest()
-        if resending or (isinstance(target_message_id, str) and target_message_id and replay_kind != "edit"):
+        repeats = resending or (isinstance(target_message_id, str) and bool(target_message_id) and replay_kind != "edit")
+        if repeats:
             # The same message once more, so it keeps its time. An edited one is new.
             keep_accepted(graph_input, repeated.accepted_at)
+        # So does its sender, and the sender of an edit that changes no word. Work
+        # that is picked up again is that message's too, and what a stranger
+        # started stays theirs when somebody answers it.
+        new_input = scope_graph_input.get("messages") or []
+        said = [message for message in new_input if isinstance(message, HumanMessage)]
+        # A queued input's id and a scheduled prompt's are the host's own, of messages that are new.
+        made_here = getattr(request.state, "host_message_id", None)
+        given = [] if getattr(request.state, "queued_accepted_at", None) is not None else [message for message in said if message.id in given_message_ids and message.id != made_here]
+        edited = replay_kind == "edit" and isinstance(target_message_id, str) and bool(target_message_id) and current_human_message is not None
+        if graph_input is not None and repeated.messages is not None:
+            reads[None, None] = repeated.messages
+        stored, stored_at_start = repeated.messages, graph_input is None or not run_checkpoint
+        if stored is None and isinstance(graph_input, dict) and (given or edited or not any(map(is_genuine_user_message, said))):
+            at_start = not (given or edited) or not run_checkpoint
+            stored = await stored_at(run_checkpoint if at_start else {})
+            stored_at_start = at_start
+        source_kind, source_id, again = repeated.sender_kind, repeated.source_id, repeats
+        if edited:
+            source = _last_user_message(stored, before_id=target_message_id)
+            source_kind = stored_sender_kind(_message_additional_kwargs(source)) if source is not None else None
+            if source is not None:
+                words = get_original_user_content_text(current_human_message.content).strip()
+                again = words == get_original_user_content_text(getattr(source, "content", None), _message_additional_kwargs(source)).strip()
+                source_id = None  # The edited message has an id of its own.
+        answers = repeats or again or graph_input is None
+        requester = run_sender
+        if answers and run_sender == SENDER_KIND_PERSON:
+            run_sender = source_kind or SENDER_KIND_UNKNOWN
+        if (answers or isinstance(graph_input, Command)) and source_kind == SENDER_KIND_STRANGER:
+            run_sender = SENDER_KIND_STRANGER
+        if again:
+            # A message from before the stamp stays one.
+            keep_sender_kind(graph_input, None if source_kind is None and requester == SENDER_KIND_PERSON else run_sender)
+        # A message with a stored id replaces that one, so it says what that one said.
+        others = [message for message in given if not (again and source_id and strip_injected_user_message_id_suffix(message.id) == strip_injected_user_message_id_suffix(source_id))]
+        at_start = stored if stored_at_start else None
+        if others:
+            found = {id(message) for message in keep_given_sender_kinds(others, stored)}
+            missing = [message for message in others if id(message) not in found]
+            if missing and run_checkpoint:
+                at_start = at_start if at_start is not None else await stored_at(run_checkpoint)
+                keep_given_sender_kinds(missing, at_start)
+        # A run that brings no new message of anybody's is for whoever sent the
+        # last one once its input is merged: a note, old messages in another
+        # order or a removal change which that is. One message sent again alone
+        # is its source, settled above.
+        alone = repeats and len(new_input) == 1 and said and source_id and strip_injected_user_message_id_suffix(said[0].id) == strip_injected_user_message_id_suffix(source_id)
+        if isinstance(graph_input, dict) and stored is not None and not alone:
+            known = {strip_injected_user_message_id_suffix(identifier) for message in [*stored, *(at_start or [])] if (identifier := _message_identifier(message))}
+            if not any(is_genuine_user_message(message) and strip_injected_user_message_id_suffix(message.id) not in known for message in said):
+                if at_start is None:
+                    at_start = await stored_at(run_checkpoint)
+                last = latest_genuine_user_message(_merged_messages(at_start, new_input))
+                kind = stored_sender_kind(last.additional_kwargs) if last is not None else None
+                if kind == SENDER_KIND_STRANGER:
+                    run_sender = SENDER_KIND_STRANGER
+                elif run_sender == SENDER_KIND_PERSON:
+                    run_sender = kind or SENDER_KIND_UNKNOWN
         # Match lead-agent assembly: runtime context overrides configurable.
         # Older API/channel callers may name an agent through context while
         # retaining lead_agent as their routing assistant ID.
@@ -3528,7 +3663,9 @@ async def _start_run(
             internal_owner_user=internal_owner_user,
             request_context=getattr(body, "context", None),
         )
-        # After the server-owned keys are cleared: who a service may ask in this run.
+        # After the server-owned keys are cleared: who sent what this run answers.
+        config["context"][SENDER_KIND_KEY] = run_sender
+        # And who a service may ask in this run.
         stamp_asker(
             request,
             config,
@@ -3601,7 +3738,7 @@ async def _start_run(
                         *reference_messages,
                         HumanMessage(
                             content="Read-only conversation references for this run: " + json.dumps(source_ids),
-                            additional_kwargs={"hide_from_ui": True},
+                            additional_kwargs={"hide_from_ui": True, SENDER_KIND_KEY: SENDER_KIND_HOST},
                         ),
                     ],
                 }
@@ -3626,7 +3763,10 @@ async def _start_run(
                     if isinstance(graph_input, dict):
                         graph_input = {
                             **graph_input,
-                            "messages": [*(graph_input.get("messages") or []), HumanMessage(content="Read-only conversation references for this run: " + json.dumps(source_ids), additional_kwargs={"hide_from_ui": True})],
+                            "messages": [
+                                *(graph_input.get("messages") or []),
+                                HumanMessage(content="Read-only conversation references for this run: " + json.dumps(source_ids), additional_kwargs={"hide_from_ui": True, SENDER_KIND_KEY: SENDER_KIND_HOST}),
+                            ],
                         }
 
         # Resolve and pin the thread's project context once per run (spec
@@ -4106,7 +4246,7 @@ async def _start_run(
                             or matches_legacy_default_request
                             or stored_input == body.input
                             or stored_input == request_input
-                            or without_accepted_times(stored_input) == without_accepted_times(run_record_input)
+                            or without_admission_stamps(stored_input) == without_admission_stamps(run_record_input)
                         )
                     if not matches_idempotency_request or not matches_input or record.assistant_id != body.assistant_id or stored.get("conversation_references", []) != conversation_references:
                         raise HTTPException(
@@ -4226,6 +4366,7 @@ async def launch_scheduled_thread_run(
     }
     if origin:
         message["additional_kwargs"] = {SCHEDULED_ORIGIN_KEY: origin}
+    request.state.host_message_id = message["id"]  # Made here, so no stored message has it.
     graph_input: dict[str, Any] = {"messages": [message]}
     if title:
         graph_input["title"] = title

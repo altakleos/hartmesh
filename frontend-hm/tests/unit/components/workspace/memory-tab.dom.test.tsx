@@ -253,6 +253,25 @@ test("clear memory requires its own action-specific confirmation", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: "Clear memory" }));
   await waitFor(() => expect(api.clearInstanceMemory).toHaveBeenCalledOnce());
 });
+test("after a failed clearing the memory is read again, so nothing that is gone stays on screen", async () => {
+  rs.mocked(api.clearInstanceMemory).mockRejectedValueOnce(
+    new api.InstanceApiError(500, "DIAGNOSTIC"),
+  );
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Clear memory" }));
+  rs.mocked(api.getInstanceMemory).mockResolvedValue({ ...memory, facts: [] });
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Clear memory",
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Use concise updates")).toBeNull(),
+  );
+  expect(screen.getAllByText(enUS.agentInstances.operationError)).not.toEqual(
+    [],
+  );
+});
 test("an import that is not a memory export is refused before anything is sent", async () => {
   show();
   fireEvent.change(await screen.findByLabelText("Import memory"), {

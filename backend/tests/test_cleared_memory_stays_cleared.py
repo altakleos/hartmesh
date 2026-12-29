@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -29,10 +29,12 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_compaction_learns_once import AUTUMN, FACTS, NEOVIM, QUEUE_MODULE, RUST, TEA, Remembering
 from test_memory_clearing_records import url as url
+from test_message_times import gateway as gateway
 
 from app.gateway.message_times import keep_accepted, stamp_accepted
 from app.gateway.routers import memory as memory_routes
-from deerflow.agents.memory import clearings
+from app.gateway.services import launch_scheduled_thread_run
+from deerflow.agents.memory import clearings, reach
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.clearings import messages_to_learn
@@ -221,7 +223,7 @@ both_kinds = pytest.mark.parametrize("kind", ["deermem", "remote"])
 
 @both_kinds
 @pytest.mark.parametrize("cleared", [None, "Helper"], ids=["everything", "one-agent"])
-@pytest.mark.parametrize("then", ["goes-on", "restarts", "is-compacted"])
+@pytest.mark.parametrize("then", ["goes-on", "restarts", "is-compacted", "restarts-and-is-compacted"])
 def test_an_old_conversation_does_not_bring_it_back(at_home, kind, cleared, then):
     async def body(home):
         chat = Chat(home, agent_name="helper" if cleared else None)
@@ -229,10 +231,10 @@ def test_an_old_conversation_does_not_bring_it_back(at_home, kind, cleared, then
         assert await chat.remembered() == {TEA}
         await home.clear(cleared)
         assert await chat.remembered() == set()
-        if then == "restarts":
+        if then.startswith("restarts"):
             home.restart()
         chat.say("Thanks, and what is new?")
-        if then == "is-compacted":
+        if then.endswith("is-compacted"):
             await chat.compact()
         else:
             await chat.run()
@@ -469,6 +471,29 @@ def test_a_backend_that_asks_for_the_whole_conversation_gets_none_of_the_cleared
     assert given == [["q2", "a2", "q3", "a3"]]
 
 
+def test_the_prompt_of_a_scheduled_run_is_learned_after_a_clearing(at_home, gateway):
+    async def body(home):
+        chat = Chat(home)
+        await chat.run(TEA)
+        await home.clear()
+        launched, running = [], asyncio.Event()
+
+        async def run_agent(*_args, graph_input, **_options):
+            launched.extend(graph_input["messages"])
+            running.set()
+
+        accounts = patch("app.gateway.services._refuse_launch_for_refused_owner", AsyncMock())  # Not the subject here.
+        with accounts, patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", side_effect=run_agent):
+            await launch_scheduled_thread_run(app=gateway.app, thread_id="desk", assistant_id=None, prompt=TEA, owner_user_id=ANN)
+            await asyncio.wait_for(running.wait(), WAIT)
+        chat.messages += launched
+        chat.reply()
+        await chat.run()
+        assert await chat.remembered() == {TEA}
+
+    at_home(body)
+
+
 # --- the one place that leaves out -----------------------------------------------------------
 
 
@@ -523,6 +548,11 @@ def test_in_a_part_of_a_conversation_the_whole_says_what_a_reply_belongs_to():
     for unclear in (None, "twice"):
         whole = [old, _reply(unclear), asked, _reply(unclear)]
         assert messages_to_learn(whole[:2], clearing, conversation=whole) == []
+
+
+def test_a_message_without_an_id_is_not_taken_for_another_one():
+    old, asked = _human("old", None), _human("asked")
+    assert messages_to_learn([old, _reply(None)], Clearing(T0, False), conversation=[old, asked, _reply(None)]) == []
 
 
 def test_a_hidden_message_that_is_known_to_have_no_time_is_older_and_not_a_note():
@@ -670,6 +700,28 @@ def test_a_save_that_holds_older_and_new_messages_still_stores_the_new_ones(at_h
     at_home(body)
 
 
+def test_a_save_of_new_messages_is_not_made_again_because_of_learned_ones(at_home):
+    """What an earlier save stored is no part of this one, so its clearing does not refuse it."""
+
+    async def body(home):
+        chat = Chat(home)
+        await chat.run(TEA)
+        cleared_at = datetime.now(UTC)
+        invoke = home.model.invoke
+
+        def meanwhile(messages, **options):
+            home.model.invoke = invoke
+            with patch("deerflow.persistence.memory_clearings._now", lambda: cleared_at):
+                asyncio.run_coroutine_threadsafe(home.clearings.record(ANN), home.loop).result(WAIT)
+            return invoke(messages, **options)
+
+        home.model.invoke = meanwhile
+        await chat.run(RUST)
+        assert len(home.model.shown) == 2 and await chat.remembered() == {TEA, RUST}
+
+    at_home(body)
+
+
 def test_while_a_change_is_under_way_a_save_stores_nothing_and_the_next_run_learns_it(at_home):
     async def body(home):
         chat = Chat(home)
@@ -697,6 +749,17 @@ def test_what_a_person_or_a_tool_stores_is_not_held_against_the_clearing(at_home
         await home.clearings.begin(ANN)
         await asyncio.to_thread(home.memory.create_fact, "Likes chess.", user_id=ANN)
         assert await home.remembered() == {"Likes chess."}
+
+    at_home(body)
+
+
+def test_a_person_or_a_tool_stores_nothing_for_a_deleted_account(at_home):
+    async def body(home):
+        async with home.sf() as session, session.begin():
+            session.add(UserRow(id=ANN, email="ann@example.com", system_role="user", released_at=datetime.now(UTC)))
+        with pytest.raises(Exception, match="Nothing more is remembered"):
+            await asyncio.to_thread(home.memory.create_fact, "Likes chess.", user_id=ANN)
+        assert await home.remembered() == set()
 
     at_home(body)
 
@@ -781,7 +844,7 @@ def test_when_the_record_cannot_be_read_nothing_is_learned_and_the_run_goes_on(a
 
 def test_a_database_that_does_not_answer_holds_a_run_up_for_a_bounded_time(at_home, monkeypatch):
     async def body(home):
-        async def silent(*_args):
+        async def silent(*_args, **_kwargs):
             await asyncio.sleep(WAIT)
 
         monkeypatch.setattr(clearings, "_READ_SECONDS", 0.05)
@@ -798,14 +861,14 @@ def test_a_person_who_stops_waiting_stops_neither_the_record_nor_the_clearing(at
     async def body(home):
         chat = Chat(home)
         await chat.run(TEA)
-        record, begun, go = MemoryClearings.record, asyncio.Event(), asyncio.Event()
+        renew, begun, go = MemoryClearings.renew, asyncio.Event(), asyncio.Event()
 
         async def slowly(*args):
             begun.set()
             await go.wait()
-            await record(*args)
+            await renew(*args)
 
-        with patch.object(MemoryClearings, "record", slowly):
+        with patch.object(MemoryClearings, "renew", slowly):
             waiting = asyncio.create_task(home.clear())
             await begun.wait()
             waiting.cancel()
@@ -863,6 +926,54 @@ def test_after_the_database_was_closed_nothing_is_learned(url, tmp_path, monkeyp
             await clearings.clear_recorded(memory, ANN, None, asyncio.sleep)
 
     asyncio.run(body())
+
+
+def test_a_database_that_is_opened_again_is_asked_again(tmp_path, monkeypatch):
+    home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
+    memory = Home.open(home)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
+
+    async def body():
+        opened = {"url": f"sqlite+aiosqlite:///{tmp_path}/again.db", "sqlite_dir": str(tmp_path)}
+        chat = Chat(home)
+        chat.say(TEA)
+        await engine.init_engine("sqlite", **opened)
+        await MemoryClearings(engine.get_session_factory()).record(ANN)
+        await engine.close_engine()
+        await engine.init_engine("sqlite", **opened)
+        try:
+            chat.say(RUST)
+            await chat.end_run()
+            assert await asyncio.to_thread(memory._queue.flush_sync, WAIT)
+            stored = await asyncio.to_thread(memory.get_memory, user_id=ANN)
+            assert [fact["content"] for fact in stored["facts"]] == [RUST]
+        finally:
+            await engine.close_engine()
+
+    asyncio.run(body())
+
+
+def test_a_memory_that_is_turned_off_gets_nothing_at_a_compaction_and_asks_nothing(at_home, monkeypatch):
+    async def body(home):
+        for module in (sys.modules[HOOK_MODULE], clearings):
+            monkeypatch.setattr(module, "get_memory_config", lambda: MemoryConfig(enabled=False))
+        chat, asked = Chat(home), []
+        sa.event.listen(home.sf.kw["bind"].sync_engine, "before_cursor_execute", lambda *_: asked.append(1))
+        chat.say(TEA)
+        chat.say("Thanks.")
+        await chat.compact()
+        assert asked == [] and await chat.remembered() == set()
+
+    at_home(body, "remote")
+
+
+def test_a_persons_memory_that_cannot_be_opened_is_still_an_error(monkeypatch):
+    def broken():
+        raise OSError("disk")
+
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", broken)
+    with pytest.raises(OSError, match="disk"):
+        reach.to_learn_sync(SimpleNamespace(context={"user_id": ANN}), [], user_id=ANN, agent_name=None)
 
 
 def test_without_a_database_of_the_host_a_conversation_is_learned_as_before(tmp_path, monkeypatch):
