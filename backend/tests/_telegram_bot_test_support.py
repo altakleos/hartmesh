@@ -129,6 +129,14 @@ class ManualClock:
             if deadline <= self._monotonic and not waiter.done():
                 waiter.set_result(None)
 
+    def advance_past(self, moment: datetime | str, *, seconds: float) -> None:
+        """Advance to no earlier than ``seconds`` after ``moment``, a real time that this clock may be behind."""
+        if isinstance(moment, str):
+            moment = datetime.fromisoformat(moment)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        self.advance(max(0.0, (moment - self._now).total_seconds()) + seconds)
+
     async def wait_for_sleep(self, count: int = 1) -> None:
         async def ready():
             while len(self.sleeps) < count:

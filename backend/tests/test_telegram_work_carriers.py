@@ -1,5 +1,7 @@
 """Work event carriers retain complete previews and actual source gestures."""
 
+from datetime import UTC, datetime
+
 import pytest
 from _telegram_bot_test_support import ManualClock
 from _telegram_repository_test_support import db as db
@@ -40,7 +42,7 @@ async def stopped_carrier(e, cause, *, multipart=False):
     if multipart:
         assert count > 1
     for index in range(count):
-        clock.advance(2)
+        clock.advance_past(datetime.now(UTC), seconds=2)
         message(e.channel.bot.request, identity=9501 + index)
         assert await e.sender.tick() == 1
         await e.sender.drain()
