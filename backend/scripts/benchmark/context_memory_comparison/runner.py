@@ -9,6 +9,7 @@ import re
 import subprocess
 from contextlib import chdir
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, ClassVar
@@ -108,13 +109,16 @@ def _extract(thread_id: str, instruction: str, *, new_facts: list[dict], removal
     from deerflow.agents.memory import get_memory_manager
     from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
     from deerflow.runtime.user_context import DEFAULT_USER_ID
+    from deerflow.utils.messages import ACCEPTED_AT_KEY
 
     token = _SCRIPTED_UPDATE.set({**_EMPTY_UPDATE, "newFacts": new_facts, "factsToRemove": removals})
     try:
         # Execute the production write synchronously so its outcome precedes
         # the next Gateway run. Ordinary background extractions are no-ops.
         return get_memory_manager()._updater.update_memory(
-            [HumanMessage(content=instruction), AIMessage(content="Understood.")],
+            # Accepted now, as the Gateway marks it: the import before cleared the memory of
+            # what is older, and a message without a time counts as older.
+            [HumanMessage(content=instruction, additional_kwargs={ACCEPTED_AT_KEY: datetime.now(UTC).isoformat()}), AIMessage(content="Understood.")],
             thread_id=thread_id,
             user_id=DEFAULT_USER_ID,
             agent_name=DEFAULT_AGENT_BUCKET,
