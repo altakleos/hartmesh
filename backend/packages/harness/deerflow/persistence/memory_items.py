@@ -41,6 +41,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Mapped, Session, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.sql import bindparam, tuple_
 from sqlalchemy.sql.functions import FunctionElement
 
 from deerflow.config.paths import make_safe_user_id
@@ -739,13 +740,16 @@ def apply_changes(
 
 
 class Planned(NamedTuple):
-    """What a change set does to the rows: *stored* is what it was to store, as it is stored now; *going* are ``n``."""
+    """A change to one memory. Identify existing items by both row number and id."""
 
     stored: list[dict[str, Any]]
-    going: list[int]
+    going: list[tuple[int, str]]
     other: list[dict[str, Any]]
     new: list[dict[str, Any]]
     at: datetime
+    memory: Memory
+    expiring: list[tuple[int, str]]
+    trimmed: set[str]
 
     @property
     def differs(self) -> bool:
@@ -756,7 +760,7 @@ class Planned(NamedTuple):
         for name in ("going", "other", "new"):
             rows = getattr(self, name)
             for start in range(0, len(rows), most):
-                yield Planned(**{"stored": [], "going": [], "other": [], "new": [], "at": self.at, name: rows[start : start + most]})
+                yield self._replace(**{"stored": [], "going": [], "other": [], "new": [], name: rows[start : start + most]})
 
 
 def note_change(session: Session, held: Held, at: datetime) -> None:
@@ -766,10 +770,20 @@ def note_change(session: Session, held: Held, at: datetime) -> None:
 
 def write_planned(session: Session, planned: Planned) -> None:
     """Write these rows, and not the memory's."""
+    row = MemoryItemRow
+    # Expiry alone does not advance the revision. A cleanup may even have freed
+    # a row number for another memory. Check unchanged items too before replying.
+    if planned.expiring:
+        present = session.scalar(select(func.count()).where(_rows_in(planned.memory), tuple_(row.n, row.id).in_(planned.expiring)))
+        if present != len(planned.expiring):
+            from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryManifestRevisionConflict
+
+            raise MemoryManifestRevisionConflict("The memory has changed")
     if planned.going:
-        session.execute(delete(MemoryItemRow).where(MemoryItemRow.n.in_(planned.going)).execution_options(synchronize_session=False))
+        session.execute(delete(row).where(_rows_in(planned.memory), tuple_(row.n, row.id).in_(planned.going)).execution_options(synchronize_session=False))
     if planned.other:
-        session.execute(update(MemoryItemRow), sorted(planned.other, key=lambda row: row["n"]))
+        statement = update(row).where(_rows_in(planned.memory), row.id == bindparam("expected_id")).execution_options(synchronize_session=False)
+        session.execute(statement, [{**item, "expected_id": item["id"]} for item in sorted(planned.other, key=lambda item: item["n"])])
     if planned.new:
         session.execute(insert(MemoryItemRow), planned.new)
 
@@ -784,7 +798,7 @@ def plan_import(memory: Memory, rows: Sequence[Any], items: list[dict[str, Any]]
     coming = {item["id"] for item in items}
     changes = {"upserts": items, "upsertRevisions": revisions, "deletes": [id_ for id_ in there if id_ not in coming], "deleteRevisions": revisions}
     planned = _planned(Held(memory, None), changes, lambda _ids: there.values(), scope=scope, take_by_hand=True, imported=imported)
-    written = {*planned.going, *(row["n"] for row in planned.other)}
+    written = {n for n, _ in planned.going} | {row["n"] for row in planned.other}
     return planned, {n: item for n, item in there.values() if n not in written}
 
 
@@ -806,7 +820,8 @@ def items_after(planned: Planned, staying: Mapping[int, dict[str, Any]]) -> list
         return _whole(SimpleNamespace(**row), row["data"], row["earlier"])
 
     kept = {**staying, **{row["n"]: whole(row) for row in planned.other}}
-    return [*(kept[n] for n in sorted(kept)), *map(whole, planned.new)]
+    items = [*(kept[n] for n in sorted(kept)), *map(whole, planned.new)]
+    return [item for item in items if item["id"] not in planned.trimmed] if planned.trimmed else items
 
 
 def _planned(
@@ -888,7 +903,8 @@ def _planned(
             if item["content"] != existing["content"]:
                 new_text.append(other[-1])
     _with_words(new_text, held)
-    return Planned(stored, [there[key][0] for key in going], other, new, at)
+    expiring = [(n, key) for key, (n, item) in there.items() if EXPIRES_AT in item] if held.row is None else []
+    return Planned(stored, [(there[key][0], key) for key in going], other, new, at, held.memory, expiring, set())
 
 
 def review_again(session: Session, memory: Memory, when: Mapping[str, datetime]) -> None:
@@ -1155,7 +1171,10 @@ def _if_there_is_room(session: Session, held: Held, change: Callable[[], Done], 
         if room.without:
             kept.rollback()
             return Done(FULL, None)
-    return done._replace(dropped=room.dropped)
+    result = done._replace(dropped=room.dropped)
+    if isinstance(done, DoneElsewhere):
+        result.memory = done.memory
+    return result
 
 
 def change_item(
@@ -1187,9 +1206,6 @@ def change_item(
     ``add_item``, for one that is lasting after this and was not.
     """
     row, at = _named_one(session, held.memory, item_id, revision), _now()
-    if limit is not None and row.expires_at is not None:
-        again = partial(change_item, session, held, item_id, origin=origin, scope=scope, content=content, category=category, confidence=confidence, learned=learned, restates=restates, more=more, lasting=lasting)
-        return _if_there_is_room(session, held, again, limit, notes)
     whole = _whole(row, row.data, row.earlier)
     if learned and _held_against(whole, origin, restates=restates):
         return Done(REFUSED, item_id)
@@ -1203,7 +1219,12 @@ def change_item(
         anew = key != row.same
         twin = _saying(session, held, key, MemoryItemRow.n != row.n) if anew else None
         if twin is not None:
-            return _merge(session, held, row, twin, origin=origin, scope=scope, at=at, category=category, confidence=confidence, learned=learned)
+            merge = partial(_merge, session, held, row, twin, origin=origin, scope=scope, at=at, category=category, confidence=confidence, learned=learned)
+            # A lasting source frees a place only in its own memory.
+            if limit is not None and twin.expires_at is not None and (row.expires_at is not None or _of(twin) != held.memory):
+                destination, _ = _where_it_is(session, held, twin, scope)
+                return _if_there_is_room(session, destination, merge, limit, notes)
+            return merge()
         after = _take_origin(after, origin, held, learned=learned)
         after["content"] = content
         after.pop("title", None)
@@ -1217,9 +1238,15 @@ def change_item(
         after.pop(EXPIRES_AT, None)
     if after == before:
         return Done(THERE, item_id)
-    _store_one(session, held, row, *_split(after), scope=scope, at=at, anew=anew)
-    _changed(session, held.row, at)
-    return Done(STORED, item_id)
+
+    def store() -> Done:
+        _store_one(session, held, row, *_split(after), scope=scope, at=at, anew=anew)
+        _changed(session, held.row, at)
+        return Done(STORED, item_id)
+
+    if limit is not None and row.expires_at is not None:
+        return _if_there_is_room(session, held, store, limit, notes)
+    return store()
 
 
 def _merge(session, held, row, twin, *, origin, scope, at, category, confidence, learned) -> Done:
@@ -1425,14 +1452,15 @@ def drop_run_out(session: Session, held: Held) -> None:
         session.execute(delete(row).where(row.user_id == held.memory.user_id, row.instance_id == "", row.expires_at <= _run_out_by()).execution_options(synchronize_session=False))
 
 
-def keep_short(session: Session, held: Held) -> None:
+def keep_short(session: Session, held: Held) -> Sequence[str]:
     """Hold the limit of short-lived items: the oldest go. That is no deletion somebody asked for, so no time is kept."""
     row = MemoryItemRow
     # One that ran out during a learning round is still there, but it takes no place from a live one.
-    beyond = select(row.n).where(where(held.memory), row.expires_at > _now()).order_by(row.made_at.desc(), row.n.desc()).offset(SHORT_LIVED_AT_MOST)
+    beyond = select(row.id).where(where(held.memory), row.expires_at > _now()).order_by(row.made_at.desc(), row.n.desc()).offset(SHORT_LIVED_AT_MOST)
     if going := session.scalars(beyond).all():
-        session.execute(delete(row).where(row.n.in_(going)).execution_options(synchronize_session=False))
+        session.execute(delete(row).where(_rows_in(held.memory), row.id.in_(going)).execution_options(synchronize_session=False))
         _changed(session, held.row, _now())
+    return going
 
 
 def note_dropped(held: Held, ids: Sequence[str], limit: int, *, most: int | None = None) -> None:

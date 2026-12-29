@@ -455,7 +455,17 @@ class _Save:
 
         One that had an end and is lasting now needs room as a new one does, and without any has its end again.
         """
-        lasting = [place for place in self.ends if place.memory in self.held_by and (row := self.there(place)) is not None and row.expires_at is None]
+        # Check all former temporary items together. A merge may have removed
+        # some of them or made one in another memory permanent.
+        candidates: dict[Memory, list[str]] = {}
+        for place in self.ends:
+            if place.memory in self.held_by:
+                candidates.setdefault(place.memory, []).append(place.id)
+        promoted = {}
+        for memory, ids in candidates.items():
+            query = select(MemoryItemRow).where(where(memory), MemoryItemRow.id.in_(ids), MemoryItemRow.expires_at.is_(None))
+            promoted.update((_place(row), row) for row in self.session.scalars(query))
+        lasting = [place for place in self.ends if place in promoted]
         # The short-lived take no part in the limit.
         added = [item_id for item_id in self.added.values() if item_id not in self.short]
         own = [place.id for place in lasting if place.memory == self.held.memory]
@@ -466,10 +476,10 @@ class _Save:
             there = [place for place in lasting if place.memory == memory]
             over = self.session.scalar(select(func.count(MemoryItemRow.n)).where(where(memory), MemoryItemRow.expires_at.is_(None))) - limit
             for place in there[: max(over, 0)]:
-                self.there(place).expires_at = self.ends[place]
+                promoted[place].expires_at = self.ends[place]
         for place in lasting:
             if place.memory == self.held.memory and place.id in taken_back:
-                self.there(place).expires_at = self.ends[place]
+                promoted[place].expires_at = self.ends[place]
         if gone := [item_id for item_id in added if item_id in taken_back]:
             self._delete(gone)
         return len(gone)

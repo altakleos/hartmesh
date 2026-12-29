@@ -427,8 +427,9 @@ class DatabaseMemoryStorage(ItemStorage):
         def read(session: Session) -> tuple[dict[str, Any], Sequence[Any]]:
             if _account_gone(session, user_id) or self._typed and memory.agent_name and memory_items.is_going(session, memory):
                 return create_empty_memory(), []
-            rows = memory_items.read_rows(session, memory, whole=whole, also=also, among_all=among_all)
-            return memory_items.document_without_items(memory_items.read_state(session, memory)), rows
+            # A change between these reads must leave the import with the earlier revision.
+            document = memory_items.document_without_items(memory_items.read_state(session, memory))
+            return document, memory_items.read_rows(session, memory, whole=whole, also=also, among_all=among_all)
 
         return self._people.read(read)
 
@@ -442,7 +443,7 @@ class DatabaseMemoryStorage(ItemStorage):
                 memory_items.note_change(session, held, planned.at)
                 # The memory then counts as cleared. The person's others stay as they are, also with a file for the main chat's.
                 _note_cleared(session, held)
-            memory_items.keep_short(session, held)
+            planned.trimmed.update(memory_items.keep_short(session, held))
             return memory_items.document_without_items(held.row)
 
         return self._admitted(store, agent_name, user_id, write=True, accounts={user_id})
