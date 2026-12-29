@@ -211,6 +211,11 @@ function GiveTask({
   const { locale } = useI18n();
   const router = useRouter();
   const back = useRef<((action?: () => void) => void) | null>(null);
+  const words = withDeadline(
+    draft.objective,
+    dueOf(draft, locale),
+    taskFormTranslations(locale).deadline,
+  );
   return (
     <Dialog
       open
@@ -232,12 +237,14 @@ function GiveTask({
           start={{
             who: synth.id,
             when: "now",
-            words: withDeadline(
-              draft.objective,
-              dueOf(draft, locale),
-              taskFormTranslations(locale).deadline,
-            ),
+            words,
             done: draft.success_criteria,
+            // They came out of this conversation, so they are as old as it.
+            from: {
+              source: { thread_id: threadId },
+              words,
+              done: draft.success_criteria,
+            },
             beside: {
               [synth.id]: files.length
                 ? { copied: { thread_id: threadId, paths: files } }
@@ -345,6 +352,18 @@ function GiveAssignment({
           submit={(assignment) =>
             void give({
               ...assignment,
+              words_from: {
+                thread_id: threadId,
+                unaltered: [
+                  ...(assignment.objective === draft.objective.trim()
+                    ? ["words" as const]
+                    : []),
+                  ...(assignment.success_criteria ===
+                  draft.success_criteria.trim()
+                    ? ["done" as const]
+                    : []),
+                ],
+              },
               operation_id: api.operationID(),
               ...(files.length
                 ? { conversation_files: { thread_id: threadId, paths: files } }

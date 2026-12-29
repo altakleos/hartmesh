@@ -10,22 +10,27 @@ changes the memory in between:
    nothing but what a person has said since.
 3. A corrected text returns only with a person's message from after the correction.
 4. Only a later message of a person can change or remove what one said or set down on a page.
+   Merging items goes on without a message; one that rests on a message needs that too.
 5. Whatever has to make room goes last.
 
 Equal texts are looked for in the whole memory, a person's in all of theirs, not only in what the model was shown. Ids,
-times and equal texts decide, never what a text says. An entry on an item whose text has
-changed since the model was shown it is left out: it was an answer to another text.
+times and equal texts decide, never what a text says. An item can have changed or gone since
+the model was shown it. What a person said later than that text holds all the same, for the
+item as it is now or as a new one; anything else about it was an answer to another text and
+is left out.
 """
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
-from sqlalchemy import and_, delete, func, not_, select
+from sqlalchemy import Text, and_, cast, delete, func, not_, or_, select
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from deerflow.persistence.memory_item_fields import HAND, OTHER_ORIGINS, PERSON, UNKNOWN, Origin, same_text
@@ -38,10 +43,12 @@ from deerflow.persistence.memory_items import (
     MemoryItemRow,
     _changed,
     _held_against,
+    _held_from,
     _now,
     _of,
     _old_texts,
     _one,
+    _replaced,
     _saying,
     _split,
     _store_one,
@@ -49,20 +56,32 @@ from deerflow.persistence.memory_items import (
     _when,
     _whole,
     add_item,
+    all_of,
     change_item,
     deletions_of,
     is_going,
     lock,
     make_room,
+    note_deletion,
     note_dropped,
-    once_said,
     remove_item,
     review_again,
     where,
 )
 
+logger = logging.getLogger(__name__)
+
 #: ``threads_meta.began_as`` of a conversation that a timed task starts.
 LAUNCH = "launch"
+#: If a save has more texts, the database does not look for them in the old ones: all those are read.
+_LOOKED_FOR = 5
+
+
+class _Place(NamedTuple):
+    """Where an item is: two memories of a person can have the same id."""
+
+    memory: Memory
+    id: str
 
 
 def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, str | None], began: datetime, began_as: str | None, limit: int, notes: int, placed: Callable[[str], tuple[Memory, str]] | None = None) -> Counter[str]:
@@ -74,17 +93,18 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
 
     *began* and *began_as* are the conversation's (``thread_meta/beginning.py``). *limit* and *notes* as in ``make_room``.
     """
+    held = held.for_many_steps()
     save = _Save(session, held, lesson, scope, began, began_as, placed or (lambda item_id: (held.memory, item_id)))
     # By how long each item was held before this save, which can itself make one a person's.
-    going = save.may_go()
+    for removal in lesson.removed:
+        save.each(save.judge, removal)
     for place, new in enumerate(lesson.new):
-        save.take(place, new)
-    for item_id, origin, over in going:
-        if (row := save.find(item_id)) is not None:
-            save.note(remove_item(session, save.holder(row), row.id, origin=origin, learned=True, over=over, judged=True).outcome)
-    save.review()
+        save.each(save.take, place, new)
+    for removal in save.going:
+        save.each(save.remove, *removal)
+    save.each(save.review)
     for merged in lesson.merged:
-        save.merge(merged)
+        save.each(save.merge, merged)
     save.done[STORED] += len(save.added) - save.give_way(limit, notes)
     for one, before in save.held_by.values():
         one.row.revision = min(one.row.revision, before + 1)
@@ -92,10 +112,13 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
     return save.done
 
 
+def _place(row: MemoryItemRow) -> _Place:
+    return _Place(_of(row), row.id)
+
+
 class _Save:
     def __init__(self, session: Session, held: Held, lesson: Any, scope: dict[str, str | None], began: datetime, began_as: str | None, placed: Callable[[str], tuple[Memory, str]]):
         self.session, self.held, self.lesson, self.scope, self.at = session, held, lesson, scope, _now()
-        self.placed = placed
         #: The memories this save holds, and their revisions from before it.
         self.held_by = {held.memory: (held, held.row.revision)}
         # From before this save, so that what it deletes does not hold up what it stores.
@@ -110,107 +133,194 @@ class _Save:
         self.one_cleared = one_cleared if one_cleared is not None and began < one_cleared else None
         # A timed task goes on in the conversation it began, and what it finds out after the clearing is new.
         self.launched = began_as == LAUNCH
+        #: Where the items are that the lesson names, and what the model was shown of them.
+        self.placed = lambda item_id: _Place(*placed(item_id))
+        self.shown = {self.placed(item_id): text for item_id, text in lesson.texts.items()}
         self.done: Counter[str] = Counter()
         #: The ids of new items by their places in the lesson.
         self.added: dict[int, str] = {}
+        #: What is to go: the item, for whom, and whether it is over.
+        self.going: list[tuple[_Place, Origin, bool]] = []
+        #: Which items say or said each text, by its hash, this memory's first. Read once, since a search for one old text reads every item.
+        self.says: dict[str, list[_Place]] = {}
+        self.said: dict[str, list[_Place]] = {}
+        row, keys = MemoryItemRow, {same_text(entry.content) for entry in (*lesson.new, *lesson.merged)}
+        if keys:
+            # The hashes of a whole memory take long to send and to read, and most items have no old texts.
+            once = or_(*(cast(row.earlier, Text).contains(key) for key in keys)) if len(keys) <= _LOOKED_FOR else row.earlier.is_not(None)
+            asked = select(row.instance_id, row.user_id, row.agent_name, row.id, row.same, row.earlier).where(all_of(held.memory) if held.among_all else where(held.memory), or_(row.same.in_(keys), once))
+            for found in session.execute(asked.order_by(row.agent_name != held.memory.agent_name, row.n)):
+                self.keep(_Place(_of(found), found.id), found.same, found.earlier)
+
+    def each(self, store: Callable[..., None], *entry: Any) -> None:
+        """One entry of the answer, whole or not at all. If it cannot be stored, the others still are: refusing the answer would ask for it again."""
+        done, held_by = self.done.copy(), dict(self.held_by)
+        try:
+            with self.session.begin_nested():
+                store(*entry)
+        except Exception as error:
+            if isinstance(error, OSError) or (isinstance(error, SQLAlchemyError) and not isinstance(error, (DataError, IntegrityError))):
+                # The database, not the entry: nothing is stored, and the step comes again.
+                raise
+            # What was locked for this entry alone is not any more.
+            self.done, self.held_by = done, held_by
+            # Its words, and those of the error, can be somebody's.
+            logger.warning("Part of what a conversation teaches could not be stored (%s in %s)", type(error).__name__, store.__name__)
 
     def origin(self, said: Any) -> Origin:
         """What no message states is from now, when it is this change's turn."""
         return Origin(**{**said._asdict(), "at": self.at.isoformat() if said.kind == UNKNOWN else said.at})
 
-    def may_store(self, origin: Origin) -> bool:
-        if self.one_cleared is not None and origin.kind != PERSON and not (self.launched and origin.kind != UNKNOWN and _when(origin.at) > self.one_cleared):
+    def may_store(self, origin: Origin | None) -> bool:
+        """``None``: no message says it."""
+        if self.one_cleared is not None and (origin is None or origin.kind != PERSON) and not (self.launched and origin is not None and origin.kind != UNKNOWN and _when(origin.at) > self.one_cleared):
             return False
-        return self.since is None or (origin.kind == PERSON and _when(origin.at) > self.since)
+        return self.since is None or (origin is not None and origin.kind == PERSON and _when(origin.at) > self.since)
 
     def _hold(self, memory: Memory) -> Held | None:
         """This memory of the person's, held as well; none if its agent is being deleted."""
         if memory not in self.held_by:
             # The main chat's row is held with every memory of a person, so two saves never wait for each other.
-            held = lock(self.session, memory)._replace(people=self.held.people, among_all=self.held.among_all)
+            held = self.held._replace(memory=memory, row=lock(self.session, memory).row)
             if is_going(self.session, memory):
                 return None
             self.held_by[memory] = (held, held.row.revision)
         return self.held_by[memory][0]
 
-    def find(self, item_id: str) -> MemoryItemRow | None:
-        memory, plain = self.placed(item_id)
-        return None if self._hold(memory) is None else _one(self.session, memory, MemoryItemRow.id == plain)
+    def there(self, place: _Place) -> MemoryItemRow | None:
+        return None if self._hold(place.memory) is None else _one(self.session, place.memory, MemoryItemRow.id == place.id)
+
+    def cleared_since(self, place: _Place, origin: Origin) -> bool:
+        """Whether the memory of this item was cleared after this was said, or its agent is being deleted."""
+        if (held := self._hold(place.memory)) is None:
+            return True
+        cleared = (held.row.cleared_at, getattr(held.row, "main_cleared_at", None))
+        return any(at is not None and _when(origin.at) <= at for at in cleared)
 
     def holder(self, row: MemoryItemRow) -> Held:
         """The memory *row* is in, held. One that is being deleted gives no row."""
         return self._hold(_of(row))
 
-    def as_shown(self, item_id: str) -> MemoryItemRow | None:
-        """The item, if it still says what the model was shown."""
-        row = self.find(item_id)
-        return row if row is not None and row.same == same_text(self.lesson.texts[item_id]) else None
+    def scope_of(self, row: MemoryItemRow) -> dict[str, str | None]:
+        return self.scope if _of(row) == self.held.memory else row.data.get("scope") or self.scope
+
+    def keep(self, place: _Place, same: str, earlier: Iterable[dict[str, Any]] | None) -> None:
+        for found, key in ((self.says, same), *((self.said, old["same"]) for old in earlier or ())):
+            places = found.setdefault(key, [])
+            if place not in places:
+                places.append(place)
+
+    def that_says(self, key: str) -> MemoryItemRow | None:
+        # This save can have changed or removed it since; the same below.
+        return next((row for row in map(self.there, self.says.get(key, ())) if row is not None and row.same == key), None)
+
+    def once_said(self, key: str) -> MemoryItemRow | None:
+        """The item one of whose old texts this is."""
+        rows = map(self.there, self.said.get(key, ()))
+        return next((row for row in rows if row is not None and any(old["same"] == key for old in row.earlier or ())), None)
+
+    def as_shown(self, row: MemoryItemRow | None) -> bool:
+        """Whether the item still says what the model was shown."""
+        shown = None if row is None else self.shown.get(_place(row))
+        return shown is not None and row.same == same_text(shown)
+
+    def meant(self, row: MemoryItemRow | None, origin: Origin) -> bool:
+        """Whether an entry about this item counts: also a person's later word on a text that has changed."""
+        return self.as_shown(row) or (row is not None and origin.kind == PERSON and not _held_against(_whole(row, row.data, row.earlier), origin))
 
     def note(self, outcome: str) -> bool:
         self.done[outcome] += 1
         return outcome in (STORED, MERGED)
 
-    def change(self, row: MemoryItemRow, origin: Origin, **changes: Any) -> bool:
-        held = self.holder(row)
-        scope = self.scope if held is self.held else row.data.get("scope") or self.scope
-        return self.note(change_item(self.session, held, row.id, origin=origin, scope=scope, learned=True, **changes).outcome)
+    def change(self, place: _Place, origin: Origin, **changes: Any) -> bool:
+        held, scope = self._hold(place.memory), self.scope_of(self.there(place))
+        done = change_item(self.session, held, place.id, origin=origin, scope=scope, learned=True, **changes)
+        # It can have gone into an item of another memory.
+        row = self.there(_Place(getattr(done, "memory", place.memory), done.id))
+        self.keep(_place(row), row.same, row.earlier)
+        return self.note(done.outcome)
 
-    def join(self, targets: Iterable[MemoryItemRow], to: MemoryItemRow, origin: Origin) -> None:
+    def join(self, targets: Iterable[_Place], to: _Place, origin: Origin) -> None:
         """These were to say what another item says now, so they go into it."""
-        for row in targets:
-            if row is not to:
-                self.change(row, origin, content=to.text)
+        content = self.there(to).text
+        for place in targets:
+            if place != to:
+                self.change(place, origin, content=content)
 
     def take(self, place: int, new: Any) -> None:
         """One new text, and the items it is to replace."""
-        session, held, origin = self.session, self.held, self.origin(new.said)
+        session, origin = self.session, self.origin(new.said)
         key, words = same_text(new.content), {"category": new.category, "confidence": new.confidence}
-        targets = [row for item_id in new.replaces if (row := self.as_shown(item_id)) is not None]
-
-        there = _saying(session, held, key) if new.repeats is None else self.as_shown(new.repeats)
+        there = self.that_says(key)
+        # Found by its text, or else named by the model for a text in other words.
+        corrected = self.once_said(key) if there is None else None
+        about = {item_id: self.there(self.placed(item_id)) for item_id in (*new.replaces, new.repeats, new.restates) if item_id is not None}
+        targets = [self.placed(item_id) for item_id in new.replaces if self.meant(about[item_id], origin)]
+        if there is None and corrected is None and new.repeats is not None:
+            if self.as_shown(about[new.repeats]):
+                there = about[new.repeats]
+            elif self.meant(about[new.repeats], origin):
+                # It repeats what the item said before, so the item says that again.
+                targets.append(self.placed(new.repeats))
         if there is not None:
-            self.note(add_item(session, self.holder(there), there.text, origin=origin, scope=there.data.get("scope") or self.scope, learned=True, **words).outcome)
+            to = _place(there)
+            if to in targets and origin.kind == PERSON and self.may_store(origin) and new.content != there.text:
+                # A person corrects how it is written.
+                self.change(to, origin, content=new.content, **words)
+            else:
+                self.note(add_item(session, self.holder(there), there.text, origin=origin, scope=self.scope_of(there), learned=True, **words).outcome)
             if self.may_store(origin):
-                self.join(targets, there, origin)
-            return
-        if new.repeats is not None:
+                if new.restates is not None and origin.kind == PERSON and not new.covered and self.placed(new.restates) not in targets and self.meant(about[new.restates], origin):
+                    targets.append(self.placed(new.restates))
+                self.join(targets, to, origin)
             return
         if not self.may_store(origin):
             self.note(REFUSED)
             return
 
-        # Found by its text, or else named by the model for a text in other words.
-        corrected = once_said(session, held, key)
-        if corrected is None and new.restates is not None and (corrected := self.as_shown(new.restates)) is None:
-            return
+        if corrected is None and new.restates is not None and self.meant(about[new.restates], origin):
+            corrected = about[new.restates]
         if corrected is not None:
-            if not new.covered and self.change(corrected, origin, content=new.content, restates=True, more=new.more, **words):
-                self.join(targets, corrected, origin)
+            to = _place(corrected)
+            # Only of the text it was shown can the model say that it covers this one.
+            if not (new.covered and self.as_shown(corrected)) and self.change(to, origin, content=new.content, restates=True, more=new.more, **words):
+                self.join(targets, to, origin)
             return
-        if new.replaces:
-            # If nothing says any more what was corrected, there is nothing left to correct.
-            for row in targets:
-                self.change(row, origin, content=new.content, more=new.more, **words)
+        if targets:
+            for target in targets:
+                self.change(target, origin, content=new.content, more=new.more, **words)
             return
-        if new.near is not None and (near := self.as_shown(new.near)) is not None:
+        if about and (origin.kind != PERSON or any(row is not None or self.cleared_since(self.placed(item_id), origin) for item_id, row in about.items())):
+            # An answer to another text, held against this one, or about what was cleared.
+            return
+        if new.near is not None and self.as_shown(near := self.there(self.placed(new.near))):
             # It is another text, so it does not say who said this one, nor since when.
             if new.confidence > near.confidence and not near.by_hand:
-                self.note(change_item(session, self.holder(near), near.id, origin=origin, scope=near.data.get("scope") or self.scope, confidence=new.confidence).outcome)
+                self.note(change_item(session, self.holder(near), near.id, origin=origin, scope=self.scope_of(near), confidence=new.confidence).outcome)
             near.used_at = self.at
             return
-        self.added[place] = add_item(session, held, new.content, origin=origin, scope=self.scope, learned=True, fresh=True, more=new.more, **words).id
+        # Instead of another text, though that one has gone: as in ``change_item``.
+        more = {name: value for name, value in new.more.items() if name != "sourceError" or not (new.replaces or new.restates)}
+        self.added[place] = add_item(session, self.held, new.content, origin=origin, scope=self.scope, learned=True, fresh=True, more=more, **words).id
+        self.keep(_Place(self.held.memory, self.added[place]), key, None)
 
-    def may_go(self) -> list[tuple[str, Origin, bool]]:
-        going = []
-        for removal in self.lesson.removed:
-            row, origin = self.as_shown(removal.id), self.origin(removal.said)
-            if row is None:
-                continue
-            if _held_against(_whole(row, row.data, row.earlier), origin):
-                self.note(REFUSED)
-            else:
-                going.append((removal.id, origin, removal.over))
-        return going
+    def judge(self, removal: Any) -> None:
+        """Whether the item may go."""
+        row, origin = self.there(self.placed(removal.id)), self.origin(removal.said)
+        if row is None and origin.kind == PERSON and not removal.over:
+            # It went by itself, but now somebody wants it forgotten.
+            note_deletion(self.session, self.held, at=self.at, said=_when(origin.at) if origin.at else self.at)
+            _changed(self.session, self.held.row, self.at)
+        if not self.meant(row, origin):
+            return
+        if _held_against(_whole(row, row.data, row.earlier), origin):
+            self.note(REFUSED)
+        else:
+            self.going.append((_place(row), origin, removal.over))
+
+    def remove(self, place: _Place, origin: Origin, over: bool) -> None:
+        if (row := self.there(place)) is not None:
+            self.note(remove_item(self.session, self.holder(row), row.id, origin=origin, learned=True, over=over, judged=True).outcome)
 
     def _unchanged(self, ids: Iterable[str]) -> set[str]:
         """Those that are as they were read before the model was asked. Typed ones were not up for any of this then, and typing one raises its revision."""
@@ -243,28 +353,41 @@ class _Save:
     def merge(self, merged: Any) -> None:
         """Several items as a new one, which keeps who said them, what they said before, and the latest hold.
 
-        What they say now is still true and does not count as an old text.
+        What they say now is still true and does not count as an old text, unless it has changed since the
+        model was shown them. Then only a person's later word merges them.
         """
         session, memory, row = self.session, self.held.memory, MemoryItemRow
         said = None if merged.said is None else self.origin(merged.said)
-        if said is not None and not self.may_store(said):
+        if not self.may_store(said):
             self.note(REFUSED)
             return
         key = same_text(merged.content)
         twin = _saying(session, self.held, key, not_(and_(where(memory), row.id.in_(merged.ids))))
-        if self._unchanged(merged.ids) != set(merged.ids) or twin is not None or once_said(session, self.held, key) is not None:
+        if twin is not None or self.once_said(key) is not None:
             return
         rows = session.scalars(select(row).where(where(memory), row.id.in_(merged.ids)).order_by(row.n)).all()
+        as_read = self._unchanged(merged.ids) == set(merged.ids)
+        if not as_read and (said is None or said.kind != PERSON or any(part.by_hand or not self.meant(part, said) for part in rows)):
+            return
         parts = [_whole(part, part.data, part.earlier) for part in rows]
+        if said is not None and any(_held_against(part, said) for part in parts):
+            self.note(REFUSED)
+            return
+        since_shown = [_replaced(part, _told(said, self.held)) for part, now in zip(parts, rows, strict=True) if not as_read and not self.as_shown(now)]
         found = ([] if said is None else [_told(said, self.held)]) + [origin for part in parts for origin in (part["origin"], *part.get("origins", ()))]
+        for part in rows:
+            # They go below, and SQLite gives a row's number again: the new one must not meet them here.
+            session.expunge(part)
         # A person or a page counts before a reply, and then the latest. Each one once.
         origins = sorted((origin for place, origin in enumerate(found) if origin not in found[:place]), key=lambda origin: (origin["kind"] in (PERSON, HAND), _when(origin["at"])))
-        since = [part["heldSince"] for part in parts if "heldSince" in part] + ([said.at] if said is not None and said.kind == PERSON else [])
+        since = [part["heldSince"] for part in parts if "heldSince" in part] + ([_held_from(said)] if said is not None and said.kind == PERSON else [])
         earlier = sorted((old for part in parts for old in part.get("earlier", ())), key=lambda old: _when(old["changed"]["at"]))
-        host = {"origin": origins[-1], "origins": origins[:-1][-OTHER_ORIGINS:], "earlier": _old_texts(*earlier, without=key), "heldSince": max(since, key=_when, default=None)}
-        item = {**merged.more, "id": f"fact_{uuid.uuid4().hex}", "content": merged.content, "category": merged.category, "confidence": merged.confidence, "revision": 1, "source": "consolidation"}
+        host = {"origin": origins[-1], "origins": origins[:-1][-OTHER_ORIGINS:], "earlier": _old_texts(*earlier, *since_shown, without=key), "heldSince": max(since, key=_when, default=None)}
+        more = merged.more if as_read else {name: value for name, value in merged.more.items() if name != "sourceError"}
+        item = {**more, "id": f"fact_{uuid.uuid4().hex}", "content": merged.content, "category": merged.category, "confidence": merged.confidence, "revision": 1, "source": "consolidation"}
         self._delete(merged.ids)
         _store_one(session, self.held, None, item, host, scope=self.scope, at=self.at)
+        self.keep(_Place(memory, item["id"]), key, host["earlier"])
         self.note(MERGED)
 
     def give_way(self, limit: int, notes: int) -> int:

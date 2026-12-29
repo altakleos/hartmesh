@@ -168,7 +168,7 @@ async def test_runtime_plans_a_pin_only_after_actual_status_ack(work_delivery):
     e.channel._now = clock.now
     owner = await runtime(e)
     item, _work, _execution, _scope, _run, _worker = await status_attempt(e)
-    clock.advance(2)
+    clock.advance_past(item.created_at, seconds=2)
     await owner.before_send()
     async with e.db.sessions() as reader:
         assert not list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.dedupe_key.like("status-pin:%"))))

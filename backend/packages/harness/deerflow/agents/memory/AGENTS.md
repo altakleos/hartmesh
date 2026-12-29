@@ -362,8 +362,9 @@ starts to refuse must be left out there too. Never guess, and never take an orig
 a person from the answer: the host looks them up by the message's number.
 What passes the installation's settings is a `Lesson`. `persistence/memory_learned.py` decides
 what of it may be done while it holds the memory's row, by ids, times, equal texts and the
-kind of an origin, never by what a text says. An entry on an item whose text has changed
-since it was shown is left out. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
+kind of an origin, never by what a text says. An entry on an item that has changed or gone
+since it was shown counts only with a person's later message, and none on an item of a
+memory that was cleared after the message. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
 add a case there before you change a rule.
 
 Contradiction removals include `id`, `scope`, `reason`, and optional `replacementFactIndex`.
@@ -617,11 +618,15 @@ causes a retry. Token and character bounds, MMR, IDF scope and query extraction:
 [details](../../../../../docs/memory-guidance-details.md#relevance-aware-retrieval).
 
 `rank_items` and `nearest_items` in the same module rank many items, handed over in
-slices, over whole texts with accents folded; nothing calls them yet. `rank_items`
+slices, over whole texts with accents folded. `rank_items`
 keeps the scores and order of `rank_matching_facts`. The words of
 `deermem/core/common_words.py` are always left out by `nearest_items`, and by
 `rank_items` only on request (never in a search).
-A stored `words` value counts only with the `cutter` that made it.
+It is the one ranking for every search in rows (`DeerMem.search`, `search_memories`):
+`storage.to_rank` gives all rows with their words, `storage.found` makes facts of the
+few that were chosen. `search_memories` ranks memories in files with it too.
+A stored `words` value counts only with the `cutter` that made it: raise `relevance._CUT`
+when `stored_words` gives anything else for a text.
 `deermem/core/choose.py` chooses a run's items from a memory too large for the prompt, and
 says when a conversation's copy of them is out of date. It stays pure
 (no store, clock or setting) and `max_tokens` holds for the finished text. Order, shares and

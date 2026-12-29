@@ -65,6 +65,7 @@ def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS,
         active_run_status_for=AsyncMock(return_value={}),
         automatic_runs_used_for=AsyncMock(return_value={}),
         words_beside=AsyncMock(side_effect=lambda tasks: tasks),
+        conversations_began=AsyncMock(return_value={}),
     )
 
     async def update(task_id, *, user_id, updates, require_mutable=False, expected_schedule=None, written_in=None):
@@ -73,7 +74,7 @@ def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS,
     repo.update = AsyncMock(side_effect=update)
     occurrences = SimpleNamespace(request_stop=AsyncMock(return_value=True), task_ids_for_thread=AsyncMock(return_value=[]), list_by_task=AsyncMock(return_value=[]))
     service = SimpleNamespace(is_running=True, dispatch_task=AsyncMock(return_value={"outcome": "launched", "run_id": "trial-run", "thread_id": "trial-thread", "existing": False}))
-    threads = SimpleNamespace(get=AsyncMock(return_value={"user_id": str(user.id)}), check_access=AsyncMock(return_value=True))
+    threads = SimpleNamespace(get=AsyncMock(return_value={"user_id": str(user.id)}), check_access=AsyncMock(return_value=True), take_beginning=AsyncMock())
     provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "scheduler": {"enabled": enabled, "tool_enabled": tool_enabled}})
     request = SimpleNamespace(state=SimpleNamespace(auth_source=source, user=user, auth=AuthContext(user, list(permissions))), app=SimpleNamespace(state=SimpleNamespace(scheduled_task_service=service)))

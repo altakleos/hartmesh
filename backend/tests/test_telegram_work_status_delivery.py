@@ -100,7 +100,7 @@ async def test_protected_status_show_reads_current_progress_without_starting_wor
         writer.add(TelegramInstancePolicyRow(instance_id=e.instance.id, policy="protected", updated_by=e.link.owner_user_id, updated_at=clock.now()))
     await prepare(e, item)
     message(e.channel.bot.request, identity=2103)
-    clock.advance(2)
+    clock.advance_past(item.created_at, seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     async with e.db.sessions() as reader:
