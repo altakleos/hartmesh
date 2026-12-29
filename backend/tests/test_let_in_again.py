@@ -12,6 +12,7 @@ from support.account_installation import ISSUER, PASSWORD
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
+from support.account_installation import patient_doors as patient_doors
 
 from app.gateway.account_data.delete import delete_account
 from app.gateway.account_data.let_in import Refused, let_in_again
@@ -537,6 +538,7 @@ async def test_somebody_who_signed_in_before_is_still_let_in_with_the_address_th
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("patient_doors")
 async def test_signing_in_while_an_administrator_makes_the_account(installation):
     account = await _deleted(installation)
     for _ in range(6):
