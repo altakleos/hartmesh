@@ -45,7 +45,7 @@ from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory import reach, removals, tools
 from deerflow.agents.memory.backends.deermem.deermem.core.prompt import _sender_label
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryReadError, memory_execution_scope
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManagerError, MemoryReadError, memory_execution_scope
 from deerflow.agents.memory.names import memory_text
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
@@ -539,6 +539,46 @@ async def test_a_clearing_that_could_not_be_recorded_loses_nothing(pottery, monk
     monkeypatch.setattr(SqlMemoryStorage, "clear_all", lambda _self, **_scope: (_ for _ in ()).throw(OSError("the database is away")))
     assert (await pottery.ask("DELETE")).status_code >= 400
     assert await pottery.epoch() == 1 and await pottery.seen() == {GLAZE}
+
+
+@pytest.mark.parametrize(("kind", "raised"), [(DEFAULT, ConnectionError), (INVENTED, MemoryManagerError)])
+async def test_a_database_that_is_away_is_told_as_ever_under_the_default_backend(pottery, monkeypatch, kind, raised):
+    await pottery.use(kind)
+    runtime = await pottery.run(BOB)
+    monkeypatch.setattr(reach, "_of_run", lambda _runtime: (_ for _ in ()).throw(ConnectionError("the database is away")))
+    with pytest.raises(raised):
+        await asyncio.to_thread(reach.for_run_sync, runtime, user_id="bob", agent_name="analyst")
+
+
+async def test_somebody_who_leaves_while_the_memory_is_cleared_stops_no_step(pottery, monkeypatch):
+    await pottery.use(INVENTED)
+    await pottery.tell(GLAZE)
+    recorded, goes_on, original = asyncio.Event(), asyncio.Event(), reach.remove_from
+
+    async def slow(*args, **kwargs):
+        recorded.set()
+        await goes_on.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(reach, "remove_from", slow)
+    clearing = asyncio.create_task(reach.clear_instance(pottery.agents, ALICE, pottery.synth.id))
+    await asyncio.wait_for(recorded.wait(), 20)
+    clearing.cancel()
+    await asyncio.sleep(0)
+    goes_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await clearing
+    assert await pottery.epoch() == 2 and pottery.service.everything() == set()
+
+
+async def test_a_clearing_that_is_refused_meanwhile_is_a_refusal_and_no_failed_removal(pottery, monkeypatch):
+    await pottery.use(INVENTED)
+    await pottery.tell(GLAZE)
+    await pottery.clear()
+    before = pottery.service.calls
+    monkeypatch.setattr(SqlMemoryStorage, "clear_all", lambda _self, **_scope: (_ for _ in ()).throw(AgentDenied("The synth was paused")))
+    assert (await pottery.ask("DELETE")).status_code == 404
+    assert await pottery.epoch() == 2 and pottery.service.calls == before
 
 
 async def test_a_process_that_ends_after_the_record_leaves_an_empty_memory(pottery, monkeypatch):
