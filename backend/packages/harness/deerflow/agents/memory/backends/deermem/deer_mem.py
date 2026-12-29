@@ -26,6 +26,9 @@ import copy
 import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any, ClassVar, Literal
 
 from pydantic import PrivateAttr
@@ -33,6 +36,7 @@ from pydantic import PrivateAttr
 from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
+from .deermem.core.choose import Item, Note, Room, choose, note_of, own_first, rank_by_words, readable, run_line, with_merged
 from .deermem.core.eviction import EVICTION_POLICY_HYBRID_V1
 from .deermem.core.llm import build_llm
 from .deermem.core.message_processing import (
@@ -43,7 +47,7 @@ from .deermem.core.message_processing import (
     what_teaches,
 )
 from .deermem.core.paths import DEFAULT_AGENT_BUCKET
-from .deermem.core.prompt import format_memory_for_injection, load_prompt, load_prompt_messages, warm_tiktoken_cache
+from .deermem.core.prompt import _count_tokens, format_memory_for_injection, load_prompt, load_prompt_messages, warm_tiktoken_cache
 from .deermem.core.queue import MemoryUpdateQueue, QueueFull
 from .deermem.core.relevance import build_idf, order_facts_for_query, rank_matching_facts, tokenize, warm_tokenizer
 from .deermem.core.storage import MemoryRevisionConflict, MemoryStorage, MemoryStorageCorruption, create_storage
@@ -387,6 +391,8 @@ class DeerMem(MemoryManager):
         ``injection_enabled`` gate and the ``<memory>`` wrapping stay at the
         call site (``_get_memory_context``); this returns only the body.
         """
+        if self._storage.keeps_items:
+            return self.context_with_note(user_id, agent_name=agent_name, query=query)[0]
         injection_agent = None if self.mode == "tool" else _resolve_agent_name(agent_name)
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=injection_agent, user_id=user_id))
         if self._synth:
@@ -410,6 +416,52 @@ class DeerMem(MemoryManager):
             relevance_weight=self._config.retrieval_relevance_weight if relevance_enabled else None,
             diversity_weight=self._config.retrieval_diversity_weight if relevance_enabled else None,
             idf=corpus_idf,
+        )
+
+    def context_with_note(
+        self,
+        user_id: str | None,
+        *,
+        agent_name: str | None = None,
+        query: str | None = None,
+        writers: Mapping[str, str] | None = None,
+        note: dict[str, Any] | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """What ``core/choose.py`` gives a conversation out of a memory in rows, and the note of it.
+
+        A memory in files has no such note. In tool mode a run looks for the items itself, so
+        nothing is chosen, and what is given counts as used once a day.
+        """
+        if not self._storage.keeps_items:
+            return super().context_with_note(user_id, agent_name=agent_name, query=query, writers=writers, note=note)
+        if self.mode == "tool":
+            return "", Note(()).to_json()
+        old, now = Note.from_json(note), datetime.now(UTC)
+        stored = _call_backend(lambda: self._storage.to_choose(agent_name=_resolve_agent_name(agent_name), user_id=user_id, earlier=old is not None))
+        if old is not None:
+            old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
+        shares = own_first(stored.memory, (), self._config.max_injection_tokens)
+        present = readable(stored.items, shares=shares, now=now)
+        fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
+        choice = choose(present, fitting, shares=shares, room=self._room(stored.avoid, query), now=now, writers=writers, old=old)
+        self._storage.note_given({item.id: item.used_at for item in choice.items if item.key in choice.used})
+        return choice.text, note_of(choice, cleared={stored.memory: stored.cleared}).to_json()
+
+    def _room(self, avoid: Mapping[tuple[str, str], str], query: str | None) -> Room:
+        config = self._config
+        relevance = config.retrieval_relevance_enabled and bool(query and query.strip())
+
+        def line(item: Item) -> str:
+            return run_line(replace(item, text=f"{item.text} (avoid: {avoid[item.key]})") if item.key in avoid else item)
+
+        return Room(
+            max_tokens=config.max_injection_tokens,
+            guaranteed=tuple(config.guaranteed_categories),
+            guaranteed_tokens=config.guaranteed_token_budget,
+            count=partial(_count_tokens, use_tiktoken=config.token_counting == "tiktoken"),
+            line=line,
+            relevance_weight=config.retrieval_relevance_weight if relevance else None,
+            diversity_weight=config.retrieval_diversity_weight if relevance else 0.0,
         )
 
     def search(

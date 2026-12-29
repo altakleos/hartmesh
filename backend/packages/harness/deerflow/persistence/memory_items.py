@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, cast, delete, false, func, insert, or_, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, false, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -317,6 +317,28 @@ def items_of(rows: Sequence[Any], *, whole: bool = False) -> list[dict[str, Any]
     if whole:
         return [_whole(row, json.loads(row.data), json.loads(row.earlier) if row.earlier else None) for row in rows]
     return [_item(row, json.loads(row.data)) for row in rows]
+
+
+def to_choose(memory: Memory, *, earlier: bool = False) -> Select:
+    """The items a run's choice is made from, in one statement: what the choice looks at and nothing else.
+
+    ``avoid`` is what a correction says was wrong. With *earlier* the old texts too, as
+    JSON text. For a caller on an event loop, who streams it in parts.
+    """
+    row = MemoryItemRow
+    avoid = case((row.category == "correction", row.data["sourceError"].as_string()), else_=None).label("avoid")
+    old = [cast(row.earlier, Text).label("earlier")] if earlier else []
+    return select(row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.expires_at, row.words, row.cutter, avoid, *old).where(where(memory))
+
+
+def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Select:
+    """The epoch of a synth's memory and those of *ids* that it still has and that have not run out, in one statement.
+
+    A row without an ``id`` says that none of them is left; no row at all, that the memory is gone.
+    """
+    memory, row = of_bot(instance_id), MemoryItemRow
+    there = and_(where(memory), row.id.in_(ids), or_(row.expires_at.is_(None), row.expires_at > now))
+    return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
 
 
 def count_items(session: Session, memory: Memory) -> int:

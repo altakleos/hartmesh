@@ -19,8 +19,8 @@ import hashlib
 import heapq
 import html
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from itertools import islice, tee
 from typing import Any
@@ -128,6 +128,20 @@ class Choice:
     writers: Mapping[str, str]
 
 
+@dataclass(frozen=True)
+class Stored:
+    """One memory as its storage hands it to the choice, all of one moment."""
+
+    memory: str
+    items: tuple[Item, ...]
+    #: A mark that changes when the memory is cleared.
+    cleared: str
+    #: What a correction says was wrong.
+    avoid: Mapping[Key, str]
+    #: The digests of an item's old texts; asked for only with a note of an earlier copy.
+    earlier: Mapping[Key, tuple[str, ...]]
+
+
 # --- what a copy holds -------------------------------------------------------------------------
 
 
@@ -163,7 +177,8 @@ class Note:
         value: dict[str, Any] = {
             "names": list(self.memories),
             "items": [[place[held.memory], held.id, held.digest, int(held.used)] for held in self.items],
-            "writers": dict(self.writers),
+            # Pairs, as who wrote last stands at the end and not every store keeps the order of an object's keys.
+            "writers": [list(writer) for writer in self.writers.items()],
             "cleared": dict(self.cleared),
         }
         if self.missing:
@@ -227,6 +242,33 @@ def out_of_date(
         "writer": not note.writers.keys() >= set(writers),
     }
     return tuple(reason for reason, holds in found.items() if holds)
+
+
+def same_items(one: Note, other: Note) -> bool:
+    """Whether two copies hold the same texts, in whatever order: the text of one then stands for the other."""
+    return bool(one.items) and {(held.key, held.digest) for held in one.items} == {(held.key, held.digest) for held in other.items}
+
+
+def with_merged(note: Note, present: Collection[Key], earlier: Mapping[Key, Iterable[str]]) -> Note:
+    """*note* with each item that went into another one standing for that one, with the text it had.
+
+    ``earlier`` has the digests of the old texts of the items there are now. So the
+    item that took over counts as changed, comes first in the new copy and is used
+    where the old one was.
+    """
+    now_in = {old: key for key, texts in earlier.items() for old in texts}
+    moved = {held.key: now_in[held.digest] for held in note.items if held.key not in present and held.digest in now_in}
+    if not moved:
+        return note
+    used = {moved.get(held.key, held.key) for held in note.items if held.used}
+    items: dict[Key, Held] = {}
+    for held in note.items:
+        key = moved.get(held.key, held.key)
+        if held.key in moved:
+            items.setdefault(key, Held(*key, held.digest, key in used))
+        elif key not in moved.values():
+            items[key] = held
+    return replace(note, items=tuple(items.values()))
 
 
 # --- the names of those who write --------------------------------------------------------------

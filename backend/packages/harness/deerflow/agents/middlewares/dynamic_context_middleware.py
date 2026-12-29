@@ -55,7 +55,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from deerflow_extension_api import ContentKind, provenance_kwargs
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
-from langchain_core.messages import HumanMessage, RemoveMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
 
 from deerflow.agents.language import UI_LANGUAGES, ui_locale
@@ -66,8 +66,10 @@ from deerflow.runtime.client_context import client_context_limits, render_client
 from deerflow.runtime.context_keys import CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.utils.messages import INJECTED_USER_MESSAGE_ID_SUFFIX, ORIGINAL_USER_CONTENT_KEY, strip_injected_user_message_id_suffix
+from deerflow.utils.thinking import without_thinking_after
 
 if TYPE_CHECKING:
+    from deerflow.agents.memory.copies import ConversationCopy
     from deerflow.config.app_config import AppConfig
     from deerflow.config.pii_redaction_config import PiiRedactionConfig
 
@@ -90,6 +92,9 @@ _DYNAMIC_CONTEXT_REMINDER_KEY = "dynamic_context_reminder"
 # SystemMessage. Detection reads this instead of regex-parsing message content,
 # so it is never exposed to user-influenceable memory content.
 _REMINDER_DATE_KEY = "reminder_date"
+# What the conversation's copy of the memory holds, by hashes: kept beside the date, server-owned,
+# and sent to no model. ``agents/memory/copies.py`` compares it with the memory.
+_MEMORY_NOTE_KEY = "memory_copy"
 _SUMMARY_MESSAGE_NAME = "summary"
 
 # ``INJECTED_USER_MESSAGE_ID_SUFFIX`` / ``strip_injected_user_message_id_suffix``
@@ -330,12 +335,13 @@ class SubagentDateContextMiddleware(AgentMiddleware):
             return None
 
 
-def _derive_injection_query(message: object) -> str | None:
+def _derive_injection_query(message: object, *, both_ends: bool = False) -> str | None:
     """Extract a bounded text query from the user message being injected on.
 
     Prefer the original user text preserved by UploadsMiddleware so file
     descriptions cannot consume the query budget. Otherwise handle plain
     text and multimodal lists. An empty original request remains query-less.
+    With ``both_ends`` a long text is cut in its middle, otherwise after its beginning.
     """
     content = getattr(message, "content", None)
     additional_kwargs = getattr(message, "additional_kwargs", None)
@@ -358,7 +364,52 @@ def _derive_injection_query(message: object) -> str | None:
     text = text.strip()
     if not text:
         return None
+    if both_ends and len(text) > _INJECTION_QUERY_MAX_CHARS:
+        half = _INJECTION_QUERY_MAX_CHARS // 2
+        return f"{text[:half]} {text[-half:]}"
     return text[:_INJECTION_QUERY_MAX_CHARS]
+
+
+def _held_copy(messages: list) -> tuple[int, HumanMessage] | None:
+    """The copy of the memory in the conversation, and its place."""
+    for index, message in enumerate(messages):
+        if isinstance(message, HumanMessage) and str(message.id or "").endswith("__memory") and is_dynamic_context_reminder(message):
+            return index, message
+    return None
+
+
+def _note_holder(messages: list) -> SystemMessage | None:
+    """The reminder with the note of the copy; without a note, the last reminder, which a note can be put on."""
+    reminders = [message for message in reversed(messages) if isinstance(message, SystemMessage) and message.id and is_dynamic_context_reminder(message)]
+    return next((message for message in reminders if _MEMORY_NOTE_KEY in message.additional_kwargs), reminders[0] if reminders else None)
+
+
+def _with_note(holder: SystemMessage, note: dict) -> SystemMessage:
+    return holder.model_copy(update={"additional_kwargs": {**holder.additional_kwargs, _MEMORY_NOTE_KEY: note}})
+
+
+def _missing(noted: object) -> dict:
+    """The note of a copy that was taken out because reading failed. Each later run tries again."""
+    return {**(noted if isinstance(noted, dict) else {"names": [], "items": [], "writers": [], "cleared": {}}), "missing": True}
+
+
+def _new_copy(messages: list, text: str | None, *, shown: bool) -> list[HumanMessage | RemoveMessage | AIMessage]:
+    """The conversation's copy with *text*, or its removal, and the answers after it without their thinking.
+
+    What a model thought can repeat what the copy said, and a model's service can refuse
+    thinking whose beginning has changed. *shown*: the one person here may still read it.
+    """
+    held = _held_copy(messages)
+    if held is None:
+        return []
+    index, message = held
+    new = message.model_copy(update={"content": text}) if text else RemoveMessage(id=message.id)
+    return [new, *(answer for answer in without_thinking_after(messages, index, shown=shown) if answer.id)]
+
+
+def _is_fresh(messages: list, index: int) -> bool:
+    """Whether nothing was answered to this message yet, so that something can be put before it."""
+    return not any(isinstance(message, (AIMessage, ToolMessage)) for message in messages[index + 1 :])
 
 
 class DynamicContextMiddleware(AgentMiddleware):
@@ -387,6 +438,13 @@ class DynamicContextMiddleware(AgentMiddleware):
     was injected earlier.  In that case a lightweight date-update reminder is prepended
     to the **current** (last) HumanMessage and persisted.  Subsequent turns on the new
     day see the corrected date in history and skip re-injection.
+
+    A memory that has changed
+    -------------------------
+    Every run first compares the conversation's copy of the memory with the memory
+    (``agents/memory/copies.py``). While the copy still holds, nothing is written and the
+    model gets the same text byte for byte. Otherwise the new text takes the old one's
+    place under its message ID, and the answers after it lose their thinking.
     """
 
     def __init__(
@@ -434,7 +492,7 @@ class DynamicContextMiddleware(AgentMiddleware):
     def _pii_redaction_config(self) -> PiiRedactionConfig | None:
         return self._app_config.pii_redaction if self._app_config is not None else None
 
-    def _build_full_reminder(self, runtime: Runtime | None = None, *, query: str | None = None) -> tuple[str, str | None]:
+    def _build_full_reminder(self, runtime: Runtime | None = None, *, query: str | None = None, copy: ConversationCopy | None = None) -> tuple[str, str | None]:
         """Return (date_reminder, memory_block | None).
 
         Framework-owned data (date) is separated from user-owned data (memory)
@@ -444,7 +502,8 @@ class DynamicContextMiddleware(AgentMiddleware):
 
         ``query`` is the optional current-turn text forwarded to the memory
         backend for query-aware fact ranking (issue #4495); ``None`` keeps the
-        legacy confidence-only ordering.
+        legacy confidence-only ordering. ``copy`` gets the note of the text, for a
+        conversation whose copy can be looked at again.
         """
         from deerflow.agents.lead_agent.prompt import _get_memory_context
 
@@ -455,6 +514,7 @@ class DynamicContextMiddleware(AgentMiddleware):
                 app_config=self._app_config,
                 user_id=resolve_runtime_user_id(runtime),
                 query=query,
+                **({} if copy is None else {"copy": copy}),
             )
             if injection_enabled
             else ""
@@ -509,6 +569,7 @@ class DynamicContextMiddleware(AgentMiddleware):
         memory_content: str | None = None,
         *,
         reminder_date: str | None = None,
+        note: dict | None = None,
     ) -> list[SystemMessage | HumanMessage]:
         """Return messages using the ID-swap technique.
 
@@ -534,6 +595,8 @@ class DynamicContextMiddleware(AgentMiddleware):
         }
         if reminder_date is not None:
             reminder_kwargs[_REMINDER_DATE_KEY] = reminder_date
+        if note is not None:
+            reminder_kwargs[_MEMORY_NOTE_KEY] = note
         messages.append(
             SystemMessage(
                 content=reminder_content,
@@ -565,6 +628,72 @@ class DynamicContextMiddleware(AgentMiddleware):
         )
         return messages
 
+    # ── The conversation's copy of the memory ────────────────────────────
+
+    def _copy_to_look_at(self, messages: list, runtime: Runtime | None) -> ConversationCopy | None:
+        """The copy with its note, or ``None`` where nothing can be compared: the copy then stays as it was made."""
+        if not self._memory_enabled:
+            return None
+        from deerflow.agents.memory.copies import copy_of_run
+        from deerflow.config.memory_config import get_memory_config
+
+        config = self._app_config.memory if self._app_config else get_memory_config()
+        holder, held = _note_holder(messages), _held_copy(messages) is not None
+        if not held and not (config.enabled and config.injection_enabled):
+            return None  # Neither a copy to look at nor one to come.
+        return copy_of_run(
+            messages,
+            config,
+            user_id=resolve_runtime_user_id(runtime),
+            agent_name=self._agent_name,
+            noted=holder.additional_kwargs.get(_MEMORY_NOTE_KEY) if holder is not None else None,
+            held=held,
+        )
+
+    def _look_again(self, copy: ConversationCopy, messages: list, runtime: Runtime | None, target: HumanMessage | None) -> tuple[list, str | None, dict | None]:
+        """Compare the conversation's copy with the memory: the messages that change, a text to put before *target*, and the new note.
+
+        A copy that cannot be compared or read again is taken out rather than left: it may
+        hold what somebody has deleted. The run goes on, unless its memory is required.
+        """
+        from deerflow.agents.memory import MemoryReadError
+
+        held = _held_copy(messages)
+        text: str | None = None
+        try:
+            if copy.holds():
+                return [], None, copy.note
+        except Exception as error:
+            if self._read_failures_are_fatal():
+                raise MemoryReadError("The conversation's memory could not be compared") from error
+            logger.warning("DynamicContextMiddleware: the conversation's copy of the memory could not be compared and is left out of this run (%s)", type(error).__name__)
+            copy.unread = True
+        else:
+            query = _derive_injection_query(target, both_ends=copy.execution is not None) if target is not None else None
+            text = self._build_full_reminder(runtime, query=query, copy=copy)[1]
+        note = _missing(copy.noted) if copy.unread else copy.note
+        if note == copy.noted:
+            note = None
+        if not copy.unread and held is not None and (copy.same or text == held[1].content):
+            return [], None, note
+        if held is None and text:
+            # Without a new message there is no place for it that changes nothing before it.
+            return ([], text, note) if target is not None else ([], None, None)
+        logger.info("DynamicContextMiddleware: the conversation's copy of the memory no longer held and was replaced (has_memory=%s)", bool(text))
+        return _new_copy(messages, text, shown=copy.execution is None), None, note
+
+    def _without_unread_copy(self, messages: list) -> list:
+        """What ``_look_again`` does when nothing can be read, for the event loop: it opens nothing."""
+        from deerflow.agents.memory.manager import current_memory_execution
+        from deerflow.persistence.engine import open_session_factory
+
+        execution = current_memory_execution()
+        if not self._memory_enabled or _held_copy(messages) is None or (execution is None and open_session_factory() is None):
+            return []
+        holder = _note_holder(messages)
+        noted = [_with_note(holder, _missing(holder.additional_kwargs.get(_MEMORY_NOTE_KEY)))] if holder is not None else []
+        return [*_new_copy(messages, None, shown=execution is None), *noted]
+
     def _inject(self, state, runtime: Runtime | None = None) -> dict | None:
         messages = list(state.get("messages", []))
         if not messages:
@@ -579,6 +708,7 @@ class DynamicContextMiddleware(AgentMiddleware):
             last_date,
             current_date,
         )
+        copy = self._copy_to_look_at(messages, runtime)
 
         if last_date is None:
             # ── First turn: inject full reminder as a SystemMessage ─────
@@ -595,27 +725,37 @@ class DynamicContextMiddleware(AgentMiddleware):
             target_idx = next((i for i in reversed(range(len(messages))) if _is_user_injection_target(messages[i])), None)
             if target_idx is None:
                 return {"messages": memory_removals} if memory_removals else None
-            date_reminder, memory_block = self._build_full_reminder(runtime, query=_derive_injection_query(messages[target_idx]))
+            query = _derive_injection_query(messages[target_idx], both_ends=copy is not None and copy.execution is not None)
+            date_reminder, memory_block = self._build_full_reminder(runtime, query=query, **({} if copy is None else {"copy": copy}))
+            note = None if copy is None else _missing(None) if copy.unread else copy.note
             logger.info(
                 "DynamicContextMiddleware: injecting full reminder (has_memory=%s) into last HumanMessage id=%r",
                 memory_block is not None,
                 messages[target_idx].id,
             )
-            result_msgs = self._make_reminder_and_user_messages(messages[target_idx], date_reminder, memory_block, reminder_date=current_date)
+            result_msgs = self._make_reminder_and_user_messages(messages[target_idx], date_reminder, memory_block, reminder_date=current_date, note=note)
             return {"messages": [*memory_removals, *result_msgs]}
 
-        if last_date == current_date:
-            # ── Same day: nothing to do ──────────────────────────────────────────
-            return {"messages": memory_removals} if memory_removals else None
+        last_human_idx = next((i for i in reversed(range(len(messages))) if _is_user_injection_target(messages[i])), None)
+        changes, memory_block, note = list(memory_removals), None, None
+        if copy is not None:
+            target = messages[last_human_idx] if last_human_idx is not None and _is_fresh(messages, last_human_idx) else None
+            changed, memory_block, note = self._look_again(copy, messages, runtime, target)
+            changes += changed
+
+        crossed_midnight = last_date != current_date
+        if last_human_idx is None or not (crossed_midnight or memory_block):
+            # ── Same day, or no message to put a new date before ─────────────────
+            if note is not None and (holder := _note_holder(messages)) is not None:
+                changes.append(_with_note(holder, note))
+            return {"messages": changes} if changes else None
 
         # ── Midnight crossed: inject date-update reminder as a SystemMessage ──
-        last_human_idx = next((i for i in reversed(range(len(messages))) if _is_user_injection_target(messages[i])), None)
-        if last_human_idx is None:
-            return {"messages": memory_removals} if memory_removals else None
-
-        result_msgs = self._make_reminder_and_user_messages(messages[last_human_idx], self._build_date_update_reminder(), reminder_date=current_date)
-        logger.info("DynamicContextMiddleware: midnight crossing detected — injected date update before current turn")
-        return {"messages": [*memory_removals, *result_msgs]}
+        # A copy that was missing goes the same way before the current message, where nothing follows it.
+        result_msgs = self._make_reminder_and_user_messages(messages[last_human_idx], self._build_date_update_reminder(), memory_block, reminder_date=current_date, note=note)
+        if crossed_midnight:
+            logger.info("DynamicContextMiddleware: midnight crossing detected — injected date update before current turn")
+        return {"messages": [*changes, *result_msgs]}
 
     @override
     def before_agent(self, state, runtime: Runtime) -> dict | None:
@@ -652,7 +792,8 @@ class DynamicContextMiddleware(AgentMiddleware):
         # blip during deploy), the first request's cold tiktoken download can
         # block for tens of minutes (OS TCP timeout).  Time-box injection so
         # the request degrades gracefully (no new dynamic-context update)
-        # rather than hanging. Frozen context already in state remains active.
+        # rather than hanging. Frozen context already in state remains active,
+        # but for a copy of the memory that should have been compared.
         try:
             result = await asyncio.wait_for(
                 asyncio.to_thread(inject_with_policy),
@@ -669,7 +810,8 @@ class DynamicContextMiddleware(AgentMiddleware):
                 "DynamicContextMiddleware: injection timed out (%.1fs); skipping new memory/date injection for this turn",
                 _INJECT_TIMEOUT_SECONDS,
             )
-            return {"messages": memory_removals} if memory_removals else None
+            changes = memory_removals or self._without_unread_copy(list(state.get("messages", [])))
+            return {"messages": changes} if changes else None
         self._track_injected_memory_message(result)
         return result
 
