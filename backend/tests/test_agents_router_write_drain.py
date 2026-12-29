@@ -82,7 +82,7 @@ async def test_agent_import_drains_started_store_write_across_repeated_cancellat
     release = threading.Event()
 
     class BlockingStore:
-        owns = store.owns
+        exists = store.exists
 
         def create(self, *args, **kwargs):
             started.set()

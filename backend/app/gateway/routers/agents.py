@@ -298,7 +298,8 @@ def _configured_tool_group_names(config: AppConfig) -> list[str]:
 async def _persist_new_agent(body: AgentCreateRequest, normalized_name: str, user_id: str, *, memory_enabled: bool = True) -> AgentResponse:
     """Atomically create and reload one user-scoped agent."""
     config_data = _build_agent_config(body, normalized_name, memory_enabled=memory_enabled)
-    if not await asyncio.to_thread(lambda: get_agent_store().owns(normalized_name, user_id=user_id)):
+    # Not for a name that is refused: that agent, which can also be a shared one, goes on with its memory.
+    if not await asyncio.to_thread(lambda: get_agent_store().exists(normalized_name, user_id=user_id)):
         await await_drained(deletion_ended(user_id, normalized_name))
 
     def _create_agent() -> AgentResponse:

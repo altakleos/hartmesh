@@ -26,9 +26,13 @@ from deerflow.agents.memory import database_pool, database_storage, reach
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryCleared, MemoryOwnerGone, _normalize_fact, learning_from
 from deerflow.agents.memory.database_pool import MemoryUnavailable, pool_of
 from deerflow.agents.memory.manager import OTHERS, OWN, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable
+from deerflow.config import agents_config
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
+from deerflow.config.paths import Paths
 from deerflow.persistence import memory_clearings
+from deerflow.persistence.agents import AgentExistsError
+from deerflow.persistence.agents.file import FileAgentStore
 from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings
 from deerflow.persistence.memory_items import MemoryItemRow, _columns
 from deerflow.persistence.run.model import RunRow
@@ -365,6 +369,23 @@ def test_what_a_synth_of_that_name_remembers_stays(filled, db):
         assert session.scalar(sa.select(sa.func.count()).select_from(MemoryItemRow).where(MemoryItemRow.instance_id == BAKER)) == 2
 
 
+@pytest.mark.parametrize("folder", ["agents", "users/ann/agents"], ids=["shared", "own"])
+def test_an_agent_whose_name_is_refused_to_a_new_one_keeps_its_memory(filled, db, monkeypatch, tmp_path, folder):
+    monkeypatch.setattr(agents_config, "get_paths", lambda: Paths(base_dir=tmp_path))
+    monkeypatch.setattr(agent_routes, "get_agent_store", FileAgentStore)
+    (there := tmp_path / folder / BAKER).mkdir(parents=True)
+    (there / "config.yaml").write_text(f"name: {BAKER}\n", encoding="utf-8")
+
+    async def body():
+        async with on_loop(db) as sf:
+            monkeypatch.setattr(record, "open_session_factory", lambda: sf)
+            with pytest.raises(AgentExistsError):
+                await agent_routes._persist_new_agent(agent_routes.AgentCreateRequest(name=BAKER, soul="Bakes"), BAKER, ANN)
+
+    asyncio.run(body())
+    assert texts(filled, BAKER) == [RYE]
+
+
 def test_the_end_of_a_deletion_is_recorded_although_nobody_waits_for_the_new_agent_any_more(monkeypatch):
     done, started = [], asyncio.Event()
 
@@ -381,7 +402,7 @@ def test_the_end_of_a_deletion_is_recorded_although_nobody_waits_for_the_new_age
         with pytest.raises(asyncio.CancelledError):
             await making
 
-    monkeypatch.setattr(agent_routes, "get_agent_store", lambda: SimpleNamespace(owns=lambda name, *, user_id: False))
+    monkeypatch.setattr(agent_routes, "get_agent_store", lambda: SimpleNamespace(exists=lambda name, *, user_id: False))
     monkeypatch.setattr(agent_routes, "deletion_ended", ended)
     asyncio.run(body())
     assert done == [BAKER]
