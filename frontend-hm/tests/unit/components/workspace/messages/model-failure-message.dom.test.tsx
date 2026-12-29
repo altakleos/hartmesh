@@ -64,7 +64,7 @@ describe("model failure message", () => {
     );
     expect(
       screen.getByText(
-        "Orchard XL did not accept this message. Change it and send it again.",
+        "Orchard XL did not accept this message. Change it, choose another model, or start a new chat.",
       ),
     ).toBeDefined();
     expect(screen.queryByText(STORED)).toBeNull();
@@ -121,7 +121,9 @@ describe("model failure message", () => {
     );
     act(() => screen.getByRole("button", { name: "switch" }).click());
     expect(
-      screen.getByText("Orchard XL 没有接受这条消息。请修改后再发送。"),
+      screen.getByText(
+        "Orchard XL 没有接受这条消息。请修改消息、选择其他模型，或开始新的对话。",
+      ),
     ).toBeDefined();
   });
 

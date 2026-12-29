@@ -1217,7 +1217,7 @@ def test_a_rejection_by_a_joined_key_of_another_company_asks_the_next(places, st
     places.stand_in.calls.clear()
     places.stand_in.fail(key_of("asked"), status=status, body=provider_message(MARKER, code="bad_request"))
     ran = run(places, "asked")
-    assert content(ran.last) == "Asked Model did not accept this message. Change it and send it again."
+    assert content(ran.last) == "Asked Model did not accept this message. Change it, choose another model, or start a new chat."
     assert places.stand_in.keys_asked() == ["relay-company-secret", key_of("asked")]
 
 
