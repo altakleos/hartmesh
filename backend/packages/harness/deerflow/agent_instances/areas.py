@@ -14,7 +14,7 @@ from deerflow.agent_instances import agent_access, task_access, upgrade_move
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity, Refusal, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.run.model import BRANCH_BEING_MADE, RunRow
+from deerflow.persistence.run.model import RunRow, is_branch_being_made
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
@@ -143,7 +143,7 @@ async def _holding(session, thread_id):
 
 
 def _making(held) -> bool:
-    return held is not None and bool((held.metadata_json or {}).get(BRANCH_BEING_MADE))
+    return held is not None and is_branch_being_made(held.metadata_json)
 
 
 async def being_made(session, thread_id) -> bool:
