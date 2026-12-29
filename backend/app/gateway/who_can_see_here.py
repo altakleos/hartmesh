@@ -144,15 +144,18 @@ def _of_this_installation(host: str) -> bool:
         return "." not in host or host.endswith((".svc", ".svc.cluster.local", ".docker.internal"))
 
 
-def _keeps_synths(config: AppConfig) -> bool:
-    """Whether the memory in use keeps what synths remember under a name of its own."""
+def _memory_service(config: AppConfig) -> tuple[bool, bool]:
+    """Whether a service keeps what the AI remembers, and whether it keeps what synths remember."""
     from deerflow.agents.memory.manager import _resolve_manager_class
     from deerflow.agents.memory.removals import class_takes_names
 
     try:
-        return class_takes_names(_resolve_manager_class(config.memory.manager_class))
-    except ValueError:  # A memory that isn't there keeps nothing.
-        return False
+        # The backends that keep it here can also be configured by the path of their class.
+        manager_class = _resolve_manager_class(config.memory.manager_class)
+        here = [_resolve_manager_class(name) for name in ("deermem", "noop")]
+    except ValueError:
+        return config.memory.enabled, False
+    return config.memory.enabled and manager_class not in here, class_takes_names(manager_class)
 
 
 def _stored_outside(config: AppConfig) -> bool:
@@ -215,8 +218,8 @@ async def read(app: Any, config: AppConfig, *, user_id: str | None = None, liste
         recorded=get_tracing_config().leaves_the_server,
         pictures_built_in=_pictures_built_in(app, config),
         stored_outside=_stored_outside(config),
-        memory_service=config.memory.enabled and config.memory.manager_class not in ("deermem", "noop"),
-        memory_of_synths=await run_file_io(_keeps_synths, config),
+        memory_service=(kept := await run_file_io(_memory_service, config))[0],
+        memory_of_synths=kept[1],
         own_keys=policy.get("mode") in ("layered", "bundle") and (policy.get("company_keys") or {}).get("allowed", True),
     )
 

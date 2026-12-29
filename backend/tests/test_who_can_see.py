@@ -256,6 +256,7 @@ def test_a_service_that_keeps_the_memory_has_a_row_and_the_names_go_there_with_s
     [
         ({}, False, False),
         ({"manager_class": "noop"}, False, False),
+        ({"manager_class": "deerflow.agents.memory.backends.deermem.deer_mem:DeerMem"}, False, False),
         ({"manager_class": "mem0", "enabled": False}, False, True),
         ({"manager_class": "mem0"}, True, True),
         ({"manager_class": "honcho"}, True, False),

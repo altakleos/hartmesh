@@ -23,6 +23,7 @@ from langchain_core.messages import BaseMessage
 from sqlalchemy.exc import SQLAlchemyError
 
 from deerflow.agent_instances import owner_gate
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
@@ -93,6 +94,8 @@ def for_run_sync(runtime: Any = None, *, user_id: str, agent_name: str | None = 
     """
     try:
         manager = _of_run(runtime)
+    except AgentDenied:
+        raise  # A refusal, though its class makes it an OSError too.
     except (SQLAlchemyError, OSError) as error:
         if (execution_of(runtime) is None and host.current_memory_execution() is None) or not installation_takes_names():
             raise
@@ -227,12 +230,12 @@ async def agent_deleted(user_id: str, agent_name: str) -> None:
         logger.warning("Something is left of the memory of a deleted custom agent (%s)", type(error).__name__)
 
 
-async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_SECONDS) -> tuple[MemoryName, ...]:
+async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_SECONDS, announced: int = logging.INFO) -> tuple[MemoryName, ...]:
     """Remove the memories of something that was deleted; return those of which something may be left.
 
     Called after the deletion was committed, on the loop. Never raises, and nobody waits longer
     than *seconds*: the removal then goes on by itself. The log says before the first call what
-    is to go, for a process that ends too early, and afterwards what is left. A backend without
+    is to go, for a process that ends too early, at the level *announced*, and afterwards what is left. A backend without
     names is asked nothing, and not built for this.
     """
     names = tuple(names)
@@ -247,7 +250,7 @@ async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_
         return names
     if not takes_names(manager):
         return ()
-    return await remove_from(manager, names, seconds=seconds)
+    return await remove_from(manager, names, seconds=seconds, announced=announced)
 
 
 # ── A persistent instance's memory, for its owner ─────────────────────────
@@ -328,12 +331,12 @@ async def clear_instance(agents, actor, instance_id: str) -> dict[str, Any]:
             await run_memory_call(storage.clear_all)
         except Exception as error:  # noqa: BLE001 -- raised below, once the rest was tried
             if storage.scope.epoch == before:
-                raise  # The memory is as it was.
+                raise  # Nothing was changed.
             failed = error
         if left := await remove_from(base, instance_names(instance_id, storage.scope.epoch - 1), seconds=REMOVAL_SECONDS):
             raise MemoryNotRemoved(left)
         if failed is not None:
-            raise MemoryManagerError("What the default backend holds of a memory was not emptied") from failed
+            raise MemoryManagerError("The copy of the default backend was not emptied") from failed
         return {"facts": []}
 
     return await await_drained(both())
