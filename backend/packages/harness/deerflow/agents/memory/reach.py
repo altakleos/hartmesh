@@ -125,7 +125,7 @@ def _of_run(runtime: Any, user_id: str, agent_name: str | None) -> MemoryManager
         return get_instance_memory_manager(execution, installation)
     context = getattr(runtime, "context", None)
     thread = context.get("thread_id") if isinstance(context, dict) else None
-    # What was remembered before there were accounts belongs to nobody, and stands alone.
+    # Without an account it is nobody's memory, which stands alone.
     reads = readable(runtime, user_id=user_id, agent_name=agent_name) if user_id is not None else ()
     return bound_for(memory.get_memory_manager(), MemoryReader(thread=thread if isinstance(thread, str) else None, reads=reads, changes=_changes(runtime)))
 

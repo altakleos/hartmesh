@@ -1312,12 +1312,18 @@ def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_en
 
         if not should_use_memory_tools(memory_config):
             return ""
+
+        from deerflow.agents.memory.database_storage import storage_hook
+
+        injected = "contains only global user and history summaries; agent facts are not injected automatically"
+        if storage_hook(memory_config):
+            injected = "holds the facts that were chosen for this conversation, and there can be many more"
     except Exception:
         logger.exception("Failed to build memory tool prompt section")
         return ""
 
-    return """<memory_tool_system>
-Memory is running in tool mode. When present, the injected <memory> block contains only global user and history summaries; agent facts are not injected automatically. Use the memory tools to keep durable user memory accurate:
+    return f"""<memory_tool_system>
+Memory is running in tool mode. When present, the injected <memory> block {injected}. Use the memory tools to keep durable user memory accurate:
 - Call `memory_search` whenever prior preferences, constraints, corrections, or durable context may be relevant. Do not assume an absent fact does not exist until you have searched with an appropriate query.
 - Facts lead to one another. When a result mentions a company, product, place or person that matters for the answer, run another search for that name, and go on until a search brings no new names.
 - When the user wants to know everything something affects, do this for every name you come across, and tell them that these are the ones you found and that there may be others.

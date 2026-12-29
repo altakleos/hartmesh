@@ -167,6 +167,8 @@ At each start of a run `agents/memory/copies.py` compares the note with the memo
 | a person's, in rows (`storage_hook`) | the noted items by id in all memories the run reads, and the record of clearings before them | a text differs, an item is gone or has run out, the run's own memory was cleared since, the last run read others and this one may not or the other way round, there is no note |
 | a person's, anywhere else | the record of clearings | the memory was cleared since |
 
+- In tool mode a person's rows are chosen and followed in the same way, beside the memory tools.
+  A synth's conversation has no copy then.
 - While the copy holds, no state is written and the prompt stays byte for byte the same,
   so the model's prompt cache goes on. What was learned since is never a reason.
 - A new copy is read through `InstanceMemory.admit`, in parts of 500 rows; ranking and

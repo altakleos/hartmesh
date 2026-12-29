@@ -12,6 +12,8 @@ from test_conversation_memory_copy import LONG_AGO, Conversation, clear, until
 from test_conversation_memory_copy import people as people
 from test_synth_memory_names import pottery as pottery
 
+from deerflow.agents.lead_agent import prompt
+from deerflow.agents.memory import database_storage
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO
 from deerflow.agents.middlewares.dynamic_context_middleware import DynamicContextMiddleware
 from deerflow.config import app_config
@@ -48,6 +50,11 @@ async def change(shop, statement):
 def of(agent, id_=None):
     this = [MemoryItemRow.user_id == "alice", MemoryItemRow.instance_id == "", MemoryItemRow.agent_name == agent]
     return this if id_ is None else [*this, MemoryItemRow.id == id_]
+
+
+@pytest.fixture(params=["middleware", "tool"])
+def mode(request):
+    return request.param
 
 
 @pytest.fixture
@@ -94,8 +101,8 @@ class Chat(Conversation):
 
 
 @pytest.mark.parametrize("agent", [None, BAKER, GARDENER, "newcomer"])
-async def test_a_persons_conversation_is_given_what_all_their_memories_hold(memories, agent):
-    shop = await memories()
+async def test_a_persons_conversation_is_given_what_all_their_memories_hold(memories, mode, agent):
+    shop = await memories(mode=mode)
     chat = Chat(shop, agent)
     assert await chat.turn() == (HERS, True)
     assert chat.note["names"][:2] == [agent or MAIN, OTHERS_TOO] and not any(text in json.dumps(chat.note) for text in HERS)
@@ -105,14 +112,14 @@ async def test_a_persons_conversation_is_given_what_all_their_memories_hold(memo
 
 
 @pytest.mark.parametrize(("sender", "all_of_them"), [(SENDER_KIND_HOST, True), (SENDER_KIND_STRANGER, False), (SENDER_KIND_UNKNOWN, False), ("someone", False)])
-async def test_who_sent_the_message_decides_what_a_conversation_is_given(memories, sender, all_of_them):
-    shop = await memories()
+async def test_who_sent_the_message_decides_what_a_conversation_is_given(memories, mode, sender, all_of_them):
+    shop = await memories(mode=mode)
     assert (await Chat(shop, BAKER).turn(sender=sender))[0] == (HERS if all_of_them else {RYE})
 
 
 @pytest.mark.parametrize("agent", [None, BAKER])
-async def test_a_strangers_message_after_the_owners_has_no_copy_of_the_other_memories(memories, agent):
-    shop = await memories()
+async def test_a_strangers_message_after_the_owners_has_no_copy_of_the_other_memories(memories, mode, agent):
+    shop = await memories(mode=mode)
     chat, own = Chat(shop, agent), {RYE if agent else TRAM}
     assert await chat.turn() == (HERS, True) and chat.thinking()
     assert await chat.turn(sender=SENDER_KIND_STRANGER) == (own, True)
@@ -164,14 +171,14 @@ async def test_a_full_memory_leaves_room_for_the_others_and_theirs_for_it(memori
         assert given[own] > sum(given[other] for other in others) > 3
 
 
-async def test_what_fits_the_message_is_found_in_a_full_memory_of_another_agent(memories):
-    shop = await memories(max_injection_tokens=600)
+async def test_what_fits_the_message_is_found_in_a_full_memory_of_another_agent(memories, mode):
+    shop = await memories(mode=mode, max_injection_tokens=600)
     await put(shop, *many(MAIN, "jar"), *many(BAKER, "tin"))
     assert HEDGE in (await Chat(shop, BAKER).turn("When is the hedge cut?"))[0]
 
 
-async def test_what_is_guaranteed_comes_from_every_memory(memories):
-    shop = await memories(max_injection_tokens=600)
+async def test_what_is_guaranteed_comes_from_every_memory(memories, mode):
+    shop = await memories(mode=mode, max_injection_tokens=600)
     rule = "Never write prices without tax"
     await put(shop, *many(MAIN, "jar"), *many(BAKER, "tin"), item("rule", rule, GARDENER, category="correction", data={"sourceError": "net prices"}, used_at=LONG_AGO - timedelta(days=9)))
     chat = Chat(shop, BAKER)
@@ -179,17 +186,27 @@ async def test_what_is_guaranteed_comes_from_every_memory(memories):
     assert rule in chat.copy and "avoid: net prices" in chat.copy
 
 
-async def test_in_tool_mode_nothing_is_chosen(memories):
+async def test_a_synth_in_tool_mode_is_given_nothing_beside_its_person(memories):
     shop = await memories(mode="tool")
-    assert (await Chat(shop).turn())[0] == set()
+    chat = Conversation(shop)
+    await chat.start()
+    assert chat.copy is None and (await Chat(shop).turn())[0] == HERS
+
+
+async def test_in_tool_mode_the_prompt_says_what_a_conversation_is_given(memories, monkeypatch):
+    await memories(mode="tool")
+    config = app_config.get_app_config()
+    assert "holds the facts that were chosen" in prompt._build_memory_tool_section(app_config=config)
+    monkeypatch.setattr(database_storage, "storage_hook", lambda _memory: {})
+    assert "agent facts are not injected automatically" in prompt._build_memory_tool_section(app_config=config)
 
 
 # ── What happens to one of the memories ────────────────────────────────────
 
 
 @pytest.mark.parametrize("what", ["corrected", "deleted", "expired", "cleared", "main cleared", "going", "all cleared"])
-async def test_what_goes_in_one_memory_goes_in_every_conversation_and_the_others_go_on(memories, what):
-    shop = await memories()
+async def test_what_goes_in_one_memory_goes_in_every_conversation_and_the_others_go_on(memories, mode, what):
+    shop = await memories(mode=mode)
     chats = {agent: Chat(shop, agent) for agent in (None, BAKER, GARDENER)}
     for chat in chats.values():
         await chat.turn()

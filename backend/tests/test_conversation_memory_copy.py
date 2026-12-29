@@ -891,14 +891,13 @@ async def test_a_copy_from_before_a_persons_memory_was_moved_is_made_anew(people
     assert await chat.start() is None
 
 
-async def test_in_tool_mode_a_person_is_given_no_copy_of_rows(people):
+async def test_a_persons_copy_of_rows_stays_when_the_mode_changes(people):
     shop, _ids = await people()
     chat = await turn_of(shop)
-    await shop.use(DEFAULT, mode="tool")
-    await chat.start()
-    assert chat.copy is None
-    chat.answer()
-    assert await chat.start() is None
+    for mode in ("tool", "middleware"):
+        await shop.use(DEFAULT, mode=mode)
+        assert await chat.start() is None and KILN in chat.copy
+        chat.answer()
 
 
 async def test_a_deleted_account_gives_no_run_its_rows(people):
