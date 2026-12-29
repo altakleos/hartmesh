@@ -329,7 +329,8 @@ The rejection counter and high-rejection warning expose this condition.
 
 `MemoryManager.search_memories` takes names, never a person and an agent apart: a missing
 agent name is the main chat's bucket, not all of a person's. Contract: `backends/README.md`
-(DeerMem, mem0). Only `agent_instances/memory_search.py`, which checks every name, calls
+(DeerMem, mem0; with names, the answer is refused if a memory was cleared or taken away
+meanwhile). Only `agent_instances/memory_search.py`, which checks every name, calls
 it; its callers' duties are in [agent_instances/AGENTS.md](../../agent_instances/AGENTS.md).
 DeerMem reads the main chat's bucket first, as that read moves in what is left under
 `lead-agent`.

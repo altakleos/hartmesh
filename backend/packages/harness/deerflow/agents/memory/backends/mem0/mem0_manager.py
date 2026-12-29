@@ -495,21 +495,28 @@ class Mem0Manager(MemoryManager):
             filters = {"AND": [filters, {"categories": {"contains": category}}]}
         found: list[tuple[float, str, str, dict[str, Any]]] = []
         try:
-            for record in self._client.search_memories(query=query, filters=filters, top_k=min(top_k, _SEARCH_LIMIT), threshold=self._config.score_threshold):
-                owner = record.get("user_id")
+            records = self._client.search_memories(query=query, filters=filters, top_k=min(top_k, _SEARCH_LIMIT), threshold=self._config.score_threshold, require_results=True)
+            for record in records:
+                owner, record_id = record.get("user_id"), record.get("id")
                 if not isinstance(owner, str) or owner not in named:
                     raise Mem0ResponseError("mem0 search returned a result of no memory that was asked for")
+                if not isinstance(record_id, str) or not record_id:
+                    raise Mem0ResponseError("mem0 search returned a result without an id")
                 fact = {**_to_fact(record), "memory": named[owner]}
                 if isinstance(named[owner], InstanceMemoryName):
                     # It can name a conversation that only its people may know of.
                     del fact["source"]
-                found.append((-fact["confidence"], owner, fact["id"], fact))
-        except Mem0APIError as e:
-            # A transport error or what caused a bad response can quote what was sent or received.
+                found.append((-fact["confidence"], owner, record_id, fact))
+        except (Mem0APIError, ValueError) as e:
+            # ValueError: a text that cannot be sent, or a number that cannot be read.
+            # Either, like a transport error, can quote what was sent or received.
             diagnostic = str(e) if isinstance(e, Mem0ResponseError) else type(e).__name__
             logger.warning("mem0 search of several memories failed (%s)", diagnostic)
             raise MemoryReadError(f"mem0 read failed: {diagnostic}") from None
-        return [fact for *_order, fact in sorted(found, key=lambda entry: entry[:3])][:top_k]
+        unique: dict[str, dict[str, Any]] = {}
+        for _score, _owner, record_id, fact in sorted(found, key=lambda entry: entry[:3]):
+            unique.setdefault(record_id, fact)
+        return list(unique.values())[:top_k]
 
     # ── Tier 2: management ───────────────────────────────────────────────
     def get_memory(

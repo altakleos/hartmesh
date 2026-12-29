@@ -10,6 +10,7 @@ import asyncio
 import itertools
 import logging
 
+import httpx
 import pytest
 from _storage_spaces_test_support import ALICE, BOB
 from test_agent_instances import create, owned_by
@@ -17,6 +18,7 @@ from test_agent_instances import instances as instances
 from test_person_memory_names import MEM0
 from test_synth_memory_names import pottery as pottery
 
+from app.gateway.routers import memory as memory_routes
 from deerflow.agent_instances import memory_search
 from deerflow.agent_instances.memory_search import MemorySearchRefused, search_memories
 from deerflow.agents.memory import InstanceMemoryName, MemoryReadError, PersonMemoryName, reach
@@ -98,6 +100,24 @@ async def test_after_a_clearing_nothing_from_before_is_found(pottery):
     assert said(await asked(pottery, names)) == [("A new glaze", names[2])]
 
 
+async def test_after_clearings_through_the_products_routes_only_the_present_names_are_asked(pottery):
+    synth = await filled(pottery)
+    pottery.app.include_router(memory_routes.router)
+    await pottery.clear()  # The synth's page.
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=pottery.app), base_url="http://test", cookies={"access_token": "fixture"}) as browser:
+        # The agent's memory alone, and then all of the person's.
+        for params in ({"agent_name": "tides"}, {}):
+            cleared = await browser.delete("/api/memory", params=params)
+            assert cleared.status_code == 200, cleared.text
+    before = ("alice", "alice.agent.tides.0", "alice.agent.tides.1", pottery.named(1))
+    now = ["alice.agent.tides.2", "alice.main.1", pottery.named(2)]
+    for name in before:  # Saved late.
+        pottery.standin.seed("The kiln glaze of before", user_id=name)
+    pottery.standin.calls.clear()
+    assert await asked(pottery, [MAIN, TIDES, synth]) == []
+    assert [body["filters"] for body in searches(pottery)] == [{"user_id": {"in": sorted(now)}}]
+
+
 async def test_an_agent_without_a_record_is_asked_under_its_first_number_and_leaves_none(pottery):
     await pottery.use(MEM0)
     await MemoryClearings(pottery.sf).renew("alice", "other")
@@ -147,6 +167,87 @@ async def test_a_synth_taken_away_after_the_first_check_refuses_the_question(pot
     with pytest.raises(MemorySearchRefused):
         await asked(pottery, [MAIN, synth])
     assert len(searches(pottery)) == (when == "while mem0 searches")
+
+
+def during_the_search(pottery, monkeypatch, happens, when="while mem0 searches"):
+    """Let *happens* take place after the first check, before mem0 is asked or while it searches."""
+    loop = asyncio.get_running_loop()
+    if when == "before the search":
+        original = reach.person_names
+
+        async def read(*args):
+            monkeypatch.setattr(reach, "person_names", original)
+            await happens()
+            return await original(*args)
+
+        monkeypatch.setattr(reach, "person_names", read)
+    else:
+        client = pottery.backend()._client
+        search = client.search_memories
+
+        def held(**kwargs):
+            asyncio.run_coroutine_threadsafe(happens(), loop).result(10)
+            return search(**kwargs)
+
+        monkeypatch.setattr(client, "search_memories", held)
+
+
+@pytest.mark.parametrize("cleared", ["the synth", "all of the person's", "the person's agent"])
+async def test_a_memory_cleared_while_mem0_searches_refuses_the_question(pottery, monkeypatch, cleared):
+    synth = await filled(pottery)
+    await MemoryClearings(pottery.sf).renew("alice", "tides")
+
+    async def clear():
+        if cleared == "the synth":
+            await pottery.clear()
+        else:
+            await MemoryClearings(pottery.sf).renew("alice", None if cleared == "all of the person's" else "tides")
+
+    during_the_search(pottery, monkeypatch, clear)
+    with pytest.raises(MemorySearchRefused):
+        await asked(pottery, [MAIN, TIDES, synth])
+
+
+@pytest.mark.parametrize("when", ["before the search", "while mem0 searches"])
+async def test_a_synth_renamed_during_the_question_is_still_searched(pottery, monkeypatch, when):
+    synth = await filled(pottery)
+
+    async def rename():
+        now = await pottery.agents.get(actor=ALICE, instance_id=synth.instance_id)
+        await pottery.agents.rename(actor=ALICE, instance_id=synth.instance_id, expected_generation=now.generation, name="Furnace")
+
+    during_the_search(pottery, monkeypatch, rename, when)
+    assert said(await asked(pottery, [synth])) == [("The kiln wants a slow glaze", synth)]
+
+
+@pytest.mark.parametrize("payload", [b"", b"{}", b'{"detail": "no"}', b'{"results": null}', b'{"results": {}}', b'{"results": [{"id": "a", "user_id": "alice", "score": ' + b"9" * 5000 + b"}]}"])
+async def test_an_answer_without_a_list_of_results_is_no_empty_answer(pottery, monkeypatch, payload):
+    await filled(pottery, failure_policy={"read": "fail_open"})
+    client = pottery.backend()._client
+    monkeypatch.setattr(client, "_http", httpx.Client(base_url="https://mem0.invalid", transport=httpx.MockTransport(lambda request: httpx.Response(200, content=payload))))
+    with pytest.raises(MemoryReadError):
+        await asked(pottery, [MAIN])
+
+
+@pytest.mark.parametrize("score", [10**400, float("inf")])
+async def test_an_absurd_score_and_a_query_that_cannot_be_sent_fail_the_question(pottery, monkeypatch, score):
+    await filled(pottery, failure_policy={"read": "fail_open"})
+    with pytest.raises(MemoryReadError):
+        await asked(pottery, [MAIN], "glaze \ud800")
+    monkeypatch.setattr(pottery.backend()._client, "search_memories", lambda **kwargs: [{"id": "a", "user_id": "alice", "memory": "x", "score": score}])
+    with pytest.raises(MemoryReadError):
+        await asked(pottery, [MAIN])
+
+
+async def test_a_record_sent_twice_counts_once_and_no_more_than_were_asked_for_come_back(pottery, monkeypatch):
+    await filled(pottery)
+    records = [{"id": key, "user_id": "alice", "memory": key, "score": score} for key, score in (("a", 0.2), ("b", 0.9), ("b", 0.9), ("c", 0.5))]
+    monkeypatch.setattr(pottery.backend()._client, "search_memories", lambda **kwargs: records)
+    assert [result["id"] for result in await asked(pottery, [MAIN])] == ["b", "c", "a"]
+    assert [result["id"] for result in await asked(pottery, [MAIN], top_k=2)] == ["b", "c"]
+    records.append({"user_id": "alice", "memory": "no id", "score": 1.0})
+    with pytest.raises(MemoryReadError):
+        await asked(pottery, [MAIN])
 
 
 @pytest.mark.parametrize("fault", ["no user_id", "another's", "not a text", "down", "bad record"])

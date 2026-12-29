@@ -25,8 +25,8 @@ class Mem0AuthError(Mem0ResponseError):
     """401 -- missing or invalid API key."""
 
 
-def _memory_results(payload: dict[str, Any], *, context: str) -> list[dict[str, Any]]:
-    results = payload.get("results", [])
+def _memory_results(payload: dict[str, Any], *, context: str, required: bool = False) -> list[dict[str, Any]]:
+    results = payload.get("results", None if required else [])
     if not isinstance(results, list):
         raise Mem0ResponseError(f"mem0 {context} response results must be a list of objects; got {type(results).__name__}")
     for index, record in enumerate(results):
@@ -100,9 +100,11 @@ class Mem0Client:
         filters: dict[str, Any],
         top_k: int,
         threshold: float,
+        require_results: bool = False,
     ) -> list[dict[str, Any]]:
+        """With *require_results*, an answer without a ``results`` list is an error and not an empty one."""
         body = {"query": query, "filters": filters, "top_k": top_k, "threshold": threshold}
-        return _memory_results(self._request("POST", "/v3/memories/search/", json=body), context="POST /v3/memories/search/")
+        return _memory_results(self._request("POST", "/v3/memories/search/", json=body), context="POST /v3/memories/search/", required=require_results)
 
     def list_memories(
         self,

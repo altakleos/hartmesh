@@ -27,7 +27,7 @@ from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
 from deerflow.agents.memory.clearings import installation_takes_names, messages_to_learn, names_are_taken, read_clearing, read_clearing_sync, take_out_earlier, unreadable
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReadError, PersonMemoryName
+from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReadError, PersonMemoryName
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.memory_clearings import Clearing, MemoryState, instance_names
@@ -266,12 +266,6 @@ def instance_backend() -> MemoryManager | None:
     from deerflow.agent_instances.memory import instance_memory_backend
 
     return instance_memory_backend(installation)
-
-
-def instance_name(storage: SqlMemoryStorage) -> InstanceMemoryName:
-    """Check everything for a read of an instance's memory, and give what it is called now. Called off the loop."""
-    epoch = storage.service.admit(storage.scope, write=False, operation=lambda row: row.epoch)
-    return InstanceMemoryName(storage.scope.instance.id, epoch)
 
 
 def bound(base: MemoryManager, storage: SqlMemoryStorage) -> tuple[MemoryManager, dict[str, str]]:

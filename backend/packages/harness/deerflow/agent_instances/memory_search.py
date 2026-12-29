@@ -62,7 +62,8 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
     configured backend has no ``search_memories`` of its own.
 
     A backend that takes names is asked for the names the memories have now, whatever
-    numbers ``memories`` carry, and after its answer the instances are checked once more.
+    numbers ``memories`` carry. After its answer everything is looked up once more: a memory
+    that was cleared or taken away meanwhile refuses the call.
 
     A cancelled call first lets the check that is running finish: cut off in the
     middle, a check can lose its database connection to the pool for good.
@@ -74,7 +75,7 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
         await await_drained(agents._human(actor))
         if not names:
             return []
-        base, readers, storages = await _admitted(agents, actor, names)
+        base, readers = await _admitted(agents, actor, names)
         if not query or not query.strip() or top_k <= 0:
             return []
 
@@ -89,7 +90,7 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
         # thread is dropped then; one that runs only reads, and its answer goes nowhere.
         backend, answer = await _on_a_search_thread(ask)
         if answer is None:
-            answer = await _by_name(backend, query, names, top_k, category, actor, storages)
+            answer = await _by_name(agents, backend, query, names, top_k, category, actor, sorted(readers))
         return answer
     except _REFUSALS as exc:
         kind = type(exc).__name__
@@ -102,28 +103,34 @@ async def _on_a_search_thread(call):
     return await asyncio.get_running_loop().run_in_executor(_SEARCHES, contextvars.copy_context().run, call)
 
 
-async def _by_name(backend, query, names, top_k, category, actor, storages):
+async def _by_name(agents, backend, query, names, top_k, category, actor, instance_ids):
     """Ask a backend that takes names; a result's ``memory`` is again what the caller named."""
     agent_names = [_agent(name.agent_name) for name in names if isinstance(name, PersonMemoryName)]
-    persons = iter(await await_drained(reach.person_names(actor.subject_id, agent_names)) if agent_names else [])
 
-    def admit():
-        return {instance_id: reach.instance_name(storage) for instance_id, storage in storages.items()}
+    async def now():
+        """The names the memories have now. Binding an instance's admits it as the instance now is."""
+        persons = await await_drained(reach.person_names(actor.subject_id, agent_names)) if agent_names else []
+        instances = {}
+        for instance_id in instance_ids:
+            storage = await await_drained(instance_memory_service(agents).bind(actor=actor, instance_id=instance_id))
+            instances[instance_id] = InstanceMemoryName(instance_id, storage.scope.epoch)
+        return persons, instances
 
-    # Every instance's memory is admitted before anything is sent.
-    instances = await _on_a_search_thread(admit) if storages else {}
+    # Every memory is admitted before anything is sent.
+    sent = persons, instances = await now()
+    persons = iter(persons)
     used = {}
     for name in names:
         used.setdefault(next(persons) if isinstance(name, PersonMemoryName) else instances[name.instance_id], name)
     # A service can be slow to answer, so not on the few threads of the searches.
     answer = await asyncio.to_thread(backend.search_memories, query, list(used), top_k, category=category)
-    if storages:
-        await _on_a_search_thread(admit)
+    if await now() != sent:
+        raise AgentDenied("A memory was cleared while it was searched")
     return [{**result, "memory": used[result["memory"]]} for result in answer]
 
 
 async def _admitted(agents, actor, names):
-    """Check every name. Return the backend that keeps the instances' memories, and a reader and the storage of each.
+    """Check every name. Return the backend that keeps the instances' memories, and a reader of each.
 
     Every name is looked at, also after one was refused, so that a refusal goes
     before a failure. An instance's row is locked only by the host's admission,
@@ -146,7 +153,7 @@ async def _admitted(agents, actor, names):
         elif not _is_own(name, actor):
             refusals.append(AgentDenied("Not a memory of this person"))
 
-    base, owned, readers, storages = None, [], {}, {}
+    base, owned, readers = None, [], {}
     if instances:
         base = await look(run_file_io(_instance_backend))
     for instance_id in sorted(instances):
@@ -155,12 +162,12 @@ async def _admitted(agents, actor, names):
     if not refusals:
         for instance_id in owned:
             storage = await look(instance_memory_service(agents).bind(actor=actor, instance_id=instance_id))
-            readers[instance_id], storages[instance_id] = partial(_read, base, storage), storage
+            readers[instance_id] = partial(_read, base, storage)
     if refusals:
         raise refusals[0]
     if failures:
         raise failures[0]
-    return base, readers, storages
+    return base, readers
 
 
 def _agent(agent_name: str | None) -> str | None:

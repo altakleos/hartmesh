@@ -51,8 +51,9 @@ A search of several memories is one request with the same `in` filter over all o
 them, `top_k` cut at 1000, ranked by mem0's score and, where scores are equal, by
 `user_id` and record id. Each result must carry the `user_id` of a memory that was
 asked for: otherwise, and whenever the request fails, the search fails, with either
-read policy. A result without a score ranks as 0. mem0 documents no limit on the
-number of values of `in`.
+read policy. A record sent twice counts once. A result without a score ranks as 0. mem0 documents no limit on the
+number of values of `in`. mem0 hides superseded and expired memories by default,
+and the search does not ask for them.
 
 An instance's conversation arrives with who wrote before each person's text, for
 example `Person {"name": "Ana"}: ` or `Person (name not recorded): `, so these
