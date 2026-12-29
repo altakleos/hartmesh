@@ -475,6 +475,7 @@ export interface Translations {
     memoryUnavailable: (name: string) => string;
     memoryTooLarge: string;
     memoryInvalid: string;
+    memoryImportTooMany: (limit: number) => string;
     providerFallback: string;
     filesBusy: (name: string) => string;
     group: { unfinished: string };
@@ -2345,6 +2346,14 @@ export interface Translations {
       editFactSuccess: string;
       clearAll: string;
       clearWarning: string;
+      clearFactsWarning: string;
+      showMore: string;
+      full: string;
+      fullByHand: string;
+      matches: (count: number) => string;
+      shown: (count: number, found: number) => string;
+      importedRow: (date: string) => string;
+      before: (date: string, text: string) => string;
       clearAllConfirmTitle: string;
       clearAllSuccess: string;
       factDeleteConfirmTitle: string;
@@ -2364,11 +2373,11 @@ export interface Translations {
       deleteAction: string;
       openConversation: string;
       unknownDate: string;
-      clearAllConfirmDescription: (count: number) => string;
+      clearAllConfirmDescription: (count: number, summary: boolean) => string;
       manualRow: (date: string) => string;
       conversationRow: (date: string) => string;
-      manualOrigin: (date: string) => string;
-      conversationOrigin: (date: string) => string;
+      manualOrigin: (date: string, agent?: string) => string;
+      conversationOrigin: (date: string, agent?: string) => string;
       tryAgain: string;
       markdown: {
         overview: string;

@@ -1,7 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +13,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  MemoryFullNotices,
+  MemoryListEnd,
+  MemorySearch,
+  useListSearch,
+} from "@/components/workspace/memory-list-parts";
 import * as api from "@/core/agent-instances/api";
 import { readRefusal } from "@/core/agent-instances/errors";
 import { hasCeiling } from "@/core/agent-instances/presentation";
@@ -22,6 +27,9 @@ import { isOwner, type SynthView } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { useItemList } from "@/core/memory/hooks";
+import { itemKey } from "@/core/memory/items";
+import type { MemoryItem } from "@/core/memory/types";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { useDefinition } from "./brief-settings";
@@ -116,65 +124,79 @@ type Confirmation =
   | { action: "clear" }
   | { action: "replace"; document: unknown };
 
-function MemoryContent({ instance, lifecyclePending = false }: Props) {
+/** The refusals of the memory routes that have words of their own. */
+function memoryRefusal(failure: unknown) {
+  if (!(failure instanceof api.InstanceApiError)) return undefined;
+  return failure.extra?.detail as { code?: string; limit?: number } | undefined;
+}
+
+function MemoryContent(props: Props) {
+  const { user } = useAuth();
+  if (!user || !hasCeiling(user.permissions, "memory:read")) return null;
+  return <Memory {...props} />;
+}
+
+function Memory({ instance, lifecyclePending = false }: Props) {
   const { user } = useAuth();
   const { t } = useI18n();
   const copy = t.agentInstances;
-  const client = useQueryClient();
+  const memoryCopy = t.settings.memory;
   const id = useId();
   const captureSignal = useSpaceActionSignal();
-  const canRead = !!user && hasCeiling(user.permissions, "memory:read");
   const writable =
-    canRead &&
     hasCeiling(user?.permissions, "memory:write") &&
     instance.status === "active" &&
     !lifecyclePending;
-  const key = [
-    "agent-instances",
-    user?.id,
-    user?.system_role,
-    user?.permissions,
-    instance.id,
-    "memory",
-    instance.generation,
-  ];
-  const memory = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => api.getInstanceMemory(instance.id, signal),
-    enabled: canRead,
-    retry: false,
-    staleTime: 0,
-  });
+  const [state, list] = useItemList((query) =>
+    api.listInstanceMemoryItems(instance.id, query, captureSignal()),
+  );
+  const search = useListSearch(list);
   const [fact, setFact] = useState("");
   const [text, setText] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string>();
+  const removeButtons = useRef(new Map<string, HTMLButtonElement>());
+  const field = useRef<HTMLInputElement>(null);
+  /** Where focus goes once a removal is done; `""` is the field. */
+  const focusAfter = useRef<string | null>(null);
+  useEffect(() => {
+    if (busy || focusAfter.current === null) return;
+    (removeButtons.current.get(focusAfter.current) ?? field.current)?.focus();
+    focusAfter.current = null;
+  });
   const reader = useRefusalReader(instance);
   // A synth whose owner changed, or that lost its owner, refuses in words of its own.
   const refusal = (failure: unknown) =>
     synthRefusal(t, readRefusal(failure)?.reason, reader);
+  /** *work* writes and answers what the page then does with it. */
   async function run(
-    work: (signal: AbortSignal) => Promise<unknown>,
+    work: (signal: AbortSignal) => Promise<() => void>,
     clearing = false,
   ) {
-    if (!writable || busyRef.current) return;
+    if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError(undefined);
     const signal = captureSignal();
     try {
-      await awaitAbortable(work(signal), signal);
+      const apply = await awaitAbortable(work(signal), signal);
       signal.throwIfAborted();
       setConfirmation(undefined);
-      setFact("");
-      await client.invalidateQueries({ queryKey: key });
+      apply();
     } catch (failure) {
       if (!signal.aborted) {
-        setError(refusal(failure) ?? copy.operationError);
+        const detail = memoryRefusal(failure);
+        setError(
+          detail?.code === "memory_full"
+            ? memoryCopy.fullByHand
+            : detail?.code === "memory_too_large" && detail.limit
+              ? copy.memoryImportTooMany(detail.limit)
+              : (refusal(failure) ?? copy.operationError),
+        );
         // Often it is empty all the same: what failed is the removal of what nobody reads any more.
-        if (clearing) void client.invalidateQueries({ queryKey: key });
+        if (clearing) list.reload();
       }
     } finally {
       if (!signal.aborted) {
@@ -182,6 +204,46 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
         setBusy(false);
       }
     }
+  }
+  function add() {
+    void run(async (signal) => {
+      const { item } = await api.createInstanceFact(instance.id, fact, signal);
+      return () => {
+        if (item) list.added(item);
+        setFact("");
+        search.clear();
+      };
+    });
+  }
+  function remove(item: MemoryItem) {
+    void run(async (signal) => {
+      await api.deleteInstanceFact(instance.id, item.id, signal);
+      return () => {
+        const rows = list.getSnapshot().items;
+        const index = rows.findIndex((row) => itemKey(row) === itemKey(item));
+        const next = rows[index + 1] ?? rows[index - 1];
+        focusAfter.current = next ? itemKey(next) : "";
+        list.removed(item);
+      };
+    });
+  }
+  /** The whole memory is read only when it is asked for. */
+  function exportAll() {
+    void run(async (signal) => {
+      const memory = await api.getInstanceMemory(instance.id, signal);
+      return () => {
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify(memory, null, 2)], {
+            type: "application/json",
+          }),
+        );
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = "instance-memory.json";
+        anchor.click();
+        URL.revokeObjectURL(url);
+      };
+    });
   }
   function replace() {
     setError(undefined);
@@ -196,53 +258,65 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
       setError(copy.memoryInvalid);
     }
   }
-  function confirmed(choice: Confirmation, signal: AbortSignal) {
-    return choice.action === "clear"
-      ? api.clearInstanceMemory(instance.id, signal)
-      : api.importInstanceMemory(instance.id, choice.document, signal);
+  function confirmed(choice: Confirmation) {
+    void run(async (signal) => {
+      if (choice.action === "clear")
+        await api.clearInstanceMemory(instance.id, signal);
+      else await api.importInstanceMemory(instance.id, choice.document, signal);
+      return () => {
+        if (choice.action === "clear") list.cleared();
+        else list.reload();
+        search.clear();
+      };
+    }, choice.action === "clear");
   }
-  if (!canRead) return null;
-  const data = !memory.isError ? memory.data : undefined;
+  const unavailable = !state.loaded || state.failed?.kind === "reload";
   const confirmLabel =
     confirmation?.action === "clear" ? copy.clearMemory : copy.replaceMemory;
   return (
     <div className="@container space-y-4">
       <p>{copy.memoryNotice(instance.name)}</p>
-      {memory.isPending && <p role="status">{copy.loading}</p>}
-      {memory.isError && (
+      {unavailable && !state.failed && <p role="status">{copy.loading}</p>}
+      {unavailable && state.failed && (
         <div role="alert">
           <p>
-            {refusal(memory.error) ?? copy.memoryUnavailable(instance.name)}
+            {refusal(state.failed.error) ??
+              copy.memoryUnavailable(instance.name)}
           </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void memory.refetch()}
-          >
+          <Button type="button" variant="outline" onClick={() => list.retry()}>
             {copy.refresh}
           </Button>
         </div>
       )}
-      {data && (
+      {!unavailable && (
         <>
+          <MemoryFullNotices full={state.full} />
+          <MemorySearch state={state} search={search} />
           <ul className="space-y-2">
-            {data.facts.map((value) => (
+            {state.items.map((item, index) => (
               <li
                 data-theme-part="card"
-                key={value.id}
+                key={itemKey(item)}
                 className="flex items-start justify-between gap-3 rounded border p-2"
               >
-                <p className="whitespace-pre-wrap">{value.content}</p>
+                <p
+                  id={`${id}-item-${index}`}
+                  className="min-w-0 wrap-anywhere whitespace-pre-wrap"
+                >
+                  {item.content}
+                </p>
                 {writable && (
                   <Button
+                    ref={(element) => {
+                      const key = itemKey(item);
+                      if (element) removeButtons.current.set(key, element);
+                      else removeButtons.current.delete(key);
+                    }}
                     type="button"
                     variant="outline"
                     disabled={busy}
-                    onClick={() =>
-                      void run((signal) =>
-                        api.deleteInstanceFact(instance.id, value.id, signal),
-                      )
-                    }
+                    aria-describedby={`${id}-item-${index}`}
+                    onClick={() => remove(item)}
                   >
                     {copy.removeFact}
                   </Button>
@@ -250,22 +324,25 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
               </li>
             ))}
           </ul>
+          {!state.items.length && state.search && !state.next && (
+            <p className="text-muted-foreground text-sm">
+              {memoryCopy.noMatches}
+            </p>
+          )}
+          <MemoryListEnd
+            state={state}
+            list={list}
+            focusEntry={(index) => {
+              const item = list.getSnapshot().items[index];
+              if (item) removeButtons.current.get(itemKey(item))?.focus();
+            }}
+          />
           <Button
             type="button"
             variant="outline"
             className={NARROW_BUTTON}
-            onClick={() => {
-              const url = URL.createObjectURL(
-                new Blob([JSON.stringify(data, null, 2)], {
-                  type: "application/json",
-                }),
-              );
-              const anchor = document.createElement("a");
-              anchor.href = url;
-              anchor.download = "instance-memory.json";
-              anchor.click();
-              URL.revokeObjectURL(url);
-            }}
+            disabled={busy}
+            onClick={exportAll}
           >
             {copy.exportMemory}
           </Button>
@@ -273,6 +350,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
             <div className="space-y-3">
               <label htmlFor={`${id}-fact`}>{copy.fact}</label>
               <Input
+                ref={field}
                 id={`${id}-fact`}
                 value={fact}
                 disabled={busy}
@@ -281,11 +359,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
               <Button
                 type="button"
                 disabled={busy || !fact.trim()}
-                onClick={() =>
-                  void run((signal) =>
-                    api.createInstanceFact(instance.id, fact, signal),
-                  )
-                }
+                onClick={add}
               >
                 {copy.addFact}
               </Button>
@@ -349,11 +423,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
               type="button"
               disabled={busy}
               onClick={() => {
-                if (confirmation)
-                  void run(
-                    (signal) => confirmed(confirmation, signal),
-                    confirmation.action === "clear",
-                  );
+                if (confirmation) confirmed(confirmation);
               }}
             >
               {confirmLabel}

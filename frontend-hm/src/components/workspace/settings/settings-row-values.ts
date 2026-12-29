@@ -6,7 +6,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useConnections } from "@/core/connections/hooks";
 import { useSeats, useTelegram } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
-import { useMemory } from "@/core/memory/hooks";
+import { useMemoryCount } from "@/core/memory/hooks";
 import { type useNotification } from "@/core/notification/hooks";
 import { useTestNotificationFailure } from "@/core/notification/test-notification";
 import { useLocalSettings } from "@/core/settings";
@@ -28,7 +28,7 @@ export function useSettingsRowValues(
   const notificationFailed = useTestNotificationFailure();
   const telegram = useTelegram();
   const bots = useTelegramBots();
-  const { memory, error: memoryError } = useMemory();
+  const { total: facts, error: memoryError } = useMemoryCount();
   const connections = useConnections();
   const seats = useSeats();
   const aiModels = useAIModelsEntryValue();
@@ -94,14 +94,13 @@ export function useSettingsRowValues(
           : copy.noConnectionsEnabled;
   }
 
-  const facts = memory?.facts?.length ?? 0;
   return {
     account: user?.name?.trim() ? user.name : user?.email,
     appearance: `${themesEnabled && current ? `${current.name[locale === "zh-CN" ? "zh" : "en"]}, ${appearance.toLocaleLowerCase(locale)}` : appearance} · ${language}`,
     notification,
     channels: telegramValue,
     memory:
-      memoryError || !memory
+      memoryError || facts === undefined
         ? undefined
         : facts
           ? copy.facts(facts)

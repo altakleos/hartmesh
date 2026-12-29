@@ -482,6 +482,8 @@ export function createZhCN(product: string): Translations {
       memoryTooLarge:
         "内容过大，无法导入记忆。请粘贴使用“导出记忆”生成的文件内容。",
       memoryInvalid: "这不是记忆导出文件。请粘贴使用“导出记忆”生成的文件内容。",
+      memoryImportTooMany: (limit) =>
+        `此文件中的内容超过了此记忆的上限（${limit} 条）。`,
       create: {
         nameInvalid: "名称须为 1 至 128 个字符。",
         roleBlank: "空白职责说明",
@@ -2733,7 +2735,7 @@ export function createZhCN(product: string): Translations {
         notAvailable: "你无法使用此页面。请联系管理员。",
       },
       customAgents: {
-        body: "自定义智能体是一组保存好的指令、模型和工具，供你自己的对话使用。它没有自己的文件或记忆，只有你能使用。大多数人只需要 Synth。",
+        body: "自定义智能体是一组保存好的指令、模型和工具，供你自己的对话使用。它没有自己的文件，只有你能使用。大多数人只需要 Synth。",
         open: "打开自定义智能体",
       },
       memory: {
@@ -2748,6 +2750,14 @@ export function createZhCN(product: string): Translations {
         editFactSuccess: "已保存。",
         clearAll: "忘记所有内容",
         clearWarning: "删除摘要和所有事实。此操作无法撤销。",
+        clearFactsWarning: "删除所有事实。此操作无法撤销。",
+        showMore: "显示更多",
+        full: "此记忆已满。为了记住新的内容，最久未使用的内容会被移除。删除不再需要的内容，可以保留其他内容。",
+        fullByHand: "此记忆已满，不会再记住新的内容。请删除不再需要的内容。",
+        matches: (count) => `找到 ${count} 条`,
+        shown: (count, found) => `已显示 ${count} 条，共 ${found} 条`,
+        importedRow: (date) => `由你导入 · ${date}`,
+        before: (date, text) => `${date}之前：${text}`,
         clearAllConfirmTitle: `忘记 ${product} 记得的所有关于你的信息？`,
         clearAllSuccess: "已忘记所有内容。",
         factDeleteConfirmTitle: "删除这条事实？",
@@ -2768,12 +2778,14 @@ export function createZhCN(product: string): Translations {
         deleteAction: "删除事实",
         openConversation: "打开对话",
         unknownDate: "日期未知",
-        clearAllConfirmDescription: (count) =>
-          `这将删除摘要和 ${count} 条事实，无法撤销。你的对话、文件和合成助手的记忆都不会受到影响。`,
+        clearAllConfirmDescription: (count, summary) =>
+          `这将删除${summary ? "摘要和 " : " "}${count} 条事实，无法撤销。你的对话、文件和合成助手的记忆都不会受到影响。`,
         manualRow: (date) => `由你添加 · ${date}`,
         conversationRow: (date) => `来自对话 · ${date}`,
-        manualOrigin: (date) => `由你于 ${date} 添加。`,
-        conversationOrigin: (date) => `来自 ${date} 的对话。`,
+        manualOrigin: (date, agent) =>
+          `由你于 ${date} 添加${agent ? ` · ${agent}` : ""}。`,
+        conversationOrigin: (date, agent) =>
+          `来自 ${date} 的对话${agent ? ` · ${agent}` : ""}。`,
         tryAgain: "重试",
         markdown: {
           overview: "概览",

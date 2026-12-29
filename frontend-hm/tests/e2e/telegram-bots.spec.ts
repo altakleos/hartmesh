@@ -1371,7 +1371,7 @@ async function mockInstanceTelegram(page: Page) {
     if (path.endsWith("/work")) return route.fulfill({ json: { work: [] } });
     if (path.endsWith("/conversations"))
       return route.fulfill({ json: { conversations: [] } });
-    if (path.endsWith("/memory"))
+    if (path.includes("/memory"))
       return route.fulfill({ status: 501, json: {} });
     const instance = state.instances.find((instance) =>
       path.endsWith(`/${instance.id}`),

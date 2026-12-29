@@ -896,7 +896,7 @@ class TestChannelManager:
                 return None
 
             def json(self):
-                return {"facts": [{"text": "a"}]}
+                return {"items": [{"content": "a"}], "total": 1}
 
         class MockAsyncClient:
             def __init__(self, *args, **kwargs):
@@ -920,10 +920,10 @@ class TestChannelManager:
             store = JsonChannelStore(path=Path(tempfile.mkdtemp()) / "store.json")
             manager = ChannelManager(bus=bus, store=store, gateway_url="http://gateway:8001")
 
-            reply = await manager._fetch_gateway("/api/memory", "memory")
+            reply = await manager._memory_status(None)
 
             assert reply == "Memory contains 1 fact(s)."
-            assert calls[0]["url"] == "http://gateway:8001/api/memory"
+            assert calls[0]["url"] == "http://gateway:8001/api/memory/items?limit=1"
             assert calls[0]["timeout"] == 10
             assert calls[0]["headers"]["X-DeerFlow-Internal-Token"]
 
@@ -938,7 +938,7 @@ class TestChannelManager:
                 return None
 
             def json(self):
-                return {"facts": [{"text": "owner fact"}]}
+                return {"items": [{"content": "owner fact"}], "total": 340}
 
         class MockAsyncClient:
             def __init__(self, *args, **kwargs):
@@ -971,9 +971,11 @@ class TestChannelManager:
                 msg_type=InboundMessageType.COMMAND,
             )
 
-            reply = await manager._fetch_gateway("/api/memory", "memory", msg=msg)
+            reply = await manager._memory_status(msg)
 
-            assert reply == "Memory contains 1 fact(s)."
+            # The number of all facts, asked for with a page of one and not with the memory.
+            assert reply == "Memory contains 340 fact(s)."
+            assert calls[0]["url"].endswith("/api/memory/items?limit=1")
             assert calls[0]["headers"][INTERNAL_OWNER_USER_ID_HEADER_NAME] == "deerflow-user-1"
 
         _run(go())

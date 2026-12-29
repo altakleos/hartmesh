@@ -714,9 +714,10 @@ class DeerFlowTUI(App):
         summary = focus.get("summary") if isinstance(focus, dict) else None
         if "user" not in data:
             summary = data.get("topOfMind")
-        top = format_listing_text(summary, "—")
+        # Named only where there is one: memories in the database keep no summary.
+        top = format_listing_text(summary, "")
         noun = "fact" if count == 1 else "facts"
-        self._dispatch(SystemMessage(f"Memory: {count} {noun} · top of mind: {top}"))
+        self._dispatch(SystemMessage(f"Memory: {count} {noun}" + (f" · top of mind: {top}" if top else "")))
 
     def _show_usage(self) -> None:
         usage = self.state.usage or {}
