@@ -176,6 +176,7 @@ class _StreamEndTracker:
         self.named: set[int | None] = set()
         self.custom_payload = False
         self.unindexed = 0
+        self.signed_calls: set[tuple[int, str]] = set()  # (index, field) already kept by a signing adapter.
 
     @property
     def invalidated(self) -> bool:

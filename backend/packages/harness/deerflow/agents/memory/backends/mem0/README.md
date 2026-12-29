@@ -76,9 +76,10 @@ call, so `base_url` has to be the address the server answers at itself. With the
 default `startup_policy: fail_fast`, a `base_url` that answers with a redirect
 keeps the backend from being built. The Gateway still starts and logs a warning
 (`... warm-up skipped (Mem0ResponseError)`). Until `base_url` is the address the
-redirect points to, a run that hands its conversation over ends in an error
-(`mem0 ... -> 308`, or another 3xx) after its reply, and the memory pages and
-tools fail.
+redirect points to, chat runs succeed without memory: nothing is read, nothing is
+handed over, and the log names the error's class. The same holds for any other
+reason the backend cannot be built, such as a wrong key. A person's memory pages
+answer 503, a synth's and clearing answer 500, and the memory tools fail.
 
 ### What mem0 has to do
 
