@@ -364,7 +364,7 @@ What passes the installation's settings is a `Lesson`. `persistence/memory_learn
 what of it may be done while it holds the memory's row, by ids, times, equal texts and the
 kind of an origin, never by what a text says. An entry on an item that has changed or gone
 since it was shown counts only with a person's later message, and none on an item of a
-memory that was cleared after the message. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
+memory that was cleared after the message or whose agent is being deleted. Its table of cases is `tests/test_learning_keeps_what_was_said.py`;
 add a case there before you change a rule.
 
 Contradiction removals include `id`, `scope`, `reason`, and optional `replacementFactIndex`.

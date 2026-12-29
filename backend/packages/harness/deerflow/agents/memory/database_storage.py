@@ -22,7 +22,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from sqlalchemy import delete, select, type_coerce
+from sqlalchemy import delete, func, select, type_coerce
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -50,7 +50,7 @@ from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.clock import UtcDateTime
-from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, memory_name, read_now
+from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingPendingRow, MemoryClearingRow, memory_name, read_now
 from deerflow.persistence.memory_item_fields import for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
 from deerflow.persistence.run.model import RunRow
@@ -330,9 +330,17 @@ class DatabaseMemoryStorage(ItemStorage):
         Asked with the memory's row held. What counts is when the run was accepted, not when it
         started: by its record and by the message it answers, whichever is earlier. If neither is
         known, it is refused. A learning step goes by its messages (``_require_not_cleared``).
+
+        A deletion of which nobody has said how it ended counts from when it began: what the
+        agent's runs store now would outlast it.
         """
-        deleted_at = held.row.one_cleared_at if held.memory.agent_name != WHOLE else None
-        if deleted_at is None or held.memory != self._own or _learning.get() is not None:
+        if held.memory.agent_name == WHOLE or held.memory != self._own or _learning.get() is not None:
+            return
+        pending = MemoryClearingPendingRow
+        of_this = (pending.user_id == held.memory.user_id, pending.agent_name == held.memory.agent_name, pending.renews)
+        began = session.scalar(select(type_coerce(func.max(pending.started_at), UtcDateTime)).where(*of_this))
+        deleted_at = max(filter(None, (held.row.one_cleared_at, began)), default=None)
+        if deleted_at is None:
             return
         run = RunRow
         accepted = [session.scalar(select(type_coerce(run.created_at, UtcDateTime)).where(run.run_id == self._reader.run)), self._reader.asked_at]

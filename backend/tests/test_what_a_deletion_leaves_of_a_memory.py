@@ -322,6 +322,30 @@ def test_what_a_deleted_agents_run_learned_late_is_not_stored_either(filled, db)
     assert texts(filled, BAKER) == []
 
 
+@pytest.mark.parametrize("writes", WRITES)
+@pytest.mark.parametrize("since", [timedelta(0), timedelta(minutes=11)], ids=["just now", "long ago"])
+def test_while_nobody_has_said_how_a_deletion_ended_the_runs_from_before_it_store_nothing(filled, db, writes, since):
+    """What such a run stored would outlast the deletion, and the person's other chats would be given it."""
+    id_ = filled.get_memory(user_id=ANN, agent_name=BAKER)["facts"][0]["id"]
+    accepted(db, "running", ahead=-timedelta(minutes=12))
+    left_behind(db, since=since)
+    with pytest.raises(MemoryNotTheirs, match="its agent was deleted"):
+        WRITES[writes](a_run(filled, run="running"), id_)
+    with db.sf() as session:
+        assert session.scalars(sa.select(MemoryItemRow.text).where(MemoryItemRow.user_id == ANN, MemoryItemRow.agent_name == BAKER)).all() == [RYE]
+    # Nobody else is held up.
+    a_run(filled, run="running", agent_name=None).add_item(SECRET, agent_name=None, user_id=ANN)
+    assert SECRET in texts(filled)
+
+
+def test_while_a_memory_is_only_cleared_a_run_still_stores(filled, db):
+    accepted(db, "running", ahead=-timedelta(minutes=1))
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=datetime.now(UTC), renews=False))
+    WRITES["adds"](a_run(filled, run="running"), None)
+    assert SECRET in texts(filled, BAKER)
+
+
 def test_nothing_is_learned_while_a_deletion_is_under_way(filled, db):
     left_behind(db, since=timedelta(0))
     said = [HumanMessage("I keep bees", additional_kwargs={ACCEPTED_AT_KEY: datetime.now(UTC).isoformat()})]
@@ -571,6 +595,35 @@ def test_a_deletion_whose_end_cannot_be_stored_is_ended_by_a_reader(filled, db, 
         session.execute(sa.update(MemoryClearingPendingRow).values(started_at=datetime.now(UTC) - timedelta(minutes=11)))
     with_record(db, lambda clearings: clearings.read(ANN, BAKER))
     assert pending(db) == 0 and texts(filled, BAKER) == []
+
+
+def test_an_agent_that_was_made_since_the_question_takes_its_items_with_it(filled, db, monkeypatch):
+    """When the deletion was asked for there was none, so no record of it was begun."""
+    monkeypatch.setattr(agent_routes, "_require_agents_api_enabled", lambda: None)
+    monkeypatch.setattr(agent_routes, "get_effective_user_id", lambda: ANN)
+    store = SimpleNamespace(owns=lambda _name, *, user_id: False)
+    monkeypatch.setattr(agent_routes, "get_agent_store", lambda: store)
+    monkeypatch.setattr("deerflow.persistence.agents.get_agent_store", lambda: store)
+    monkeypatch.setattr(agent_routes, "_delete_agent_with_memory_cancel", lambda _name, _user_id: "deleted")
+
+    async def body():
+        async with on_loop(db) as sf:
+            monkeypatch.setattr(record, "open_session_factory", lambda: sf)
+            await inspect.unwrap(agent_routes.delete_agent)(BAKER, SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
+
+    asyncio.run(body())
+    assert texts(filled, BAKER) == [] and texts(filled) == [TRAM] and clearing(db, BAKER).number == 1
+
+
+@pytest.mark.parametrize("since", [None, timedelta(minutes=5)], ids=["unknown", "before the deletion"])
+def test_a_new_agent_keeps_nothing_from_before_the_deletion_that_nobody_ended(filled, db, since):
+    """Also what no run of the old one wrote, which only its time tells."""
+    began = left_behind(db, since=timedelta(minutes=2))
+    with db.sf.begin() as session:
+        session.execute(sa.update(MemoryItemRow).values(made_at=began - timedelta(minutes=1)))
+    add(filled, SECRET, agent_name=BAKER)
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER, since and datetime.now(UTC) - since))
+    assert texts(filled, BAKER) == [SECRET]
 
 
 def test_the_end_of_a_deletion_is_recorded_although_nobody_waits_for_the_new_agent_any_more(monkeypatch):

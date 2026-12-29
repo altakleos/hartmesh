@@ -325,7 +325,6 @@ async def finish_deletion_in(session: AsyncSession, user_id: str, agent_name: st
         deleted_at = max(row.started_at for row in taken)
         await _renew(session, user_id, name, at=deleted_at)
         await _forget_items(session, user_id, name, deleted_at)
-        since = max(since or deleted_at, deleted_at)
     if since is not None:
         await session.run_sync(forget_before, user_id, name, since)
     # By a clock that is ahead the deletion can still be to come, and would refuse the runs of the new one.

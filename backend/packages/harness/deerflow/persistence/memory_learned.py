@@ -122,6 +122,13 @@ def _deletion_under_way(session: Session, memory: Memory) -> datetime | None:
     return session.scalar(select(type_coerce(func.max(row.started_at), UtcDateTime)).where(row.user_id == memory.user_id, row.renews))
 
 
+def _said_by_leaving(session: Session, memory: Memory, keys: set[str]) -> set[str]:
+    """Which of these texts an item of a custom agent says that is being deleted. Nobody is shown it any more."""
+    row, pending = MemoryItemRow, MemoryClearingPendingRow
+    going = select(pending.agent_name).where(pending.user_id == memory.user_id, pending.renews)
+    return set(session.scalars(select(row.same).where(row.instance_id == "", row.user_id == memory.user_id, row.agent_name.in_(going), row.same.in_(keys))))
+
+
 def _place(row: MemoryItemRow) -> _Place:
     return _Place(_of(row), row.id)
 
@@ -139,7 +146,8 @@ class _Save:
         against += [at for at in cleared if at is not None and began < at and began_as != LAUNCH]
         self.since = max(against, default=None)
         # What one of their memories was cleared of, a reply in another one can still repeat.
-        one_cleared = max(filter(None, (getattr(shared, "one_cleared_at", None), _deletion_under_way(session, held.memory))), default=None)
+        under_way = _deletion_under_way(session, held.memory)
+        one_cleared = max(filter(None, (getattr(shared, "one_cleared_at", None), under_way)), default=None)
         self.one_cleared = one_cleared if one_cleared is not None and began < one_cleared else None
         # A timed task goes on in the conversation it began, and what it finds out after the clearing is new.
         self.launched = began_as == LAUNCH
@@ -155,6 +163,8 @@ class _Save:
         self.says: dict[str, list[_Place]] = {}
         self.said: dict[str, list[_Place]] = {}
         row, keys = MemoryItemRow, {same_text(entry.content) for entry in (*lesson.new, *lesson.merged)}
+        #: What only a person may say again, whenever the conversation began.
+        self.leaving = _said_by_leaving(session, held.memory, keys) if keys and under_way is not None else set()
         if keys:
             # The hashes of a whole memory take long to send and to read, and most items have no old texts.
             once = or_(*(cast(row.earlier, Text).contains(key) for key in keys)) if len(keys) <= _LOOKED_FOR else row.earlier.is_not(None)
@@ -284,7 +294,7 @@ class _Save:
                     targets.append(self.placed(new.restates))
                 self.join(targets, to, origin)
             return
-        if not self.may_store(origin):
+        if not self.may_store(origin) or (key in self.leaving and origin.kind != PERSON):
             self.note(REFUSED)
             return
 

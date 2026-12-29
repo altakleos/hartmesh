@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from test_learning_keeps_what_was_said import CASES, LONG_BEFORE, REMOVAL, new, pier
 from test_learning_step_sees_numbers import NEW_PIER, NOW, OLD_PIER, Step, minute, reply, said
 from test_memory_item_rows import statements
@@ -331,6 +331,27 @@ def test_while_an_agent_is_deleted_no_reply_of_another_chat_brings_its_item_back
     # A conversation that began later cannot have heard it.
     talk(filled, db, [person("And now?"), reply(HEDGE)], lambda _shown: {"newFacts": [new(STEAM, 2)]}, thread="new", began=NOW + timedelta(seconds=1))
     assert STEAM in there(db, of_person(ANN))
+
+
+@pytest.mark.parametrize(("own_words", "learned"), [(False, False), (True, True)], ids=["a reply", "their own words"])
+@pytest.mark.parametrize("began_as", [None, "launch"], ids=["begun meanwhile", "a timed task"])
+def test_a_reply_that_repeats_an_item_of_an_agent_that_is_being_deleted_is_not_stored(filled, db, model, began_as, own_words, learned):
+    """Its conversation may have begun later, or go on after a clearing: the item itself is still there to compare with."""
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=NOW, renews=True))
+    began = NOW + timedelta(seconds=1) if began_as is None else NOW - timedelta(days=1)
+    messages = [person(RYE if own_words else "What was it?"), AIMessage(content=RYE, id="r", additional_kwargs={"accepted_at": minute(5)})]
+    number = 1 if own_words else 2
+    talk(filled, db, messages, lambda _shown: {"newFacts": [new(RYE, number), new(STEAM, number)]}, began=began, began_as=began_as)
+    assert (RYE in there(db, of_person(ANN))) is learned and STEAM in there(db, of_person(ANN))
+
+
+def test_only_the_items_of_the_agent_that_is_being_deleted_hold_a_reply_back(filled, db, model):
+    """A conversation that is not shown the other memories stores what one of them says already."""
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=NOW, renews=True))
+    talk(filled, db, [person("And now?", kind=SENDER_KIND_UNKNOWN), reply(HEDGE)], lambda _shown: {"newFacts": [new(HEDGE, 2)]}, began=NOW + timedelta(seconds=1))
+    assert there(db, of_person(ANN)) == [TRAM, HEDGE]
 
 
 @pytest.mark.parametrize(
