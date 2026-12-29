@@ -268,13 +268,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(_HEADLESS_HELP, file=sys.stderr)
         return 0 if not plan.reason else 2
 
-    if plan.mode == "print":
-        return _run_print(plan)
-
-    if plan.mode == "json":
-        return _run_json(plan)
+    if plan.mode in ("print", "json"):
+        try:
+            return _run_print(plan) if plan.mode == "print" else _run_json(plan)
+        finally:
+            finish_memory()
 
     return _run_tui(plan)
+
+
+def finish_memory() -> None:
+    """Keep the answer and exit status even if the last memory update cannot be saved."""
+    try:
+        from deerflow.agents.memory.manager import finish_pending_memory
+
+        if finish_pending_memory():
+            return
+    except Exception:  # A backend error can quote private text.
+        pass
+    print("Warning: Some memory updates may not have been saved.", file=sys.stderr)
 
 
 def _make_session():

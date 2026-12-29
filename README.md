@@ -6327,6 +6327,11 @@ Headless `--print` and `--json` exit with status `1` when the run fails, includi
 
 A keyboard-driven chat surface with a streaming transcript (Markdown-rendered answers), compact tool-activity cards, a `/` slash-command palette, display-only `/clear`, `/goal` goal management, `/model` and `/threads` pickers, input history, PageUp/PageDown transcript navigation, and `Esc` / `Ctrl+C` interrupt. The composer preserves line breaks and indentation in pasted code, stack traces, and multi-paragraph prompts; `Enter` sends the complete document. Transcript refreshes preserve your reading position after you scroll upward and resume following new output when you return to the bottom. `/clear` removes rows from the current terminal display without deleting the thread or its persisted conversation; `/new` and `/clear` ask you to wait during an active run instead of resetting in-flight display state.
 
+When you quit the terminal or a single command ends, it waits up to
+`memory.shutdown_flush_timeout_seconds` (30 seconds by default) to save pending
+memory updates. If saving fails or times out, a warning goes to stderr. The
+answer and exit status stay the same.
+
 The terminal runs locally. Use the Web UI for signed-in conversations.
 With unified SQLite or PostgreSQL storage, the terminal saves a record under
 the local `default` user on the first message or goal. It verifies that record
