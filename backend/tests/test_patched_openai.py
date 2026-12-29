@@ -24,7 +24,7 @@ from deerflow.config.sandbox_config import SandboxConfig
 from deerflow.models.call_failures import person_view_of_messages
 from deerflow.models.fallbacks import ModelFallback
 from deerflow.models.patched_openai import PatchedChatOpenAI, _restore_tool_call_signatures
-from deerflow.models.response_view import serialize_for_stream
+from deerflow.models.response_view import serialize_for_stream, with_services_kept
 from deerflow.utils.thinking import without_thinking
 
 # ---------------------------------------------------------------------------
@@ -447,13 +447,56 @@ def test_no_reader_is_given_the_address_digest_and_the_signature_still_goes_back
     assert _ask(signer, [question, answer, ToolMessage(content="ok", tool_call_id="call_1")], streamed=True).content == "done"
 
 
-@pytest.mark.parametrize("reported", [None, "gemini-3-pro"])
-def test_a_stored_call_that_names_no_service_is_not_sent(reported):
+def _changed_name(call: dict) -> dict:
+    return {**call, "name": "erase"}
+
+
+def _changed_args(call: dict) -> dict:
+    return {**call, "args": {"n": 9}}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda calls: [_changed_name(calls[0]), calls[1]], id="name"),
+        pytest.param(lambda calls: [_changed_args(calls[0]), calls[1]], id="arguments"),
+        pytest.param(lambda calls: calls[:1], id="one-call-fewer"),
+        pytest.param(None, id="stored-entries"),
+    ],
+)
+def test_a_call_written_back_changed_loses_the_digest_and_its_signature(change):
+    signer = _model(_SigningService([_call(1, _google("A==")), _call(2, _google("B=="))]))
+    question = HumanMessage(content="look both up")
+    stored = _ask(signer, [question], streamed=False)
+    stored.id = "a1"
+    shown = person_view_of_messages(stored)
+    entries = shown.additional_kwargs["tool_calls"]
+    calls = stored.tool_calls
+    if change is None:
+        entries = entries[:1]
+    else:
+        calls = change(calls)
+    written = shown.model_copy(update={"tool_calls": calls, "additional_kwargs": {"tool_calls": entries}})
+
+    kept = with_services_kept([written], [stored])[0]
+
+    assert all("service" not in entry for entry in kept.additional_kwargs["tool_calls"])
+    results = [ToolMessage(content="ok", tool_call_id=call["id"]) for call in calls]
+    sent = signer._get_request_payload([question, kept, *results])["messages"][1]["tool_calls"]
+    assert all(set(call) == {"id", "type", "function"} for call in sent)
+
+
+def test_a_message_written_back_without_an_id_gets_no_digest():
+    stored = AIMessage(content="", id="a1", additional_kwargs={"tool_calls": [{"id": "c1", "service": SERVICE, "thought_signature": "S"}]})
+    nameless = AIMessage(content="", additional_kwargs={"tool_calls": [{"id": "c1", "thought_signature": "S"}]})
+    assert with_services_kept([nameless], [stored]) == [nameless]
+
+
+def test_a_stored_call_that_names_no_service_is_not_sent():
     orig = AIMessage(
         content="",
         tool_calls=[{"name": "bash", "args": {}, "id": "call_1"}],
         additional_kwargs={"tool_calls": [RAW_TC_SIGNED]},
-        response_metadata={"model_name": reported} if reported else {},
     )
     model = _model(_strict_service, "gemini-3-pro")
     payload = model._get_request_payload([HumanMessage(content="go"), orig, ToolMessage(content="ok", tool_call_id="call_1")])

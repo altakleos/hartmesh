@@ -39,17 +39,17 @@ def without_service(kwargs: Any) -> Any:
 def with_services_kept(messages: list[Any], stored: list[Any]) -> list[Any]:
     """``messages`` a client writes, over ``stored``: a signed call keeps the digest its view left out.
 
-    Only for the same message id whose calls came back as they were shown.
+    Only for the same message id whose calls, names and arguments too, came back as they were shown.
     """
     signed = {}
     for message in stored:
         kwargs = getattr(message, "additional_kwargs", None)
         if getattr(message, "id", None) and without_service(kwargs) is not kwargs:
-            signed[message.id] = (without_service(kwargs)["tool_calls"], kwargs["tool_calls"])
+            signed[message.id] = (message.tool_calls, without_service(kwargs)["tool_calls"], kwargs["tool_calls"])
 
     def kept(message: Any) -> Any:
-        shown, calls = signed.get(getattr(message, "id", None), (None, None))
-        if calls is None or message.additional_kwargs.get("tool_calls") != shown:
+        made, shown, calls = signed.get(getattr(message, "id", None), (None, None, None))
+        if calls is None or message.tool_calls != made or message.additional_kwargs.get("tool_calls") != shown:
             return message
         return message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, "tool_calls": calls}})
 
