@@ -32,7 +32,7 @@ from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
-from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
+from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn
 from deerflow.agents.memory.removals import class_takes_names, takes_names
 from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances import memory_marks
@@ -44,7 +44,8 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
 from deerflow.utils.file_io import FileWorkerCannotWait, await_drained, refuse_file_worker
 
-MAX_IMPORT_BYTES = 4 * 1024 * 1024
+# The proxies let as much through to the routes of a memory.
+MAX_IMPORT_BYTES = 32 * 1024 * 1024
 MAX_EPOCH = 2**31 - 1
 MAX_MARK_CHARS = 1024  # a message's id, which its sender can choose
 # How long the thread that notes uses waits for one of them.
@@ -54,6 +55,8 @@ _AT_ONCE = 200
 # So many read a large memory of a synth for the start of a conversation at a time, as for people's.
 # Many at once take longer altogether, above all on SQLite, and leave no connection to anybody else.
 _READS_AT_ONCE = 3
+# How many rows a read of the whole memory brings to the host's loop at once.
+_READ_AT_ONCE = 500
 # How many texts a search reads with one statement.
 _SEARCHED_AT_ONCE = 1000
 
@@ -107,6 +110,12 @@ def _parts(change_set):
         for name, facts in (("deletes", deletes), ("upserts", upserts))
         for start in range(0, len(facts), _AT_ONCE)
     ]
+
+
+async def _in_parts(session, statement):
+    """Every row of a large read. The host's loop serves others between two parts."""
+    found = await session.stream(statement, execution_options={"yield_per": _READ_AT_ONCE})
+    return [row async for part in found.partitions() for row in part]
 
 
 def _start_anew(row):
@@ -509,19 +518,21 @@ class SqlMemoryStorage(ItemStorage):
 
         self._call(write=True, in_session=keep)
 
-    def _read(self, agent_name, user_id, *, whole):
+    def _names(self, agent_name, user_id):
+        return memory_items.of_bot(self.scope.instance.id)
+
+    def _rows(self, agent_name, user_id, *, whole, also=(), to_learn=False):
+        """The loop gets the rows in parts, and the caller's thread makes items of them."""
         self._scope_args(agent_name, user_id)
 
-        def read(session, held):
-            rows = memory_items.read_rows(session, held.memory, whole=whole) if agent_name is not None else []
+        async def read(session, held):
+            rows = await _in_parts(session, memory_items.every_row(held.memory, whole=whole, also=also)) if agent_name is not None else []
             return memory_items.document_without_items(held.row), rows
 
-        document, rows = self._call(write=False, operation=read)
-        return document, memory_items.items_of(rows, whole=whole)
+        return self._call(write=False, in_session=read)
 
     def load(self, agent_name=None, *, user_id=None):
-        # An import answers with what it reads at its end, and its owner sees the host's fields too.
-        document, items = self._read(agent_name, user_id, whole=importing.get())
+        document, items = self._read(agent_name, user_id, whole=False)
         return {**document, "facts": items}
 
     def to_choose(self, *, agent_name=None, user_id=None, earlier=False):
@@ -558,13 +569,11 @@ class SqlMemoryStorage(ItemStorage):
         self._scope_args(agent_name, user_id)
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("Invalid fact changes")
-        asked, parts = self._imported(user_id), _parts(change_set)
+        parts = _parts(change_set)
 
         async def apply(session, held):
-            if asked and not self.scope.management_write:
-                raise AgentDenied("Memory replacement requires current management admission")
             row, before, stored = held.row, held.row.revision, []
-            expected, imported = expected_manifest_revision, at_its_turn(asked)
+            expected = expected_manifest_revision
             for part in parts:
                 stored += await session.run_sync(
                     memory_items.apply_changes,
@@ -573,25 +582,29 @@ class SqlMemoryStorage(ItemStorage):
                     scope=self._items_scope(agent_name, user_id),
                     expected_revision=expected,
                     rebase=allow_manifest_rebase,
-                    # Only a file says which facts its owner typed. Any other caller sends facts as it read them.
-                    take_by_hand=imported is not None,
-                    imported=imported,
                 )
                 expected = row.revision
             # One change, however many parts it had.
             row.revision = min(row.revision, before + 1)
-            if imported:
-                _start_anew(row)
-                if row.revision != before:
-                    _forget_what_was_said(row)
             state = memory_items.document_without_items(row)
             return {"complete": False, **{key: state[key] for key in ("version", "revision", "lastUpdated")}, "upsertedFacts": stored, "deletedFactIds": list(change_set.get("deletes") or [])}
 
-        applied = self._call(write=True, in_session=apply, accounts=(asked.by_id,) if asked else ())
-        if asked and change_set.get("upserts"):
-            # Too many texts to cut them all in the change.
-            self._store_words()
-        return applied
+        return self._call(write=True, in_session=apply)
+
+    def _put_in_place(self, planned, imported, revision, agent_name, user_id):
+        async def store(session, held):
+            if not self.scope.management_write:
+                raise AgentDenied("Memory replacement requires current management admission")
+            memory_items.begin_import(held, planned, at_its_turn(imported), revision)
+            for part in planned.parts(_AT_ONCE):
+                await session.run_sync(memory_items.write_planned, part)
+            _start_anew(held.row)
+            if planned.differs:
+                await session.run_sync(memory_items.note_change, held, planned.at)
+                _forget_what_was_said(held.row)
+            return memory_items.document_without_items(held.row)
+
+        return self._call(write=True, in_session=store, accounts={imported.by_id})
 
     def save(self, memory_data, agent_name=None, *, user_id=None, expected_revision=None):
         current = self.load(agent_name, user_id=user_id)
@@ -630,8 +643,10 @@ class SqlMemoryStorage(ItemStorage):
         return document
 
     def replace_from_import(self, memory_data, *, agent_name, user_id, updater):
-        if len(json.dumps(memory_data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_IMPORT_BYTES:
-            raise ValueError("The instance memory import exceeds 4 MiB")
+        facts = memory_data.get("facts") if isinstance(memory_data, dict) else None
+        # One at a time: written at once, a large file would keep the interpreter from the loop.
+        if isinstance(facts, list) and sum(len(json.dumps(fact, ensure_ascii=False, allow_nan=False).encode("utf-8")) for fact in facts) > MAX_IMPORT_BYTES:
+            raise ValueError("The instance memory import exceeds 32 MiB")
         return super().replace_from_import(memory_data, agent_name=agent_name, user_id=user_id, updater=updater)
 
     def record_fact_accesses(self, fact_ids, *, agent_name, user_id=None, accessed_at=None):

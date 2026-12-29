@@ -11,9 +11,9 @@ from deerflow.agents.memory.backends.deermem.deermem.core import learn as step
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import read_answer
 
 
-def lesson(answer, items, *, order=lambda _facts, _room: [], metrics=None, **settings):
+def lesson(answer, items, *, metrics=None, **settings):
     shown = shown_of(items, **settings)
-    return step.lesson_of(read_answer(json.dumps(answer), shown, TALK), shown, TALK, items, config(**settings), order=order, metrics={} if metrics is None else metrics, now=NOW)
+    return step.lesson_of(read_answer(json.dumps(answer), shown, TALK), shown, TALK, items, config(**settings), metrics={} if metrics is None else metrics, now=NOW)
 
 
 def removal(number, **more):
@@ -109,17 +109,3 @@ def test_a_text_near_another_names_it_but_no_correction_and_nothing_that_goes():
     # Of two new ones that say nearly the same, the first one stays, as sure as the surer.
     one, other = fact("The kiosk on the square sells lemon ice cream", confidence=0.8), fact("The kiosk on the square sells lemon ice cream now")
     assert made({"newFacts": [one, other]}) == [(one["content"], None, 0.9)]
-
-
-def test_who_gives_way_is_asked_of_the_policy_without_what_stays_anyway():
-    asked = []
-
-    def order(facts, room):
-        asked.append(([entry["id"] for entry in facts], room))
-        return ["f4", "+1"]
-
-    items = [stored(number, **({"byHand": True} if number == 1 else {})) for number in range(1, 11)]
-    answer = {"newFacts": [fact("instead"), fact("more")], "factsToRemove": [removal(2, replacementFactIndex=0)]}
-    assert lesson(answer, items, order=order, max_facts=10, staleness_review_enabled=False).gives_way == ["f4", 1]
-    assert asked == [([f"f{number}" for number in range(3, 11)] + ["+1"], 8)]
-    assert lesson(answer, items, order=order, max_facts=11, staleness_review_enabled=False).gives_way == [] and len(asked) == 1

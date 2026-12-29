@@ -39,6 +39,7 @@ from .storage import (
     MemoryFactRevisionConflict,
     MemoryManifestRevisionConflict,
     MemoryStorage,
+    _normalize_legacy_import_fact,
     after_storing,
     create_empty_memory,
     handed_over_at,
@@ -1052,6 +1053,28 @@ def _change_set(current_memory: dict[str, Any], updated_memory: dict[str, Any]) 
     }
 
 
+def checked_import_facts(raw_facts: Any) -> list[dict[str, Any]]:
+    """The facts of an import in their canonical form, each with an id. The caller's stay as they are.
+
+    A replacement import must not turn malformed facts into deletions, so they are
+    refused before the lenient compatibility normalization. So is an id that comes
+    twice: capacity selection could drop one of the two and hide it.
+    """
+    if not isinstance(raw_facts, list) or any(not isinstance(fact, dict) or not isinstance(fact.get("content"), str) or not fact["content"].strip() for fact in raw_facts):
+        raise ValueError("memory_data.facts must be a list of facts with non-empty content")
+    for fact in raw_facts:
+        revision = fact.get("revision", 1)
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("fact.revision must be an integer >= 1")
+    facts = [fact for value in raw_facts if (fact := _normalize_legacy_import_fact(value)) is not None]
+    seen: set[str] = set()
+    for fact in facts:
+        if fact["id"] in seen:
+            raise DuplicateFactIdError(f"Duplicate fact id {fact['id']!r} in memory import")
+        seen.add(fact["id"])
+    return facts
+
+
 class MemoryUpdater:
     """Updates memory using LLM based on conversation context."""
 
@@ -1132,12 +1155,11 @@ class MemoryUpdater:
         policy: str,
         usage: dict[str, Any],
         now: datetime | None = None,
-        max_facts: int | None = None,
     ) -> FactEvictionDecision:
         return select_facts_for_capacity(
             facts,
             policy=policy,
-            max_facts=self._config.max_facts if max_facts is None else max_facts,
+            max_facts=self._config.max_facts,
             usage=usage,
             now=now,
             confidence_weight=self._config.eviction_confidence_weight,
@@ -1255,25 +1277,8 @@ class MemoryUpdater:
         """Persist imported memory data via the injected storage."""
         if not isinstance(memory_data, dict):
             raise ValueError("memory_data")
-        # Replacement imports must not turn malformed facts into deletions.
-        # Validate before lenient compatibility normalization or any storage read.
-        raw_facts = memory_data.get("facts")
-        if not isinstance(raw_facts, list) or any(not isinstance(fact, dict) or not isinstance(fact.get("content"), str) or not fact["content"].strip() for fact in raw_facts):
-            raise ValueError("memory_data.facts must be a list of facts with non-empty content")
-        for fact in raw_facts:
-            revision = fact.get("revision", 1)
-            if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
-                raise ValueError("fact.revision must be an integer >= 1")
-        memory_data = normalize_memory_data(memory_data)
-        # Duplicate detection must cover BOTH storage paths (the apply_changes
-        # override and the base save() path) and run before capacity selection,
-        # which can drop one of two same-id entries and hide the duplicate.
-        seen_import_ids: set[str] = set()
-        for fact in memory_data.get("facts", []):
-            fact_id = str(fact.get("id") or f"fact_{uuid.uuid4().hex}")
-            if fact_id in seen_import_ids:
-                raise DuplicateFactIdError(f"Duplicate fact id {fact_id!r} in memory import")
-            seen_import_ids.add(fact_id)
+        facts = checked_import_facts(memory_data.get("facts"))
+        memory_data = {**normalize_memory_data({**memory_data, "facts": []}), "facts": facts}
         if agent_name is not None and getattr(type(self._storage), "apply_changes", None) is not MemoryStorage.apply_changes:
             current = self.get_memory_data(agent_name, user_id=user_id)
             incoming_facts = copy.deepcopy(memory_data.get("facts", []))
@@ -1757,11 +1762,7 @@ class MemoryUpdater:
                 metrics["answer_left_out"] = dict(answer.left_out)
                 logger.info("Left out of the memory step's answer (thread=%s): %s", thread_id, ", ".join(f"{reason} {count}" for reason, count in sorted(answer.left_out.items())))
 
-            def order(facts: list[dict[str, Any]], room: int) -> list[str]:
-                usage = self._capacity_usage(agent_name=agent_name, user_id=user_id)
-                return [fact.fact_id for fact in self._capacity_decision(facts, policy=self._config.fact_eviction_policy, usage=usage, max_facts=room).evicted]
-
-            lesson = learn.lesson_of(answer, shown, conversation, items, self._config, order=order, metrics=metrics, now=datetime.now(UTC), short_lived=not self._synth)
+            lesson = learn.lesson_of(answer, shown, conversation, items, self._config, metrics=metrics, now=datetime.now(UTC), short_lived=not self._synth)
             done = self._storage.learn(dataclasses.replace(lesson, seen_at=seen_at), thread_id=thread_id, agent_name=agent_name, user_id=user_id)
             metrics["mutations_accepted"] = done["stored"] + done["merged"] + done["removed"]
             return True

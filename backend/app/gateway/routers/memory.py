@@ -4,7 +4,7 @@ import asyncio
 import functools
 import json
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
@@ -12,10 +12,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.authz import require_permission
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
+from app.gateway.large_json import checked, described, large_json
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.secret_masking import mask_secret_values, normalize_config_key
 from app.gateway.storable_text import storable_text
-from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryManagerError, MemoryReadError, reach
+from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryFull, MemoryManager, MemoryManagerError, MemoryReadError, MemoryTooLarge, reach
 from deerflow.agents.memory.clearings import clear_recorded, import_recorded
 from deerflow.agents.memory.pages import MemoryPage, PageMark, read_mark, seen_by
 from deerflow.config.agents_config import AGENT_NAME_PATTERN
@@ -25,7 +26,9 @@ from deerflow.persistence.memory_item_fields import for_person
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.utils.host_paths import windows_incompatible_segment
 
-router = APIRouter(prefix="/api", tags=["memory"], dependencies=[Depends(storable_text("content", "summary", "category", "categoryExtension", "topics", "sourceError"))])
+# What of a memory is somebody's free text.
+FREE_TEXT = ("content", "summary", "category", "categoryExtension", "topics", "sourceError")
+router = APIRouter(prefix="/api", tags=["memory"], dependencies=[Depends(storable_text(*FREE_TEXT))])
 
 
 def _resolve_memory_user_id(request: Request) -> str:
@@ -208,7 +211,11 @@ def page_answer(page: MemoryPage, items: list[dict[str, Any]], agent_name: str |
 
 
 def memory_full(limit: int | None) -> HTTPException:
-    return HTTPException(status_code=409, detail={"code": "memory_full", "limit": limit, "message": "This memory is full. Nothing was added."})
+    return HTTPException(status_code=409, detail={"code": "memory_full", "limit": limit, "message": "This memory is full. Nothing was stored."})
+
+
+def memory_too_large(limit: int) -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": "memory_too_large", "limit": limit, "message": f"This memory holds {limit} facts at most. Nothing was imported."})
 
 
 def _map_memory_fact_value_error(exc: ValueError) -> HTTPException:
@@ -649,7 +656,7 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
         memory_data = await run_drained_write(
             "Update memory fact",
             manager.change_item if answer else manager.update_fact,
-            (NotImplementedError, ValueError, KeyError, MemoryConflictError, MemoryCorruptionError, OSError),
+            (NotImplementedError, ValueError, KeyError, MemoryConflictError, MemoryCorruptionError, MemoryFull, OSError),
             **({"item_id": fact_id} if answer else {"fact_id": fact_id}),
             content=body.content,
             category=body.category,
@@ -659,6 +666,8 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
         )
     except NotImplementedError:
         raise _unsupported_501(manager, "update fact") from None
+    except MemoryFull as exc:
+        raise memory_full(exc.limit) from None
     except ValueError as exc:
         raise _map_memory_fact_value_error(exc) from exc
     except KeyError as exc:
@@ -752,10 +761,27 @@ async def export_memory(request: Request, agent_name: str | None = None) -> Memo
     return await asyncio.to_thread(memory_response, memory_data)
 
 
+def _import_checked(sent: Any) -> MemoryImportRequest:
+    """The body of an import, its facts checked one at a time."""
+    if not isinstance(sent, dict) or not isinstance(facts := sent.get("facts"), list):
+        return checked(MemoryImportRequest, sent)
+    return checked(MemoryImportRequest, {**sent, "facts": []}).model_copy(update={"facts": [checked(Fact, fact, "facts", place) for place, fact in enumerate(facts)]})
+
+
+async def _sent_import(request: Request) -> MemoryImportRequest:
+    return await large_json(request, _import_checked, *FREE_TEXT)
+
+
+def _import_document(body: MemoryImportRequest) -> dict[str, Any]:
+    """As ``model_dump`` gives it, one fact at a time."""
+    return {**body.model_copy(update={"facts": []}).model_dump(exclude_none=True), "facts": [fact.model_dump(exclude_none=True) for fact in body.facts]}
+
+
 @router.post(
     "/memory/import",
     response_model=MemoryResponse,
     response_model_exclude_none=True,
+    openapi_extra=described(MemoryImportRequest),
     summary="Import Memory Data",
     description=(
         "Import the default memory document, or replace only one selected agent's facts while preserving shared summaries. "
@@ -764,17 +790,19 @@ async def export_memory(request: Request, agent_name: str | None = None) -> Memo
 )
 @_written_off_loop
 @require_permission("memory", "write")
-async def import_memory(body: MemoryImportRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
+async def import_memory(body: Annotated[MemoryImportRequest, Depends(_sent_import)], request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Import memory data, preserving shared summaries for a selected agent."""
     user_id = _resolve_memory_user_id(request)
     manager, selected_agent = await memory_of_person(user_id, agent_name, write=True, for_creation=True)
+
+    document = await asyncio.to_thread(_import_document, body)
 
     async def ask_backend():
         return await run_drained_write(
             "Import memory data",
             manager.import_memory,
-            (NotImplementedError, ValueError, MemoryConflictError, MemoryCorruptionError, OSError),
-            body.model_dump(exclude_none=True),
+            (NotImplementedError, ValueError, MemoryConflictError, MemoryCorruptionError, MemoryTooLarge, OSError),
+            document,
             user_id=user_id,
             **_agent_scope_kwargs(selected_agent),
         )
@@ -783,6 +811,8 @@ async def import_memory(body: MemoryImportRequest, request: Request, agent_name:
         memory_data = await import_recorded(manager, user_id, selected_agent, ask_backend)
     except NotImplementedError:
         raise _unsupported_501(manager, "import memory") from None
+    except MemoryTooLarge as exc:
+        raise memory_too_large(exc.limit) from None
     except (MemoryConflictError, MemoryCorruptionError) as exc:
         raise _map_memory_manager_error(exc) from exc
     except MemoryDuplicateFactIdError as exc:
@@ -826,7 +856,7 @@ async def get_memory_config_endpoint(request: Request) -> MemoryConfigResponse:
             "backend_config": {
                 "storage_path": "/.../.deer-flow",
                 "debounce_seconds": 30,
-                "max_facts": 100,
+                "max_facts": 5000,
                 "fact_confidence_threshold": 0.7,
                 "max_injection_tokens": 2000,
                 "token_counting": "tiktoken"

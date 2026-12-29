@@ -18,7 +18,7 @@ import re
 import secrets
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -693,8 +693,7 @@ class Lesson:
     """What one answer asks of a memory, after the installation's settings. The storage decides what of it may be done (``learn``).
 
     ``reviewed``: when each reviewed item is up again, and how long it holds if that changed.
-    ``texts`` and ``revisions``: the items as they were before the model was asked. ``gives_way``:
-    what goes first if there is no room, ids and places in ``new``.
+    ``texts`` and ``revisions``: the items as they were before the model was asked.
     """
 
     new: list[NewText]
@@ -704,7 +703,6 @@ class Lesson:
     merged: list[Merge]
     texts: dict[str, str]
     revisions: dict[str, int]
-    gives_way: list[str | int]
     #: When the items were read for the model; what had not run out then can still be said again or corrected.
     seen_at: datetime | None = None
 
@@ -842,28 +840,13 @@ class _Judge:
             found.append(Merge(entry.ids, entry.fact["content"], entry.fact["category"], confidence, more, said))
         return found
 
-    def gives_way(self, new: Sequence[NewText], order: Callable[[list[dict[str, Any]], int], list[Any]]) -> list[str | int]:
-        """What the installation's policy drops first of all that would be there. Nobody's typing, and nothing this answer is about."""
-        places = [place for place, entry in enumerate(new) if not (entry.replaces or entry.repeats or entry.restates or entry.near or entry.short)]
-        room = self.config.max_facts
-        if len(self.own) + len(places) <= room:
-            return []
-        stays = {item_id for entry in new for item_id in (*entry.replaces, entry.repeats, entry.restates, entry.near)} | {item_id for item_id, item in self.own.items() if item.get("byHand")}
-        there = [item for item_id, item in self.own.items() if item_id not in stays]
-        added = [{"id": f"+{place}", "content": new[place].content, "category": new[place].category, "confidence": new[place].confidence, "createdAt": _iso(self.now)} for place in places]
-        going = order([*there, *added], max(room - len(self.own) + len(there), 0))
-        # No item's id has this sign.
-        return [int(item_id[1:]) if item_id.startswith("+") else item_id for item_id in going]
-
 
 def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat().removesuffix("+00:00") + "Z"
 
 
-def lesson_of(
-    answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, *, order: Callable[[list[dict[str, Any]], int], list[Any]], metrics: dict[str, Any], now: datetime, short_lived: bool = False
-) -> Lesson:
-    """What the installation's settings leave of an answer to *items*. *order* gives the ids that go, the first one first, if only so many facts may stay."""
+def lesson_of(answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, *, metrics: dict[str, Any], now: datetime, short_lived: bool = False) -> Lesson:
+    """What the installation's settings leave of an answer to *items*."""
     judge = _Judge(answer, shown, conversation, items, config, now, short_lived)
     new, removed = judge.changes()
     named = {item["id"] for item in shown.items.values()} | {entry.near for entry in new if entry.near}
@@ -875,7 +858,6 @@ def lesson_of(
         merged=judge.merged(),
         texts={item_id: judge.items[item_id]["content"] for item_id in named},
         revisions={item_id: item["revision"] for item_id, item in judge.items.items()},
-        gives_way=judge.gives_way(new, order),
     )
     offered = len(answer.new) - answer.new.count(None)
     metrics["facts_extracted"] = offered

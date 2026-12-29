@@ -411,7 +411,16 @@ Details: [memory guidance](../../../../../docs/memory-guidance-details.md#memori
 
 #### Capacity and review
 
-All automatic, manual, tool, and import paths use `deermem/core/eviction.py`.
+A memory in rows uses `DeerMemConfig.in_rows()`: 5000 facts unless `max_facts` is named,
+and its own defaults for the guaranteed categories. Every write that adds makes room in its
+transaction with `memory_items.make_room`: longest unused first, never `by_hand`, at most ten
+more than were added. No eviction setting applies there. An import over the limit raises
+`MemoryTooLarge`; its rows are planned on the caller's thread (`plan_import`) before the
+memory's row is held. Routes that take a whole memory read their body with
+`app/gateway/large_json.py`, off the loop.
+
+In files, all automatic, manual, tool, and import paths use `deermem/core/eviction.py`,
+and `max_facts` is capped at 500.
 `confidence` is the default capacity policy.
 `hybrid-v1` is opt-in and uses confidence, confirmation freshness, and access heat.
 Shadow mode records disagreement while enforcing confidence-only selection.

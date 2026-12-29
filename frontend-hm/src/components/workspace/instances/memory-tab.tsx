@@ -185,7 +185,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
   }
   function replace() {
     setError(undefined);
-    if (new TextEncoder().encode(text).length > 4 * 1024 * 1024) {
+    if (new TextEncoder().encode(text).length > 32 * 1024 * 1024) {
       setError(copy.memoryTooLarge);
       return;
     }

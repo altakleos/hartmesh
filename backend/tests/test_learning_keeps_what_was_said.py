@@ -1037,15 +1037,18 @@ async def test_parts_from_one_message_are_named_once_in_what_they_become(memory)
 
 # --- room -----------------------------------------------------------------------------------------------
 
+LONG_UNUSED = datetime(2020, 1, 1, tzinfo=UTC)
+
 
 @pytest.mark.asyncio
-async def test_the_least_certain_makes_room_never_what_was_typed_nor_what_was_just_corrected(memory):
+async def test_the_longest_unused_makes_room_never_what_was_typed_nor_what_was_just_corrected(memory):
     await use(memory.pottery, memory.model, max_facts=10)
     await add(memory.pottery, "Typed on the page", confidence=0.1)
     await fill(memory.pottery, 9)
     async with memory.pottery.sf() as session, session.begin():
-        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f3").values(confidence=0.2))
-        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f5").values(confidence=0.3))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.text == "Typed on the page").values(used_at=LONG_UNUSED - timedelta(days=1)))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f3").values(used_at=LONG_UNUSED))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f5").values(used_at=LONG_UNUSED + timedelta(days=1)))
     answer = lambda shown: {  # noqa: E731
         "newFacts": [new(SCALES, 1), new("The lamp is blue", 1), new("Shelf 3 is empty", 1)],
         "factsToRemove": [{"id": shown.facts["Shelf 3 holds jar 3"], **REMOVAL, "replacementFactIndex": 2}],
@@ -1069,12 +1072,12 @@ async def test_what_has_no_room_beside_typed_items_is_not_stored(memory):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("meanwhile,gone", [("removed", {"f3", "f9"}), ("changed", {"f0", "f5"}), ("all typed", set())])
 async def test_who_makes_room_is_decided_by_what_is_there_when_it_is_stored(memory, meanwhile, gone):
-    """The policy names f3 and f5, the least certain ones, before the model answers."""
+    """f3 and f5 are the longest unused ones before the model answers."""
     await use(memory.pottery, memory.model, max_facts=10)
     await fill(memory.pottery, 10)
     async with memory.pottery.sf() as session, session.begin():
-        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f3").values(confidence=0.2))
-        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f5").values(confidence=0.3))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f3").values(used_at=LONG_UNUSED))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f5").values(used_at=LONG_UNUSED + timedelta(days=1)))
     loop = asyncio.get_running_loop()
 
     async def change():

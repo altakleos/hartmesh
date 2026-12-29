@@ -66,7 +66,6 @@ from deerflow.persistence.memory_items import (
     lock,
     make_room,
     note_deletion,
-    note_dropped,
     remove_item,
     review_again,
     takes_short_lived,
@@ -155,7 +154,13 @@ class _Save:
         #: Which items say or said each text, by its hash, this memory's first. Read once, since a search for one old text reads every item.
         self.says: dict[str, list[_Place]] = {}
         self.said: dict[str, list[_Place]] = {}
-        row, keys = MemoryItemRow, {same_text(entry.content) for entry in (*lesson.new, *lesson.merged)}
+        row = MemoryItemRow
+        #: The items that have an end, which this save can make lasting.
+        self.ends: dict[_Place, datetime] = {}
+        if takes_short_lived(held.memory):
+            ending = select(row.instance_id, row.user_id, row.agent_name, row.id, row.expires_at).where(all_of(held.memory) if held.among_all else where(held.memory), row.expires_at.is_not(None))
+            self.ends = {_Place(_of(found), found.id): found.expires_at for found in session.execute(ending)}
+        keys = {same_text(entry.content) for entry in (*lesson.new, *lesson.merged)}
         if keys:
             # The hashes of a whole memory take long to send and to read, and most items have no old texts.
             once = or_(*(cast(row.earlier, Text).contains(key) for key in keys)) if len(keys) <= _LOOKED_FOR else row.earlier.is_not(None)
@@ -419,25 +424,25 @@ class _Save:
         self.note(MERGED)
 
     def give_way(self, limit: int, notes: int) -> int:
-        """Hold the limit, first in the order the installation's policy gave; how many of the new items went again.
+        """Hold the limit by the rules of ``make_room``; how many of the new items there was no room for.
 
-        Nothing goes that somebody typed or that was changed since it was read.
+        One that had an end and is lasting now needs room as a new one does, and without any has its end again.
         """
-        row, memory = MemoryItemRow, self.held.memory
-        over = self.session.scalar(select(func.count()).select_from(row).where(where(memory), row.expires_at.is_(None))) - limit
-        if over <= 0:
-            return 0
+        lasting = [place for place in self.ends if place.memory in self.held_by and (row := self.there(place)) is not None and row.expires_at is None]
         # The short-lived take no part in the limit.
-        new = set(self.added.values()) - self.short
-        order = [self.added.get(key) if isinstance(key, int) else key for key in self.lesson.gives_way]
-        free = self._unchanged([key for key in order if key is not None]) | new
-        going = [key for key in order if key in free][:over]
-        if going:
-            self._delete(going)
-            note_dropped(self.held, going, limit, most=notes)
-        left = [key for key in self.added.values() if key in new and key not in going]
-        # What has changed meanwhile can leave too little in that order.
-        without = make_room(self.session, self.held, limit, new=left, notes=notes).without
-        if without:
-            self._delete(left[-without:])
-        return len(new) - len(left) + without
+        added = [item_id for item_id in self.added.values() if item_id not in self.short]
+        own = [place.id for place in lasting if place.memory == self.held.memory]
+        without = make_room(self.session, self.held, limit, new=[*own, *added], notes=notes).without
+        taken_back = [*own, *added][len(own) + len(added) - without :]
+        # In another memory nothing is dropped for what is learned here.
+        for memory in {place.memory for place in lasting} - {self.held.memory}:
+            there = [place for place in lasting if place.memory == memory]
+            over = self.session.scalar(select(func.count(MemoryItemRow.n)).where(where(memory), MemoryItemRow.expires_at.is_(None))) - limit
+            for place in there[: max(over, 0)]:
+                self.there(place).expires_at = self.ends[place]
+        for place in lasting:
+            if place.memory == self.held.memory and place.id in taken_back:
+                self.there(place).expires_at = self.ends[place]
+        if gone := [item_id for item_id in added if item_id in taken_back]:
+            self._delete(gone)
+        return len(gone)
