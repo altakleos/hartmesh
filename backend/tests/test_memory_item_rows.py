@@ -270,7 +270,7 @@ def test_an_item_that_comes_back_ends_as_it_would_with_every_check(db, monkeypat
 
 @KINDS
 def test_the_whole_memory_reads_as_it_was_written(db, memory):
-    unknown = {"schemaVersion": 2, "nested": {"a": [1, 2.5, None, {"b": "ü\n"}], "": False}, "text": "not the content", "n": 9, "user_id": "x", "same": 0, "earlier": [1], "data": {"data": 1}, "revisionNote": "é"}
+    unknown = {"schemaVersion": 2, "nested": {"a": [1, 2.5, None, {"b": "ü\n"}], "": False}, "text": "not the content", "n": 9, "user_id": "x", "same": 0, "before": [1], "data": {"data": 1}, "revisionNote": "é"}
     first = fact(1, content="  Zoë likes\r\n茶 ", category="préférence", confidence=1, createdAt="2025-02-03T04:05:06.000007Z", source="t-1", expectedValidDays=30, **unknown)
     with db.sf.begin() as session:
         stored = store(session, memory, first, fact(2, source={"type": "manual", "threadId": None}, topics=["a"]), {"content": "Without an id"})

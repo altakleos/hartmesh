@@ -51,6 +51,8 @@ DROPPED_BEYOND_ADDED = 10
 USED_AGAIN_AFTER = timedelta(days=1)
 # The field that says so in an item as the contract gives it; absent when nobody typed the item.
 BY_HAND = "byHand"
+# Names kept for what the host itself will say of where an item came from. No file and no client brings them.
+HOST_FIELDS = ("origin", "origins", "earlier", "heldSince")
 # More ids than this are looked for by reading the whole memory.
 _BY_ID = 500
 
@@ -362,7 +364,7 @@ def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scop
 
     incoming: dict[str, dict[str, Any]] = {}
     for given in upserts:
-        item = dict(given)
+        item = {key: value for key, value in given.items() if key not in HOST_FIELDS}
         item["id"] = str(item.get("id") or f"fact_{uuid.uuid4().hex}")
         if "\0" in item["id"] or not item["id"].isascii():
             # ``_normalize_fact`` says the same, but PostgreSQL cannot even look for some of these.

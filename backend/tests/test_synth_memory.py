@@ -1,7 +1,9 @@
 """One memory for a synth: used for everyone with access, read and changed only by its owner."""
 
 import asyncio
+import importlib
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -117,6 +119,40 @@ async def test_a_fact_learned_in_anas_conversation_reaches_a_run_answering_ben_a
             context = await asyncio.to_thread(_get_memory_context, "forged", app_config=config, user_id="forged")
         assert SYNTH_MEMORY_INTRODUCTION in context and FACT["content"] in context
         assert context.startswith("<memory>\n" + SYNTH_MEMORY_INTRODUCTION)
+
+
+CLAIMS = [
+    {"origin": {"kind": "person", "at": "2026-02-01T08:00:00Z", "by": {"id": "bob", "name": "Ben"}}, "heldSince": "2026-02-01T08:00:00Z"},
+    *({name: odd} for name in ("origin", "origins", "earlier", "heldSince") for odd in (None, 7, "Odd", [], [7], {}, {"kind": "odd"}, True)),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["upgrade", "import", "save", "change"])
+async def test_what_a_fact_says_of_its_own_origin_counts_for_nothing(instances, tmp_path, monkeypatch, way):
+    """Its owner reads and changes the memory whatever an old document, a file or a client put there."""
+    agents, authority, threads, sf, memory, agent = await synth_with(instances)
+    owner = person(agents, authority, threads, monkeypatch, ALICE, tmp_path)
+    path = f"/api/agent-instances/{agent.id}/memory"
+    storage = await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True)
+    facts = [{"id": f"f{number}", "content": f"Jar {number}", "category": "context", "confidence": 0.5, "revision": 1, "shelf": number, **claim} for number, claim in enumerate(CLAIMS)]
+    if way == "upgrade":
+        move = importlib.import_module("deerflow.persistence.migrations.versions.0105_synth_memories_in_rows")._move
+        async with sf.kw["bind"].begin() as connection:
+            assert await connection.run_sync(move, agent.id, json.dumps({"revision": 3, "facts": facts}), datetime.now(UTC)) == len(facts)
+    elif way == "import":
+        assert (await owner("POST", path + "/import", json={"document": {"facts": facts}})).status_code == 200
+    elif way == "save":
+        assert await asyncio.to_thread(storage.save, {"facts": facts}, "analyst")
+    else:
+        await asyncio.to_thread(storage.apply_changes, {"upserts": facts}, agent_name="analyst", expected_manifest_revision=0)
+    async with sf() as session:
+        rows = (await session.scalars(select(MemoryItemRow).order_by(MemoryItemRow.n))).all()
+    assert [row.data["shelf"] for row in rows] == list(range(len(facts)))
+    assert not {"origin", "origins", "earlier", "heldSince"} & {name for row in rows for name in row.data}
+    read = await owner("GET", path)
+    assert read.status_code == 200 and [fact["content"] for fact in read.json()["facts"]] == [fact["content"] for fact in facts]
+    assert (await owner("PATCH", path + "/facts/f3", json={"content": "Jar of nails"})).status_code == 200
 
 
 @pytest.mark.asyncio

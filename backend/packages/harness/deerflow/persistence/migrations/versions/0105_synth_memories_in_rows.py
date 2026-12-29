@@ -48,6 +48,7 @@ _ITEMS = sa.table(
 _MOST = 2**31 - 1
 _ID = re.compile(r"[A-Za-z0-9_-]{1,255}")
 _COLUMNS = ("id", "content", "category", "confidence", "revision")
+_HOST_FIELDS = ("byHand", "origin", "origins", "earlier", "heldSince")
 _NOTHING = {"summary": "", "updatedAt": ""}
 
 
@@ -76,8 +77,8 @@ def _row(fact, synth, usage, changed_at, now):
     if type(number) is not int or not 1 <= number <= _MOST or isinstance(confidence, bool) or not math.isfinite(confidence):
         raise ValueError("number")
     content, category = content.replace("\0", "").strip(), category.replace("\0", "")
-    # An imported fact could bring a field of this name, which says something from now on.
-    data = {name: value for name, value in fact.items() if name not in (*_COLUMNS, "byHand")}
+    # An imported fact could bring fields of these names. They are the host's own word from now on.
+    data = {name: value for name, value in fact.items() if name not in (*_COLUMNS, *_HOST_FIELDS)}
     json.dumps([content, category, data], ensure_ascii=False, allow_nan=False).encode("utf-8")
     if not content or len(content.encode("utf-8")) > 64 * 1024:
         raise ValueError("text")
