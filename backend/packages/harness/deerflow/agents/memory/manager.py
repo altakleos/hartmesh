@@ -274,8 +274,11 @@ class MemoryManager(BaseModel):
     # Opt-in capability for Gateway management calls that name an agent scope.
     # The HTTP layer rejects a scoped read/write unless the backend declares
     # this flag, because accepting ``agent_name`` in a Python signature does
-    # not prove that an adapter actually binds storage and mutations to it.
-    # Backends that leave it False retain the unscoped management API and get
+    # not prove that naming an agent is safe there. A backend that sets it keeps
+    # a change to one agent from reaching other memory, by binding storage to
+    # the agent or by refusing the change. A read need not be narrowed: mem0,
+    # unbound, answers with the account's whole memory and refuses to clear one
+    # agent. Backends that leave it False retain the unscoped management API and get
     # an explicit 501 for scoped management instead of silently operating on
     # the user's default/global bucket.
     supports_agent_scoped_management: ClassVar[bool] = False
@@ -471,7 +474,11 @@ class MemoryManager(BaseModel):
         ``instance_readers`` has, for every instance named, a call that returns its
         memory as :meth:`get_memory` does. It has to be made off the event loop.
         What it raises must reach the caller: an answer without one of the
-        memories is not allowed. Default: unsupported (raise)."""
+        memories is not allowed.
+
+        A backend that takes names is given names that carry their present numbers and
+        no readers: the host has admitted each instance's memory before the call.
+        Default: unsupported (raise)."""
         raise NotImplementedError(f"search_memories not supported by {type(self).__name__}")
 
     # ── Memories by name (optional; a backend has both calls or neither) ──
@@ -1451,6 +1458,11 @@ def forget_waiting_updates(thread_id: str) -> bool:
     with _manager_lock:
         manager = _memory_manager
     return manager is None or manager.forget_thread(thread_id)
+
+
+def built_manager_class() -> type[MemoryManager] | None:
+    """The class of the installation's backend, ``None`` until it is built. Builds and reads nothing, so it can be asked on the event loop."""
+    return None if _memory_manager is None else type(_memory_manager)
 
 
 def get_memory_manager() -> MemoryManager:

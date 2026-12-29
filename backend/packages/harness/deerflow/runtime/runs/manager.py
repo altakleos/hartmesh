@@ -3755,8 +3755,11 @@ class RunManager:
         kind: ThreadOperationKind,
         user_id: str | None = None,
         finalizing_run: RunRecord | None = None,
+        metadata: dict | None = None,
     ) -> AsyncIterator[RunRecord]:
         """Hold exclusive durable admission for a non-run thread operation.
+
+        ``metadata`` is stored on the reservation's row, for whoever reads it there.
 
         The reservation is a short-lived pending row, so the same durable
         uniqueness constraint used by ``create_or_reject`` closes both sides of
@@ -3784,6 +3787,7 @@ class RunManager:
                         user_id=user_id,
                         finalizing_run=finalizing_run,
                         run_id=run_id,
+                        metadata=metadata,
                     )
                     if release is not None:
                         row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))

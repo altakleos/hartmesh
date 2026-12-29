@@ -132,6 +132,65 @@ def test_a_file_that_runs_alone_is_left_by_the_processes_that_run_together_and_k
     assert [kept(index, None) for index in (1, 2)] == [["tests/test_a.py"], ["tests/test_live.py", "tests/test_z.py"]]
 
 
+def test_a_shards_files_are_dealt_heaviest_first_to_the_process_with_the_least() -> None:
+    # The weights rise in path order, so dealing by path alone would differ.
+    assignment = {"tests/test_a.py": 1, "tests/test_b.py": 1, "tests/test_c.py": 1, "tests/test_d.py": 1, "tests/test_e.py": 2}
+    weights = {"tests/test_a.py": 1.0, "tests/test_b.py": 2.0, "tests/test_c.py": 8.0, "tests/test_d.py": 9.0, "tests/test_e.py": 5.0}
+
+    dealt = file_shards.deal(assignment, weights, 2)
+
+    assert dealt == {"tests/test_d.py": 1, "tests/test_c.py": 2, "tests/test_b.py": 2, "tests/test_a.py": 1, "tests/test_e.py": 1}
+    assert dealt == file_shards.deal(dict(reversed(assignment.items())), weights, 2)
+
+
+def test_a_run_deals_its_files_by_their_recorded_time(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    ran: list[list[str]] = []
+    for worker in (1, 2):
+        report = tmp_path / f"worker-{worker}.xml"
+        result = _run(project, "--ignore=tests/strict", "--file-shard", "1/1", "--file-workers", "2", "--file-worker", str(worker), f"--junitxml={report}", "tests/")
+        assert result.returncode == 0, result.stdout + result.stderr
+        ran.append(sorted({case.partition("::")[0] for case in _cases(report)}))
+
+    # Recorded seconds 1 to 6. Files of equal weight would alternate by path instead.
+    assert ran == [["tests.test_m1", "tests.test_m2", "tests.test_m5"], ["tests.test_m0", "tests.test_m3", "tests.test_m4"]]
+
+
+def test_the_cuts_of_a_run_with_several_processes_weigh_a_listed_file_once_for_each(tmp_path: Path) -> None:
+    project = _project(tmp_path, alone=("tests/test_m0.py",))
+
+    def first_shard(*arguments: str) -> str:
+        result = _run(project, "--ignore=tests/strict", "--file-shard", "1/3", "--alone-files", "skip", *arguments, "tests/")
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout
+
+    # The listed file weighs 1 of 21 seconds. As 6 of 26 it moves the third file past the first cut.
+    assert "without the files that run alone: 2 of 6 test files" in first_shard()
+    assert "without the files that run alone: 1 of 6 test files" in first_shard("--file-workers", "6")
+
+
+def test_the_processes_of_a_shard_hold_each_of_its_files_once_the_unplanned_ones_included(tmp_path: Path) -> None:
+    assignment = {"tests/test_a.py": 1, "tests/test_b.py": 1, "tests/test_z.py": 2}
+    paths = [*assignment, *(f"tests/test_new_{index}.py" for index in range(20))]
+    selections = [file_shards.Selection(index=1, count=2, root=tmp_path, assignment=assignment, worker=worker, workers=4, dealt={"tests/test_a.py": 3, "tests/test_b.py": 1}) for worker in (1, 2, 3, 4)]
+    whole = file_shards.Selection(index=1, count=2, root=tmp_path, assignment=assignment)
+
+    for path in paths:
+        assert sum(selection.keeps(tmp_path / path) for selection in selections) == int(whole.keeps(tmp_path / path)), path
+    assert [selection.kept for selection in selections] == [1, 0, 1, 0]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [("--file-workers", "4"), ("--file-shard", "1/3", "--file-worker", "1"), ("--file-shard", "1/3", "--file-workers", "2", "--file-worker", "3"), ("--file-shard", "1/3", "--file-workers", "0")],
+)
+def test_a_process_of_a_shard_needs_the_shard_and_how_many_there_are(tmp_path: Path, arguments: tuple[str, ...]) -> None:
+    result = _run(_project(tmp_path), *arguments, "tests/")
+
+    assert result.returncode == 4, result.stdout + result.stderr
+    assert "--file-worker" in result.stderr
+
+
 @pytest.mark.parametrize("value", ["", "0/4", "5/4", "2", "2/", "/4", "a/4", "2/4/1", "-1/4", "1/0"])
 def test_a_malformed_shard_is_refused(value: str) -> None:
     with pytest.raises(ValueError):

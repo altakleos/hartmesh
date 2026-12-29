@@ -27,6 +27,16 @@ class SpokenText(TypeDecorator):
         return value if value is None else without_nul(value).encode("utf-8", "replace").decode("utf-8")
 
 
+#: Marks the reservation a branch holds on the conversation it is making. That one is a
+#: checkpoint write, as others are, so only the mark tells it apart.
+BRANCH_BEING_MADE = "branch_being_made"
+
+
+def is_branch_being_made(metadata: dict | None) -> bool:
+    """Whether a reservation with this metadata is held by a branch on the conversation it is making."""
+    return bool((metadata or {}).get(BRANCH_BEING_MADE))
+
+
 class RunRow(Base):
     __tablename__ = "runs"
 

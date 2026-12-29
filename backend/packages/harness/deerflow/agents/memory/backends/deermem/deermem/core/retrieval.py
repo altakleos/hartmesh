@@ -727,8 +727,8 @@ class FTS5RetrievalAdapter:
         self._engine.close()
 
 
-def forget_user(index_dir: Path, user_id: str) -> int:
-    """Take one user's facts out of the index file and say how many there were; raises when the file refuses.
+def forget_user(index_dir: Path, user_id: str, agent_name: str | None = None) -> int:
+    """Take one user's facts, or those of one agent of theirs, out of the index file and say how many there were; raises when the file refuses.
 
     Apart from the adapter, which only marks a failed removal for a later refresh. So
     it also works while another memory service is in use.
@@ -739,6 +739,8 @@ def forget_user(index_dir: Path, user_id: str) -> int:
     with closing(sqlite3.connect(path, timeout=5)) as index, index:
         if index.execute("SELECT 1 FROM sqlite_master WHERE name = 'memory_fts'").fetchone() is None:
             return 0
+        if agent_name is not None:
+            return index.execute("DELETE FROM memory_fts WHERE scope_user = ? AND scope_agent = ?", _scope_key({"userId": user_id, "agentName": agent_name.lower()})).rowcount
         return index.execute("DELETE FROM memory_fts WHERE scope_user = ?", (_scope_value(user_id),)).rowcount
 
 

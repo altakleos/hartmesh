@@ -634,6 +634,63 @@ async def test_delete_tombstones_atomically_and_leaves_the_bound_slot_for_gatewa
     repeated = await operator.run("delete", instance_id=agent.id, end_running_work=False, wait_seconds=0)
     assert repeated["returncode"] == 0 and repeated["verdict"] == "already_deleted"
     assert repeated["space"] == {"space_id": agent.home_id, "slot_id": None, "release": "done", "use": None}
+    assert not {"memory_left"} & (document.keys() | repeated.keys())
+
+
+@pytest.mark.asyncio
+async def test_delete_says_what_the_memory_service_did_not_remove(operator, monkeypatch):
+    from _named_memory_backend import NamedMemoryBackend
+
+    from deerflow.agents.memory import manager
+    from deerflow.agents.memory.manager import InstanceMemoryName
+
+    agent = await create(operator)
+    async with operator.fixture.sf() as session, session.begin():
+        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
+        session.add(AgentMemoryRow(instance_id=agent.id, epoch=3, document={}))
+    backend = NamedMemoryBackend()
+    backend.store.refuse(InstanceMemoryName(agent.id, 2))
+    monkeypatch.setattr(manager, "_memory_manager", backend)
+    document = await operator.run("delete", instance_id=agent.id, end_running_work=False, wait_seconds=0)
+    assert document["verdict"] == "deleted" and document["memory_left"] == [f"{agent.id}.bot.2"]
+    assert f"remove there: {agent.id}.bot.2" in document["note"]
+    assert [texts for _operation, _bound, texts in backend.store.calls] == [(f"{agent.id}.bot.{number}",) for number in (3, 2, 1)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused", [True, False], ids=["left", "gone"])
+async def test_delete_that_fails_afterwards_still_says_what_is_left(operator, monkeypatch, caplog, refused):
+    from _named_memory_backend import NamedMemoryBackend
+
+    from app.gateway.agent_operator_contract import CommandFailed
+    from deerflow.agents.memory import manager
+
+    agent = await create(operator)
+    async with operator.fixture.sf() as session, session.begin():
+        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
+        await session.delete((await session.scalars(select(SpaceBackingRow))).one())
+        session.add(AgentMemoryRow(instance_id=agent.id, epoch=2, document={}))
+    told_before = []
+
+    class Watching(NamedMemoryBackend):
+        def remove(self, names):
+            told_before.extend(record.levelname for record in caplog.records if f"{agent.id}.bot.2, {agent.id}.bot.1" in record.getMessage())
+            super().remove(names)
+
+    backend = Watching()
+    backend.store.refuse_all = refused
+    monkeypatch.setattr(manager, "_memory_manager", backend)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(type(operator), "_answer", staticmethod(broken))
+    with pytest.raises(CommandFailed if refused else RuntimeError, match="no answer") as failed:
+        await operator.run("delete", instance_id=agent.id, end_running_work=False, wait_seconds=0)
+    # A command shows warnings only, and has to say the names before it can be stopped.
+    assert told_before == ["WARNING"]
+    if refused:
+        assert failed.value.fields == {"memory_left": [f"{agent.id}.bot.2", f"{agent.id}.bot.1"]}
 
 
 @pytest.mark.asyncio

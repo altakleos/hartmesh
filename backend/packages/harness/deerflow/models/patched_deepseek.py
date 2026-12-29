@@ -22,6 +22,7 @@ from langchain_deepseek import ChatDeepSeek
 
 from deerflow.models.assistant_payload_replay import restore_assistant_payloads, restore_reasoning_content
 from deerflow.models.openai_response import OpenAIEmptyChoicesMixin, OpenAIStreamTruncationMixin
+from deerflow.utils.thinking import THINKING_GONE_KEY
 
 # Kimi K3.1 models, which supply their own sampling and take no thinking switch
 # at the address of a model provider whose entry lists them.
@@ -105,6 +106,7 @@ def _restore_deepseek_assistant_payload(
     orig_msg: AIMessage,
     *,
     thinking_enabled: bool,
+    thinking_gone: bool = False,
 ) -> None:
     """Restore assistant history and required thinking-mode placeholders."""
     restore_reasoning_content(payload_msg, orig_msg)
@@ -115,6 +117,9 @@ def _restore_deepseek_assistant_payload(
     if thinking_enabled and has_tool_calls and "reasoning_content" not in payload_msg:
         # Thinking-mode tool turns require this field even when no reasoning was emitted.
         payload_msg["reasoning_content"] = ""
+    if thinking_gone:
+        # With tools the service asks for the field on every answer, whether it called one or not.
+        payload_msg.setdefault("reasoning_content", "")
 
 
 def _native_cache_read(usage: Any) -> int | None:
@@ -198,6 +203,7 @@ class PatchedChatDeepSeek(GuardedChatDeepSeek):
             kwargs,
             {"extra_body": getattr(self, "extra_body", None)},
         )
+        thinking_gone = any(isinstance(message, AIMessage) and message.additional_kwargs.get(THINKING_GONE_KEY) for message in request_messages)
         restore_assistant_payloads(
             payload.get("messages", []),
             request_messages,
@@ -205,6 +211,7 @@ class PatchedChatDeepSeek(GuardedChatDeepSeek):
                 payload_msg,
                 orig_msg,
                 thinking_enabled=request_thinking_enabled,
+                thinking_gone=thinking_gone,
             ),
         )
 
