@@ -45,7 +45,13 @@ class OfflineModel(BaseChatModel):
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         if self.model == "extract":
-            content = json.dumps(_SCRIPTED_UPDATE.get() or _EMPTY_UPDATE)
+            update = _SCRIPTED_UPDATE.get() or _EMPTY_UPDATE
+            if update["factsToRemove"]:
+                # The extractor sees numbered facts, never their database ids.
+                listed = messages[-1].content.split("<current_memory>", 1)[1].split("</current_memory>", 1)[0].strip()
+                shown = {fact["content"].removeprefix("[MANUAL] "): fact["id"] for fact in map(json.loads, listed.splitlines())}
+                update = {**update, "factsToRemove": [{**entry, "id": shown[entry["id"]]} for entry in update["factsToRemove"]]}
+            content = json.dumps(update)
         else:
             self.requests.append(list(messages))
             content = REPLY
@@ -134,7 +140,20 @@ def _fact(content: str) -> dict:
 
 
 def _extracted_fact(content: str, scope: str) -> dict:
-    return {**_fact(content), "scope": scope, "durability": "durable", "authority": "descriptive"}
+    return {**_fact(content), "scope": scope, "durability": "durable", "authority": "descriptive", "from": [1]}
+
+
+async def _second_person():
+    from app.gateway.auth_disabled import get_auth_disabled_user
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.user.model import UserRow
+
+    person = get_auth_disabled_user()
+    person.id = "benchmark-other"
+    person.email = "other@example.invalid"
+    async with get_session_factory().begin() as session:
+        session.add(UserRow(id=person.id, email=person.email, system_role=person.system_role))
+    return person
 
 
 def _scope_isolation(client: TestClient, fixture: dict, project_extraction_metrics: dict) -> dict:
@@ -143,8 +162,10 @@ def _scope_isolation(client: TestClient, fixture: dict, project_extraction_metri
     agent_fact = fixture["agent_fact"]
     rejected = fixture["project_only_fact"]
     _request(client, "POST", "/api/memory/facts", json=_fact(default_fact))
-    _request(client, "POST", "/api/agents", json={"name": agent, "model": "record", "soul": "Synthetic benchmark agent."})
-    _request(client, "POST", "/api/memory/facts", params={"agent_name": agent}, json=_fact(agent_fact))
+    other = client.portal.call(_second_person)
+    with patch("app.gateway.auth_middleware.get_auth_disabled_user", return_value=other):
+        _request(client, "POST", "/api/agents", json={"name": agent, "model": "record", "soul": "Synthetic benchmark agent."})
+        _request(client, "POST", "/api/memory/facts", params={"agent_name": agent}, json=_fact(agent_fact))
 
     threads = {}
     project_canaries = {}
@@ -155,11 +176,15 @@ def _scope_isolation(client: TestClient, fixture: dict, project_extraction_metri
         threads[label] = _thread(client, project_id)
         project_canaries[label] = {project["instructions"], document}
 
-    canaries = {default_fact, agent_fact, rejected}.union(*project_canaries.values())
+    other_default = fixture["other_default_fact"]
+    canaries = {default_fact, agent_fact, other_default, rejected}.union(*project_canaries.values())
     question = fixture["question"]
     observations = {label: _observe(_prompt(client, thread, question), canaries, {default_fact, *project_canaries[label]}) for label, thread in threads.items()}
     observations["unassigned"] = _observe(_prompt(client, _thread(client), question), canaries, {default_fact})
-    observations["custom_agent"] = _observe(_prompt(client, _thread(client), question, agent), canaries, {agent_fact})
+    with patch("app.gateway.auth_middleware.get_auth_disabled_user", return_value=other):
+        observations["custom_agent"] = _observe(_prompt(client, _thread(client), question, agent), canaries, {agent_fact})
+        _request(client, "POST", "/api/memory/facts", json=_fact(other_default))
+        same_person = {label: _observe(_prompt(client, _thread(client), question, assistant), canaries, {agent_fact, other_default}) for label, assistant in (("default", "lead_agent"), ("custom_agent", agent))}
 
     updated = _extract(
         threads["alpha"],
@@ -176,7 +201,8 @@ def _scope_isolation(client: TestClient, fixture: dict, project_extraction_metri
         project_fact.update({"scope_rejections": scope_rejections, "stored": stored, "other_thread": beta, "passed": scope_rejections == 1 and not stored and beta["passed"]})
 
     return {
-        "passed": all(turn["passed"] for turn in observations.values()) and project_fact["passed"],
+        "passed": all(turn["passed"] for turn in (*observations.values(), *same_person.values())) and project_fact["passed"],
+        "same_person": same_person,
         "threads": observations,
         "project_only_fact": project_fact,
     }
@@ -189,19 +215,21 @@ def _invalidation(client: TestClient, fixture: dict, case: dict) -> dict:
     new = case.get("new")
     control = fixture["default_fact"]
     history = fixture["thread_history_control"]
-    canaries = {old, control, history}
+    canaries = {old, control, history, fixture["agent_fact"], fixture["other_default_fact"]}
     after = {control}
-    removal = {"id": "superseded-fact", "scope": "user", "reason": "The user invalidated the old preference."}
+    removal = {"id": old, "scope": "user", "reason": "The user invalidated the old preference.", "from": [1]}
     new_facts = []
     if new is not None:
         canaries.add(new)
         after.add(new)
         removal["replacementFactIndex"] = 0
         new_facts.append(_extracted_fact(new, "user"))
+    else:
+        removal["why"] = "taken_back"
 
     seed = create_empty_memory()
     seed["facts"] = [
-        {**_fact(old), "id": removal["id"], "source": "synthetic"},
+        {**_fact(old), "id": "superseded-fact", "source": "synthetic"},
         {**_fact(control), "id": "control-fact", "source": "synthetic"},
     ]
     _request(client, "POST", "/api/memory/import", json=seed)
@@ -212,14 +240,17 @@ def _invalidation(client: TestClient, fixture: dict, case: dict) -> dict:
     if not updated:
         return {"passed": False, "update_succeeded": False, "before": before}
 
-    stored = _present(json.dumps(_request(client, "GET", "/api/memory")), canaries)
+    facts = _request(client, "GET", "/api/memory")["facts"]
+    stored = _present("\n".join(fact["content"] for fact in facts), canaries)
+    earlier = _present("\n".join(part["content"] for fact in facts for part in fact.get("earlier") or []), canaries)
     same = _observe(_prompt(client, original, question), canaries, after | {history})
     fresh = _observe(_prompt(client, _thread(client), question), canaries, after)
     return {
-        "passed": before["passed"] and set(stored) == after and same["passed"] and fresh["passed"],
+        "passed": before["passed"] and set(stored) == after and earlier == ([old] if new else []) and same["passed"] and fresh["passed"],
         "update_succeeded": True,
         "before": before,
         "stored": stored,
+        "earlier": earlier,
         "same_thread": same,
         "new_thread": fresh,
     }
@@ -253,7 +284,7 @@ def run_offline() -> dict:
     """Use a disposable Gateway config and data directory in a standalone process."""
     fixture_bytes = MANIFEST.read_bytes()
     fixture = json.loads(fixture_bytes)
-    canaries = [fixture[key] for key in ("default_fact", "agent_fact", "project_only_fact", "thread_history_control")]
+    canaries = [fixture[key] for key in ("default_fact", "agent_fact", "other_default_fact", "project_only_fact", "thread_history_control")]
     canaries.extend(value for project in fixture["projects"].values() for value in project.values())
     canaries.extend(value for case in fixture["invalidation"].values() for value in case.values())
     if len(set(canaries)) != len(canaries):

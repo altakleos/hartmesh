@@ -44,6 +44,11 @@ def test_offline_cli_records_real_gateway_context(tmp_path: Path) -> None:
 
     scope = report["scope_isolation"]
     assert scope["passed"]
+    assert set(scope["same_person"]) == {"default", "custom_agent"}
+    for turn in scope["same_person"].values():
+        assert turn["present"] == sorted([fixture["agent_fact"], fixture["other_default_fact"]])
+        assert turn["context_token_estimate"]["memory"] > 0
+        assert turn["context_token_estimate"]["project"] == turn["context_token_estimate"]["documents"] == 0
     control = fixture["default_fact"]
     for label, project in fixture["projects"].items():
         turn = scope["threads"][label]
@@ -70,6 +75,7 @@ def test_offline_cli_records_real_gateway_context(tmp_path: Path) -> None:
         assert case["before"]["present"] == sorted({control, data["old"], history})
         assert case["update_succeeded"]
         assert set(case["stored"]) == set(case["new_thread"]["present"]) == expected
+        assert case["earlier"] == ([data["old"]] if "new" in data else [])
         assert history in case["same_thread"]["present"]
         # Pin the benchmark's verdict to the captured messages so a future
         # production invalidation fix can change the observed behavior.
@@ -108,6 +114,7 @@ raise SystemExit(main())
     assert code == 1
     scope = report["scope_isolation"]
     assert all(turn["passed"] for turn in scope["threads"].values())
+    assert all(turn["passed"] for turn in scope["same_person"].values())
     project_fact = scope["project_only_fact"]
     assert not project_fact["passed"]
     if failure_mode == "extraction_error":
