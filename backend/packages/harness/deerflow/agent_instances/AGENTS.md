@@ -388,7 +388,9 @@ only an import says which facts were typed (`byHand`) and brings old texts, with
 Uses are handed to `persistence/memory_uses.py`, without another admission.
 What `admit` runs is on the host's loop: rows become facts on the caller's thread
 (`memory_items.items_of`), and a large change goes in parts of `_AT_ONCE`, in one transaction.
-The start of a conversation reads a large memory before its admission, which compares epoch and revision then (`read_then_admit`).
+For the synth alone, `read_then_admit` checks epoch and revision after a large read.
+Read a person's facts with the synth inside admission. `person_memory.may_use` checks
+the original requester, current and past participants, and prior runs on each use.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale
