@@ -88,7 +88,7 @@ from deerflow.skills.types import Skill
 from deerflow.subagents.capacity import configured_subagent_max_running
 from deerflow.tools.builtins.batch_task_tool import native_batch_tool_names
 from deerflow.tracing import build_tracing_callbacks
-from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL
+from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, REPLIES_DO_NOT_TEACH_CHANNEL
 
 logger = logging.getLogger(__name__)
 
@@ -1094,9 +1094,10 @@ _INVENTORY_STATE_KEYS = _PRESENTATION_STATE_KEYS | frozenset(
         # Queue/Steer receipts (#7729), written only by run-input control, which
         # an output-captured run never opens: auxiliary, never a presentation fragment.
         "applied_run_inputs",
-        # Both channels qualify a resume and stay out of captured presentations.
+        # Resume and memory restrictions stay out of captured presentations.
         LOOP_CAP_STATE_KEY,
         IMPORTED_HISTORY_CHANNEL,
+        REPLIES_DO_NOT_TEACH_CHANNEL,
     }
 )
 
