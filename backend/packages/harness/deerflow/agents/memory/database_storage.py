@@ -10,7 +10,7 @@ Order of the locks of a write, as the removal of an account takes them: the pers
 account, shared; the synth, if it is about what they have with one, shared; the row of
 the main chat's memory; the memory's own.
 
-Nobody's memory is here yet: ``kept_in_database`` says where people's memories are.
+``kept_in_database`` says where people's memories are.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import functools
 import logging
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -46,6 +47,7 @@ from deerflow.agents.memory.clearings import not_older
 from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, MemoryUnavailable, give_back, pool_of
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
 from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
+from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses, memory_words
@@ -467,6 +469,40 @@ class DatabaseMemoryStorage(ItemStorage):
 
     def _listed(self, agent_name: str | None, user_id: str) -> Sequence[Any]:
         return self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)
+
+    def page(self, *, before, search, limit, agent_name=None, user_id=None):
+        """A person's page lists their main chat and custom agents together unless they name one."""
+        if not self._typed or memory_name(agent_name) != WHOLE:
+            return super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+        memory = self._allowed(user_id, agent_name)
+        most, query = self._config.max_facts, searched(search)
+
+        def address(row):
+            return f"{row.id}{_IN}{row.agent_name}" if row.agent_name else row.id
+
+        def read(session):
+            row = memory_items.MemoryItemRow
+            if query:
+                return [], session.execute(select(row.n, row.id, row.agent_name, row.made_at, row.text, row.expires_at, row.by_hand).where(memory_items.all_of(memory))).all()
+            return memory_items.person_page_counts(session, memory), memory_items.person_page_rows(session, memory, before=before, limit=limit + 1)
+
+        counts, rows = self._people.read(read, user_id=user_id)
+        if query:
+            total = len(rows)
+            lasting = Counter(row.agent_name for row in rows if row.expires_at is None)
+            typed = Counter(row.agent_name for row in rows if row.expires_at is None and row.by_hand)
+            full = [(agent or None, typed[agent] == number) for agent, number in sorted(lasting.items()) if number >= most]
+            entries = (Entry(row.made_at, row.n, address(row), row.text) for row in rows)
+            page, found, after = cut(entries, before=before, query=query, limit=limit)
+            numbers = [entry.order for entry in page]
+            rows = self._people.read(lambda session: memory_items.person_page_rows(session, memory, before=None, limit=limit, numbers=numbers), user_id=user_id) if numbers else []
+        else:
+            total = sum(number for _, number, _, _ in counts)
+            full = [(agent or None, manual == kept) for agent, _, kept, manual in counts if kept >= most]
+            found, more, rows = total, len(rows) > limit, rows[:limit]
+            after = mark_of(rows[-1].made_at, address(rows[-1])) if more else None
+        items = [self.as_shown(item) for item in memory_items.items_of(rows, whole=True)]
+        return MemoryPage(items=items, found=found, total=total, limit=most, full=bool(full), only_by_hand=(None, True) in full, next=after, agents=[row.agent_name or None for row in rows], full_agents=full)
 
     # --- the whole memory -----------------------------------------------------------------
 

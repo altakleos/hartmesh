@@ -493,8 +493,8 @@ def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Se
     return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at, _avoid()).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
 
 
-def count_items(session: Session, memory: Memory) -> int:
-    return session.scalar(select(func.count()).select_from(MemoryItemRow).where(where(memory)))
+def count_items(session: Session, memory: Memory, *, among_all: bool = False) -> int:
+    return session.scalar(select(func.count()).select_from(MemoryItemRow).where(all_of(memory) if among_all else where(memory)))
 
 
 def document_without_items(state: Any) -> dict[str, Any]:
@@ -1317,6 +1317,27 @@ _AS_TEXT = (cast(MemoryItemRow.data, Text).label("data"), cast(MemoryItemRow.ear
 
 def _listed_after(memory: Memory, at: datetime, n: Any) -> ColumnElement[bool]:
     return or_(MemoryItemRow.made_at < at, and_(MemoryItemRow.made_at == at, MemoryItemRow.n < n))
+
+
+def person_page_rows(session: Session, memory: Memory, *, before: tuple[datetime, str] | None, limit: int, numbers: Collection[int] | None = None) -> Sequence[Any]:
+    """A page over the main chat and custom agents. An id is unique only within its agent."""
+    row = MemoryItemRow
+    asked = select(row.n, row.agent_name, row.made_at, *row_columns(whole=True)).where(all_of(memory))
+    if numbers is not None:
+        asked = asked.where(row.n.in_(numbers))
+    elif before is not None:
+        at, address = before
+        item_id, _, agent = address.partition("@")
+        last = select(row.n).where(all_of(memory), row.agent_name == agent, row.id == item_id).correlate(None).scalar_subquery()
+        asked = asked.where(_listed_after(memory, at, func.coalesce(last, 2**63 - 1)))
+    return session.execute(asked.order_by(*_LISTED).limit(limit)).all()
+
+
+def person_page_counts(session: Session, memory: Memory) -> Sequence[Any]:
+    """One count for each of this person's memories with items on the page."""
+    row = MemoryItemRow
+    lasting = row.expires_at.is_(None)
+    return session.execute(select(row.agent_name, func.count(), func.count().filter(lasting), func.count().filter(lasting, row.by_hand)).where(all_of(memory)).group_by(row.agent_name).order_by(row.agent_name)).all()
 
 
 def page_rows(session: Session, memory: Memory, *, before: tuple[datetime, str] | None = None, limit: int) -> Sequence[Any]:

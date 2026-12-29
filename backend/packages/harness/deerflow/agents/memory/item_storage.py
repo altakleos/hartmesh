@@ -126,7 +126,8 @@ class ItemStorage(MemoryStorage):
             elsewhere = done.memory if isinstance(done, memory_items.DoneElsewhere) else None
             memory = elsewhere or held.memory
             item = memory_items.read_items(session, memory, {done.id}, whole=True) if done.id else []
-            return done.outcome, [self._named_by(memory, one) for one in item], memory_items.count_items(session, held.memory), held.row.revision, elsewhere
+            total = memory_items.count_items(session, held.memory, among_all=typed and held.among_all)
+            return done.outcome, [self._named_by(memory, one) for one in item], total, held.row.revision, elsewhere
 
         outcome, item, total, revision, elsewhere = self._admitted(act, agent_name, user_id, write=True, accounts=(actor,) if typed else ())
         return outcome, self.as_shown(item[0]) if item else None, total, revision, elsewhere and PersonMemoryName(elsewhere.user_id, elsewhere.agent_name or None)

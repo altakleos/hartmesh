@@ -48,6 +48,9 @@ class MemoryPage:
     next: str | None = None
     #: The summaries a whole memory has beside its items, the non-empty texts.
     summary: list[str] = field(default_factory=list)
+    #: For a page spanning several memories, in item order and per full memory.
+    agents: list[str | None] = field(default_factory=list)
+    full_agents: list[tuple[str | None, bool]] = field(default_factory=list)
 
 
 # In the order they are read in.
