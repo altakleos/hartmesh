@@ -60,13 +60,13 @@ async def test_the_time_and_the_epoch_are_recorded_with_the_import_or_not_at_all
         await import_into(synth, MONDAYS)
     assert steps == [(before.epoch + 1, True, [MONDAYS])]
 
-    stored, change = await row(synth), memory_items.apply_changes
+    stored, change = await row(synth), memory_items.write_planned
 
     def changed_and_then_failed(*args, **options):
-        assert change(*args, **options)
+        change(*args, **options)
         raise ValueError("too late")
 
-    with patch.object(memory_items, "apply_changes", changed_and_then_failed), pytest.raises(ValueError, match="too late"):
+    with patch.object(memory_items, "write_planned", changed_and_then_failed), pytest.raises(ValueError, match="too late"):
         await import_into(synth, BOXES)
     kept = await row(synth)
     assert (kept.epoch, kept.cleared_at, await contents(synth)) == (stored.epoch, stored.cleared_at, [MONDAYS])
@@ -83,13 +83,13 @@ async def test_a_refused_import_leaves_no_time_and_the_old_conversation_is_still
         with pytest.raises(ValueError):
             await asyncio.to_thread(owner.import_memory, {"facts": [{"content": " "}]}, agent_name="analyst", user_id="alice")
     else:
-        load = SqlMemoryStorage.load
+        rows = SqlMemoryStorage._rows
 
         def stale(storage, *args, **scope):
-            document = load(storage, *args, **scope)
-            return {**document, "revision": document["revision"] + 1}
+            document, found = rows(storage, *args, **scope)
+            return {**document, "revision": document["revision"] + 1}, found
 
-        with patch.object(SqlMemoryStorage, "load", stale), pytest.raises(MemoryConflictError):
+        with patch.object(SqlMemoryStorage, "_rows", stale), pytest.raises(MemoryConflictError):
             await import_into(synth, MONDAYS)
     assert (await row(synth)).cleared_at is None
     await synth.run(chat, history)

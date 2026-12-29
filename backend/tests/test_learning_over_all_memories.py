@@ -384,7 +384,7 @@ def test_what_a_person_said_before_a_clearing_counts_against_the_cleared_memorie
     storage, before = filled._updater._storage, everything(db)
     conversation = learn.number_messages([old], thread_id="old", label_senders=False, whose=ANN)
     shown = learn.Shown({}, (), {})
-    lesson = learn.lesson_of(learn.read_answer(json.dumps({"newFacts": [new("Ann pays on Fridays", 1)]}), shown, conversation), shown, conversation, [], filled._config, order=lambda *_a: [], metrics={}, now=NOW)
+    lesson = learn.lesson_of(learn.read_answer(json.dumps({"newFacts": [new("Ann pays on Fridays", 1)]}), shown, conversation), shown, conversation, [], filled._config, metrics={}, now=NOW)
     # Even if its message had slipped through before the save.
     done = storage.learn(lesson, thread_id=None, agent_name=agent or DEFAULT_AGENT_BUCKET, user_id=ANN)
     assert (everything(db) == before) is bool(refused) and done["refused"] == refused

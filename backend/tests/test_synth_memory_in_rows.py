@@ -179,8 +179,13 @@ async def test_an_import_or_a_clearing_that_is_refused_changes_nothing(memory, w
     if why == "one fact is wrong":
         facts.append({"id": "b", "content": "x" * 65537})
     elif why == "changed meanwhile":
-        load = storage.load
-        storage.load = lambda *args, **scope: {**load(*args, **scope), "revision": 5}
+        read = storage._rows
+
+        def read_before(*args, **scope):
+            document, rows = read(*args, **scope)
+            return {**document, "revision": document["revision"] + 1}, rows
+
+        storage._rows = read_before
     with pytest.raises(refusals.get(why, AgentDenied)):
         await asyncio.to_thread(manager.import_memory, {"facts": facts}, **SCOPE)
     if why == "no epoch left":

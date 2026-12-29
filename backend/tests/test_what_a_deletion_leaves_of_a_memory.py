@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 from _agent_e2e_helpers import FakeToolCallingModel
 from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import ValidationError
@@ -811,6 +812,7 @@ def test_a_backup_brings_back_old_texts_and_what_was_typed_by_hand(process, db):
     backup = memory_routes.memory_response(page.get_memory(user_id=ANN)).model_dump(mode="json", exclude_none=True)
     page.clear_memory(user_id=ANN)
     body = memory_routes.MemoryImportRequest(**backup)
+    assert memory_routes._import_checked(backup) == body
     page.import_memory(memory_routes.imported_document(page, body), user_id=ANN)
 
     back = {fact["content"]: fact for fact in page.get_memory(user_id=ANN)["facts"]}
@@ -833,6 +835,9 @@ def test_an_import_says_which_part_of_a_fact_is_wrong_and_a_page_shows_the_rest(
     fact = {"id": "f", "content": "Tea", field: value}
     with pytest.raises(ValidationError, match=f"{field} must be"):
         memory_routes.MemoryImportRequest(facts=[fact])
+    with pytest.raises(RequestValidationError) as failure:
+        memory_routes._import_checked({"facts": [{"id": "first", "content": "Coffee"}, fact]})
+    assert failure.value.errors()[0]["loc"] == ("body", "facts", 1, field)
     assert memory_routes.memory_response({"facts": [fact]}).facts[0].model_dump(exclude_none=True).keys().isdisjoint({field})
 
 

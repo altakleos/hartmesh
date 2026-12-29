@@ -27,7 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Stored
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
@@ -43,7 +43,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
 )
 from deerflow.agents.memory.clearings import not_older
 from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, MemoryUnavailable, give_back, pool_of
-from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
+from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn
 from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
@@ -52,7 +52,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.engine import bring_schema_up_to_date
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingPendingRow, MemoryClearingRow, memory_name, read_now
-from deerflow.persistence.memory_item_fields import for_person, for_run
+from deerflow.persistence.memory_item_fields import Origin, for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta.beginning import beginning_of
@@ -295,7 +295,7 @@ class DatabaseMemoryStorage(ItemStorage):
     short_lived = True
 
     def __init__(self, config: Any, pool: MemoryPool, *, prepare: Callable[[], None] = lambda: None) -> None:
-        self._config = config
+        self._config = config.in_rows()
         self._people = PeoplesMemories(pool, prepare)
         self._closed = False
         # Touches no file until it is asked. The search index is about people, so it has none.
@@ -401,15 +401,35 @@ class DatabaseMemoryStorage(ItemStorage):
         if min(filter(None, accepted), default=deleted_at) <= deleted_at:
             raise MemoryNotTheirs("This run changes nothing in a memory: its agent was deleted.")
 
-    def _read(self, agent_name: str | None, user_id: str, *, whole: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        memory = self._allowed(user_id, agent_name)
+    def _names(self, agent_name: str | None, user_id: str) -> Memory:
+        return self._allowed(user_id, agent_name)
 
-        def read(session: Session) -> dict[str, Any]:
-            # An account that was deleted remembers nothing, also while its rows are still there.
-            return create_empty_memory() if _account_gone(session, user_id) else memory_items.read_document(session, memory, whole=whole)
+    def _rows(self, agent_name: str | None, user_id: str, *, whole: bool, also: Sequence[Any] = (), to_learn: bool = False) -> tuple[dict[str, Any], Sequence[Any]]:
+        memory, among_all = self._allowed(user_id, agent_name), to_learn and (self._reads_others or self._typed)
 
-        document = self._people.read(read)
-        return document, document["facts"]
+        def read(session: Session) -> tuple[dict[str, Any], Sequence[Any]]:
+            if _account_gone(session, user_id):
+                return create_empty_memory(), []
+            # A change between these reads must leave the import with the earlier revision.
+            document = memory_items.document_without_items(memory_items.read_state(session, memory))
+            return document, memory_items.read_rows(session, memory, whole=whole, also=also, among_all=among_all)
+
+        return self._people.read(read)
+
+    def _put_in_place(self, planned: memory_items.Planned, imported: Origin, revision: int, agent_name: str | None, user_id: str) -> dict[str, Any]:
+        def store(session: Session, held: Held) -> dict[str, Any]:
+            # A file can bring the id of one that has run out, whose row is still there.
+            memory_items.drop_run_out(session, held)
+            memory_items.begin_import(held, planned, at_its_turn(imported), revision)
+            memory_items.write_planned(session, planned)
+            if planned.differs:
+                memory_items.note_change(session, held, planned.at)
+                # The memory then counts as cleared. The person's others stay as they are, also with a file for the main chat's.
+                _note_cleared(session, held)
+            planned.trimmed.update(memory_items.keep_short(session, held))
+            return memory_items.document_without_items(held.row)
+
+        return self._admitted(store, agent_name, user_id, write=True, accounts={user_id})
 
     # --- what a run may read --------------------------------------------------------------
     # ``reach.readable`` says it, and what is bound here keeps to it, whatever a call names.
@@ -477,8 +497,8 @@ class DatabaseMemoryStorage(ItemStorage):
         if agent_name is None:
             # What the memories of a person share are summaries, and there are none here.
             return create_empty_memory()
-        # An import answers with what it reads at its end.
-        return self._read(agent_name, user_id, whole=importing.get())[0]
+        document, items = self._read(agent_name, user_id, whole=False)
+        return {**document, "facts": items}
 
     @_of_somebody
     def reload(self, agent_name: str | None = None, *, user_id: str) -> dict[str, Any]:
@@ -504,23 +524,16 @@ class DatabaseMemoryStorage(ItemStorage):
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("agent_name is required for fact repository changes")
         revisions = {str(fact.get("id")): fact.get("revision") for fact in change_set.get("upserts") or []} | (change_set.get("upsertRevisions") or {})
-        asked = self._imported(user_id)
 
         def store(session: Session, held: Held) -> dict[str, Any]:
-            before, imported = held.row.revision, at_its_turn(asked)
             stored = memory_items.apply_changes(
                 session,
                 held,
                 {**change_set, "upsertRevisions": revisions},
                 scope=self._items_scope(agent_name, user_id),
-                expected_revision=before if expected_manifest_revision is None else expected_manifest_revision,
+                expected_revision=held.row.revision if expected_manifest_revision is None else expected_manifest_revision,
                 rebase=allow_manifest_rebase,
-                take_by_hand=imported is not None,
-                imported=imported,
             )
-            # The memory then counts as cleared. The person's others stay as they are, also with a file for the main chat's.
-            if imported and held.row.revision != before:
-                _note_cleared(session, held)
             return {
                 "complete": False,
                 "version": DOCUMENT_VERSION,
@@ -530,11 +543,7 @@ class DatabaseMemoryStorage(ItemStorage):
                 "deletedFactIds": [str(key) for key in change_set.get("deletes") or []],
             }
 
-        applied = self._admitted(store, agent_name, user_id, write=True, accounts=(asked.by_id,) if asked else ())
-        if asked and change_set.get("upserts"):
-            # Too many texts to cut them all in the change.
-            self._store_words(agent_name, user_id)
-        return applied
+        return self._admitted(store, agent_name, user_id, write=True)
 
     @_of_somebody
     def save(self, memory_data: dict[str, Any], agent_name: str | None = None, *, user_id: str, expected_revision: int | None = None) -> bool:
@@ -686,9 +695,9 @@ class DatabaseMemoryStorage(ItemStorage):
     def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False) -> Stored:
         """The items a run's choice is made from: of all memories it reads, by one statement."""
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
-        cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.to_choose(memory, earlier=earlier, among_all=among_all)).all()))
-        others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {memory.agent_name})) if among_all else ()
-        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=lambda row: (row.agent_name, self._known_by(row)), others=others)
+        cleared, found = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all))))
+        key = (lambda row: (row.agent_name, self._known_by(row))) if among_all else None
+        return self._stored(memory.agent_name, found, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=key)
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
         """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.

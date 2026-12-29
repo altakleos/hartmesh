@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -17,23 +16,22 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Key, Stored, digest
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Item, Key, Stored, digest
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, stored_words
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
-from deerflow.agents.memory.manager import PersonMemoryName
+from deerflow.agents.memory.backends.deermem.deermem.core.updater import checked_import_facts
+from deerflow.agents.memory.manager import MemoryFull, MemoryTooLarge, PersonMemoryName
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items, memory_learned
-from deerflow.persistence.memory_item_fields import EXPIRES_AT, HAND, IMPORT, REPLY, Origin, end_of_file_item, for_run, known_origin
+from deerflow.persistence.clock import from_text
+from deerflow.persistence.memory_item_fields import EXPIRES_AT, HAND, IMPORT, REPLY, SHORT_LIVED_AT_MOST, Origin, end_of_file_item, for_run, known_origin
 from deerflow.persistence.memory_items import Held, Memory, MemoryItemRow
 from deerflow.persistence.thread_meta.beginning import OLD, beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 # What the learning step calls the memory of the main chat, beside the names of agents.
 MAIN_CHAT = "the main chat"
-
-# Set while an import runs: its one change replaces the memory, and its answer has the host's fields.
-importing: ContextVar[bool] = ContextVar("memory_import", default=False)
 
 
 def at_its_turn(imported: Origin | None) -> Origin | None:
@@ -72,12 +70,23 @@ class ItemStorage(MemoryStorage):
     def _items_scope(self, agent_name: str | None, user_id: str | None) -> dict[str, str | None]:
         raise NotImplementedError
 
+    def _names(self, agent_name: str | None, user_id: str | None) -> memory_items.Memory:
+        """The columns that say whose an item is."""
+        raise NotImplementedError
+
     def _admitted(self, work: Callable[[Session, Held], Any], agent_name: str | None, user_id: str | None, *, write: bool, accounts: Collection[str] = ()) -> Any:
         """``work(session, held)`` in one transaction, if this use is allowed. Only a write has the memory's row for sure, and it holds *accounts*."""
         raise NotImplementedError
 
-    def _read(self, agent_name: str | None, user_id: str | None, *, whole: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """What the memory's own row says, and all items."""
+    def _rows(self, agent_name: str | None, user_id: str | None, *, whole: bool, also: Sequence[Any] = (), to_learn: bool = False) -> tuple[dict[str, Any], Sequence[Any]]:
+        """The memory without its items, and then all of them as ``memory_items.every_row`` gives them; *to_learn* with those of the person's other memories that take part."""
+        raise NotImplementedError
+
+    def _put_in_place(self, planned: memory_items.Planned, imported: Origin, revision: int, agent_name: str | None, user_id: str | None) -> dict[str, Any]:
+        """Write what an import plans for the memory of this *revision*, or raise ``MemoryManifestRevisionConflict``; the memory without its items.
+
+        What was said or learned before counts as cleared if anything changed.
+        """
         raise NotImplementedError
 
     def _listed(self, agent_name: str | None, user_id: str | None) -> Sequence[Any]:
@@ -96,6 +105,11 @@ class ItemStorage(MemoryStorage):
     def _store_words(self, agent_name: str | None, user_id: str | None) -> None:
         """Have the words that are missing here stored behind the caller, by ``memory_words.store_behind``."""
         raise NotImplementedError
+
+    def _read(self, agent_name: str | None, user_id: str | None, *, whole: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """What the memory's own row says, and all items."""
+        document, rows = self._rows(agent_name, user_id, whole=whole)
+        return document, memory_items.items_of(rows, whole=whole)
 
     # ── For whom it is bound ─────────────────────────────────────────────
     def as_shown(self, item: Mapping[str, Any]) -> dict[str, Any]:
@@ -131,24 +145,29 @@ class ItemStorage(MemoryStorage):
         outcome, item, total, revision, elsewhere = self._admitted(act, agent_name, user_id, write=True, accounts=(actor,) if typed else ())
         return outcome, self.as_shown(item[0]) if item else None, total, revision, elsewhere and PersonMemoryName(elsewhere.user_id, elsewhere.agent_name or None)
 
+    def _room(self):
+        return {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
+
     def add_item(self, content, category, confidence, *, message=None, agent_name=None, user_id=None):
-        room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
         scope = self._items_scope(agent_name, user_id)
-        outcome, *answer = self._act(memory_items.add_item, content, category=category, confidence=confidence, scope=scope, message=message, agent_name=agent_name, user_id=user_id, **room)
+        outcome, *answer = self._act(memory_items.add_item, content, category=category, confidence=confidence, scope=scope, message=message, agent_name=agent_name, user_id=user_id, **self._room())
         if outcome == memory_items.THERE and not self._typed:
             raise ValueError("Duplicate fact")
         return answer
 
     def _act_on(self, item_id, operation, *, agent_name, user_id, **more):
         """``_act`` on an item that is there; ``KeyError`` if it isn't."""
-        return self._act(operation, item_id, agent_name=agent_name, user_id=user_id, **more)[1:]
+        return self._act(operation, item_id, agent_name=agent_name, user_id=user_id, **more)
 
     def change_item(self, item_id, content, category, confidence, *, revision=None, message=None, agent_name=None, user_id=None):
         new = {"content": content, "category": category, "confidence": confidence, "scope": self._items_scope(agent_name, user_id)}
-        return self._act_on(item_id, memory_items.change_item, revision=revision, message=message, agent_name=agent_name, user_id=user_id, **new)
+        outcome, *answer = self._act_on(item_id, memory_items.change_item, revision=revision, message=message, agent_name=agent_name, user_id=user_id, **new, **self._room())
+        if outcome == memory_items.FULL:
+            raise MemoryFull(self._config.max_facts)
+        return answer
 
     def remove_item(self, item_id, *, revision=None, message=None, agent_name=None, user_id=None):
-        return self._act_on(item_id, memory_items.remove_item, revision=revision, message=message, agent_name=agent_name, user_id=user_id)
+        return self._act_on(item_id, memory_items.remove_item, revision=revision, message=message, agent_name=agent_name, user_id=user_id)[1:]
 
     def read_item(self, item_id, *, agent_name=None, user_id=None):
         found = self._admitted(lambda session, held: memory_items.read_items(session, held.memory, memory_items.findable(item_id), whole=True), agent_name, user_id, write=False)
@@ -161,13 +180,8 @@ class ItemStorage(MemoryStorage):
         With them those of the other memories that whoever learns reads, by the same statement.
         """
         also = (MemoryItemRow.review_at, MemoryItemRow.words, MemoryItemRow.cutter, MemoryItemRow.instance_id, MemoryItemRow.user_id, MemoryItemRow.agent_name)
-
-        def read(session, held):
-            state = held.row if held.row is not None else memory_items.read_state(session, held.memory)
-            return memory_items.document_without_items(state), held.memory, memory_items.read_rows(session, held.memory, whole=True, also=also, among_all=held.among_all)
-
-        document, own, rows = self._admitted(read, agent_name, user_id, write=False)
-        found = []
+        document, rows = self._rows(agent_name, user_id, whole=True, also=also, to_learn=True)
+        own, found = self._names(agent_name, user_id), []
         for row, item in zip(rows, memory_items.items_of(rows, whole=True), strict=True):
             memory = Memory(row.instance_id, row.user_id, row.agent_name)
             found.append(StoredItem(self._named_by(memory, item), row.review_at, row.words, row.cutter, None if memory == own else row.agent_name or MAIN_CHAT))
@@ -184,13 +198,12 @@ class ItemStorage(MemoryStorage):
     def learn(self, lesson, *, thread_id, agent_name=None, user_id=None):
         """Store what was learned from a conversation, as far as ``memory_learned.py`` allows; how often each outcome came about."""
         thread_id, scope = self._learned_in(thread_id), self._items_scope(agent_name, user_id)
-        room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
 
         def store(session, held):
             thread = session.get(ThreadMetaRow, thread_id) if thread_id else None
             # If it cannot be told when a conversation began, it is old.
             began, began_as = (OLD, None) if thread is None else (beginning_of(thread.began_at, thread.created_at), thread.began_as)
-            return memory_learned.store_lesson(session, held, lesson, scope=scope, began=began, began_as=began_as, placed=lambda item_id: self._placed(held, item_id), **room)
+            return memory_learned.store_lesson(session, held, lesson, scope=scope, began=began, began_as=began_as, placed=lambda item_id: self._placed(held, item_id), **self._room())
 
         return self._admitted(store, agent_name, user_id, write=True, accounts=lesson.people)
 
@@ -219,30 +232,31 @@ class ItemStorage(MemoryStorage):
         return MemoryPage(items=items, found=found, total=total, limit=most, full=lasting >= most, only_by_hand=lasting >= most and typed == lasting, next=after)
 
     # ── A file ───────────────────────────────────────────────────────────
-    def _imported(self, user_id: str | None) -> Origin | None:
-        """What the items of the change under way come from, if that is an import."""
-        return Origin(IMPORT, datetime.now(UTC).isoformat(), by_id=self._actor(user_id)) if importing.get() else None
-
-    def replace_from_import(self, memory_data, *, agent_name, user_id, updater):
-        """Put the facts of a file in place of the memory, checked and limited by *updater*.
+    def replace_from_import(self, memory_data, *, agent_name, user_id, updater=None):
+        """Put the facts of a file in place of the memory. More than the memory holds raise ``MemoryTooLarge``; it never drops some of them.
 
         An import brings facts and nothing else: no summary of anyone, and no conversation a fact was learned in.
         The thread ids of an export (or of anybody's document) are not kept; what somebody imports is theirs.
+        What is slow for a large memory is done here, on the caller's thread, between a read and a write.
         """
-        if isinstance(memory_data, dict):
-            facts = memory_data.get("facts")
-            memory_data = {
-                **memory_data,
-                "user": {},
-                "history": {},
-                **({"facts": self._of_file(facts)} if isinstance(facts, list) else {}),
-            }
-        token = importing.set(True)
-        try:
-            document = updater.import_memory_data(memory_data, agent_name=agent_name, user_id=user_id, replace_shared_summaries=True)
-        finally:
-            importing.reset(token)
-        return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
+        if not isinstance(memory_data, dict):
+            raise ValueError("memory_data")
+        facts, most = memory_data.get("facts"), self._config.max_facts
+        if isinstance(facts, list) and len(facts) > most + (SHORT_LIVED_AT_MOST if self.short_lived else 0):
+            raise MemoryTooLarge(most)
+        facts = self._of_file(checked_import_facts(facts))
+        if sum(EXPIRES_AT not in fact for fact in facts) > most:
+            raise MemoryTooLarge(most)
+        # One moment for it all: what had not run out when it was read is there until the file is in place.
+        with memory_items.as_of(None):
+            before, rows = self._rows(agent_name, user_id, whole=True, also=(MemoryItemRow.n,))
+            imported = Origin(IMPORT, datetime.now(UTC).isoformat(), by_id=self._actor(user_id))
+            planned, staying = memory_items.plan_import(self._names(agent_name, user_id), rows, facts, scope=self._items_scope(agent_name, user_id), imported=imported)
+            document = self._put_in_place(planned, imported, before["revision"], agent_name, user_id)
+        if planned.other or planned.new:
+            # Too many texts to cut them all before the answer.
+            self._store_words(agent_name, user_id)
+        return {**document, "facts": [self.as_shown(item) for item in memory_items.items_after(planned, staying)]}
 
     def _of_file(self, facts: list[Any]) -> list[Any]:
         """The facts of a file as this memory takes them. A short-lived one that has run out is left out."""
@@ -263,26 +277,28 @@ class ItemStorage(MemoryStorage):
     def _stored(
         self,
         name: str,
-        rows: Sequence[Any],
+        found: str | None,
         cleared: str,
         *,
         earlier: bool,
         agent_name: str | None = None,
         user_id: str | None = None,
         key: Callable[[Any], Key] | None = None,
-        others: tuple[str, ...] = (),
     ) -> Stored:
-        """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing.
+        """What ``memory_items.to_choose`` found as the choice takes it. *cleared* changes with every clearing.
 
-        *key* says in which memory a row is, and its id for this reader, where there are *others*.
+        *key* says in which memory a row is, and its id for this reader, where the run reads others too.
         """
+        rows = memory_items.listed(found)
         self._want_words(rows, agent_name, user_id)
-        by, items, key = cutter(), [], key or (lambda row: (name, row.id))
+        by, items = cutter(), []
         for row in rows:
-            _id, text, category, confidence, used_at, by_hand, made_at, words, cut_by, avoid, *_more = row
+            id_, text, category, confidence, used_at, by_hand, made_at, words, cut_by, avoid, *_more = row
+            memory, known_by = key(row) if key else (name, id_)
             # What has no words is cut here, once for all that compare them.
-            items.append(Item(*key(row), text, category, confidence, used_at, by_hand, made_at.date(), None, words if cut_by == by else stored_words(text), by, avoid))
-        old = {key(row): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
+            items.append(Item(memory, known_by, text, category, confidence, from_text(used_at), bool(by_hand), from_text(made_at).date(), None, words if cut_by == by else stored_words(text), by, avoid))
+        old = {key(row) if key else (name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
+        others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {name})) if key else ()
         return Stored(name, tuple(items), cleared, old, others)
 
     def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None) -> Sequence[Any]:

@@ -367,11 +367,13 @@ OWNERS = {
     "get": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 24],
     "export": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 23],
     "create": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.create_fact(alice, analyst) @ synth pool", "admit write @ loop", "admit read @ loop", 39],
-    "import": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.import_memory(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", "admit read @ loop", 46],
+    "import": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.import_memory(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", 36],
     "clear": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.clear_memory(alice, analyst) @ synth pool", "admit write in any epoch @ loop", 26],
     "search of several": ["backend @ file pool", "owner? @ loop", "bind owner @ loop", "admit read @ loop", "person.search_memories(None, None) @ search pool", "admit read @ loop", 23],
 }
 # The first use in a run binds the memory; every use is admitted once more.
+# These small memories are read during admission. A large memory can be read
+# beforehand, but the run gets it only after access and revision checks.
 AGAIN = ["allowed? @ default pool", "backend @ default pool"]
 FIRST = [*AGAIN, "bind run @ default pool", "admit read @ loop"]
 READ = ["allowed? @ default pool", "admit read @ loop"]
@@ -384,7 +386,7 @@ RUNS = {
     "compaction off the loop": [[*FIRST, "synth of a run.add_nowait(bob, None) @ default pool", 48], [*AGAIN, "synth of a run.add_nowait(bob, None) @ default pool", 17]],
     "tool search": [[*FIRST, "synth of a run.search(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.search(bob, analyst) @ default pool", *READ, 28]],
     "tool get": [[*FIRST, "synth of a run.read_item(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.read_item(bob, analyst) @ default pool", *READ, 28]],
-    "tool add": [[*FIRST, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 65], [*AGAIN, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 31]],
+    "tool add": [[*FIRST, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 65], [*AGAIN, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 32]],
 }
 
 
