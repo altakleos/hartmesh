@@ -35,10 +35,13 @@ times only go up, decided in the upsert. A
 column that is compared as a time uses `clock.UtcDateTime`.
 
 `memory_items.py` keeps the items of memories, one row each, for people, synths and
-what a person has with a synth; nothing in the product uses it yet. Name a memory
+what a person has with a synth; so far only synths' memories use it. Name a memory
 with `of_bot`, `of_person` or `of_person_with`, call `lock` before a write, and never
 write a row another way: the revisions decide who is refused. The module gives the
-order of locks. `count_use` changes no revision and takes no memory's lock.
+order of locks. A write that names people holds their accounts (`hold_accounts`) before the
+synth, and a deleted account's name is left out; removing an account takes it out of what
+is stored (`take_out_person`). `count_use` changes no revision and takes no memory's lock; hand it
+to `memory_uses.NOTES`, which writes behind the reader and may lose a note.
 
 `agents/memory/database_storage.py` puts people's memories in those rows behind
 DeerMem's storage port. `kept_in_database` answers "files" until `PEOPLE_MOVED` is set,

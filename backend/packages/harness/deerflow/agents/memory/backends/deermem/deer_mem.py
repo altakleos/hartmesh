@@ -30,7 +30,7 @@ from typing import Any, ClassVar, Literal
 
 from pydantic import PrivateAttr
 
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryName, PersonMemoryName
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
 from .deermem.core.eviction import EVICTION_POLICY_HYBRID_V1
@@ -395,7 +395,7 @@ class DeerMem(MemoryManager):
         injection_agent = None if self.mode == "tool" else _resolve_agent_name(agent_name)
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=injection_agent, user_id=user_id))
         if self._synth:
-            # An earlier profile of one person, kept for its owner to read and remove, is in front of no run.
+            # Many people talk to it, so no summary of one is in front of a run, whatever the storage gives.
             memory_data = {**memory_data, "user": {}, "history": {}}
         relevance_enabled = self._config.retrieval_relevance_enabled and bool(query and query.strip())
         corpus_idf = None
@@ -466,7 +466,7 @@ class DeerMem(MemoryManager):
                 # Usage is an eviction hint, never canonical memory. A sidecar
                 # write failure must not make memory_search lose its results.
                 logger.warning("Failed to record memory-search access heat (%s)", type(exc).__name__)
-        return results
+        return [self._storage.as_shown(fact) for fact in results] if self._storage.keeps_items else results
 
     def search_memories(
         self,
@@ -624,6 +624,8 @@ class DeerMem(MemoryManager):
         user_id: str | None = None,
         agent_name: str | None = None,
     ) -> dict[str, Any]:
+        if self._storage.keeps_items:
+            return _call_backend(lambda: self._storage.shown(_resolve_agent_name(agent_name), user_id=user_id))
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=_resolve_agent_name(agent_name), user_id=user_id))
         return _compat_document(memory_data)
 
@@ -684,7 +686,8 @@ class DeerMem(MemoryManager):
         agent_name: str | None = None,
     ) -> dict[str, Any]:
         if getattr(self._storage, "isolated_summaries", False) or user_id is not None and callable(getattr(self._storage, "replace_from_import", None)):
-            return _compat_document(_call_backend(lambda: self._storage.replace_from_import(memory_data, agent_name=_resolve_agent_name(agent_name), user_id=user_id, updater=self._updater)))
+            document = _call_backend(lambda: self._storage.replace_from_import(memory_data, agent_name=_resolve_agent_name(agent_name), user_id=user_id, updater=self._updater))
+            return document if self._storage.keeps_items else _compat_document(document)
         imported = _call_backend(
             lambda: self._updater.import_memory_data(
                 memory_data,
@@ -781,6 +784,9 @@ class DeerMem(MemoryManager):
         agent_name: str | None = None,
         user_id: str | None = None,
     ) -> tuple[dict[str, Any], str | None]:
+        if self._storage.keeps_items:
+            added = self.add_item(content, category, confidence, agent_name=agent_name, user_id=user_id)
+            return self.get_memory(agent_name=agent_name, user_id=user_id), added.item and added.item["id"]
         memory_data, fact_id = _call_backend(
             lambda: self._updater.create_memory_fact(
                 content,
@@ -799,6 +805,9 @@ class DeerMem(MemoryManager):
         agent_name: str | None = None,
         user_id: str | None = None,
     ) -> dict[str, Any]:
+        if self._storage.keeps_items:
+            self.remove_item(fact_id, agent_name=agent_name, user_id=user_id)
+            return self.get_memory(agent_name=agent_name, user_id=user_id)
         memory_data = _call_backend(
             lambda: self._updater.delete_memory_fact(
                 fact_id,
@@ -818,6 +827,9 @@ class DeerMem(MemoryManager):
         agent_name: str | None = None,
         user_id: str | None = None,
     ) -> dict[str, Any]:
+        if self._storage.keeps_items:
+            self.change_item(fact_id, content, category, confidence, agent_name=agent_name, user_id=user_id)
+            return self.get_memory(agent_name=agent_name, user_id=user_id)
         memory_data = _call_backend(
             lambda: self._updater.update_memory_fact(
                 fact_id,
@@ -829,3 +841,27 @@ class DeerMem(MemoryManager):
             )
         )
         return _compat_document(memory_data)
+
+    # One item. A storage without ``keeps_items`` has the operations above do it.
+    def _items(self, operation: str, *args: Any, agent_name: str | None, user_id: str | None, **more: Any) -> Any:
+        return _call_backend(lambda: getattr(self._storage, operation)(*args, agent_name=_resolve_agent_name(agent_name), user_id=user_id, **more))
+
+    def add_item(self, content, category="context", confidence=0.5, *, message=None, agent_name=None, user_id=None) -> MemoryItemAnswer:
+        if not self._storage.keeps_items:
+            return super().add_item(content, category, confidence, message=message, agent_name=agent_name, user_id=user_id)
+        return MemoryItemAnswer(*self._items("add_item", content, category, confidence, message=message, agent_name=agent_name, user_id=user_id))
+
+    def change_item(self, item_id, content=None, category=None, confidence=None, *, revision=None, message=None, agent_name=None, user_id=None) -> MemoryItemAnswer:
+        if not self._storage.keeps_items:
+            return super().change_item(item_id, content, category, confidence, revision=revision, message=message, agent_name=agent_name, user_id=user_id)
+        return MemoryItemAnswer(*self._items("change_item", item_id, content, category, confidence, revision=revision, message=message, agent_name=agent_name, user_id=user_id))
+
+    def remove_item(self, item_id, *, revision=None, message=None, agent_name=None, user_id=None) -> MemoryItemAnswer:
+        if not self._storage.keeps_items:
+            return super().remove_item(item_id, revision=revision, message=message, agent_name=agent_name, user_id=user_id)
+        return MemoryItemAnswer(*self._items("remove_item", item_id, revision=revision, message=message, agent_name=agent_name, user_id=user_id))
+
+    def read_item(self, item_id, *, agent_name=None, user_id=None) -> dict[str, Any] | None:
+        if not self._storage.keeps_items:
+            return super().read_item(item_id, agent_name=agent_name, user_id=user_id)
+        return self._items("read_item", item_id, agent_name=agent_name, user_id=user_id)

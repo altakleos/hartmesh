@@ -6,8 +6,6 @@ The scripted model keeps every sentence it is shown, so one that is back was han
 import asyncio
 import functools
 import logging
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
@@ -15,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 from _storage_spaces_test_support import ALICE, operation
 from langchain_core.messages import AIMessage
+from test_agent_instance_memory import stored_memory
 from test_agent_instances import instances as instances
 from test_agent_work_records import delegate
 from test_agent_work_records import work as work
@@ -33,6 +32,7 @@ from deerflow.agents.memory.clearings import clearing_for_flush
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.memory_config import MemoryConfig
+from deerflow.persistence import memory_items
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
@@ -119,22 +119,27 @@ async def test_a_run_that_was_going_stores_nothing_and_the_next_one_learns_what_
 
 
 @pytest.mark.asyncio
-async def test_a_clearing_that_fails_leaves_its_time_and_raises_the_epoch_once(instances, tmp_path, monkeypatch):
+async def test_a_clearing_that_fails_changes_nothing(instances, tmp_path, monkeypatch):
     synth = await Synth.start(instances, tmp_path, monkeypatch)
     chat = await synth.chat()
     history = said(LABELS, 1)
     await synth.run(chat, history)
     before = await row(synth)
     assert before.cleared_at is None
-    owner = await synth.owner()
-    with patch("deerflow.agent_instances.memory.create_empty_memory", side_effect=OSError("no space")), pytest.raises(OSError):
+    owner, empty = await synth.owner(), memory_items.clear
+
+    def emptied_and_then_failed(session, held):
+        assert empty(session, held) == 1
+        raise OSError("no space")
+
+    with patch.object(memory_items, "clear", emptied_and_then_failed), pytest.raises(OSError):
         await asyncio.to_thread(owner.clear_memory, agent_name="analyst", user_id="alice")
     failed = await row(synth)
-    assert failed.cleared_at is not None and failed.epoch == before.epoch + 1 and await contents(synth) == [LABELS]
+    assert (failed.cleared_at, failed.epoch, failed.revision) == (None, before.epoch, before.revision) and await contents(synth) == [LABELS]
     await clear(synth)
     cleared = await row(synth)
-    assert cleared.cleared_at > failed.cleared_at and cleared.epoch == failed.epoch + 1
-    assert cleared.document["revision"] == before.document["revision"] + 1 and await contents(synth) == []
+    assert cleared.cleared_at is not None and cleared.epoch == before.epoch + 1
+    assert cleared.revision == before.revision + 1 and await contents(synth) == []
 
 
 @pytest.mark.asyncio
@@ -146,16 +151,6 @@ async def test_a_clearing_never_moves_the_time_back(instances, tmp_path, monkeyp
         (await session.get(AgentMemoryRow, synth.agent.id)).cleared_at = ahead
     await clear(synth)
     assert (await row(synth)).cleared_at == ahead
-
-
-@pytest.mark.asyncio
-async def test_removing_the_old_summaries_is_not_a_clearing(instances, tmp_path, monkeypatch):
-    synth = await Synth.start(instances, tmp_path, monkeypatch)
-    chat = await synth.chat()
-    await synth.run(chat, said(LABELS, 1))
-    owner = await synth.owner()
-    await asyncio.to_thread(owner._storage.clear_summaries)
-    assert (await row(synth)).cleared_at is None and await contents(synth) == [LABELS]
 
 
 @pytest.mark.asyncio
@@ -193,22 +188,26 @@ async def test_a_synth_is_not_held_against_what_its_person_cleared(instances, tm
 
 
 @pytest.mark.asyncio
-async def test_the_time_is_recorded_before_the_memory_is_emptied(instances, tmp_path, monkeypatch):
+async def test_the_time_the_epoch_and_the_empty_memory_are_stored_together(instances, tmp_path, monkeypatch):
     synth = await Synth.start(instances, tmp_path, monkeypatch)
     chat = await synth.chat()
     await synth.run(chat, said(LABELS, 1))
-    owner = await synth.owner()
+    owner, before = await synth.owner(), await row(synth)
     call, steps, loop = SqlMemoryStorage._call, [], asyncio.get_running_loop()
 
+    async def seen():
+        found = await row(synth)
+        return found.epoch, found.cleared_at is not None, [fact["content"] for fact in (await stored_memory(synth.sf, synth.agent.id))["facts"]]
+
     def stepwise(storage, **options):
+        result = call(storage, **options)
         if options["write"]:
-            steps.append(asyncio.run_coroutine_threadsafe(row(synth), loop).result(10))
-        return call(storage, **options)
+            steps.append(asyncio.run_coroutine_threadsafe(seen(), loop).result(10))
+        return result
 
     monkeypatch.setattr(SqlMemoryStorage, "_call", stepwise)
     await asyncio.to_thread(owner.clear_memory, agent_name="analyst", user_id="alice")
-    assert [step.cleared_at is not None for step in steps] == [False, True]
-    assert steps[1].document["facts"] and steps[1].epoch == steps[0].epoch + 1
+    assert steps == [(before.epoch + 1, True, [])]
 
 
 @pytest.mark.asyncio
@@ -271,52 +270,43 @@ async def test_a_compaction_that_cannot_read_the_place_leaves_out_what_is_older(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("between", ["recorded", "cleared", "imported", "stored"])
-async def test_two_changes_that_overlap_both_succeed(instances, tmp_path, monkeypatch, between):
-    """What comes between the two steps of a clearing: the first step of another one, a whole one, an import, or one item."""
+@pytest.mark.parametrize("other", ["cleared", "imported", "stored"])
+async def test_a_clearing_that_another_change_overtakes_still_empties_the_memory(instances, tmp_path, monkeypatch, other):
+    """After the clearing was admitted, and before it writes: a whole other one, an import, or one item."""
     synth = await Synth.start(instances, tmp_path, monkeypatch)
     chat = await synth.chat()
     await synth.run(chat, said(LABELS, 1))
-    first, second = await synth.owner(), await synth.owner()
-    call, writes, seen = SqlMemoryStorage._call, [], []
+    first, second, before = await synth.owner(), await synth.owner(), await row(synth)
+    call, came = SqlMemoryStorage._call, []
     names = {"agent_name": "analyst", "user_id": "alice"}
 
-    def overlapping(storage, **options):
-        writes.append(storage)
-        if storage is first._storage and len([one for one in writes if one is storage]) == 2:
-            if between == "stored":
-                asyncio.run_coroutine_threadsafe(synth.owner(), loop).result(20).create_fact(BOXES, **names)
-            elif between == "imported":
-                importing = asyncio.run_coroutine_threadsafe(synth.owner(), loop).result(20)
-                document = importing.get_memory(**names)
-                kept = {**document, "facts": [{**document["facts"][0], "content": BOXES}]}
-                importing.import_memory(kept, **names)
-            elif between == "cleared":
-                seen.append(second.clear_memory(**names))
-        if between == "recorded" and storage is second._storage and len([one for one in writes if one is storage]) == 2:
-            # The second one has recorded itself; now the first one takes its second step.
-            recorded.set()
-            assert emptied.wait(20)
-        if between == "recorded" and storage is first._storage and len([one for one in writes if one is storage]) == 2:
-            other.append(pool.submit(second.clear_memory, **names))
-            assert recorded.wait(20)
+    def overtaken(storage, **options):
+        if storage is first._storage and not came:
+            came.append(other)
+            if other == "stored":
+                second.create_fact(BOXES, **names)
+            elif other == "imported":
+                second.import_memory({"facts": [{"id": "i", "content": BOXES}]}, **names)
+            else:
+                assert second.clear_memory(**names)["facts"] == []
+            came.append(call(storage, write=False, operation=lambda _session, held: held.row.epoch))
         return call(storage, **options)
 
-    loop = asyncio.get_running_loop()
-    recorded, emptied, other = threading.Event(), threading.Event(), []
-    monkeypatch.setattr(SqlMemoryStorage, "_call", overlapping)
-    with ThreadPoolExecutor(1) as pool:
-        try:
-            seen.append(await asyncio.to_thread(first.clear_memory, **names))
-        finally:
-            emptied.set()
-            # Here, also after a failure: the pool's own wait would hold the loop that they need.
-            seen.extend(await asyncio.gather(*map(asyncio.wrap_future, other), return_exceptions=True))
-    monkeypatch.setattr(SqlMemoryStorage, "_call", call)
-    if between == "imported":
-        assert await contents(synth) == [BOXES] == [fact["content"] for fact in seen[0]["facts"]]
-    else:
-        assert [answer["facts"] for answer in seen] == [[]] * (1 if between == "stored" else 2) and await contents(synth) == []
+    with patch.object(SqlMemoryStorage, "_call", overtaken):
+        assert (await asyncio.to_thread(first.clear_memory, **names))["facts"] == []
+    assert came[1] == before.epoch + (other != "stored")
+    assert (await row(synth)).epoch == came[1] + 1 and await contents(synth) == []
+
+
+@pytest.mark.asyncio
+async def test_two_clearings_at_once_both_succeed(instances, tmp_path, monkeypatch):
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    chat = await synth.chat()
+    await synth.run(chat, said(LABELS, 1))
+    owners, before = [await synth.owner() for _ in range(2)], await row(synth)
+    answers = await asyncio.gather(*(asyncio.to_thread(owner.clear_memory, agent_name="analyst", user_id="alice") for owner in owners))
+    assert [answer["facts"] for answer in answers] == [[], []]
+    assert (await row(synth)).epoch == before.epoch + 2 and await contents(synth) == []
 
 
 @pytest.mark.asyncio
@@ -364,26 +354,15 @@ async def test_a_clearing_between_the_check_of_a_save_and_its_store_refuses_the_
 
 
 @pytest.mark.asyncio
-async def test_after_a_clearing_that_failed_older_messages_are_not_learned(instances, tmp_path, monkeypatch):
+async def test_after_a_clearing_that_failed_older_messages_are_still_learned(instances, tmp_path, monkeypatch):
     synth = await Synth.start(instances, tmp_path, monkeypatch)
     chat = await synth.chat()
     history = said(LABELS, 1)  # Not learned yet, so no place in the conversation keeps it out.
     owner = await synth.owner()
-    with patch("deerflow.agent_instances.memory.create_empty_memory", side_effect=OSError("no space")), pytest.raises(OSError):
+    with patch.object(memory_items, "clear", side_effect=OSError("no space")), pytest.raises(OSError):
         await asyncio.to_thread(owner.clear_memory, agent_name="analyst", user_id="alice")
     await synth.run(chat, history + said(BOXES, 2))
-    assert synth.shown() == [[BOXES]] and await contents(synth) == [BOXES]
-
-
-@pytest.mark.asyncio
-async def test_older_messages_are_still_learned_after_the_old_summaries_are_removed(instances, tmp_path, monkeypatch):
-    synth = await Synth.start(instances, tmp_path, monkeypatch)
-    chat = await synth.chat()
-    history = said(LABELS, 1)  # Not learned yet.
-    owner = await synth.owner()
-    await asyncio.to_thread(owner._storage.clear_summaries)
-    await synth.run(chat, history)
-    assert await contents(synth) == [LABELS]
+    assert await contents(synth) == sorted([LABELS, BOXES])
 
 
 @pytest.mark.asyncio

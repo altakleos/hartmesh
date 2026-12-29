@@ -72,14 +72,24 @@ removed. An id that is blank or `*`, which mem0 reads as every memory, is never
 sent with a deletion.
 
 Only a 2xx answer counts as success. A redirect is not followed and fails the
-call, so `base_url` has to be the address the server answers at itself. With the
-default `startup_policy: fail_fast`, a `base_url` that answers with a redirect
-keeps the backend from being built. The Gateway still starts and logs a warning
-(`... warm-up skipped (Mem0ResponseError)`). Until `base_url` is the address the
-redirect points to, chat runs succeed without memory: nothing is read, nothing is
-handed over, and the log names the error's class. The same holds for any other
-reason the backend cannot be built, such as a wrong key. A person's memory pages
-answer 503, a synth's and clearing answer 500, and the memory tools fail.
+call, so `base_url` has to be the address the server answers at itself. With
+the default `startup_policy: fail_fast`, a `base_url` that answers with a
+redirect keeps the backend from being built. The Gateway still starts and logs
+a warning (`... warm-up skipped (Mem0ResponseError)`).
+
+While the backend cannot be built, for this or another reason such as a wrong
+key, chat runs succeed without memory: nothing is read, nothing is handed over,
+and the log names the error's class. A person's and a synth's memory pages
+answer 503, clearing answers 500, and the memory tools say that the memory
+could not be read. A failed build is tried again 30 seconds later at the
+earliest, or at once when the memory settings change, so callers do not each
+wait for the service's time limit. An operating system or database error at the
+build is not kept: the next call tries again.
+
+Two cases differ: a build that fails with an operating system or database error
+still ends a person's run in an error, and under `failure_policy.read:
+fail_closed` a service that does not answer within the prompt's time limit ends
+the run too.
 
 ### What mem0 has to do
 

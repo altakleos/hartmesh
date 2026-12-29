@@ -399,6 +399,13 @@ class InstanceMemoryName:
 MemoryName = PersonMemoryName | InstanceMemoryName
 
 
+@dataclass(frozen=True)
+class MemoryItemAnswer:
+    item: dict[str, Any] | None
+    total: int
+    revision: int
+
+
 class MemoryManager(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 

@@ -138,8 +138,8 @@ async def test_deleting_a_synth_forgets_its_memory_and_its_library_records_in_th
     agents, _authority, sf, lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
     agent, kept = await create(agents), await create(agents)
     async with sf() as session, session.begin():
-        await session.merge(AgentMemoryRow(instance_id=agent.id, epoch=1, document={"facts": []}))
-        await session.merge(AgentMemoryRow(instance_id=kept.id, epoch=1, document={"facts": []}))
+        await session.merge(AgentMemoryRow(instance_id=agent.id, epoch=1))
+        await session.merge(AgentMemoryRow(instance_id=kept.id, epoch=1))
         for owner in (agent, kept):
             session.add(SynthLibraryEntryRow(instance_id=owner.id, path="notes.md", saved_by="bob", saved_at=datetime.now(UTC), source_kind="upload", source_id=None))
     # A failure after the synth is deleted leaves both, as it leaves the synth.

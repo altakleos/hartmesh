@@ -275,7 +275,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "memory_items",
         GOES,
-        "One item of a memory: the person's own, what they have with a synth, or a private synth's. An item of a synth others use stays.",
+        "One item of a memory: the person's own, what they have with a synth, or a private synth's. An item of a synth others use stays, without the person's id and name where it says who said or changed it (``removal``).",
         found={"user_id": PERSON, "instance_id": SYNTH},
         people="user_id agent_name text words same category earlier data",
         plain="n instance_id id cutter confidence revision made_at used_at by_hand held_since review_at expires_at",
@@ -498,7 +498,7 @@ TABLES: tuple[Table, ...] = (
         plain="revision",
     ),
     Table("agent_instance_grants", GOES, "This person's access. Access they gave to others stays.", found={"user_id": PERSON, "instance_id": SYNTH}, people="user_id shared_by seen_at", plain="instance_id shared_at"),
-    Table("agent_instance_memory", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="document", plain="instance_id epoch cleared_at revision changed_at deleted_at deleted_said_at dropped", after=("memory_clearings",)),
+    Table("agent_instance_memory", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, plain="instance_id epoch cleared_at revision changed_at deleted_at deleted_said_at dropped", after=("memory_clearings",)),
     Table("agent_instance_memory_marks", GOES, "Where learning into a synth's memory stands for a conversation; goes with either.", found={"thread_id": CHAT, "instance_id": SYNTH}, people="thread_id", plain="instance_id mark handed_at"),
     Table(
         "agent_lifecycle_operations",

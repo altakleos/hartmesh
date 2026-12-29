@@ -493,7 +493,7 @@ def test_the_names_of_instances_are_their_epochs(url):
             if made.dialect == "postgresql":
                 await session.execute(sa.text("SET LOCAL session_replication_role = replica"))
             for instance, epoch in ((first, 3), (other, 7), (last, 2)):
-                session.add(AgentMemoryRow(instance_id=instance, epoch=epoch, document={}))
+                session.add(AgentMemoryRow(instance_id=instance, epoch=epoch))
         async with made.sf.begin() as session:
             # Noted in this order, told in the order of the ids.
             await memory_clearings.keep_instance_names(session, "ann", [last])

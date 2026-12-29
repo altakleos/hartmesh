@@ -84,14 +84,6 @@ const memory: UserMemory = {
     },
   ],
 };
-const emptyProfile: UserMemory = {
-  ...memory,
-  user: {
-    workContext: { ...part, summary: "" },
-    personalContext: { ...part, summary: "" },
-    topOfMind: { ...part, summary: "" },
-  },
-};
 const clients: QueryClient[] = [];
 function show(overrides: Partial<SynthDetail> = {}) {
   const client = new QueryClient();
@@ -127,7 +119,6 @@ beforeEach(() => {
     complete: true,
     operation_id: "token",
   });
-  rs.mocked(synths.removeMemoryProfile).mockReset().mockResolvedValue();
   rs.mocked(synths.getSynthDefinition).mockReset().mockResolvedValue({
     revision: "revision",
     brief: "Read the reports.",
@@ -138,45 +129,18 @@ afterEach(() => {
   cleanup();
   clients.splice(0).forEach((client) => client.clear());
 });
-test("shows the owner what the synth remembers, and the summary that older versions kept", async () => {
+test("shows the owner what the synth remembers, and no summary, which a synth does not keep", async () => {
   show();
   await screen.findByText("Use concise updates");
   expect(
     screen.getByText(enUS.agentInstances.memoryNotice("Researcher")),
   ).toBeDefined();
-  expect(screen.getByText(enUS.synths.memory.profileTitle)).toBeDefined();
-  expect(screen.getByText("Remember this")).toBeDefined();
+  expect(screen.queryByText("Remember this")).toBeNull();
 });
 test("shows nothing of the memory to anyone but the owner, and reads none", async () => {
   const view = show({ access: "shared" });
   expect(view.container.textContent).toBe("");
   expect(api.getInstanceMemory).not.toHaveBeenCalled();
-});
-test("removes the kept summary once, after its own confirmation", async () => {
-  show();
-  fireEvent.click(
-    await screen.findByRole("button", {
-      name: enUS.synths.memory.profileRemove,
-    }),
-  );
-  expect(synths.removeMemoryProfile).not.toHaveBeenCalled();
-  const dialog = within(screen.getByRole("dialog"));
-  expect(
-    dialog.getByText(enUS.synths.memory.profileRemoveBody("Researcher")),
-  ).toBeDefined();
-  rs.mocked(api.getInstanceMemory).mockResolvedValue(emptyProfile);
-  fireEvent.click(
-    dialog.getByRole("button", { name: enUS.synths.memory.profileRemove }),
-  );
-  await waitFor(() =>
-    expect(synths.removeMemoryProfile).toHaveBeenCalledWith(
-      synthDetail().id,
-      expect.any(AbortSignal),
-    ),
-  );
-  await waitFor(() =>
-    expect(screen.queryByText(enUS.synths.memory.profileTitle)).toBeNull(),
-  );
 });
 test("a synth that lost its owner, or whose owner changed meanwhile, says so in place of its memory", async () => {
   rs.mocked(api.getInstanceMemory).mockRejectedValue(
@@ -199,12 +163,6 @@ test("a synth that lost its owner, or whose owner changed meanwhile, says so in 
     enUS.synths.refusals["not-owner"]("Researcher", "Kim"),
   );
   expect(document.body.textContent).not.toContain("DIAGNOSTIC");
-});
-test("a synth with no kept summary shows no summary and no way to write one", async () => {
-  rs.mocked(api.getInstanceMemory).mockResolvedValue(emptyProfile);
-  show();
-  await screen.findByText("Use concise updates");
-  expect(screen.queryByText(enUS.synths.memory.profileTitle)).toBeNull();
 });
 test("the switch saves the memory setting with the brief as it is", async () => {
   show();
@@ -236,9 +194,6 @@ test("a paused synth's memory can be read and not changed", async () => {
   await screen.findByText("Use concise updates");
   expect(screen.getByRole<HTMLButtonElement>("switch").disabled).toBe(true);
   expect(screen.queryByRole("button", { name: "Add fact" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: enUS.synths.memory.profileRemove }),
-  ).toBeNull();
 });
 test("clear memory requires its own action-specific confirmation", async () => {
   show();

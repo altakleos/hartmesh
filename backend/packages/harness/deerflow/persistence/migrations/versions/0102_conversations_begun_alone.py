@@ -7,7 +7,7 @@ column, which only loses that knowledge, so that nothing counts as alone.
 
 An upgrade is one transaction, so a table locked here stays locked until the last
 revision is done. This one is the first after a release and therefore takes all
-tables that it and the next two change, before it changes any.
+tables that it and the next three change, before it changes any.
 """
 
 import sqlalchemy as sa
@@ -21,7 +21,7 @@ branch_labels = None
 depends_on = None
 
 _TABLE, _COLUMN = "agent_conversations", "begun_alone"
-# What this, `0103_where_conversations_begin` and `0104_memory_items` change, in the order most sessions use them.
+# What this, `0103_where_conversations_begin`, `0104_memory_items` and `0105_synth_memories_in_rows` change, in the order most sessions use them.
 _CHANGED = ("threads_meta", _TABLE, "scheduled_tasks", "agent_work", "memory_clearings", "agent_instance_memory")
 
 

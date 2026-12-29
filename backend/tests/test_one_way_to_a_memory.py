@@ -22,7 +22,7 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
 from langchain_core.messages import AIMessage, HumanMessage
-from sqlalchemy import event
+from sqlalchemy import event, select
 from test_agent_conversation_http import app_for
 from test_agent_instance_memory import setup_memory
 from test_agent_instances import create
@@ -56,11 +56,30 @@ from deerflow.persistence import engine
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.memory_clearings import MemoryState
+from deerflow.persistence.memory_items import MemoryItemRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.utils.file_io import run_file_io
 
-CALLS = ("add", "add_nowait", "get_context", "search", "search_memories", "get_memory", "reload_memory", "create_fact", "update_fact", "delete_fact", "clear_memory", "import_memory", "cancel_by_agent")
+CALLS = (
+    "add",
+    "add_nowait",
+    "get_context",
+    "search",
+    "search_memories",
+    "get_memory",
+    "reload_memory",
+    "create_fact",
+    "update_fact",
+    "delete_fact",
+    "clear_memory",
+    "import_memory",
+    "cancel_by_agent",
+    "add_item",
+    "change_item",
+    "remove_item",
+    "read_item",
+)
 THREADS = {"MainThread": "loop", "asyncio": "default pool", "file-io": "file pool", "instance-memory": "synth pool", "memory-search": "search pool"}
 
 
@@ -272,7 +291,6 @@ def for_owners(shop):
         "export": lambda: shop.synth_route("GET", "/export"),
         "create": lambda: shop.synth_route("POST", "/facts", json={"content": "Toner is in the cellar"}),
         "import": lambda: shop.synth_route("POST", "/import", json={"document": {"facts": []}}),
-        "remove the summaries": lambda: shop.synth_route("DELETE", "/profile"),
         "clear": lambda: shop.synth_route("DELETE"),
         "search of several": lambda: shop.search(PersonMemoryName("alice"), InstanceMemoryName(shop.synth.id)),
     }
@@ -345,13 +363,12 @@ BACKEND = {
     "embedded client, clear": ["backend @ default pool", "person.clear_memory(alice, printer) @ default pool", 0],
 }
 OWNERS = {
-    "get": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 23],
-    "export": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 22],
-    "create": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.create_fact(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", "admit read @ loop", 39],
-    "import": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.import_memory(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", "admit read @ loop", 39],
-    "remove the summaries": ["owner? @ loop", "bind owner to write @ loop", "admit read @ loop", "admit write @ loop", 23],
-    "clear": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.clear_memory(alice, analyst) @ synth pool", "admit write in any epoch @ loop", "admit write in any epoch @ loop", 32],
-    "search of several": ["backend @ file pool", "owner? @ loop", "bind owner @ loop", "admit read @ loop", "person.search_memories(None, None) @ search pool", "admit read @ loop", 22],
+    "get": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 24],
+    "export": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 23],
+    "create": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.create_fact(alice, analyst) @ synth pool", "admit write @ loop", "admit read @ loop", 39],
+    "import": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.import_memory(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", "admit read @ loop", 46],
+    "clear": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.clear_memory(alice, analyst) @ synth pool", "admit write in any epoch @ loop", 26],
+    "search of several": ["backend @ file pool", "owner? @ loop", "bind owner @ loop", "admit read @ loop", "person.search_memories(None, None) @ search pool", "admit read @ loop", 23],
 }
 # The first use in a run binds the memory; every use is admitted once more.
 AGAIN = ["allowed? @ default pool", "backend @ default pool"]
@@ -359,17 +376,14 @@ FIRST = [*AGAIN, "bind run @ default pool", "admit read @ loop"]
 READ = ["allowed? @ default pool", "admit read @ loop"]
 WRITE = ["allowed? @ default pool", "admit write @ loop"]
 RUNS = {
-    "prompt": [[*FIRST, "synth of a run.get_context(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.get_context(bob, analyst) @ default pool", *READ, 27]],
+    "prompt": [[*FIRST, "synth of a run.get_context(bob, analyst) @ default pool", *READ, 60], [*AGAIN, "synth of a run.get_context(bob, analyst) @ default pool", *READ, 28]],
     "end of a run": [[*FIRST, "synth of a run.add(bob, analyst) @ loop", 48], [*AGAIN, "synth of a run.add(bob, analyst) @ loop", 17]],
     "end of a run off the loop": [[*FIRST, "synth of a run.add(bob, analyst) @ default pool", 48], [*AGAIN, "synth of a run.add(bob, analyst) @ default pool", 17]],
     "compaction": [[*FIRST, "synth of a run.add_nowait(bob, None) @ default pool", 48], [*AGAIN, "synth of a run.add_nowait(bob, None) @ default pool", 17]],
     "compaction off the loop": [[*FIRST, "synth of a run.add_nowait(bob, None) @ default pool", 48], [*AGAIN, "synth of a run.add_nowait(bob, None) @ default pool", 17]],
-    "tool search": [[*FIRST, "synth of a run.search(bob, analyst) @ default pool", *READ, 58], [*AGAIN, "synth of a run.search(bob, analyst) @ default pool", *READ, 27]],
-    "tool get": [[*FIRST, "synth of a run.get_memory(bob, analyst) @ default pool", *READ, 58], [*AGAIN, "synth of a run.get_memory(bob, analyst) @ default pool", *READ, 27]],
-    "tool add": [
-        [*FIRST, "synth of a run.get_memory(bob, analyst) @ default pool", *READ, "synth of a run.create_fact(bob, analyst) @ default pool", *READ, *WRITE, *READ, 89],
-        [*AGAIN, "synth of a run.get_memory(bob, analyst) @ default pool", *READ, 27],
-    ],
+    "tool search": [[*FIRST, "synth of a run.search(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.search(bob, analyst) @ default pool", *READ, 28]],
+    "tool get": [[*FIRST, "synth of a run.read_item(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.read_item(bob, analyst) @ default pool", *READ, 28]],
+    "tool add": [[*FIRST, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 65], [*AGAIN, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 31]],
 }
 
 
@@ -400,7 +414,7 @@ async def test_a_run_reaches_a_synths_memory_as_ever(shop):
 @pytest.mark.asyncio
 @sqlite
 async def test_a_synth_has_no_memory_under_another_backend(shop):
-    """Neither in a run nor for its owner; only the summaries in the host's own row can still go."""
+    """Neither in a run nor for its owner."""
     config = MemoryConfig(manager_class="noop")
     shop.monkeypatch.setattr(app_config, "_app_config", app_config.get_app_config().model_copy(update={"memory": config}))
     shop.monkeypatch.setattr(memory_config, "_memory_config", config)
@@ -416,7 +430,6 @@ async def test_a_synth_has_no_memory_under_another_backend(shop):
     answer = await shop.ask_synth("GET")
     assert (answer.status_code, answer.json()) == (501, {"detail": "The configured memory backend has no qualified instance scope"})
     assert shop.steps[-1] == "owner? @ loop"
-    await shop.synth_route("DELETE", "/profile")
 
 
 # ── The one place ─────────────────────────────────────────────────────────
@@ -437,7 +450,7 @@ async def test_everybody_passes_the_one_place(shop):
         return look(manager)
 
     shop.monkeypatch.setattr(manager_module, "_refresh_judge_for_reloaded_config", noted)
-    ways = {**for_persons(shop), **{f"owner, {name}": use for name, use in for_owners(shop).items() if name != "remove the summaries"}}
+    ways = {**for_persons(shop), **{f"owner, {name}": use for name, use in for_owners(shop).items()}}
     ways |= {f"run, {name}": lambda use=use: in_a_run(shop, use) for name, use in for_runs(shop).items()}
     went = {}
     for use, take in ways.items():
@@ -614,14 +627,17 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
         "apply_changes": lambda: storage.apply_changes({}, expected_manifest_revision=0, **scope),
         "save": lambda: storage.save({"facts": []}, "analyst"),
         "clear_all": lambda: storage.clear_all(),
-        "clear_summaries": lambda: storage.clear_summaries(),
+        "shown": lambda: storage.shown("analyst"),
+        "add_item": lambda: storage.add_item("Toner is in the cellar", "context", 0.5, **scope),
+        "change_item": lambda: storage.change_item("f", "Toner is in the attic", None, None, **scope),
+        "remove_item": lambda: storage.remove_item("f", **scope),
+        "read_item": lambda: storage.read_item("f", **scope),
         "get_fact_usage": lambda: storage.get_fact_usage(**scope),
-        "record_fact_accesses": lambda: storage.record_fact_accesses(["f"], **scope),
         "record_capacity_eviction": lambda: storage.record_capacity_eviction(decision, max_facts=1, **scope),
-        "clear_fact_metadata": lambda: storage.clear_fact_metadata(**scope),
     }
     own = {name for name, value in vars(SqlMemoryStorage).items() if callable(value) and not name.startswith("_")}
-    assert own - set(operations) == {"configure", "replace_from_import"}  # Reads nothing; goes through the others.
+    # The first two read nothing, the third goes through the others, and the last notes the time of a use that was admitted.
+    assert own - set(operations) == {"configure", "as_shown", "replace_from_import", "record_fact_accesses"}
     shop.monkeypatch.setattr(InstanceMemory, "admit", admit := MagicMock(side_effect=AgentDenied("closed")))
     shop.statements, in_any_epoch = 0, []
     for name, use in operations.items():
@@ -640,13 +656,14 @@ async def test_the_checks_refuse_a_use_without_a_storage_too(shop, reason):
     memory, run = shop.agents.memory_service, await shop.synth_run()
     scope = (await memory.bind(actor=BOB, instance_id=shop.synth.id, execution=run.context[AGENT_EXECUTION_CONTEXT_KEY])).scope
 
-    async def epoch(session):
-        return (await session.get(AgentMemoryRow, shop.synth.id)).epoch
+    async def epoch(session, held):
+        assert held.row is await session.get(AgentMemoryRow, shop.synth.id)
+        return held.row.epoch
 
     async def admitted(write):
         """Asked for the row, and for the session of the same transaction."""
         answers = set()
-        for use in ({"operation": lambda row: row.epoch}, {"in_session": epoch}):
+        for use in ({"operation": lambda _session, held: held.row.epoch}, {"in_session": epoch}):
             try:
                 answers.add(await asyncio.to_thread(memory.admit, scope, write=write, **use))
             except AgentDenied:
@@ -673,21 +690,36 @@ async def test_the_checks_refuse_a_use_without_a_storage_too(shop, reason):
 @pytest.mark.asyncio
 @sqlite
 async def test_no_use_reads_or_leaves_a_fact_of_another_synth(shop):
-    """Each fact says whose it is. The row is looked at before a use and again after a write."""
+    """A fact belongs to the synth it is stored for, whatever it says of itself."""
+    await shop.synth_route("POST", "/facts", json={"content": "Toner is in the cellar"})
+    run = await shop.synth_run()
+    storage = await shop.agents.memory_service.bind(actor=BOB, instance_id=shop.synth.id, execution=run.context[AGENT_EXECUTION_CONTEXT_KEY])
+    async with shop.sf() as session, session.begin():
+        [mine] = await session.run_sync(lambda sync: sync.scalars(select(MemoryItemRow).where(MemoryItemRow.instance_id == shop.synth.id)).all())
+        same = {name: getattr(mine, name) for name in MemoryItemRow.__table__.columns.keys() if name not in ("n", "instance_id", "user_id", "text")}
+        session.add_all(MemoryItemRow(instance_id=synth, user_id=person, text="Not this synth's", **same) for synth, person in (("another", ""), (shop.synth.id, "bob"), ("", "bob")))
+
+    def contents():
+        return [fact["content"] for fact in storage.load("analyst")["facts"]]
+
+    assert await asyncio.to_thread(contents) == ["Toner is in the cellar"]
+    change = {"upserts": [{"id": "new", "content": "Paper is in the attic", "scope": {"instanceId": "another"}}]}
+    revision = (await asyncio.to_thread(storage.load, "analyst"))["revision"]
+    [stored] = (await asyncio.to_thread(storage.apply_changes, change, agent_name="analyst", expected_manifest_revision=revision))["upsertedFacts"]
+    assert stored["scope"] == {"instanceId": shop.synth.id} and await asyncio.to_thread(contents) == ["Toner is in the cellar", "Paper is in the attic"]
+    assert await asyncio.to_thread(storage.save, {"facts": []}, "analyst") and await asyncio.to_thread(contents) == []
+    async with shop.sf() as session:
+        assert len((await session.scalars(select(MemoryItemRow))).all()) == 3
+
+
+@pytest.mark.asyncio
+@sqlite
+async def test_a_row_that_no_release_writes_is_used_by_nobody(shop):
     await shop.synth_route("POST", "/facts", json={"content": "Toner is in the cellar"})
     memory, run = shop.agents.memory_service, await shop.synth_run()
     scope = (await memory.bind(actor=BOB, instance_id=shop.synth.id, execution=run.context[AGENT_EXECUTION_CONTEXT_KEY])).scope
-
-    def of_another(row):
-        row.document = {**row.document, "facts": [{**fact, "scope": {"instanceId": "another"}} for fact in row.document["facts"]]}
-
-    with pytest.raises(MemoryStorageCorruption):
-        await asyncio.to_thread(memory.admit, scope, write=True, operation=of_another)
-    [fact] = (await asyncio.to_thread(memory.admit, scope, write=False, operation=lambda row: row.document))["facts"]
-    assert fact["scope"] == {"instanceId": shop.synth.id}
-
     async with shop.sf() as session, session.begin():
-        of_another(await session.get(AgentMemoryRow, shop.synth.id))
+        (await session.get(AgentMemoryRow, shop.synth.id)).revision = -1
     operation, in_session = MagicMock(), AsyncMock()
     for use in ({"operation": operation}, {"in_session": in_session}):
         with pytest.raises(MemoryStorageCorruption):

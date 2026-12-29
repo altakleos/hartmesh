@@ -55,6 +55,8 @@ def offered(database, config, monkeypatch, *people):
 def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(released, tmp_path, monkeypatch, caplog):
     made, database = released
     had = database.columns()
+    # A synth's memory is stored in rows of its own since.
+    had["agent_instance_memory"].remove("document")
     before = database.contents(had)
     copy = made.copy(database)
     upgraded = made.copy(database)

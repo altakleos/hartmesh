@@ -23,6 +23,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from abc import abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
@@ -33,6 +34,7 @@ from types import ModuleType
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy.exc import SQLAlchemyError
 
 from deerflow.config.memory_config import get_memory_config
 
@@ -58,6 +60,13 @@ _manager_lock = threading.Lock()
 # rebuild only the judge when memory.prescreen / memory.signal_classification
 # changes. None = no manager built yet (or reset).
 _memory_judge_signature: str | None = None
+# A build that failed: when, with which settings, and the class of its error. For this long,
+# calls with the same settings raise an error of that class without trying: each attempt can
+# wait for a service's time limit, and attempts take turns on _manager_lock, so the waits of
+# callers would add up. A service that comes back is used at most this long after.
+# The error itself is not kept: its traceback holds what its caller had at hand.
+_BUILD_RETRY_SECONDS = 30.0
+_failed_build: tuple[float, tuple, type[Exception]] | None = None
 _instance_execution = ContextVar("memory_instance_execution", default=None)
 
 
@@ -208,6 +217,24 @@ class MemoryNotRemoved(MemoryManagerError):
     def __init__(self, names: Sequence[MemoryName]) -> None:
         self.names = tuple(names)
         super().__init__(f"Memory was not removed under {len(self.names)} name(s)")
+
+
+@dataclass(frozen=True)
+class MemoryItemAnswer:
+    """What a change of one item gives back, with how many items the memory has now and its revision.
+
+    ``item``: as whoever asks may see it; ``None`` if it was removed, or there was no room for it.
+    """
+
+    item: dict[str, Any] | None
+    total: int
+    revision: int
+
+
+def _answer(document: dict[str, Any], item_id: str | None) -> MemoryItemAnswer:
+    facts = document.get("facts") or []
+    item = None if item_id is None else next((fact for fact in facts if fact.get("id") == item_id), None)
+    return MemoryItemAnswer(item, len(facts), int(document.get("revision") or 0))
 
 
 class MemoryManager(BaseModel):
@@ -736,6 +763,75 @@ class MemoryManager(BaseModel):
     ) -> dict[str, Any]:
         """Update one fact by id (preserving omitted fields). Default: unsupported."""
         raise NotImplementedError(f"update_fact not supported by {type(self).__name__}")
+
+    # One item, without the whole memory in the answer. A backend that stores items one
+    # by one overrides these; any other does them with the operations above.
+    # ``message`` is the reply a tool's call stands in, for a backend that keeps it.
+    def add_item(
+        self,
+        content: str,
+        category: str = "context",
+        confidence: float = 0.5,
+        *,
+        message: str | None = None,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> MemoryItemAnswer:
+        """Add one item. Without room for it the answer has no item."""
+        document, item_id = self.create_fact(content, category, confidence, agent_name=agent_name, user_id=user_id)
+        return _answer(document, item_id)
+
+    def change_item(
+        self,
+        item_id: str,
+        content: str | None = None,
+        category: str | None = None,
+        confidence: float | None = None,
+        *,
+        revision: int | None = None,
+        message: str | None = None,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> MemoryItemAnswer:
+        """Change one item, only while it has this *revision* if one is given.
+
+        The answer can be another item: the one that had the new text already.
+        ``KeyError``: there is no such item. ``MemoryConflictError``: it has changed.
+        """
+        self._require_revision(item_id, revision, agent_name=agent_name, user_id=user_id)
+        return _answer(self.update_fact(item_id, content, category, confidence, agent_name=agent_name, user_id=user_id), item_id)
+
+    def remove_item(
+        self,
+        item_id: str,
+        *,
+        revision: int | None = None,
+        message: str | None = None,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> MemoryItemAnswer:
+        """Remove one item. Errors as in :meth:`change_item`."""
+        self._require_revision(item_id, revision, agent_name=agent_name, user_id=user_id)
+        return _answer(self.delete_fact(item_id, agent_name=agent_name, user_id=user_id), None)
+
+    def read_item(
+        self,
+        item_id: str,
+        *,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """One item as whoever this is bound for may see it; ``None`` if there is none."""
+        return _answer(self.get_memory(agent_name=agent_name, user_id=user_id), item_id).item
+
+    def _require_revision(self, item_id: str, revision: int | None, **scope: str | None) -> None:
+        if revision is None:
+            return
+        item = self.read_item(item_id, **scope)
+        if item is None:
+            raise KeyError(item_id)
+        if item.get("revision", revision) != revision:
+            raise MemoryConflictError("The item has changed")
 
     # B-class: no agent-side caller yet -- signatures only, for future scenarios.
     # Default no-op so callers can invoke unconditionally without gating. (The
@@ -1404,6 +1500,20 @@ def resolve_deermem_storage_path(backend_config: Mapping[str, Any]) -> str:
 
 
 # ── Singleton factory ─────────────────────────────────────────────────────
+def _ends_a_run(error: Exception) -> bool:
+    """Whether a run can fail for *error*. Such a failed build is not kept: it would fail every run that follows."""
+    return isinstance(error, OSError | SQLAlchemyError | MemoryManagerError)
+
+
+def _as_before(kind: type[Exception]) -> Exception:
+    """A new error for a build that failed a moment ago, of its class where that can be made from a text."""
+    text = "The memory backend could not be built a moment ago"
+    try:
+        return kind(text)
+    except Exception:  # noqa: BLE001 -- its class wants more than a text
+        return RuntimeError(f"{text} ({kind.__name__})")
+
+
 def _get_host_memory_manager() -> MemoryManager:
     """Return the singleton :class:`MemoryManager` for the active config.
 
@@ -1412,7 +1522,7 @@ def _get_host_memory_manager() -> MemoryManager:
     :func:`reset_memory_manager` to force re-resolution (tests / runtime
     backend switching).
     """
-    global _memory_manager, _memory_judge_signature
+    global _memory_manager, _memory_judge_signature, _failed_build
     if _memory_manager is not None:
         # The manager is built once; refresh only the judge so a hot-reloaded
         # memory.prescreen / memory.signal_classification takes effect (a mode
@@ -1436,6 +1546,11 @@ def _get_host_memory_manager() -> MemoryManager:
 
         cfg = get_memory_config()
         manager_class = cfg.manager_class
+        settings = (manager_class, cfg.mode, dict(cfg.backend_config or {}))
+        if _failed_build is not None:
+            failed_at, tried, kind = _failed_build
+            if tried == settings and time.monotonic() - failed_at < _BUILD_RETRY_SECONDS:
+                raise _as_before(kind)
         cls = _resolve_manager_class(manager_class)
         backend_config = dict(cfg.backend_config or {})
         backend_config["storage_path"] = resolve_deermem_storage_path(backend_config)
@@ -1451,7 +1566,13 @@ def _get_host_memory_manager() -> MemoryManager:
         host_hooks = _collect_host_hooks() | storage_hook(cfg)
         # ``mode`` mirrors host MemoryConfig.mode so the invariant validator
         # (mode=="tool" requires search) can fire on the factory path too.
-        _memory_manager = cls.from_config(backend_config, mode=cfg.mode, **host_hooks)
+        try:
+            _memory_manager = cls.from_config(backend_config, mode=cfg.mode, **host_hooks)
+        except Exception as error:
+            if not _ends_a_run(error):
+                _failed_build = (time.monotonic(), settings, type(error))
+            raise
+        _failed_build = None
         _memory_judge_signature = _judging_config_signature(cfg)
         logger.info("Memory manager resolved: %s (manager_class=%r)", cls.__name__, manager_class)
         return _memory_manager
@@ -1515,8 +1636,9 @@ def reset_memory_manager() -> None:
     The next :func:`get_memory_manager` call re-reads the config and re-scans
     backends. Use this in tests or when switching backends at runtime.
     """
-    global _memory_manager, _backends_cache, _memory_judge_signature
+    global _memory_manager, _backends_cache, _memory_judge_signature, _failed_build
     with _manager_lock:
+        _failed_build = None
         _memory_manager = None
         _backends_cache = None
         _memory_judge_signature = None

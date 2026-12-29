@@ -371,7 +371,7 @@ async def test_a_released_seat_deletes_private_synths_and_makes_shared_ones_owne
     private, waiting, theirs = await world.synth("private"), await world.synth("shared", world.peer), await world.synth("shared", world.owner, owner=world.peer)
     async with world.sf() as session, session.begin():
         for agent in (private, waiting):
-            session.add(AgentMemoryRow(instance_id=agent.id, epoch=1, document={}))
+            session.add(AgentMemoryRow(instance_id=agent.id, epoch=1))
             session.add(SynthLibraryEntryRow(instance_id=agent.id, path="note.txt", saved_by=world.owner, source_kind="upload"))
     await world.disable()
     document = await world.release()

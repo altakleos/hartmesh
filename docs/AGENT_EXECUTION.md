@@ -346,9 +346,10 @@ it. That removal reads no lease, so it rests on one Gateway per Docker daemon.
 
 ## Instance memory
 
-Default DeerMem instances keep facts and every summary field in the application
-database under stable instance identity. They start empty, including company
-instances; no creator-private summary or user/global bucket is read. Legacy
+Default DeerMem instances keep their facts in the application database under
+stable instance identity, one row for each fact (`memory_items`), and no summary.
+A change writes the rows of the facts that differ and the memory's own. They
+start empty, including company instances; no user/global bucket is read. Legacy
 chats keep their existing file-backed memory. General wiki/knowledge files still
 belong to Space and keep their ordinary Storage Spaces behavior. SQL platform
 memory checks Space audience/lifecycle through READ admission; it does not claim
@@ -363,9 +364,11 @@ Conversation-derived memories are shared instance data for everyone with access.
 Memory execution also requires compatible conversation and writable Space readers.
 References and branches check destination readers against source readers.
 
-Facts and summaries use DeerMem's existing extraction, safety filters, capacity
-policy and lexical/relevance ranking. Derived access/eviction metadata stays in
-SQL; instance data/retrieval uses no private file/index fallback. Normal
+Facts use DeerMem's existing extraction, safety filters, capacity
+policy and lexical/relevance ranking. When a fact was last used stands in its row.
+With `fact_eviction_policy: hybrid-v1` or its shadow mode, a use is
+noted behind the reader, who does not wait; a note can be lost. The ids of
+facts dropped at the limit stay with the memory's row. Instance data/retrieval uses no private file/index fallback. Normal
 host singleton initialization for legacy memory remains unchanged. Instance search currently uses
 bounded lexical/relevance ranking, rather than a disk FTS5 index. Remote backends,
 custom storage providers and custom retrieval factories have no qualified instance
@@ -374,9 +377,8 @@ of those backends is unchanged.
 
 `GET /api/agent-instances/{id}/memory` and `/memory/export` return the admitted
 document. `/memory/facts` supports POST and PATCH/DELETE by fact ID. DELETE
-`/memory` clears facts and summaries, and what was said before is not learned
-again from any conversation. DELETE `/memory/profile` empties the
-summaries an earlier assistant kept and keeps the facts. POST `/memory/import`
+`/memory` clears the facts, and no conversation brings back what was
+said until then. POST `/memory/import`
 accepts an explicit `document` replacement; if it changes the memory, what was
 said before it is not learned afterwards. Only the owner calls these routes:
 a person with access who is not the owner gets `not-owner`, a synth without an
@@ -388,12 +390,20 @@ and cap facts and bring no summaries and no thread ids. Every run of the synth
 uses the one memory, whoever sends, without any summary; the step that writes it
 is given the synth's instructions and labels each turn with its sender's name.
 
+The upgrade to `0105_synth_memories_in_rows` moves the facts of every synth into
+rows and removes the summaries for good. A document or a fact that cannot be read
+is left out; the log names the synth and no text. Stop every older Gateway first:
+one that still runs can no longer read or store a synth's memory, and leaves its
+facts in the database when it deletes the synth or its owner's account. A downgrade
+is refused while any synth has a fact.
+
 Clear/import advance a SQL epoch in the same commit. Queued jobs retain their
 original epoch across reload/CAS retries; generation, current grants, Space and
 conversation incarnation are rechecked before commit. Extraction holds no SQL
 locks during model calls. Shutdown drains the bounded queues while the original
 host loop is live and retires scopes that exceed its shared flush budget.
-Documents are limited to 4 MiB, 10,000 facts and 64 KiB per fact/summary.
+An import is limited to 4 MiB, a fact's text to 64 KiB and its other details to
+another 64 KiB; an export can be larger than an import may be.
 
 Migration `0036_agent_instance_memory` adds `agent_instance_memory` for the
 instance document/epoch and `agent_protected_contexts` for durable Inspect-required

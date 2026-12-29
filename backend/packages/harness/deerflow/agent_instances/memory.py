@@ -7,14 +7,15 @@ This is not a Home filesystem writer. Resource READ admission checks the
 current audience and lifecycle; native Home writes keep their existing fence.
 Model calls occur between transactions. Queued storage objects retain their
 original epoch even when the updater reloads after a revision conflict.
+
+Each fact is a row of ``persistence/memory_items.py``, whose functions run in the
+admitted transaction. A synth keeps no summary: none is stored, whoever sends one.
 """
 
 import asyncio
 import atexit
 import contextvars
-import copy
 import json
-import math
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -31,29 +32,25 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
-from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
-    MemoryFactRevisionConflict,
-    MemoryManifestRevisionConflict,
-    MemoryStorage,
-    MemoryStorageCorruption,
-    _normalize_fact,
-    create_empty_memory,
-    handed_over_at,
-    normalize_memory_data,
-    utc_now_iso_z,
-)
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage, MemoryStorageCorruption, handed_over_at, normalize_memory_data
 from deerflow.agents.memory.removals import class_takes_names, takes_names
+from deerflow.persistence import memory_items, memory_uses
 from deerflow.persistence.agent_instances import memory_marks
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.memory_clearings import Clearing
+from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_owner, for_run, known_origin
+from deerflow.persistence.memory_items import MemoryItemRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
 from deerflow.utils.file_io import FileWorkerCannotWait, await_drained, refuse_file_worker
 
-MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
-MAX_FACT_BYTES = 64 * 1024
-MAX_FACTS = 10000
+MAX_IMPORT_BYTES = 4 * 1024 * 1024
+MAX_EPOCH = 2**31 - 1
 MAX_MARK_CHARS = 1024  # a message's id, which its sender can choose
+# How long the thread that notes uses waits for one of them.
+_USE_NOTED_WITHIN = 60
+# How many facts of one change the host's loop works on before it serves others.
+_AT_ONCE = 200
 _replacement = ContextVar("instance_memory_replacement", default=None)
 
 # The owner's routes wait here for the host's loop. To answer, the loop can need
@@ -71,50 +68,48 @@ async def run_memory_call(func, /, *args, **kwargs):
     return await asyncio.get_running_loop().run_in_executor(_MEMORY_CALLS, contextvars.copy_context().run, call)
 
 
-def _document(value, instance_id, *, incoming=False):
-    """Validate canonical persisted data, including scope, without repairing it."""
+def _held(session, instance_id, *, write):
+    """The memory's row, made with its first use. A write locks it; before a read the synth's own row is held, which every use takes."""
+    memory = memory_items.of_bot(instance_id)
     try:
-        if not isinstance(value, dict) or len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_DOCUMENT_BYTES:
-            raise ValueError("document size")
-        if type(value.get("revision")) is not int or value["revision"] < 0:
-            raise ValueError("revision")
-        facts = value.get("facts")
-        if not isinstance(facts, list) or len(facts) > MAX_FACTS:
-            raise ValueError("facts")
-        ids = set()
-        for fact in facts:
-            if not isinstance(fact, dict) or fact.get("scope") != {"instanceId": instance_id} or type(fact.get("revision")) is not int or fact["revision"] < 1:
-                raise ValueError("fact scope or revision")
-            if not isinstance(fact.get("content"), str) or not fact["content"].strip() or len(fact["content"].encode("utf-8")) > MAX_FACT_BYTES or fact["id"] in ids:
-                raise ValueError("fact content or identity")
-            _normalize_fact(fact, scope={"instanceId": instance_id})
-            ids.add(fact["id"])
-        for section in ("user", "history"):
-            if not isinstance(value.get(section), dict):
-                raise ValueError("summaries")
-            for entry in value[section].values():
-                if not isinstance(entry, dict) or not isinstance(entry.get("summary"), str) or len(entry["summary"].encode("utf-8")) > MAX_FACT_BYTES:
-                    raise ValueError("summary")
-        metadata = value.get("_meta", {})
-        if not isinstance(metadata, dict) or not isinstance(metadata.get("usage", {}), dict) or not isinstance(metadata.get("evictions", []), list):
-            raise ValueError("memory metadata")
-        for key, entry in metadata.get("usage", {}).items():
-            if (
-                key not in ids
-                or not isinstance(entry, dict)
-                or type(entry.get("accessCount")) is not int
-                or entry["accessCount"] < 0
-                or not isinstance(entry.get("accessHeat"), (int, float))
-                or not math.isfinite(entry["accessHeat"])
-                or entry["accessHeat"] < 0
-                or not isinstance(entry.get("lastAccessedAt"), str)
-            ):
-                raise ValueError("memory access metadata")
-        return copy.deepcopy(value)
-    except (ValueError, KeyError, TypeError, OverflowError) as exc:
-        if incoming:
-            raise ValueError("Invalid or oversized instance memory document") from exc
-        raise MemoryStorageCorruption("Invalid instance memory document") from exc
+        row = memory_items.lock(session, memory).row if write else session.get(AgentMemoryRow, instance_id)
+    except LookupError:
+        row = None
+    if row is None:
+        row = AgentMemoryRow(instance_id=instance_id, epoch=1)
+        session.add(row)
+        session.flush()
+    return memory_items.Held(memory, row)
+
+
+def _parts(change_set):
+    """A large change set as several of at most ``_AT_ONCE`` facts, so that the host's loop can do something else in between."""
+    upserts, deletes = change_set.get("upserts") or [], change_set.get("deletes") or []
+    if not isinstance(upserts, list) or not isinstance(deletes, list) or len(upserts) + len(deletes) <= _AT_ONCE:
+        return [change_set]
+    # No part sees that another one names the same fact.
+    ids = [str(fact["id"]) for fact in upserts if isinstance(fact, dict) and fact.get("id")] + [str(id_) for id_ in deletes]
+    if len(set(ids)) < len(ids):
+        raise ValueError("Two changes to one fact")
+    return [
+        {**change_set, "upserts": [], "deletes": [], name: facts[start : start + _AT_ONCE]}
+        # What goes makes room first, as in one change set.
+        for name, facts in (("deletes", deletes), ("upserts", upserts))
+        for start in range(0, len(facts), _AT_ONCE)
+    ]
+
+
+def _start_anew(row):
+    """What the memory held is replaced: whatever still waits to be saved was bound to an earlier epoch and is refused."""
+    if row.epoch >= MAX_EPOCH:
+        raise AgentDenied("Memory epoch is exhausted")
+    row.epoch += 1
+    row.dropped = None
+
+
+def _forget_what_was_said(row):
+    now = datetime.now(UTC)
+    row.cleared_at = max(row.cleared_at or now, now)
 
 
 @dataclass(frozen=True)
@@ -153,12 +148,12 @@ class InstanceMemory:
         async with self.agents._sf() as session:
             definition = await self.agents._stored_definition(session, view.definition_revision)
         scope = MemoryScope(actor, identity, home.generation, 0, asyncio.get_running_loop(), definition.config["name"].lower(), execution, management_write)
-        async with self._admitted(scope, write=False, check_epoch=False) as (_session, row):
-            scope = replace(scope, epoch=row.epoch, cleared_at=row.cleared_at)
+        async with self._admitted(scope, write=False, check_epoch=False) as (_session, held):
+            scope = replace(scope, epoch=held.row.epoch, cleared_at=held.row.cleared_at)
         return SqlMemoryStorage(self, scope)
 
     @asynccontextmanager
-    async def _admitted(self, scope, *, write, check_epoch=True):
+    async def _admitted(self, scope, *, write, check_epoch=True, accounts=()):
         from deerflow.config.agents_config import AgentConfig
 
         agents = self.agents
@@ -172,6 +167,8 @@ class InstanceMemory:
                     binding = await session.get(AgentConversationRow, scope.execution.thread_id)
                     if thread is None or thread.incarnation != scope.execution.thread_incarnation or binding is None or binding.instance_id != scope.instance.id:
                         raise AgentDenied("Memory conversation authority changed")
+                # Whoever is written into an item is held here: an account comes before the synth.
+                people = await session.run_sync(memory_items.hold_accounts, accounts) if accounts else {}
                 instance = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == scope.instance.id).with_for_update())).scalar_one_or_none()
                 held = await agent_access.access(session, scope.instance.id, scope.actor.subject_id)
                 try:
@@ -193,25 +190,24 @@ class InstanceMemory:
                         raise AgentDenied("Instance memory is disabled by its definition")
                 elif write and (not scope.management_write or identity.status != "active"):
                     raise AgentDenied("Instance memory mutation requires active management admission")
-                row = await session.get(AgentMemoryRow, identity.id)
-                if row is None:
-                    row = AgentMemoryRow(instance_id=identity.id, epoch=1, document=create_empty_memory())
-                    session.add(row)
-                    await session.flush()
-                if type(row.epoch) is not int or not 1 <= row.epoch <= 2**31 - 1:
-                    raise MemoryStorageCorruption("Invalid instance memory epoch")
-                _document(row.document, identity.id)
-                if write and check_epoch and row.epoch != scope.epoch:
+                memory = await session.run_sync(_held, identity.id, write=write)
+                if memory.row.revision < 0:
+                    raise MemoryStorageCorruption("Invalid instance memory revision")
+                if write and check_epoch and memory.row.epoch != scope.epoch:
                     raise AgentDenied("Queued memory belongs to a retired epoch")
-                yield session, row
+                yield session, memory._replace(people=people)
         except SpaceDenied:
             raise AgentDenied("Instance memory Home audience is unavailable") from None
 
-    def admit(self, scope, *, write, operation=None, in_session=None, check_epoch=True):
+    def admit(self, scope, *, write, operation=None, in_session=None, check_epoch=True, accounts=()):
         """Every check before one use of a bound memory, whoever keeps it, and all of them. Called off-loop.
 
-        In the admitted transaction, run ``operation`` on the memory's row or await ``in_session``.
-        A write needs the epoch it was bound to; only ``clear_all`` may pass a false ``check_epoch``.
+        In the admitted transaction, run ``operation`` on the plain session and the memory, or
+        await ``in_session`` with the same two. Either runs on the host's loop, which serves everybody:
+        what takes long for a large memory is done before or after, on the caller's thread, or in parts.
+        A write needs the epoch it was bound to; only ``clear_all`` may
+        pass a false ``check_epoch``. *accounts*: the ids of whom this use may write into an
+        item; they are held for the transaction, and those that still exist are the memory's ``people``.
         """
         if scope.execution is not None:
             from deerflow.config.memory_config import get_memory_config
@@ -220,18 +216,29 @@ class InstanceMemory:
                 raise AgentDenied("Instance memory is disabled")
 
         async def run():
-            async with self._admitted(scope, write=write, check_epoch=check_epoch) as (session, row):
+            async with self._admitted(scope, write=write, check_epoch=check_epoch, accounts=accounts) as (session, memory):
                 if in_session is not None:
-                    return await in_session(session)
-                result = operation(row)
-                if write:
-                    _document(row.document, scope.instance.id)
-                return copy.deepcopy(result)
+                    return await in_session(session, memory)
+                return await session.run_sync(operation, memory)
 
         async def owned():
             return await await_drained(run())
 
         return _bridge(scope.owner_loop, owned())
+
+    def note_use(self, scope, fact_ids, at):
+        """Count a use of these facts, on the thread of ``memory_uses``. Their reader was admitted, and nothing but the time changes."""
+
+        async def note():
+            async with self.agents._sf() as session, session.begin():
+                await session.run_sync(memory_items.count_use, memory_items.of_bot(scope.instance.id), fact_ids, at=at, always=True)
+
+        async def owned():
+            await await_drained(note())
+
+        if self._closed or not scope.owner_loop.is_running():
+            return
+        asyncio.run_coroutine_threadsafe(owned(), scope.owner_loop).result(_USE_NOTED_WITHIN)
 
     def manager(self, execution, base):
         """Called off-loop. Keep a bounded set of independent run-bound queues.
@@ -334,6 +341,7 @@ def _bridge(loop, coroutine):
 
 class SqlMemoryStorage(MemoryStorage):
     isolated_summaries = True
+    keeps_items = True
 
     def __init__(self, service, scope):
         self.service, self.scope = service, scope
@@ -347,11 +355,64 @@ class SqlMemoryStorage(MemoryStorage):
         if user_id not in (None, self.scope.actor.subject_id) or agent_name not in (None, self.scope.agent_name):
             raise AgentDenied("Memory arguments cannot change the admitted instance scope")
 
-    def _call(self, *, write, operation=None, in_session=None, check_epoch=True):
-        return self.service.admit(self.scope, write=write, operation=operation, in_session=in_session, check_epoch=check_epoch)
+    def _call(self, *, write, operation=None, in_session=None, check_epoch=True, accounts=()):
+        return self.service.admit(self.scope, write=write, operation=operation, in_session=in_session, check_epoch=check_epoch, accounts=accounts)
+
+    # ── For whom it is bound ─────────────────────────────────────────────
+    # A run has an execution. Without one it is the owner, on the page, who types what is added.
+    def as_shown(self, item):
+        """An item as ``load`` gives it, or with the host's fields for the owner, with what this reader may see of it."""
+        return for_run(item) if self.scope.execution is not None else for_owner(item if "origin" in item else {**item, "origin": known_origin(item)})
+
+    def shown(self, agent_name=None, *, user_id=None):
+        """The whole memory as this reader may see it."""
+        document, items = self._read(agent_name, user_id, whole=self.scope.execution is None)
+        return {**document, "facts": [self.as_shown(item) for item in items]}
+
+    # ── One item ─────────────────────────────────────────────────────────
+    def _act(self, operation, *args, message=None, **more):
+        """Do one thing with one item now; the outcome, the item as this reader may see it, how many there are and the revision."""
+        execution, actor = self.scope.execution, self.scope.actor.subject_id
+        accounts = (actor,) if execution is None else ()
+
+        def act(session, held):
+            # Now that it is its turn: of two at once the later one has the later time.
+            at = datetime.now(UTC).isoformat()
+            origin = Origin(HAND, at, by_id=actor) if execution is None else Origin(REPLY, at, thread=execution.thread_id, message=message)
+            done = operation(session, held, *args, origin=origin, **more)
+            item = memory_items.read_items(session, held.memory, {done.id}, whole=True) if done.id else []
+            return done.outcome, item, memory_items.count_items(session, held.memory), held.row.revision
+
+        outcome, item, total, revision = self._call(write=True, operation=act, accounts=accounts)
+        return outcome, self.as_shown(item[0]) if item else None, total, revision
+
+    def add_item(self, content, category, confidence, *, message=None, agent_name=None, user_id=None):
+        self._scope_args(agent_name, user_id)
+        room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
+        outcome, *answer = self._act(memory_items.add_item, content, category=category, confidence=confidence, scope=self._items_scope, message=message, **room)
+        if outcome == memory_items.THERE and self.scope.execution is not None:
+            raise ValueError("Duplicate fact")
+        return answer
+
+    def change_item(self, item_id, content, category, confidence, *, revision=None, message=None, agent_name=None, user_id=None):
+        self._scope_args(agent_name, user_id)
+        return self._act(memory_items.change_item, item_id, content=content, category=category, confidence=confidence, revision=revision, scope=self._items_scope, message=message)[1:]
+
+    def remove_item(self, item_id, *, revision=None, message=None, agent_name=None, user_id=None):
+        self._scope_args(agent_name, user_id)
+        return self._act(memory_items.remove_item, item_id, revision=revision, message=message)[1:]
+
+    def read_item(self, item_id, *, agent_name=None, user_id=None):
+        self._scope_args(agent_name, user_id)
+        found = self._call(write=False, operation=lambda session, held: memory_items.read_items(session, held.memory, memory_items.findable(item_id), whole=True))
+        return self.as_shown(found[0]) if found else None
+
+    @property
+    def _items_scope(self):
+        return {"instanceId": self.scope.instance.id}
 
     def before_extraction(self, user_id=None):
-        self._call(write=True, operation=lambda _row: None)
+        self._call(write=True, operation=lambda _session, _memory: None)
 
     def _learns_from(self, thread_id):
         # Only the admission of a run holds its conversation, so that no place is kept of a deleted one.
@@ -361,7 +422,7 @@ class SqlMemoryStorage(MemoryStorage):
         self._scope_args(agent_name, user_id)
         if not self._learns_from(thread_id):
             return None
-        return self._call(write=False, in_session=lambda session: memory_marks.read_mark(session, self.scope.instance.id, thread_id))
+        return self._call(write=False, in_session=lambda session, _memory: memory_marks.read_mark(session, self.scope.instance.id, thread_id))
 
     def set_extraction_watermark(self, thread_id, watermark, *, agent_name, user_id=None):
         """Keep the place learned up to, unless a later hand-over has set one. Clearing leaves it."""
@@ -370,88 +431,81 @@ class SqlMemoryStorage(MemoryStorage):
             return
         mark, handed_at = list(watermark), handed_over_at.get() or datetime.now(UTC)
 
-        async def keep(session):
+        async def keep(session, _memory):
             await memory_marks.keep_mark(session, self.scope.instance.id, thread_id, mark, handed_at)
             if self._config.watermark_max_keys > 0:
                 await memory_marks.drop_oldest_marks(session, self.scope.instance.id, self._config.watermark_max_keys)
 
         self._call(write=True, in_session=keep)
 
-    def load(self, agent_name=None, *, user_id=None):
+    def _read(self, agent_name, user_id, *, whole):
         self._scope_args(agent_name, user_id)
-        document = self._call(write=False, operation=lambda row: row.document)
-        document.pop("_meta", None)
-        if agent_name is None:
-            document["facts"] = []
-        return document
+
+        def read(session, held):
+            rows = memory_items.read_rows(session, held.memory, whole=whole) if agent_name is not None else []
+            return memory_items.document_without_items(held.row), rows
+
+        document, rows = self._call(write=False, operation=read)
+        return document, memory_items.items_of(rows, whole=whole)
+
+    def load(self, agent_name=None, *, user_id=None):
+        # An import answers with what it reads at its end, and its owner sees the host's fields too.
+        document, items = self._read(agent_name, user_id, whole=_replacement.get() is self)
+        return {**document, "facts": items}
 
     def reload(self, agent_name=None, *, user_id=None):
         return self.load(agent_name, user_id=user_id)
 
     def apply_changes(self, change_set, *, agent_name=None, user_id=None, expected_manifest_revision=None, allow_manifest_rebase=False):
+        """Store the facts that differ and return what was applied, as the storage in files does. Summaries are not stored."""
         self._scope_args(agent_name, user_id)
-        changes = copy.deepcopy(change_set)
+        if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
+            raise ValueError("Invalid fact changes")
+        importing, parts = _replacement.get() is self, _parts(change_set)
+        importer = self.scope.actor.subject_id
+        imported = Origin(IMPORT, datetime.now(UTC).isoformat(), by_id=importer) if importing else None
 
-        def apply(row):
-            document = copy.deepcopy(row.document)
-            upserts, deletes = changes.get("upserts", []), changes.get("deletes", [])
-            summaries = changes.get("summaries")
-            if not isinstance(upserts, list) or not isinstance(deletes, list) or (upserts or deletes) and agent_name is None:
-                raise ValueError("Invalid fact changes")
-            if expected_manifest_revision is None or type(expected_manifest_revision) is not int:
-                raise ValueError("A memory document revision is required")
-            if document["revision"] != expected_manifest_revision and not (allow_manifest_rebase and summaries is None and (upserts or deletes)):
-                raise MemoryManifestRevisionConflict("Instance memory revision changed")
-            facts = {f["id"]: f for f in document["facts"]}
-            for key in deletes:
-                expected = changes.get("deleteRevisions", {}).get(key)
-                if key not in facts or type(expected) is not int or facts[key]["revision"] != expected:
-                    raise MemoryFactRevisionConflict("Fact deletion revision changed")
-                del facts[key]
-            for value in upserts:
-                incoming = copy.deepcopy(value)
-                key = incoming.get("id")
-                expected = changes.get("upsertRevisions", {}).get(key)
-                existing = facts.get(key)
-                if (existing is None) != (expected is None) or existing is not None and existing["revision"] != expected:
-                    raise MemoryFactRevisionConflict("Fact update revision changed")
-                incoming["revision"] = expected or 1
-                facts[key] = _normalize_fact(incoming, scope={"instanceId": self.scope.instance.id}, existing=existing)
-            document["facts"] = list(facts.values())
-            metadata = document.get("_meta", {})
-            metadata["usage"] = {key: entry for key, entry in metadata.get("usage", {}).items() if key in facts}
-            document["_meta"] = metadata
-            if summaries is not None:
-                document.update({key: copy.deepcopy(summaries[key]) for key in ("user", "history") if key in summaries})
-            replaced = any(document[key] != row.document[key] for key in ("facts", "user", "history"))
-            document["revision"] += 1
-            document["lastUpdated"] = utc_now_iso_z()
-            if _replacement.get() is self:
-                if not self.scope.management_write or row.epoch >= 2**31 - 1:
-                    raise AgentDenied("Memory replacement requires current management admission")
-                row.epoch += 1
-                if replaced:
-                    now = datetime.now(UTC)
-                    row.cleared_at = max(row.cleared_at or now, now)
-                document["_meta"] = {}
-            row.document = _document(document, self.scope.instance.id, incoming=True)
-            return document
+        async def apply(session, held):
+            if importing and not self.scope.management_write:
+                raise AgentDenied("Memory replacement requires current management admission")
+            row, before, stored = held.row, held.row.revision, []
+            expected = expected_manifest_revision
+            for part in parts:
+                stored += await session.run_sync(
+                    memory_items.apply_changes,
+                    held,
+                    part,
+                    scope=self._items_scope,
+                    expected_revision=expected,
+                    rebase=allow_manifest_rebase,
+                    # Only a file says which facts its owner typed. Any other caller sends facts as it read them.
+                    take_by_hand=importing,
+                    imported=imported,
+                )
+                expected = row.revision
+            # One change, however many parts it had.
+            row.revision = min(row.revision, before + 1)
+            if importing:
+                _start_anew(row)
+                if row.revision != before:
+                    _forget_what_was_said(row)
+            state = memory_items.document_without_items(row)
+            return {"complete": False, **{key: state[key] for key in ("version", "revision", "lastUpdated")}, "upsertedFacts": stored, "deletedFactIds": list(change_set.get("deletes") or [])}
 
-        return self._call(write=True, operation=apply)
+        return self._call(write=True, in_session=apply, accounts=(importer,) if importing else ())
 
     def save(self, memory_data, agent_name=None, *, user_id=None, expected_revision=None):
         current = self.load(agent_name, user_id=user_id)
         if expected_revision is None:
             expected_revision = current["revision"]
-        facts = current["facts"]
-        incoming = normalize_memory_data(memory_data)
+        incoming = normalize_memory_data(memory_data)["facts"]
+        there, kept = {fact["id"]: fact["revision"] for fact in current["facts"]}, {fact["id"] for fact in incoming}
         self.apply_changes(
             {
-                "upserts": incoming["facts"],
-                "upsertRevisions": {f["id"]: next((old["revision"] for old in facts if old["id"] == f["id"]), None) for f in incoming["facts"]},
-                "deletes": [f["id"] for f in facts if f["id"] not in {n["id"] for n in incoming["facts"]}],
-                "deleteRevisions": {f["id"]: f["revision"] for f in facts},
-                "summaries": {key: incoming[key] for key in ("user", "history")},
+                "upserts": incoming,
+                "upsertRevisions": {id_: there.get(id_) for id_ in kept},
+                "deletes": [id_ for id_ in there if id_ not in kept],
+                "deleteRevisions": there,
             },
             agent_name=agent_name,
             user_id=user_id,
@@ -460,49 +514,21 @@ class SqlMemoryStorage(MemoryStorage):
         return True
 
     def clear_all(self, *, user_id=None):
-        """Record the clearing, then empty the memory: the record stays if the second step fails.
+        """Empty the memory and record when, with a new epoch, in one transaction.
 
-        Neither step asks for the epoch it was bound to: of two clearings that overlap, both succeed.
+        It does not ask for the epoch it was bound to: of two clearings that overlap, both succeed.
         """
         self._scope_args(None, user_id)
 
-        def record(row):
-            if row.epoch >= 2**31 - 1:
-                raise AgentDenied("Memory epoch is exhausted")
-            now = datetime.now(UTC)
-            row.cleared_at = max(row.cleared_at or now, now)
-            # With the record, so that no save from before it can store.
-            row.epoch += 1
-            return row.epoch, row.cleared_at, row.document["revision"]
+        def clear(session, held):
+            _start_anew(held.row)
+            _forget_what_was_said(held.row)
+            memory_items.clear(session, held)
+            return memory_items.document_without_items(held.row), held.row.epoch, held.row.cleared_at
 
-        epoch, cleared_at, revision = self._call(write=True, operation=record, check_epoch=False)
+        document, epoch, cleared_at = self._call(write=True, operation=clear, check_epoch=False)
         self.scope = replace(self.scope, epoch=epoch, cleared_at=cleared_at)
-
-        def clear(row):
-            # Another clearing or an import came between the two steps and has replaced the
-            # document, or a clearing has only recorded itself and will.
-            if row.epoch != epoch and row.document["revision"] != revision:
-                return row.document
-            document = create_empty_memory()
-            document["revision"] = row.document["revision"] + 1
-            row.document = document
-            return document
-
-        return self._call(write=True, operation=clear, check_epoch=False)
-
-    def clear_summaries(self):
-        """Empty the summaries an earlier assistant kept of its owner and keep every fact. Only the owner's own routes call it."""
-
-        def clear(row):
-            document = copy.deepcopy(row.document)
-            empty = create_empty_memory()
-            document["user"], document["history"] = empty["user"], empty["history"]
-            document["revision"] += 1
-            document["lastUpdated"] = utc_now_iso_z()
-            row.document = _document(document, self.scope.instance.id, incoming=True)
-            return document
-
-        return self._call(write=True, operation=clear)
+        return document
 
     def replace_from_import(self, memory_data, *, agent_name, user_id, updater):
         """Validate/cap through the existing updater, then retire older jobs.
@@ -510,7 +536,7 @@ class SqlMemoryStorage(MemoryStorage):
         An import brings facts and nothing else: no summary of anyone, and no conversation a fact was learned in.
         The thread ids of an export (or of anybody's document) are not kept; what the owner imports is the owner's.
         """
-        if len(json.dumps(memory_data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_DOCUMENT_BYTES:
+        if len(json.dumps(memory_data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_IMPORT_BYTES:
             raise ValueError("The instance memory import exceeds 4 MiB")
         if isinstance(memory_data, dict):
             facts = memory_data.get("facts")
@@ -522,78 +548,33 @@ class SqlMemoryStorage(MemoryStorage):
             }
         token = _replacement.set(self)
         try:
-            return updater.import_memory_data(memory_data, agent_name=agent_name, user_id=user_id, replace_shared_summaries=True)
+            document = updater.import_memory_data(memory_data, agent_name=agent_name, user_id=user_id, replace_shared_summaries=True)
         finally:
             _replacement.reset(token)
+        return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
 
     def get_fact_usage(self, *, agent_name, user_id=None):
+        """When each fact was last used, as one use: a row keeps the time and no count."""
         self._scope_args(agent_name, user_id)
-        return self._call(write=False, operation=lambda row: row.document.get("_meta", {}).get("usage", {}))
+
+        def read(session, held):
+            return session.execute(select(MemoryItemRow.id, MemoryItemRow.used_at).where(memory_items.where(held.memory))).all()
+
+        return {id_: {"accessCount": 1, "accessHeat": 1.0, "lastAccessedAt": used_at.isoformat()} for id_, used_at in self._call(write=False, operation=read)}
 
     def record_fact_accesses(self, fact_ids, *, agent_name, user_id=None, accessed_at=None):
+        """Handed to a thread of its own, so that whoever found the facts does not wait."""
         self._scope_args(agent_name, user_id)
-
-        def record(row):
-            document = copy.deepcopy(row.document)
-            metadata = document.setdefault("_meta", {})
-            usage = metadata.setdefault("usage", {})
-            existing = {f["id"] for f in document["facts"]}
-            now = accessed_at or datetime.now(UTC)
-            for key in set(fact_ids) & existing:
-                previous = usage.get(key, {})
-                count = previous.get("accessCount", 0)
-                heat = float(previous.get("accessHeat", 0))
-                try:
-                    last = datetime.fromisoformat(previous["lastAccessedAt"].replace("Z", "+00:00"))
-                    elapsed = max(0, (now.astimezone(UTC) - last.astimezone(UTC)).total_seconds() / 86400)
-                    heat *= 2 ** (-elapsed / self._config.eviction_access_half_life_days)
-                except (KeyError, ValueError, TypeError):
-                    heat = 0
-                usage[key] = {"accessCount": count + 1, "accessHeat": heat + 1, "lastAccessedAt": now.isoformat()}
-            row.document = document
-
-        self._call(write=True, operation=record)
+        memory_uses.NOTES.put(partial(self.service.note_use, self.scope, frozenset(fact_ids), accessed_at or datetime.now(UTC)))
 
     def record_capacity_eviction(self, decision, *, max_facts, agent_name, user_id=None, occurred_at=None, shadow_decision=None):
+        """Note the ids of what was dropped, as ``memory_items.make_room`` does."""
         self._scope_args(agent_name, user_id)
-        if not decision.evicted or self._config.eviction_audit_max_entries == 0:
+        most = min(memory_items.NOTES_OF_DROPPED, self._config.eviction_audit_max_entries)
+        if not decision.evicted or most == 0:
             return
-
-        def record(row):
-            document = copy.deepcopy(row.document)
-            metadata = document.setdefault("_meta", {})
-            events = metadata.setdefault("evictions", [])
-            event = {
-                "occurredAt": utc_now_iso_z(),
-                "reason": "capacity",
-                "maxFacts": max_facts,
-                "policyVersion": decision.policy,
-                "reservedCorrectionSlots": decision.reserved_correction_slots,
-                "evicted": [{"factId": item.fact_id, "category": item.category, "score": item.score, "components": copy.deepcopy(item.components)} for item in decision.evicted],
-            }
-            if shadow_decision is not None:
-                shadow_ids = {item.fact_id for item in shadow_decision.evicted}
-                event["shadow"] = {"policyVersion": shadow_decision.policy, "wouldEvict": sorted(shadow_ids), "disagrees": {item.fact_id for item in decision.evicted} != shadow_ids}
-            events.append(event)
-            metadata["evictions"] = events[-min(10000, self._config.eviction_audit_max_entries) :]
-            existing = {f["id"] for f in document["facts"]}
-            metadata["usage"] = {k: v for k, v in metadata.get("usage", {}).items() if k in existing}
-            row.document = document
-
-        self._call(write=True, operation=record)
-
-    def clear_fact_metadata(self, *, agent_name, user_id=None, fact_ids=None):
-        self._scope_args(agent_name, user_id)
-
-        def clear(row):
-            document = copy.deepcopy(row.document)
-            metadata = document.get("_meta", {})
-            existing = {f["id"] for f in document["facts"]}
-            metadata["usage"] = {k: v for k, v in metadata.get("usage", {}).items() if k in existing and fact_ids is not None and k not in fact_ids}
-            document["_meta"] = metadata
-            row.document = document
-
-        self._call(write=True, operation=clear)
+        ids = [item.fact_id for item in decision.evicted]
+        self._call(write=True, operation=lambda _session, held: memory_items.note_dropped(held, ids, max_facts, most=most))
 
 
 def instance_memory_service(agents):

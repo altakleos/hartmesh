@@ -16,6 +16,7 @@ Nobody's memory is here yet: ``kept_in_database`` says where people's memories a
 from __future__ import annotations
 
 import functools
+import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -40,6 +41,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
 )
 from deerflow.agents.memory.clearings import not_older
 from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close_pool, pool_of
+from deerflow.agents.memory.manager import MemoryManagerError
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items
@@ -47,6 +49,8 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, read_now
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
 from deerflow.persistence.user.model import UserRow
+
+logger = logging.getLogger(__name__)
 
 # Not before what lies in files is moved here.
 PEOPLE_MOVED = False
@@ -77,7 +81,21 @@ def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
     database = get_app_config().database
     if not kept_in_database(memory, database):
         return {}
-    return {"make_storage": lambda config: DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url))}
+    return {"make_storage": lambda config: _storage_at(database.app_sync_sqlalchemy_url, config)}
+
+
+def _storage_at(url: str, config: Any) -> MemoryStorage:
+    """The storage in this database. Nothing is asked of it yet, but its address or driver can be unusable.
+
+    A run would end with a database's own error here. With this one it goes on without
+    a memory, unless its settings say that it must have one.
+    """
+    try:
+        return DatabaseMemoryStorage(config, pool_of(url))
+    except Exception as error:  # noqa: BLE001 -- whatever it is, it can hold the address and its password
+        failed = type(error).__name__
+    logger.warning("The database of people's memories cannot be used (%s)", failed)
+    raise MemoryManagerError("The database of people's memories cannot be used")
 
 
 # --- who may ---------------------------------------------------------------------------------

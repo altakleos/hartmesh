@@ -20,20 +20,27 @@ from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
-from langchain_core.messages import HumanMessage
+from _agent_e2e_helpers import FakeToolCallingModel
+from _router_auth_helpers import make_authed_test_app
+from fastapi.testclient import TestClient
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy.pool import NullPool
 from test_memory_item_rows import MANY, _open, fact, statements
 
+from app.gateway.routers import memory as memory_routes
 from deerflow.agents.lead_agent.prompt import _get_memory_context
-from deerflow.agents.memory import database_pool, database_storage
+from deerflow.agents.memory import database_pool, database_storage, reset_memory_manager
+from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryCleared, MemoryOwnerGone, MemoryRevisionConflict, handed_over_at, learning_from
 from deerflow.agents.memory.database_pool import MemoryPool, MemoryUnavailable, close_pool, pool_of
 from deerflow.agents.memory.database_storage import DatabaseMemoryStorage, kept_in_database, storage_hook
-from deerflow.agents.memory.manager import MemoryConflictError, MemoryReadError
+from deerflow.agents.memory.manager import MemoryConflictError, MemoryManagerError, MemoryReadError
+from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.database_config import DatabaseConfig
-from deerflow.config.memory_config import MemoryConfig
+from deerflow.config.memory_config import MemoryConfig, get_memory_config, set_memory_config
 from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.memory_items import PersonMemoryMarkRow, lock, of_person
 from deerflow.persistence.user.model import UserRow
@@ -712,6 +719,83 @@ def test_a_closed_pool_says_so_and_the_next_one_is_new(db):
     again = pool_of(url)
     assert again is not pool and again.read(lambda session: session.scalar(sa.text("SELECT 1"))) == 1
     close_pool(again)
+
+
+# --- a database that is away ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["not built", "not reachable", "too slow"])
+def away(request, db, tmp_path, monkeypatch):
+    """The installation's own backend, whose database for people does not answer; each gives the class that the log names."""
+    pools, go = [], threading.Event()
+
+    def make(config):
+        if request.param == "not built":
+            with patch.object(database_storage, "pool_of", side_effect=sa.exc.OperationalError(SECRET, {}, Exception(SECRET))):
+                return database_storage._storage_at("sqlite://", config)
+        url = db.engine.url
+        if request.param == "not reachable":
+            url = url.set(database=str(tmp_path / "gone" / "m.db")) if db.dialect == "sqlite" else url.set(host="127.0.0.1", port=1, query={})
+        pools.append(MemoryPool(url.render_as_string(hide_password=False)))
+        if request.param == "too slow":
+            for threads in (pools[0]._readers, pools[0]._writers):
+                for _ in range(database_pool.CONNECTIONS):
+                    threads.submit(go.wait, WAIT)
+        return DatabaseMemoryStorage(config, pools[0])
+
+    monkeypatch.setattr(database_storage, "storage_hook", lambda memory: {"make_storage": make})
+    monkeypatch.setattr(manager_module, "_host_default_llm", lambda: object())
+    before = get_memory_config()
+
+    def configured(**backend):
+        reset_memory_manager()
+        set_memory_config(MemoryConfig(enabled=True, backend_config={"storage_path": str(tmp_path / "files"), "retrieval_adapter": "", **backend}))
+
+    configured()
+    with limit(SOON if request.param == "too slow" else WAIT):
+        yield configured
+    go.set()
+    reset_memory_manager()
+    set_memory_config(before)
+    for pool in pools:
+        pool.close()
+
+
+def _logged_by_class_alone(caplog):
+    said = [record for record in caplog.records if record.name.startswith("deerflow") and record.levelno >= logging.WARNING]
+    assert said and all(record.exc_info is None for record in said), [record.getMessage() for record in said]
+    assert SECRET not in caplog.text and "psycopg" not in caplog.text and "sqlite3" not in caplog.text
+
+
+def test_a_run_gets_its_reply_while_the_database_is_away(away, caplog):
+    model = FakeToolCallingModel(responses=[AIMessage(content="Noted.")])
+    agent = create_agent(model=model, tools=[], middleware=[MemoryMiddleware()])
+    assert _get_memory_context(user_id=ANN) == ""
+    state = agent.invoke({"messages": [HumanMessage(content=SECRET)]}, context={"thread_id": "desk", "user_id": ANN})
+    assert state["messages"][-1].content == "Noted."
+    _logged_by_class_alone(caplog)
+
+
+def test_a_run_that_must_have_its_memory_ends_while_the_database_is_away(away, caplog):
+    away(failure_policy={"read": "fail_closed"})
+    with pytest.raises(MemoryManagerError) as failed:
+        _get_memory_context(user_id=ANN)
+    assert SECRET not in "".join(traceback.format_exception(failed.value))
+
+
+def test_an_address_or_a_driver_that_cannot_be_used_is_said_without_the_address(caplog):
+    with pytest.raises(MemoryManagerError) as failed:
+        database_storage._storage_at(f"nosuchthing://ann:{ANN * 5}@host/db", None)
+    assert ANN * 5 not in caplog.text + "".join(traceback.format_exception(failed.value)) and "NoSuchModuleError" in caplog.text
+
+
+def test_the_page_answers_503_while_the_database_is_away(away, caplog):
+    app = make_authed_test_app()
+    app.include_router(memory_routes.router)
+    with TestClient(app) as client:
+        answer = client.get("/api/memory")
+    assert (answer.status_code, answer.json()) == (503, {"detail": "The memory could not be read. Try again later."})
+    _logged_by_class_alone(caplog)
 
 
 # --- nobody's words in an error ------------------------------------------------------------------------
