@@ -25,7 +25,7 @@ from test_people_memory_items import page as page
 
 from deerflow.agents.memory.backends.deermem.deermem.core import learn
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
-from deerflow.agents.memory.manager import MemoryReader
+from deerflow.agents.memory.manager import MemoryReader, PersonMemoryName
 from deerflow.persistence import memory_items
 from deerflow.persistence.memory_item_fields import REPLY, Origin
 from deerflow.persistence.memory_items import MemoryItemRow, of_bot, of_person
@@ -187,6 +187,18 @@ def test_one_that_has_run_out_is_in_no_read_and_goes_with_the_next_save(base, pa
     assert set(rows(db)) == {BUSY, HOME}
     learned(base, db, new("Ann has a dog", 1), at=6, thread="second")
     assert set(rows(db)) == {HOME, "Ann has a dog"}
+
+
+def test_a_search_leaves_out_what_has_run_out(base, db, model):
+    learned(base, db, temporary(), new(HOME, 1))
+    names = [PersonMemoryName(ANN)]
+
+    def found():
+        return [sorted(fact["content"] for fact in results) for results in (base.search("Ann", 10, user_id=ANN), base.search_memories("Ann", names, 10))]
+
+    assert found() == [sorted([BUSY, HOME])] * 2
+    run_out(db, BUSY)
+    assert found() == [[HOME]] * 2
 
 
 def test_a_file_can_bring_the_id_of_one_that_has_run_out(base, page, db, model):
