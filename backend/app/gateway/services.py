@@ -26,8 +26,9 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from deerflow_extension_api import PROVENANCE_KEYS
 from fastapi import HTTPException, Request
-from langchain_core.messages import BaseMessage, ChatMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage, ChatMessage, HumanMessage, RemoveMessage, SystemMessage
 from langchain_core.messages.utils import convert_to_messages
+from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
 from langgraph.types import Command
 
 from app.gateway import chat_model_choice, first_page
@@ -2616,6 +2617,13 @@ def _last_user_message(messages: list[Any], *, before_id: str | None = None) -> 
     return next((message for message in reversed(messages) if _is_checkpoint_user_message(message)), None)
 
 
+def _merged_messages(stored: list[Any], written: list[Any]) -> list[Any]:
+    """What the conversation holds once a run's input is merged into *stored*."""
+    identifiers = {_message_identifier(message) for message in stored} | {REMOVE_ALL_MESSAGES}
+    # A removal of what is not there fails the run itself; here it changes nothing.
+    return add_messages(list(stored), [message for message in written if not isinstance(message, RemoveMessage) or message.id in identifiers])
+
+
 async def _recover_run_knowledge_scope(
     request: Request,
     *,
@@ -3448,26 +3456,29 @@ async def _start_run(
             # The same message once more, so it keeps its time. An edited one is new.
             keep_accepted(graph_input, repeated.accepted_at)
         # So does its sender, and the sender of an edit that changes no word. Work
-        # that is picked up again, or a run that says nothing new, is the last
-        # message's, and what a stranger started stays theirs when somebody answers it.
-        said = [message for message in scope_graph_input.get("messages") or [] if isinstance(message, HumanMessage)]
-        silent = isinstance(graph_input, dict) and not said and not repeats
-        # A queued input's id is the host's own, of a message that is new.
-        given = [] if getattr(request.state, "queued_accepted_at", None) is not None else [message for message in said if message.id in given_message_ids]
+        # that is picked up again is that message's too, and what a stranger
+        # started stays theirs when somebody answers it.
+        new_input = scope_graph_input.get("messages") or []
+        said = [message for message in new_input if isinstance(message, HumanMessage)]
+        # A queued input's id and a scheduled prompt's are the host's own, of messages that are new.
+        made_here = getattr(request.state, "host_message_id", None)
+        given = [] if getattr(request.state, "queued_accepted_at", None) is not None else [message for message in said if message.id in given_message_ids and message.id != made_here]
         edited = replay_kind == "edit" and isinstance(target_message_id, str) and bool(target_message_id) and current_human_message is not None
         run_checkpoint = {key: value for key in ("checkpoint_id", "checkpoint_ns") if (value := (config.get("configurable") or {}).get(key))}
-        stored = repeated.messages
-        if stored is None and (silent or given or edited):
-            stored = await _stored_messages(request, thread_id, **(run_checkpoint if silent else {}))
+        stored, stored_at_start = repeated.messages, graph_input is None or not run_checkpoint
+        if stored is None and isinstance(graph_input, dict) and (given or edited or not any(map(is_genuine_user_message, said))):
+            at_start = not (given or edited) or not run_checkpoint
+            stored = await _stored_messages(request, thread_id, **(run_checkpoint if at_start else {}))
+            stored_at_start = at_start
         source_kind, source_id, again = repeated.sender_kind, repeated.source_id, repeats
-        if silent or edited:
-            source = _last_user_message(stored, before_id=target_message_id if edited else None)
+        if edited:
+            source = _last_user_message(stored, before_id=target_message_id)
             source_kind = stored_sender_kind(_message_additional_kwargs(source)) if source is not None else None
-            if edited and source is not None:
+            if source is not None:
                 words = get_original_user_content_text(current_human_message.content).strip()
                 again = words == get_original_user_content_text(getattr(source, "content", None), _message_additional_kwargs(source)).strip()
                 source_id = None  # The edited message has an id of its own.
-        answers = repeats or again or silent or graph_input is None
+        answers = repeats or again or graph_input is None
         requester = run_sender
         if answers and run_sender == SENDER_KIND_PERSON:
             run_sender = source_kind or SENDER_KIND_UNKNOWN
@@ -3478,13 +3489,26 @@ async def _start_run(
             keep_sender_kind(graph_input, None if source_kind is None and requester == SENDER_KIND_PERSON else run_sender)
         # A message with a stored id replaces that one, so it says what that one said.
         others = [message for message in given if not (again and source_id and strip_injected_user_message_id_suffix(message.id) == strip_injected_user_message_id_suffix(source_id))]
+        at_start = stored if stored_at_start else None
         if others:
-            found = keep_given_sender_kinds(others, stored)
-            if len(found) < len(others) and run_checkpoint:
-                earlier = await _stored_messages(request, thread_id, **run_checkpoint)
-                found += keep_given_sender_kinds([message for message in others if message not in found], earlier)
-            if current_human_message in found:
-                kind = stored_sender_kind(current_human_message.additional_kwargs)
+            found = {id(message) for message in keep_given_sender_kinds(others, stored)}
+            # An edit's own message is new: it is not looked for a second time.
+            missing = [message for message in others if id(message) not in found and not (edited and message is current_human_message)]
+            if missing and run_checkpoint:
+                at_start = at_start if at_start is not None else await _stored_messages(request, thread_id, **run_checkpoint)
+                keep_given_sender_kinds(missing, at_start)
+        # A run that brings no new message of anybody's is for whoever sent the
+        # last one once its input is merged: a note, old messages in another
+        # order or a removal change which that is. One message sent again alone
+        # is its source, settled above.
+        alone = repeats and len(new_input) == 1 and said and source_id and strip_injected_user_message_id_suffix(said[0].id) == strip_injected_user_message_id_suffix(source_id)
+        if isinstance(graph_input, dict) and stored is not None and not alone:
+            known = {strip_injected_user_message_id_suffix(identifier) for message in [*stored, *(at_start or [])] if (identifier := _message_identifier(message))}
+            if not any(is_genuine_user_message(message) and strip_injected_user_message_id_suffix(message.id) not in known for message in said):
+                if at_start is None:
+                    at_start = await _stored_messages(request, thread_id, **run_checkpoint)
+                last = latest_genuine_user_message(_merged_messages(at_start, new_input))
+                kind = stored_sender_kind(last.additional_kwargs) if last is not None else None
                 if kind == SENDER_KIND_STRANGER:
                     run_sender = SENDER_KIND_STRANGER
                 elif run_sender == SENDER_KIND_PERSON:
@@ -4319,6 +4343,7 @@ async def launch_scheduled_thread_run(
     }
     if origin:
         message["additional_kwargs"] = {SCHEDULED_ORIGIN_KEY: origin}
+    request.state.host_message_id = message["id"]  # Made here, so no stored message has it.
     graph_input: dict[str, Any] = {"messages": [message]}
     if title:
         graph_input["title"] = title

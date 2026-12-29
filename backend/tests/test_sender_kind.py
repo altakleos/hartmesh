@@ -10,6 +10,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import BOB
+from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.base import empty_checkpoint, uuid6
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -28,7 +29,7 @@ from app.gateway.message_times import without_admission_stamps
 from app.gateway.routers import thread_runs
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.sender_kinds import sender_kind
-from app.gateway.services import start_run
+from app.gateway.services import launch_scheduled_thread_run, start_run
 from deerflow.agents.thread_state import merge_message_writes
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_KEY
 from deerflow.runtime.checkpoint_state import CheckpointStateAccessor, build_state_mutation_graph
@@ -360,6 +361,174 @@ async def test_an_input_without_a_message_runs_for_the_last_sender(kinds, run_in
     assert kinds.context == expected
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "messages"),
+    [
+        ([stored_message("s", "stranger")], [human("a note", hide_from_ui=True)]),
+        ([stored_message("s", "stranger"), AIMessage(id="a", content="y")], [given("s"), human("a note", hide_from_ui=True)]),
+        ([stored_message("p", "person"), stored_message("s", "stranger")], [given("s"), given("p")]),
+        ([stored_message("s", "stranger"), stored_message("p", "person")], [{"type": "remove", "id": "p", "content": ""}]),
+    ],
+    ids=["a-note", "an-old-one-and-a-note", "old-ones-reordered", "the-last-one-removed"],
+)
+async def test_the_run_is_for_whoever_sent_the_last_message_after_the_merge(kinds, state, messages):
+    async with kinds.gateway.history(*state):
+        await kinds.send(*messages)
+    assert kinds.context == "stranger"
+
+
+@pytest.mark.asyncio
+async def test_a_note_over_a_persons_message_runs_for_that_person(kinds):
+    async with kinds.gateway.history(stored_message("p", "person")):
+        await kinds.send(human("a note", hide_from_ui=True), {"type": "remove", "id": "never-there", "content": ""})
+    assert kinds.context == "person"
+
+
+@pytest.mark.asyncio
+async def test_looking_for_ids_elsewhere_compares_no_messages(kinds, monkeypatch):
+    ids = {None: [f"head-{n}" for n in range(30)], "earlier": [f"earlier-{n}" for n in range(30)]}
+
+    def build(_request, *, thread_id, checkpoint_id=None, **_kwargs):
+        state = SimpleNamespace(values={"messages": [stored_message(identifier, "host") for identifier in ids[checkpoint_id]]}, config={}, parent_config=None)
+        return SimpleNamespace(aget=AsyncMock(return_value=state)), {}
+
+    async def started_earlier(config, **_kwargs):
+        config["configurable"]["checkpoint_id"] = "earlier"
+
+    compared = []
+    equal = HumanMessage.__eq__
+
+    def counting(message, other):
+        compared.append(None)
+        return equal(message, other)
+
+    monkeypatch.setattr("app.gateway.services.apply_checkpoint_to_run_config", started_earlier)
+    monkeypatch.setattr("app.gateway.services.build_thread_checkpoint_state_accessor", AsyncMock(side_effect=build))
+    monkeypatch.setattr(HumanMessage, "__eq__", counting)
+    sent = await kinds.send(*[given(identifier) for identifier in ids[None] + ids["earlier"]])
+    assert [kind_of(message) for message in sent] == ["host"] * 60
+    assert len(compared) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_host_run_that_sends_a_persons_message_again_is_not_a_persons(kinds):
+    async with kinds.gateway.history(stored_message("q", "person")):
+        [sent] = await kinds.send(given("q"), request=kinds.internal(run_origin=make_origin("schedule")))
+    assert (kind_of(sent), kinds.context) == ("person", "host")
+
+
+PICTURE = [{"type": "text", "text": "x"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]
+
+
+@pytest.mark.asyncio
+async def test_a_picture_given_again_unchanged_keeps_who_sent_it(kinds):
+    async with kinds.gateway.history(stored_message("q", "host", PICTURE)):
+        [sent] = await kinds.send(given("q", PICTURE))
+    assert (kind_of(sent), kinds.context) == ("host", "host")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("original", "edited"),
+    [
+        (stored_message("q", "stranger", PICTURE), PICTURE),
+        (stored_message("q", "stranger", "<uploaded_files>a</uploaded_files>\n\nx", original_user_content="x"), "x"),
+    ],
+    ids=["a-picture", "framed"],
+)
+async def test_an_unchanged_edit_of_a_picture_or_a_framed_message(kinds, original, edited):
+    async with kinds.gateway.history(original, AIMessage(id="answer", content="y")):
+        [sent] = await kinds.send({**human(edited), "id": "q2"}, metadata={"regenerate_from_message_id": "answer", "replay_kind": "edit"})
+    assert (kind_of(sent), kinds.context) == ("stranger", "stranger")
+
+
+def states(monkeypatch, **held):
+    """What each checkpoint holds, the head's under ``head``; returns the checkpoints read."""
+    read = []
+
+    def build(_request, *, thread_id, checkpoint_id=None, **_kwargs):
+        async def aget(_config):
+            read.append(checkpoint_id or "head")
+            return SimpleNamespace(values={"messages": held.get(checkpoint_id or "head", [])}, config={}, parent_config=None)
+
+        return SimpleNamespace(aget=aget), {}
+
+    async def started_earlier(config, **_kwargs):
+        config["configurable"]["checkpoint_id"] = "earlier"
+
+    monkeypatch.setattr("app.gateway.services.apply_checkpoint_to_run_config", started_earlier)
+    monkeypatch.setattr("app.gateway.services.build_thread_checkpoint_state_accessor", AsyncMock(side_effect=build))
+    return read
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scoped", [False, True])
+async def test_an_edit_from_a_checkpoint_reads_the_head_once(kinds, monkeypatch, scoped):
+    monkeypatch.setattr("app.gateway.services.admit_message_knowledge_scope", lambda *_args, **_kwargs: None)
+    read = states(monkeypatch, head=[stored_message("q", "stranger"), AIMessage(id="answer", content="y")])
+    extra = {KNOWLEDGE_SCOPE_KEY: {"version": 1, "mode": "disabled"}} if scoped else {}
+    [sent] = await kinds.send({**human("x", **extra), "id": "q2"}, metadata={"regenerate_from_message_id": "answer", "replay_kind": "edit"})
+    assert (kind_of(sent), kinds.context, read) == ("stranger", "stranger", ["head"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("origin", "expected"), [("schedule", "host"), ("github", "stranger")])
+async def test_a_hidden_note_of_the_host_or_of_github_says_so(kinds, origin, expected):
+    async with kinds.gateway.history():
+        [note] = await kinds.send(human("a note", hide_from_ui=True), request=kinds.internal(), metadata={DEERFLOW_ORIGIN_KEY: make_origin(origin)})
+    assert kind_of(note) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_note_sent_with_a_repeat_is_not_the_persons_own_words(kinds):
+    async with kinds.gateway.history(stored_message("q", "person"), AIMessage(id="answer", content="y")):
+        note, repeated = await kinds.send(human("a note", hide_from_ui=True), given("q"), metadata={"regenerate_from_message_id": "answer"})
+    assert [kind_of(note), kind_of(repeated)] == ["unknown", "person"]
+
+
+@pytest.mark.asyncio
+async def test_a_stored_value_that_is_no_text_is_no_value(kinds):
+    source = HumanMessage(id="q", content="x", additional_kwargs={SENDER_KIND_KEY: ["person"]})
+    async with kinds.gateway.history(source, AIMessage(id="answer", content="y")):
+        [message] = await kinds.send(given("q"), metadata={"regenerate_from_message_id": "answer"})
+    assert (kind_of(message), kinds.context) == (None, "unknown")
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_that_cannot_be_read_starts_no_run(kinds, monkeypatch):
+    accessor = SimpleNamespace(aget=AsyncMock(side_effect=OSError("no store")))
+    monkeypatch.setattr("app.gateway.services.build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
+    with pytest.raises(HTTPException) as refused:
+        await kinds.send(given("q"))
+    assert (refused.value.status_code, kinds.inputs) == (500, [])
+
+
+@pytest.mark.asyncio
+async def test_a_chat_apps_message_reads_the_conversation_once(kinds):
+    origin = {DEERFLOW_ORIGIN_KEY: make_origin("im_channel", provider="telegram")}
+    async with kinds.gateway.history(stored_message("q", "person")) as read:
+        await kinds.send(given("made-by-the-channel"), request=kinds.internal(owner="bob"), metadata=origin)
+    assert (read.await_count, kinds.context) == (1, "person")
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_prompt_costs_no_read(kinds, monkeypatch):
+    handed = {}
+
+    async def start(body, _thread_id, request, **_options):
+        handed.update(message=body.input["messages"][0], state=request.state)
+        return SimpleNamespace(run_id="r", thread_id="desk")
+
+    monkeypatch.setattr("app.gateway.services.start_run", start)
+    await launch_scheduled_thread_run(app=SimpleNamespace(), thread_id="desk", assistant_id="lead_agent", prompt="x", owner_user_id="bob")
+    assert handed["state"].host_message_id == handed["message"]["id"]
+    monkeypatch.setattr("app.gateway.services.start_run", start_run)
+    async with kinds.gateway.history() as read:
+        await kinds.send(given(handed["message"]["id"]), request=kinds.internal(run_origin=make_origin("schedule"), host_message_id=handed["message"]["id"]))
+    assert (read.await_count, kinds.context) == (0, "host")
+
+
 # -- an edit ------------------------------------------------------------------
 
 
@@ -487,13 +656,14 @@ def test_a_state_write_neither_sets_nor_changes_who_sent_a_message(gateway):  # 
                         sent("old", "old", **{SENDER_KIND_KEY: "person"}),
                         sent("changed", "new"),
                         sent("added", "added", **{SENDER_KIND_KEY: "person"}),
+                        {"id": "said", "type": "ai", "content": "y", "additional_kwargs": {SENDER_KIND_KEY: "person"}},
                     ]
                 }
             },
         )
         assert written.status_code == 200, written.text
     kinds_by_id = {message.id: kind_of(message) for message in _state(saver, "desk")}
-    assert kinds_by_id == {"mine": "person", "theirs": "stranger", "rewritten": "unknown", "old": None, "changed": "unknown", "added": "unknown"}
+    assert kinds_by_id == {"mine": "person", "theirs": "stranger", "rewritten": "unknown", "old": None, "changed": "unknown", "added": "unknown", "said": None}
 
 
 def test_a_branch_keeps_who_sent_each_message(gateway):  # noqa: F811

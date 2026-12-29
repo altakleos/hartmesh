@@ -188,8 +188,9 @@ is a host note or a message from before the stamp. Forwarded Telegram text is
 `person`, like pasted text. A repeat, a message given with a stored id and an edit
 that changes no word keep the stored value or its absence, a stranger's also
 through resume; a state write does too. Changed text under a stored id is
-`unknown`, a stranger's stays `stranger`. An input with no human message runs for
-the last one's sender. The key is server-owned in message metadata and context.
+`unknown`, a stranger's stays `stranger`. An input that brings no new genuine
+message runs for the sender of the last one after the merge. The key is
+server-owned in message metadata and context.
 
 ## Development Workflow
 
