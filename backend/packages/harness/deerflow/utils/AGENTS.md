@@ -112,7 +112,9 @@ Regression coverage lives in `tests/test_utils_messages.py`,
 The one place that takes a model's thinking out of messages. Add a new
 provider's field, block or signature there. `RunLookups.take` calls
 `without_thinking` ([memory](../agents/memory/AGENTS.md)). A message without its mark
-is sent as before.
+is sent as before. `DynamicContextMiddleware` calls `without_thinking_after` when a
+message in front of answers changes; it leaves an open tool loop alone and marks
+every later answer of a turn that lost thinking.
 
 - `without_thinking(value, shown=...)` returns copies and sets
   `deerflow_thinking_gone`. Do not use it on a running tool loop, where the

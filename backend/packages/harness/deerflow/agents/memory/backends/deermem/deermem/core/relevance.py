@@ -333,9 +333,18 @@ def fold(text: str) -> str:
     return lowered.strip()
 
 
+#: Raise it with every change to what ``stored_words`` gives for a text: words stored before are then made anew.
+_CUT = 1
+
+
 def cutter() -> str:
-    """The name of what cuts texts into words in this process."""
-    return "jieba" if _jieba_available else "pairs"
+    """The name and version of what cuts texts into words in this process, 16 characters at most."""
+    return f"{_CUT} jieba {getattr(jieba, '__version__', '')}"[:16] if _jieba_available else f"{_CUT} pairs"
+
+
+def cuts_at_once() -> bool:
+    """Whether a text can be cut without loading the dictionary first, which takes about a second."""
+    return not _jieba_available or getattr(getattr(jieba, "dt", None), "initialized", True)
 
 
 def cut_words(text: str) -> list[str]:
@@ -419,6 +428,8 @@ class _Quotes:
 
     def holding(self, body: str) -> Sequence[int]:
         """The places of the queries that ``body`` stands in."""
+        if not self._lengths or len(body) > self._lengths[-1]:
+            return ()
         if not self._somewhere(body[:_PIECE]) or not self._somewhere(body[-_PIECE:]):
             return ()
         long_enough = self._shortest_first[bisect_left(self._lengths, len(body)) :]

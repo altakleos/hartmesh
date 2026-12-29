@@ -32,7 +32,7 @@ from app.scheduler.service import TASK_CHANGED_ERROR
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict
 from deerflow.agent_instances.task_name import task_name
-from deerflow.agent_instances.work_contract import Key, may_be_empty
+from deerflow.agent_instances.work_contract import Key, WordsFrom, may_be_empty
 from deerflow.agent_instances.work_files import derived
 from deerflow.config.agents_config import AGENT_NAME_PATTERN, load_agent_config
 from deerflow.persistence.scheduled_task_details import NewTaskDetails
@@ -220,6 +220,7 @@ class ScheduledTaskCreateRequest(_WithDoneWhen):
     # The user's "stop when ..." rule, stored in its own column.
     stop_condition: str | None = None
     notification_group_connection_id: str | None = None
+    words_from: WordsFrom | None = None
     _own_name: bool = PrivateAttr(default=True)
 
     @model_validator(mode="before")
@@ -402,6 +403,7 @@ async def create_scheduled_task(request: Request, body: ScheduledTaskCreateReque
             task_id=f"task-{uuid.uuid4().hex}",
             user_id=str(user.id),
             details=NewTaskDetails(given_by=str(user.id), own_name=body._own_name, done_when=body.done_when) if body.done_when or not body._own_name else None,
+            words_from=body.words_from,
             **definition,
         )
     except AgentConflict as exc:

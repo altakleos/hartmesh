@@ -43,6 +43,11 @@ synth, and a deleted account's name is left out; removing an account takes it ou
 is stored (`take_out_person`). `count_use` changes no revision and takes no memory's lock; hand it
 to `memory_uses.NOTES`, which writes behind the reader and may lose a note.
 `memory_learned.py` stores what a learning step read, in one change through these functions.
+An item's `words` are as private as its text and change with it: every write of a text goes
+through `_with_words`, which cuts a few ordinary texts and empties the rest. A change of many
+steps, as learning is, cuts no more than one: its `Held` has the `cuts` that are left. A reader that finds
+items without the words of its `relevance.cutter()` cuts them for itself and calls
+`memory_words.store_behind`; never store them in the path of a run's start.
 
 `agents/memory/database_storage.py` puts people's memories in those rows behind
 DeerMem's storage port. What it does with items as a synth's storage does is once in
@@ -160,6 +165,12 @@ into a conversation records it in the same transaction, or before the text is gi
   Empty or the task's `created_at`: it came with the task, so it is no newer than the
   task or the conversation in `origin_thread_id`. A new conversation is a `launch`
   there; an existing chat moves back to it;
+- words that reach somewhere else keep their age: a chat that is shown a task's texts
+  takes it; a new task or assignment naming its source (`words_from`: a copy, a
+  synth's suggestion) keeps it for texts that are the source's, compared by the
+  host, trimmed (named `unaltered` and not shown to be: 1970); unaltered words
+  that a web chat proposed take that chat's (`thread_id`, if the person reads it),
+  as does an assignment confirmed in a chat app (`words_began`);
 - a synth's assignment: when it was made; a timed one, its prompt and "done when"
   as above; one handed on (`derive`): `branch`, where the source conversation
   began, kept in `agent_work.began_at` in that transaction;

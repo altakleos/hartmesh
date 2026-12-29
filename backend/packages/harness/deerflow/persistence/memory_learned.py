@@ -75,6 +75,7 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
 
     *began* and *began_as* are the conversation's (``thread_meta/beginning.py``). *limit* and *notes* as in ``make_room``.
     """
+    held = held.for_many_steps()
     before, save = held.row.revision, _Save(session, held, lesson, scope, began, began_as)
     # By how long each item was held before this save, which can itself make one a person's.
     for removal in lesson.removed:

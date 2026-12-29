@@ -170,6 +170,18 @@ export function ScheduledTaskForm({
         : ("fresh_thread_per_run" as const),
       thread_id: same ? target : null,
       ...schedule,
+      // The server keeps the age of words that are sent as the source has them.
+      ...(source
+        ? {
+            words_from: {
+              task_id: source.id,
+              unaltered:
+                prompt.trim() === source.prompt.trim()
+                  ? ["words" as const]
+                  : [],
+            },
+          }
+        : {}),
     };
     const handlers = {
       onSuccess: (saved: ScheduledTask) => exit(() => onSaved(saved)),

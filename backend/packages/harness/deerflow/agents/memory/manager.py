@@ -67,6 +67,9 @@ _memory_judge_signature: str | None = None
 # callers would add up. A service that comes back is used at most this long after.
 # The error itself is not kept: its traceback holds what its caller had at hand.
 _BUILD_RETRY_SECONDS = 30.0
+
+#: As much of a question as a search looks for. A ranking takes seconds for thousands of words.
+QUESTION_CHARS = 2_000
 _failed_build: tuple[float, tuple, type[Exception]] | None = None
 _instance_execution = ContextVar("memory_instance_execution", default=None)
 
@@ -449,6 +452,24 @@ class MemoryManager(BaseModel):
         policy before a backend call returns.
         """
 
+    def context_with_note(
+        self,
+        user_id: str | None,
+        *,
+        agent_name: str | None = None,
+        query: str | None = None,
+        writers: Mapping[str, str] | None = None,
+        note: dict[str, Any] | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """:meth:`get_context` for a conversation that keeps the text, and a note of what is in it.
+
+        The host keeps the note with the text, compares it with the memory at each start of a
+        run, and asks again with the old *note* once something in the text no longer holds.
+        *writers*: id and name of who has written there, who wrote last at the end.
+        A backend that does not store single items has no note, and gives ``None``.
+        """
+        return self.get_context(user_id, agent_name=agent_name, **context_query_kwargs(self.get_context, query)), None
+
     # ── Tier 2: management ops with defaults ────────────────────────────
     # A backend that does not support an operation inherits the default (raise
     # ``NotImplementedError``) instead of having to write the raise. ``add_nowait``
@@ -521,7 +542,8 @@ class MemoryManager(BaseModel):
         ``instance_readers`` has, for every instance named, a call that returns its
         memory as :meth:`get_memory` does. It has to be made off the event loop.
         What it raises must reach the caller: an answer without one of the
-        memories is not allowed.
+        memories is not allowed. The host's readers also have ``to_rank()`` and
+        ``found(rows)``, for a backend that ranks rows and needs only a few whole facts.
 
         A backend that takes names is given names that carry their present numbers and
         no readers: the host has admitted each instance's memory before the call.

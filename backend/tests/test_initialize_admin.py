@@ -10,6 +10,7 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
+from support.account_installation import patient_doors as patient_doors
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-secret-key-initialize-admin-min-32")
 
@@ -261,6 +262,7 @@ async def test_setup_status_single_flight_per_ip(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("patient_doors")
 async def test_concurrent_initialize_creates_only_one_admin(_setup_auth):
     """Two first-boot requests arriving together must not both become admins."""
     import httpx
@@ -281,6 +283,7 @@ async def test_concurrent_initialize_creates_only_one_admin(_setup_auth):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("patient_doors")
 async def test_create_first_admin_claim_is_atomic(_setup_auth):
     """The storage claim itself is the guard: only one concurrent caller wins."""
     from app.gateway.auth.models import User

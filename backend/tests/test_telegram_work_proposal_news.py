@@ -91,7 +91,7 @@ async def test_not_now_clears_only_the_acknowledged_keyboard_without_changing_wo
     await prepare(e, item=item)
     install_dispatch(e, WorkOutcomePlans(e.plans, admissions(e).acts))
     message(e.channel.bot.request, identity=2611)
-    clock.advance(2)
+    clock.advance_past(item.created_at, seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
 
@@ -202,7 +202,7 @@ async def test_proposal_final_sdk_snapshot_rechecks_source_and_complete_preview(
         return settings
 
     monkeypatch.setattr(sources.settings, "get", drift)
-    clock.advance(2)
+    clock.advance_past(item.created_at, seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     assert changed and not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]

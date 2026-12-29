@@ -26,6 +26,8 @@ from test_synth_memory_names import pottery as pottery
 from test_synth_memory_origin import add, fill, in_a_reply, statements, whole
 
 from deerflow.agents.memory import tools
+from deerflow.agents.memory.backends.deermem.deermem.core import learn, relevance
+from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, stored_words
 from deerflow.agents.memory.clearings import messages_to_learn
 from deerflow.persistence import memory_items, memory_learned
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
@@ -450,6 +452,63 @@ async def test_a_text_that_this_save_has_just_corrected_can_be_said_again_by_a_l
     await memory.talk([person("They are old"), reply("Fine"), said("No, new", at=6, id="m2")], answer)
     [item] = await memory.items()
     assert (item["id"], item["content"], [old["text"] for old in item["earlier"]]) == (item_id, SCALES, ["The scales are old"])
+
+
+async def words_beside(memory):
+    async with memory.pottery.sf() as session:
+        return {row.text: (row.words, row.cutter) for row in (await session.scalars(select(MemoryItemRow))).all()}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_words_of_each_text_stand_beside_it_however_it_was_learned(memory, monkeypatch, fails):
+    await use(memory.pottery, memory.model, **MERGING)
+    for text in ("Pier 7 is wet", "Pier 8 is wet", "Pots are blue", "The LAMP is new", "Shelf one is full", "Shelf two is full"):
+        await memory.add(text, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    change = memory_learned.change_item
+
+    def failing(session, held, item_id, **more):
+        done = change(session, held, item_id, **more)
+        if fails and more.get("content") == "Pots are red":
+            raise ValueError("no")
+        return done
+
+    monkeypatch.setattr(memory_learned, "change_item", failing)
+
+    def answer(shown):
+        by = {"Pier 7 is wet": 0, "Pier 8 is wet": 0, "Pots are blue": 1, "The LAMP is new": 2}
+        gone = [{"id": shown.facts[text], **REMOVAL, "replacementFactIndex": place} for text, place in by.items()]
+        facts = [new("Both piers are dry", 1), new("Pots are red", 1), new("The lamp is new", 1), new(SCALES, 1)]
+        return {**merge("Both shelves are full", "Shelf one is full", "Shelf two is full")(shown), "newFacts": facts, "factsToRemove": gone}
+
+    await memory.talk([person("All that"), reply("Fine")], answer)
+    texts = {"Both piers are dry", "Pots are blue" if fails else "Pots are red", "The lamp is new", SCALES, "Both shelves are full"}
+    assert await words_beside(memory) == {text: (stored_words(text), cutter()) for text in texts}
+
+
+@pytest.mark.asyncio
+async def test_a_whole_save_cuts_no_more_than_any_other_change(memory, monkeypatch):
+    """It runs on the host's loop. Whoever reads the memory next has the rest made."""
+    facts = [f"Shelf {number} is full" for number in range(8)]
+    monkeypatch.setattr(memory_items, "CUT_AT_ONCE", 3 * len(facts[0]))
+    for _ in range(2):
+        await memory.talk([person("All full"), reply("Fine")], lambda _shown: {"newFacts": [new(text, 1) for text in facts]})
+        stored = await words_beside(memory)
+        assert [text for text in facts if stored[text][1]] == facts[:3]
+        assert all(stored[text] == ((stored_words(text), cutter()) if text in facts[:3] else ("", "")) for text in facts)
+
+
+@pytest.mark.asyncio
+async def test_what_a_model_is_shown_is_chosen_by_the_stored_words(memory, monkeypatch):
+    texts = ("The bell is loud", "The lamp is blue", SCALES, "The oven is cold")
+    for text in texts:
+        await memory.add(text, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    seen, cut, shown_to = [], relevance._cut_folded, []
+    monkeypatch.setattr(learn, "SHOWN_AT_MOST", 2)
+    monkeypatch.setattr(relevance, "_cut_folded", lambda text: seen.append(text) or cut(text))
+    await memory.talk([person("Clean the scales and the oven"), reply("Fine")], lambda shown: shown_to.append(set(shown.facts)) or {})
+    assert shown_to == [{SCALES, "The oven is cold"}]
+    assert seen and not {text.casefold() for text in texts} & {text.casefold() for text in seen}
 
 
 def texts_of(items):

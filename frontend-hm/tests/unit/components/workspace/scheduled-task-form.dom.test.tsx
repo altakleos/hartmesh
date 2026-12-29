@@ -73,6 +73,16 @@ function form(
   );
   return saved;
 }
+test("a copy whose words were edited no longer says that they are the source's", () => {
+  form(null, task);
+  fireEvent.change(screen.getByDisplayValue(task.prompt), {
+    target: { value: "Count the returns" },
+  });
+  fireEvent.submit(screen.getByTestId("scheduled-task-create-form"));
+  expect(create.mock.calls.at(-1)?.[0]).toMatchObject({
+    words_from: { task_id: "summary", unaltered: [] },
+  });
+});
 const change = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const click = (name: string) =>
@@ -339,3 +349,11 @@ test.each([
     }
   },
 );
+
+test("a copy names the task its words were taken from", () => {
+  form(null, task);
+  fireEvent.submit(screen.getByTestId("scheduled-task-create-form"));
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    words_from: { task_id: "summary", unaltered: ["words"] },
+  });
+});

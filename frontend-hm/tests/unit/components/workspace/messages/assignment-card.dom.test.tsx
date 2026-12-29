@@ -167,9 +167,24 @@ describe("a proposal given from a conversation", () => {
       objective: draft.objective,
       success_criteria: draft.success_criteria,
       conversation_files: { thread_id: "thread", paths: ["outputs/a.txt"] },
+      words_from: { thread_id: "thread", unaltered: ["words", "done"] },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+  });
+  it("says that an edited text is no longer the proposal's", async () => {
+    rs.mocked(api.delegateWork).mockResolvedValue({} as api.WorkRecord);
+    draw({}, { synth: synthDetail({ access: "shared" }), confirm: true });
+    fireEvent.click(give());
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(screen.getByLabelText(enUS.agentWork.objective), {
+      target: { value: "Review it twice" },
+    });
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(api.delegateWork).toHaveBeenCalledOnce());
+    expect(rs.mocked(api.delegateWork).mock.calls[0]![1]).toMatchObject({
+      words_from: { thread_id: "thread", unaltered: ["done"] },
+    });
   });
   it("repeats an unanswered request as it was sent and explains a refusal", async () => {
     rs.mocked(api.delegateWork).mockRejectedValueOnce(new TypeError("lost"));

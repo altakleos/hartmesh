@@ -386,6 +386,7 @@ TASK_METHODS = {
     "list_manageable_from_thread": lambda repo, name: repo.list_manageable_from_thread(OWNER, CHAT),
     "append_standing_note": lambda repo, name: repo.append_standing_note(name, user_id=OWNER, note="Short."),
     "conversation_began": None,
+    "conversations_began": None,
     "reconcile_terminal_runs": lambda repo, name: repo.reconcile_terminal_runs(now=NOW),
     "cancel_stuck_once_tasks": lambda repo, name: repo.cancel_stuck_once_tasks(error="e"),
     "retry_pending_startup_once_tasks": lambda repo, name: repo.retry_pending_startup_once_tasks(error="e", now=NOW),
