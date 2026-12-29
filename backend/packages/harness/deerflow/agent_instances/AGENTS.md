@@ -388,6 +388,7 @@ only an import says which facts were typed (`byHand`) and brings old texts, with
 Uses are handed to `persistence/memory_uses.py`, without another admission.
 What `admit` runs is on the host's loop: rows become facts on the caller's thread
 (`memory_items.items_of`), and a large change goes in parts of `_AT_ONCE`, in one transaction.
+The start of a conversation reads a large memory before its admission, which compares epoch and revision then (`read_then_admit`).
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale
@@ -413,6 +414,9 @@ service holds none of those threads. A deletion reads every name before the memo
 and has them removed after the commit, for at most 30 seconds
 (`tests/test_synth_memory_names.py`). `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
+
+In a chat and in a task a synth searches its own memory with `memory_search`
+([rules](../agents/memory/AGENTS.md)); each search is admitted anew.
 
 What a person and a synth have between them alone (`person_memory.py`) is the person's:
 nobody else reads it, whatever happens to the synth's owner or their access. A run binds it by

@@ -71,6 +71,9 @@ The deterministic lexical strategy behind issue #4495 lives in
 greedy MMR diversity). It never touches the persisted memory format and never
 runs by default.
 
+- A memory in the database has no index. A search ranks its items by their words
+  (`rank_items` over `ItemStorage.to_rank`), without those that have run out, and looks for the
+  question as a piece of a text only if no word fits.
 - `retrieval_relevance_enabled: true` opts in. `memory_search` then ranks every
   fact in scope (not only literal substring matches) and prompt injection ranks
   facts against the current query before the token-budget selection.
@@ -176,7 +179,17 @@ At each start of a run `agents/memory/copies.py` compares the note with the memo
   A synth's conversation has no copy then.
 - While the copy holds, no state is written and the prompt stays byte for byte the same,
   so the model's prompt cache goes on. What was learned since is never a reason.
-- A new copy is read through `InstanceMemory.admit`, in parts of 500 rows; ranking and
+- `to_choose` gives all items as one JSON value. SQLite's driver lets go of the interpreter
+  at every row it hands over, so beside a thread that computes each row waits milliseconds,
+  and twenty starts that each read thousands of rows wait seconds for each other. Keep a
+  read of a whole memory at the start of a run to one row (`_AllAsJson`).
+- A synth's memory of more than `LARGE` items is read before its admission, not in it
+  (`InstanceMemory.read_then_admit`): whoever starts beside it would wait at the locks for
+  the read. Up to there the read takes a few milliseconds, and a second transaction gains
+  nothing. The admission after the read refuses whoever was excluded meanwhile, and if the
+  epoch or the revision moved, it reads once more under the locks. Return nothing before
+  it, and let every change of an item move `revision` (`_changed`).
+- A new copy of a smaller one is read through `InstanceMemory.admit`; ranking and
   counting stay on the caller's thread. Items, epoch and note are of one transaction.
 - If the new choice has the same texts, the old message stays and only the note changes.
   Otherwise the text replaces the old one under its message ID, and
@@ -349,6 +362,13 @@ The start of a conversation chooses from `own` in one share and `others` in a se
 (`choose.own_first`). Its note has `OTHERS_TOO` beside the names, so a run that may read only
 its own takes a copy with more out, whoever's run made it. A further memory is no reason for
 a new copy. Of the others only the items are compared: a cleared memory has none left.
+
+A custom agent's items go in the transaction that records its deletion (`forget_agent`), which
+also sets `one_cleared_at`, so that no earlier reply brings them into another memory. A deletion
+that nobody ended is finished by the next reader after ten minutes, if the agent is gone; an
+agent that is still there keeps its items. Whoever makes an agent calls `deletion_ended` first:
+nothing of an earlier one of that name is the new one's. Of a deleted account nothing is read,
+and no clearing makes a row for it again.
 
 The learning step works later than the run. It is bound to `others` only if the run read
 them: `reach` marks what it hands over (`OWN_MEMORY_ONLY_KEY`) if not. It reads all items in one statement and shows the

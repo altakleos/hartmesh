@@ -380,6 +380,10 @@ def _prepare_query(query: str, *, without_common: bool) -> _Query | None:
     return _Query(text, {word: place for place, word in enumerate(words)})
 
 
+#: So many beginnings of words are looked for one after the other.
+_FEW_HEADS = 16
+
+
 class _Matches(dict):
     """A word of an item to the wanted words it stands for, worked out once for each word."""
 
@@ -421,6 +425,15 @@ class _Quotes:
         self._lengths = [len(texts[place]) for place in self._shortest_first]
         self._pieces = sorted({text[start : start + _PIECE] for text in texts for start in range(len(text))})
 
+    def none(self, body: str) -> bool:
+        """Known without a closer look: no query holds ``body``, and none stands in it."""
+        if not self._lengths or len(body) <= self._lengths[-1]:
+            return False
+        for text in self._texts:
+            if text in body:
+                return False
+        return True
+
     def _somewhere(self, start_of: str) -> bool:
         """Whether ``start_of``, of ``_PIECE`` characters at most, stands in any query."""
         at = bisect_left(self._pieces, start_of)
@@ -459,6 +472,8 @@ def _rank_each(
     matches = _Matches(wanted, without_common=without_common)
     # An item none of whose words begins like a wanted one cannot hold or share one.
     heads = {_HEAD(word) for word in wanted}
+    # Few of them are found faster in all the words at once than among the words one by one.
+    beginnings = [f" {head}" for head in heads] if len(heads) <= _FEW_HEADS else None
 
     held = dict.fromkeys(wanted, 0)
     kept: list[RankItem] = []
@@ -478,13 +493,23 @@ def _rank_each(
                 continue
             inside: set[int] = set()
             for body in bodies:
+                if quotes.none(body):
+                    continue
                 inside.update(quotes.held_by(body))
                 around = quotes.holding(body)
                 # A whole item inside a query, unless it is made of common words.
                 if around and (not without_common or not all(map(is_common_word, _cut_folded(body)))):
                     inside.update(around)
             stored = item.words if item.cutter == current else None
-            words = (stored or " ".join(_cut_folded(bodies[0]))).split(" ")
+            own = stored or " ".join(_cut_folded(bodies[0]))
+            if not inside and beginnings is not None and len(bodies) == 1:
+                in_order = f" {own}"
+                for beginning in beginnings:
+                    if beginning in in_order:
+                        break
+                else:
+                    continue
+            words = own.split(" ")
             for body in bodies[1:]:
                 words += _cut_folded(body)
             matched: set[str] = set()

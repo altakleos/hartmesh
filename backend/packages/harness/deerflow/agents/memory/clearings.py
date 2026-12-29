@@ -244,7 +244,9 @@ async def clear_recorded(manager: MemoryManager, user_id: str, agent_name: str |
 
     async def both() -> dict[str, Any]:
         if sf is not None:
-            await MemoryClearings(sf).renew(user_id, agent_name)
+            from deerflow.agents.memory.database_storage import people_in_database
+
+            await MemoryClearings(sf).renew(user_id, agent_name, empty_rows=named and await asyncio.to_thread(people_in_database))
         if not named:
             return await ask_backend()
         await take_out_earlier(manager, user_id, agent_name)
@@ -303,7 +305,11 @@ async def change_recorded[T](
     async def finish(clearings: MemoryClearings, token: str, outcome: T | Exception) -> None:
         made = await counts(outcome)
         try:
-            await (clearings.withdraw if made is False else clearings.confirm)(token)
+            if made is False:
+                await clearings.withdraw(token)
+            elif await clearings.confirm(token) is False and made and renews and agent_name is not None:
+                # It took so long that a reader answered for it.
+                await clearings.deletion_made(user_id, agent_name)
         except Exception as error:  # noqa: BLE001 -- the change is made or refused, and that is the answer
             logger.warning("The end of a change of a memory could not be recorded (%s). It learns nothing for ten minutes, and then counts as cleared", type(error).__name__)
             return
@@ -325,6 +331,30 @@ async def change_recorded[T](
         return result
 
     return await await_drained(whole())
+
+
+async def deletion_ended(user_id: str, agent_name: str, since: datetime | None, thread_id: str | None = None) -> None:
+    """To be called before a custom agent is made where there is none: nothing that is left of an earlier one of that name is the new one's.
+
+    *since* and *thread_id* say when the making of this one began. What was said there is its own.
+    """
+    if (sf := open_session_factory()) is not None:
+        await MemoryClearings(sf).finish_deletion(user_id, agent_name, since, thread_id)
+
+
+def deletion_ended_sync(user_id: str, agent_name: str, runtime: Any) -> None:
+    """``deletion_ended`` off the loop, for an agent that is made in a conversation. Its first runs can have taught it something already."""
+    if open_session_factory() is None:
+        return
+    messages = (getattr(runtime, "state", None) or {}).get("messages") or ()
+    since = min(filter(None, (accepted_time(message.additional_kwargs.get(ACCEPTED_AT_KEY)) for message in messages)), default=None)
+    run_on_engine_loop(lambda: deletion_ended(user_id, agent_name, since, (runtime.context or {}).get("thread_id")), timeout=_READ_SECONDS)
+
+
+async def deletion_made(user_id: str, agent_name: str) -> None:
+    """A custom agent was deleted and no record was begun of it."""
+    if (sf := open_session_factory()) is not None:
+        await MemoryClearings(sf).deletion_made(user_id, agent_name)
 
 
 async def import_recorded(manager: MemoryManager, user_id: str, agent_name: str | None, ask_backend: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:

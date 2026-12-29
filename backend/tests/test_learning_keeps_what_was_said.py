@@ -536,6 +536,30 @@ async def test_replies_do_not_push_out_what_a_person_corrected(memory):
     assert await memory.items() == before
 
 
+def old_text(text, at, **more):
+    return {"text": text, "same": memory_items.same_text(text), "origin": {"kind": "person", "at": minute(-9)}, "changed": {"kind": "hand", "at": minute(at)}, **more}
+
+
+@pytest.mark.asyncio
+async def test_an_old_text_that_both_items_have_takes_no_place_from_another(memory):
+    """A reply makes one item of two, and the one that stays has one free place."""
+    stay, go = [await memory.add(text, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True) for text in (NEW_PIER, "The ferry is at 9")]
+    shared = [old_text(OLD_PIER, -8), *(old_text(f"Sign {number}", -7) for number in range(3))]
+    async with memory.pottery.sf() as session, session.begin():
+        for item_id, earlier in ((stay, shared), (go, [old_text(OLD_PIER, -6), old_text("Sign 9", -5)])):
+            await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == item_id).values(earlier=earlier))
+    await memory.talk([person("Which pier?"), reply(NEW_PIER)], lambda shown: instead(NEW_PIER, 2)(shown.facts["The ferry is at 9"]))
+    [item] = await memory.items()
+    assert item["id"] == stay and texts_of([item]) == {NEW_PIER: [OLD_PIER, "Sign 0", "Sign 1", "Sign 2", "Sign 9"]}
+
+
+def test_a_text_that_a_person_corrected_stays_a_persons_when_a_reply_corrected_it_too():
+    others = [old_text(f"Sign {number}", number, free=True) for number in range(5)]
+    for twice in ([old_text(OLD_PIER, -8), old_text(OLD_PIER, -7, free=True)], [old_text(OLD_PIER, -8, free=True), old_text(OLD_PIER, -7)]):
+        kept = memory_items._old_texts(*twice, *others, without="")
+        assert [old["text"] for old in kept] == [OLD_PIER, "Sign 1", "Sign 2", "Sign 3", "Sign 4"]
+
+
 @pytest.mark.asyncio
 async def test_a_reply_pushes_out_only_what_replies_corrected(memory):
     """An item that nobody holds: its first old text is a person's, so it stays."""
@@ -1037,15 +1061,18 @@ async def test_parts_from_one_message_are_named_once_in_what_they_become(memory)
 
 # --- room -----------------------------------------------------------------------------------------------
 
+LONG_UNUSED = datetime(2020, 1, 1, tzinfo=UTC)
+
 
 @pytest.mark.asyncio
-async def test_the_least_certain_makes_room_never_what_was_typed_nor_what_was_just_corrected(memory):
+async def test_the_longest_unused_makes_room_never_what_was_typed_nor_what_was_just_corrected(memory):
     await use(memory.pottery, memory.model, max_facts=10)
     await add(memory.pottery, "Typed on the page", confidence=0.1)
     await fill(memory.pottery, 9)
     async with memory.pottery.sf() as session, session.begin():
-        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f3").values(confidence=0.2))
-        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f5").values(confidence=0.3))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.text == "Typed on the page").values(used_at=LONG_UNUSED - timedelta(days=1)))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f3").values(used_at=LONG_UNUSED))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f5").values(used_at=LONG_UNUSED + timedelta(days=1)))
     answer = lambda shown: {  # noqa: E731
         "newFacts": [new(SCALES, 1), new("The lamp is blue", 1), new("Shelf 3 is empty", 1)],
         "factsToRemove": [{"id": shown.facts["Shelf 3 holds jar 3"], **REMOVAL, "replacementFactIndex": 2}],
@@ -1069,12 +1096,12 @@ async def test_what_has_no_room_beside_typed_items_is_not_stored(memory):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("meanwhile,gone", [("removed", {"f3", "f9"}), ("changed", {"f0", "f5"}), ("all typed", set())])
 async def test_who_makes_room_is_decided_by_what_is_there_when_it_is_stored(memory, meanwhile, gone):
-    """The policy names f3 and f5, the least certain ones, before the model answers."""
+    """f3 and f5 are the longest unused ones before the model answers."""
     await use(memory.pottery, memory.model, max_facts=10)
     await fill(memory.pottery, 10)
     async with memory.pottery.sf() as session, session.begin():
-        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f3").values(confidence=0.2))
-        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f5").values(confidence=0.3))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f3").values(used_at=LONG_UNUSED))
+        await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == "f5").values(used_at=LONG_UNUSED + timedelta(days=1)))
     loop = asyncio.get_running_loop()
 
     async def change():

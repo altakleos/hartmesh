@@ -2630,12 +2630,16 @@ summarization:
 #                         temperature}. Omit all fields = no extraction (non-LLM ops still work).
 #   debounce_seconds    - Per-conversation quiet period (default: 30)
 #   max_wait_seconds    - Maximum debounce deferral; not a completion timeout (default: 300)
-#   max_facts           - Maximum facts to store (default: 100)
+#   max_facts           - Maximum facts of one memory, 10 to 10000 (default: 5000 where
+#                         memories are kept in the database, 100 in files, which hold 500 at
+#                         most). A value set here applies to both.
 #   fact_confidence_threshold - Minimum confidence for storing facts (default: 0.7)
 #   max_injection_tokens     - Token budget for memory injection (default: 2000)
 #   token_counting          - tiktoken (accurate, network on first use) or char (network-free)
-#   guaranteed_categories   - Fact categories always injected (default: ["correction"])
-#   guaranteed_token_budget - Token ceiling for guaranteed categories (default: 500)
+#   guaranteed_categories   - Fact categories always injected (default: ["correction", "preference"]
+#                             in the database, ["correction"] in files)
+#   guaranteed_token_budget - Token ceiling for guaranteed categories (default: 800 in the
+#                             database, 500 in files)
 #   staleness_review_enabled       - Enable staleness pruning (default: true)
 #   staleness_age_days             - Age threshold for staleness candidates (default: 90)
 #   staleness_min_candidates       - Minimum stale facts to trigger review (default: 3)
@@ -2652,7 +2656,9 @@ summarization:
 #                                    (default: 3650, range: 90-36500)
 memory:
   enabled: true
-  injection_enabled: true # Whether to inject memory into system prompt
+  # Whether to inject memory into the system prompt. In the middleware mode this also
+  # gives the model memory_search, to look for what the injected part leaves out.
+  injection_enabled: true
   # Hard budget (seconds) to drain pending memory updates on Gateway graceful
   # shutdown. Each pending item does one LLM call, so large IM batches may need
   # more. Must fit inside the pod's K8s terminationGracePeriodSeconds (channel
@@ -2664,13 +2670,15 @@ memory:
   # or a dotted import path to a MemoryManager subclass.
   manager_class: deermem
   # Memory operation mode:
-  #   middleware (default) - passive background extraction after each turn.
+  #   middleware (default) - passive background extraction after each turn. The model can
+  #     search the memory with memory_search and nothing else, if the backend searches
+  #     several memories (deermem, mem0).
   #   tool - experimental opt-in; the model calls memory_search/memory_get/memory_add/
   #     memory_update/memory_delete directly. This gives the model agency over
   #     memory writes, but effectiveness depends on model tool-use behavior.
-  #     A search and its result are kept out of the saved chat, its events and logs.
-  #     If you turn tracing on (LangSmith, Langfuse), it still records every request
-  #     to a model in full, and with it what was searched for and found.
+  # In both modes a search and its result are kept out of the saved chat, its events and
+  # logs. If you turn tracing on (LangSmith, Langfuse), it still records every request
+  # to a model in full, and with it what was searched for and found.
   # Normally only one mode runs at a time. A backend that needs conversation-
   # level extraction may retain passive writes in tool mode while still
   # exposing query-aware search (mem0 does this). Tool calls go through the
@@ -2815,9 +2823,16 @@ memory:
       # api_key: $OPENAI_API_KEY
       # base_url:               # optional, for OpenAI-compatible gateways (e.g. DeepSeek)
       # temperature:            # optional
-    max_facts: 100 # Maximum number of facts to store
+    # The most facts one memory holds. Leave it out for 5000 in the database and
+    # 100 in files. A full memory in the database drops what was not used for the
+    # longest time, and never a fact that a person typed or corrected on the page.
+    # Lowering this makes such a memory drop its excess for good: each save that
+    # adds facts drops up to ten more than it adds.
+    # max_facts: 5000
     fact_confidence_threshold: 0.7 # Minimum confidence for storing facts
-    # Capacity eviction defaults to the historical confidence-only ranking.
+    # Capacity eviction, for memories in files only: the fact_eviction_* and
+    # eviction_* settings have no effect on a memory in the database.
+    # It defaults to the historical confidence-only ranking.
     # Opt in to hybrid-v1 to score confidence (65%), explicit-confirmation
     # freshness (25%, 90-day half-life), and query-driven access heat (10%,
     # 30-day half-life). Actual memory_search hits count; default injection does
@@ -2852,9 +2867,12 @@ memory:
     # Guaranteed injection: fact categories that bypass the regular token budget
     # and draw from a reserved allowance, so high-signal corrections (e.g.
     # "don use pip, use uv") survive even when the budget is tight.
-    guaranteed_categories:
-      - correction
-    guaranteed_token_budget: 500
+    # Leave both out for [correction, preference] and 800 where a memory is kept
+    # in the database, and [correction] and 500 where it is in files.
+    # guaranteed_categories:
+    #   - correction
+    #   - preference
+    # guaranteed_token_budget: 800
     # Staleness review: periodically prune aged facts that may no longer reflect
     # the user current situation. When triggered, the LLM reviews facts older
     # than their individual review window (expected_valid_days, or

@@ -221,7 +221,7 @@ async def test_one_item_with_an_odd_field_leaves_the_whole_memory_usable(pottery
     assert page["facts"] == file["facts"] and [fact["source"] for fact in page["facts"]] == ["conversation"] * 3 and "earlier" not in page["facts"][1]
 
     runtime = in_a_reply(await pottery.run(BOB))
-    assert (await pottery.tool(runtime, tools.memory_get_tool, "f1"))["fact"]["content"] == "Shelf 1 holds jar 1"
+    assert (await pottery.tool(runtime, tools.memory_get_tool, "f1"))["fact"]["text"] == "Shelf 1 holds jar 1"
     assert (await pottery.tool(runtime, tools.memory_search_tool, "jar"))["count"] == 3 and "Shelf 1 holds" in await pottery.prompt(runtime)
     assert (await pottery.ask("POST", "/import", json={"document": file})).status_code == 200
 
@@ -252,7 +252,7 @@ async def test_a_tool_says_in_which_reply_it_wrote_and_is_told_nothing_of_where_
     [item] = await whole(pottery)
     assert item["content"] == SHUT and [old["text"] for old in item["earlier"]] == [OPEN]
 
-    seen = {"id", "content", "category", "confidence", "createdAt"}
+    seen = {"id", "text", "date"}
     assert (await pottery.tool(runtime, tools.memory_get_tool, fact_id))["fact"].keys() == seen
     [found] = (await pottery.tool(runtime, tools.memory_search_tool, "kiln"))["results"]
     assert found.keys() == seen
@@ -286,7 +286,7 @@ async def test_what_a_run_looks_up_stays_in_the_run_and_says_only_what_a_run_may
         return json.loads(lookups.restore([saved, result])[1].content)
 
     got, found = await look(tools.memory_get_tool, "c1", fact_id=fact_id), await look(tools.memory_search_tool, "c2", query="kiln")
-    assert got["fact"] == found["results"][0] and got["fact"].keys() == {"id", "content", "category", "confidence", "createdAt"} and got["fact"]["content"] == SHUT
+    assert got["fact"] == found["results"][0] and got["fact"].keys() == {"id", "text", "date"} and got["fact"]["text"] == SHUT
     assert (await look(tools.memory_get_tool, "c3", fact_id="gone-1"))["error"] == "Fact not found: gone-1"
 
     def away(*_args, **_kwargs):

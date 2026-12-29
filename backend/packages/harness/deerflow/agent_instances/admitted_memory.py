@@ -193,6 +193,9 @@ class AdmittedMemory(MemoryManager):
     def search(self, query, top_k=5, *, user_id=None, agent_name=None, category=None) -> list[dict[str, Any]]:
         return self._to_read().search(query, top_k, user_id=user_id, agent_name=agent_name, category=category)
 
+    def look_up(self, query, top_k=10, *, user_id=None, agent_name=None) -> list[dict[str, Any]]:
+        return self._to_read().look_up(query, top_k, user_id=user_id, agent_name=agent_name)
+
     async def asearch(self, query, top_k=5, *, user_id=None, agent_name=None, category=None) -> list[dict[str, Any]]:
         return await asyncio.to_thread(self.search, query, top_k, user_id=user_id, agent_name=agent_name, category=category)
 

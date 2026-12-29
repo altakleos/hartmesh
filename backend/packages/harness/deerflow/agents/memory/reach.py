@@ -58,7 +58,7 @@ from deerflow.persistence.engine import open_session_factory
 from deerflow.persistence.memory_clearings import Clearing, MemoryState, SynthClearing, instance_names, numbers_with
 from deerflow.runtime.run_origin import sender_of_run
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.messages import SENDER_KIND_STRANGER
+from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_STRANGER, accepted_time
 
 logger = logging.getLogger(__name__)
 
@@ -159,10 +159,17 @@ def _of_run(runtime: Any, user_id: str, agent_name: str | None) -> MemoryManager
 
         return get_instance_memory_manager(execution, installation)
     context = getattr(runtime, "context", None)
-    thread = context.get("thread_id") if isinstance(context, dict) else None
+    thread, run = (context.get(name) if isinstance(context, dict) else None for name in ("thread_id", "run_id"))
     # Without an account it is nobody's memory, which stands alone.
     reads = readable(runtime, user_id=user_id, agent_name=agent_name) if user_id is not None else ()
-    return bound_for(memory.get_memory_manager(), MemoryReader(thread=thread if isinstance(thread, str) else None, reads=reads, changes=_changes(runtime)))
+    reader = MemoryReader(thread=thread if isinstance(thread, str) else None, reads=reads, changes=_changes(runtime), run=run if isinstance(run, str) else None, asked_at=_asked_at(runtime))
+    return bound_for(memory.get_memory_manager(), reader)
+
+
+def _asked_at(runtime: Any) -> datetime | None:
+    state = getattr(runtime, "state", None)
+    messages = (state.get("messages") if isinstance(state, dict) else None) or ()
+    return next((time for message in reversed(messages) if getattr(message, "type", None) == "human" and (time := accepted_time(message.additional_kwargs.get(ACCEPTED_AT_KEY)))), None)
 
 
 def _changes(runtime: Any) -> bool:
@@ -340,10 +347,15 @@ async def person_names(user_id: str, agent_names: Sequence[str | None]) -> list[
 
 async def agent_deleted(user_id: str, agent_name: str) -> None:
     """Take out what is kept of a deleted custom agent's memory, once it has a new name. Never raises: the agent is gone."""
+    from deerflow.agents.memory.database_storage import people_in_database
+    from deerflow.agents.memory.removals import empty_default_copy
+
     try:
         manager = await asyncio.to_thread(installation)
         if takes_names(manager):
             await take_out_earlier(manager, user_id, agent_name)
+        elif await asyncio.to_thread(people_in_database):
+            await empty_default_copy(user_id, agent_name)
     except Exception as error:  # noqa: BLE001 -- nobody reads it any more
         logger.warning("Something is left of the memory of a deleted custom agent (%s)", type(error).__name__)
 
@@ -374,7 +386,7 @@ async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_
 
 
 def keeps_with_synths(manager: MemoryManager) -> bool:
-    """Whether a person can have a memory with an instance in this backend."""
+    """Whether this backend keeps separate memories for pairs of people and synths."""
     return takes_names(manager) or callable(getattr(getattr(manager, "_storage", None), "with_synth", None))
 
 
@@ -442,15 +454,15 @@ async def clear_with_synth(user_id: str, instance_id: str) -> None:
             # It holds no single row, so nobody else writes from here on.
             session.execute(text("BEGIN IMMEDIATE"))
         # Held, and no row is made for one that is deleted.
-        if user_id not in memory_items.hold_accounts(session, [user_id]):
+        if user_id not in memory_items.hold_accounts(session, [user_id]) or not memory_items.hold_synth(session, instance_id):
             raise KeyError(instance_id)
         return memory_items.clear_with_synth(session, user_id, instance_id).row.number
 
     async def both() -> None:
-        async with sf() as session:
-            if instance_id not in await numbers_with(session, user_id, [instance_id]):
-                raise KeyError(instance_id)
         if not takes_names(manager):
+            async with sf() as session:
+                if instance_id not in await numbers_with(session, user_id, [instance_id]):
+                    raise KeyError(instance_id)
             await asyncio.to_thread(manager.with_storage(manager._storage.with_synth(user_id, instance_id, changes=True)).clear_memory, user_id=user_id)
             return
         async with sf() as session, session.begin():

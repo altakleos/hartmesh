@@ -35,6 +35,7 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory import reach, tools
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryOwnerGone
 from deerflow.agents.memory.clearings import clear_recorded
 from deerflow.agents.memory.database_pool import MemoryPool
 from deerflow.agents.memory.database_storage import DatabaseMemoryStorage
@@ -258,6 +259,17 @@ async def test_a_conversation_that_was_ever_anybody_elses_neither_reads_nor_chan
     assert await pottery.has() == {GLAZE}
 
 
+async def test_the_only_participant_left_before_the_run_used_their_memory(pottery):
+    await pottery.use(DEFAULT)
+    execution = context(await pottery.run())
+    async with pottery.sf() as session:
+        assert (await session.execute(person_memory.may_use(execution.thread_id, pottery.synth.id, "bob"))).one_or_none() is not None
+    await join(pottery.sf, {"thread_id": execution.thread_id}, BOB, left=True)
+    async with pottery.sf() as session:
+        with pytest.raises(AgentDenied):
+            await session.run_sync(lambda session: person_memory.of_run(session, execution, write=False))
+
+
 async def test_an_assignments_run_does_not_use_it_whatever_the_conversation_says(pottery):
     await pottery.use(DEFAULT)
     execution = context(await pottery.run())
@@ -354,6 +366,8 @@ async def test_only_the_person_changes_it_on_their_way_and_nobody_elses_id_opens
     await pottery.told(GLAZE)
     storage = pottery.backend()._storage
     given = storage.with_synth("bob", pottery.synth.id)
+    with pytest.raises(MemoryNotTheirs):
+        await asyncio.to_thread(given.add_item, CLAY, "fact", 0.9, user_id="bob")
     for refused in (lambda: given.clear_all(), lambda: given.clear_all(user_id="bob"), lambda: given.load(user_id="alice")):
         with pytest.raises(MemoryNotTheirs):
             await asyncio.to_thread(refused)
@@ -438,6 +452,38 @@ async def test_a_clearing_empties_it_and_a_later_save_of_what_was_said_before_is
     assert await pottery.has() == {CLAY}
 
 
+async def test_the_first_item_after_a_whole_clearing_inherits_its_time(pottery):
+    await pottery.use(DEFAULT)
+    await pottery.clear_everything("bob")
+    await pottery.told(GLAZE)
+    async with pottery.sf() as session:
+        whole = await session.get(MemoryClearingRow, ("bob", ""))
+        own = await session.get(MemoryClearingRow, ("bob", "with." + pottery.synth.id))
+        assert whole.cleared_at is not None and own.cleared_at == whole.cleared_at
+
+
+async def test_an_earlier_name_cannot_write_even_when_the_time_is_unchanged(pottery):
+    await pottery.use(DEFAULT)
+    await pottery.told(GLAZE)
+    before = await pottery.bound(await pottery.run())
+    async with pottery.sf() as session, session.begin():
+        row = await session.get(MemoryClearingRow, ("bob", "with." + pottery.synth.id))
+        row.number += 1
+    with pytest.raises(AgentDenied):
+        await pottery.learn(before, CLAY)
+    assert await pottery.has() == {GLAZE}
+
+
+async def test_the_persons_memory_does_not_move_the_synths_place_in_a_conversation(pottery):
+    await pottery.use(DEFAULT)
+    runtime = await pottery.run()
+    theirs = await pottery.bound(runtime)
+    own = await asyncio.to_thread(reach.for_run_sync, runtime, user_id="bob", agent_name="analyst")
+    thread = context(runtime).thread_id
+    await asyncio.to_thread(theirs._storage.set_extraction_watermark, thread, ["first"], agent_name="analyst", user_id="bob")
+    assert await asyncio.to_thread(own._storage.get_extraction_watermark, thread, agent_name="analyst", user_id="bob") is None
+
+
 async def test_clearing_it_alone_leaves_the_persons_other_memories(pottery):
     await pottery.use(DEFAULT)
     manager, _agent = await memory_routes.memory_of_person("bob", None)
@@ -515,6 +561,37 @@ async def test_it_goes_with_the_synth_whoever_it_was_with(pottery, kind):
             await use()
     assert await reach.synths_with("bob") == [] and await pottery.rows() == 0
     assert await account_export.synth_memory_export_document("bob", pottery.synth.id) is None
+
+
+async def test_clearing_a_named_memory_cannot_revive_it_after_the_synth_was_removed(pottery, monkeypatch):
+    await pottery.use(INVENTED)
+    await pottery.delete()
+
+    async def stale_numbers(*args):
+        return {pottery.synth.id: 0}
+
+    monkeypatch.setattr(reach, "numbers_with", stale_numbers)
+    with pytest.raises(KeyError):
+        await pottery.clear_with()
+    async with pottery.sf() as session:
+        assert await session.get(MemoryClearingRow, ("bob", "with." + pottery.synth.id)) is None
+
+
+@pytest.mark.parametrize("removed", ["person", "synth"])
+async def test_a_previous_handle_cannot_make_a_clearing_row_after_removal(pottery, removed):
+    await pottery.use(DEFAULT)
+    storage = pottery.backend()._storage.with_synth("bob", pottery.synth.id, changes=True)
+    if removed == "person":
+        async with pottery.sf() as session, session.begin():
+            await session.execute(update(UserRow).where(UserRow.id == "bob").values(released_at=func.now()))
+        with pytest.raises(MemoryOwnerGone):
+            await asyncio.to_thread(storage.load, user_id="bob")
+    else:
+        await pottery.delete()
+    with pytest.raises(MemoryOwnerGone):
+        await asyncio.to_thread(storage.clear_all, user_id="bob")
+    async with pottery.sf() as session:
+        assert await session.get(MemoryClearingRow, ("bob", "with." + pottery.synth.id)) is None
 
 
 @named

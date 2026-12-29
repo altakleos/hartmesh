@@ -33,7 +33,7 @@ from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
-from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
+from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn
 from deerflow.agents.memory.removals import class_takes_names, takes_names
 from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances import memory_marks
@@ -45,14 +45,18 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
 from deerflow.utils.file_io import FileWorkerCannotWait, await_drained, refuse_file_worker
 
-MAX_IMPORT_BYTES = 4 * 1024 * 1024
+# The proxies let as much through to the routes of a memory.
+MAX_IMPORT_BYTES = 32 * 1024 * 1024
 MAX_EPOCH = 2**31 - 1
 MAX_MARK_CHARS = 1024  # a message's id, which its sender can choose
 # How long the thread that notes uses waits for one of them.
 _USE_NOTED_WITHIN = 60
 # How many facts of one change the host's loop works on before it serves others.
 _AT_ONCE = 200
-# How many facts a read for a run brings to the host's loop at once.
+# So many read a large memory of a synth for the start of a conversation at a time, as for people's.
+# Many at once take longer altogether, above all on SQLite, and leave no connection to anybody else.
+_READS_AT_ONCE = 3
+# How many rows a read of the whole memory brings to the host's loop at once.
 _READ_AT_ONCE = 500
 # How many texts a search reads with one statement.
 _SEARCHED_AT_ONCE = 1000
@@ -72,18 +76,24 @@ async def run_memory_call(func, /, *args, **kwargs):
     return await asyncio.get_running_loop().run_in_executor(_MEMORY_CALLS, contextvars.copy_context().run, call)
 
 
-def _held(session, instance_id, *, write):
-    """The memory's row, made with its first use. A write locks it; before a read the synth's own row is held, which every use takes."""
+def _held(session, instance_id, *, write, measured=False):
+    """The memory's row, made with its first use. A write locks it; before a read the synth's own row is held, which every use takes. *measured*: ask whether it is large as well."""
     memory = memory_items.of_bot(instance_id)
+    row, large = None, False
     try:
-        row = memory_items.lock(session, memory).row if write else session.get(AgentMemoryRow, instance_id)
+        if write:
+            row = memory_items.lock(session, memory).row
+        elif not measured:
+            row = session.get(AgentMemoryRow, instance_id)
+        elif found := session.execute(select(AgentMemoryRow, memory_items.is_large(memory)).where(AgentMemoryRow.instance_id == instance_id)).one_or_none():
+            row, large = found
     except LookupError:
-        row = None
+        pass
     if row is None:
         row = AgentMemoryRow(instance_id=instance_id, epoch=1)
         session.add(row)
         session.flush()
-    return memory_items.Held(memory, row)
+    return memory_items.Held(memory, row, large=large)
 
 
 def _parts(change_set):
@@ -101,6 +111,12 @@ def _parts(change_set):
         for name, facts in (("deletes", deletes), ("upserts", upserts))
         for start in range(0, len(facts), _AT_ONCE)
     ]
+
+
+async def _in_parts(session, statement):
+    """Every row of a large read. The host's loop serves others between two parts."""
+    found = await session.stream(statement, execution_options={"yield_per": _READ_AT_ONCE})
+    return [row async for part in found.partitions() for row in part]
 
 
 def _start_anew(row):
@@ -130,6 +146,8 @@ class MemoryScope:
     cleared_at: datetime | None = None
     # When the run's conversation was made, if it is a branch: what was said before then was said in another one.
     branched_at: datetime | None = None
+    # What ``memory_items.is_large`` said then: whether a read of all items comes before its admission.
+    large: bool = False
     # A run's memory of its person with the synth, not the synth's own; ``epoch`` is then its number.
     with_person: bool = False
 
@@ -151,6 +169,7 @@ class InstanceMemory:
         self._finished = set()
         self._building = {}
         self._closing = False
+        self._reading = asyncio.Semaphore(_READS_AT_ONCE)
 
     async def bind(self, *, actor, instance_id, execution=None, management_write=False, with_person=False):
         """A run uses the memory for whoever it answers; only the owner reads or changes it.
@@ -169,15 +188,15 @@ class InstanceMemory:
         async with self.agents._sf() as session:
             definition = await self.agents._stored_definition(session, view.definition_revision)
         scope = MemoryScope(actor, identity, home.generation, 0, asyncio.get_running_loop(), definition.config["name"].lower(), execution, management_write, with_person=with_person)
-        async with self._admitted(scope, write=False, check_epoch=False) as (session, held):
+        async with self._admitted(scope, write=False, check_epoch=False, measured=execution is not None and not with_person) as (session, held):
             # Held by the admission, so this asks nothing.
             thread = await session.get(ThreadMetaRow, execution.thread_id) if execution is not None else None
             branched_at = beginning_of(None, thread.created_at) if thread is not None and thread.began_as == "branch" else None
-            scope = replace(scope, epoch=_number(held), cleared_at=held.row.cleared_at, branched_at=branched_at)
+            scope = replace(scope, epoch=_number(held), cleared_at=held.row.cleared_at, large=held.large, branched_at=branched_at)
         return SqlMemoryStorage(self, scope)
 
     @asynccontextmanager
-    async def _admitted(self, scope, *, write, check_epoch=True, accounts=()):
+    async def _admitted(self, scope, *, write, check_epoch=True, accounts=(), measured=False):
         from deerflow.config.agents_config import AgentConfig
 
         agents = self.agents
@@ -224,7 +243,7 @@ class InstanceMemory:
                     # Before the first thing is kept there is no number to be raised, only the time.
                     current = state.number == scope.epoch and state.cleared_at == scope.cleared_at
                 else:
-                    memory = await session.run_sync(_held, identity.id, write=write)
+                    memory = await session.run_sync(_held, identity.id, write=write, measured=measured)
                     current = memory.row.epoch == scope.epoch
                 if memory.row.revision < 0:
                     raise MemoryStorageCorruption("Invalid instance memory revision")
@@ -233,6 +252,14 @@ class InstanceMemory:
                 yield session, memory._replace(people=people)
         except SpaceDenied:
             raise AgentDenied("Instance memory Home audience is unavailable") from None
+
+    @staticmethod
+    def _refuse_if_disabled(scope):
+        if scope.execution is not None:
+            from deerflow.config.memory_config import get_memory_config
+
+            if not execution_memory_enabled(scope.execution, get_memory_config()):
+                raise AgentDenied("Instance memory is disabled")
 
     def admit(self, scope, *, write, operation=None, in_session=None, check_epoch=True, accounts=()):
         """Every check before one use of a bound memory, whoever keeps it, and all of them. Called off-loop.
@@ -244,11 +271,7 @@ class InstanceMemory:
         pass a false ``check_epoch``. *accounts*: the ids of whom this use may write into an
         item; they are held for the transaction, and those that still exist are the memory's ``people``.
         """
-        if scope.execution is not None:
-            from deerflow.config.memory_config import get_memory_config
-
-            if not execution_memory_enabled(scope.execution, get_memory_config()):
-                raise AgentDenied("Instance memory is disabled")
+        self._refuse_if_disabled(scope)
 
         async def run():
             async with self._admitted(scope, write=write, check_epoch=check_epoch, accounts=accounts) as (session, memory):
@@ -260,6 +283,31 @@ class InstanceMemory:
             return await await_drained(run())
 
         return _bridge(scope.owner_loop, owned())
+
+    def read_then_admit(self, scope, read):
+        """The epoch and what ``await read(session, memory)`` finds, for a read that takes long. Called off-loop.
+
+        Everybody who starts a conversation with the synth waits for the locks of an admission,
+        on SQLite even everybody who starts one with any. So the read comes first, without them,
+        and the admission after it: whoever was excluded before or during the read is refused and
+        gets nothing of it. If the memory changed meanwhile, it is read once more, under the locks.
+        """
+        memory = memory_items.of_bot(scope.instance.id)
+
+        async def run():
+            async with self._reading, self.agents._sf() as session:
+                asked = select(AgentMemoryRow.epoch, AgentMemoryRow.revision).where(AgentMemoryRow.instance_id == scope.instance.id)
+                return (await session.execute(asked)).one_or_none(), await read(session, memory)
+
+        async def owned():
+            return await await_drained(run())
+
+        async def still_so(session, held):
+            return held.row.epoch, found if (held.row.epoch, held.row.revision) == was else await read(session, memory)
+
+        self._refuse_if_disabled(scope)
+        was, found = _bridge(scope.owner_loop, owned())
+        return self.admit(scope, write=False, in_session=still_so)
 
     def look_at_copy(self, execution, ids):
         """What the look at a conversation's copy needs, by one small statement. Called off-loop.
@@ -515,50 +563,56 @@ class SqlMemoryStorage(ItemStorage):
 
         self._call(write=True, in_session=keep)
 
-    def _read(self, agent_name, user_id, *, whole):
+    def _names(self, agent_name, user_id):
+        return self.scope.memory
+
+    def _rows(self, agent_name, user_id, *, whole, also=(), to_learn=False):
+        """The loop gets the rows in parts, and the caller's thread makes items of them."""
         self._scope_args(agent_name, user_id)
 
-        def read(session, held):
-            rows = memory_items.read_rows(session, held.memory, whole=whole) if agent_name is not None else []
+        async def read(session, held):
+            rows = await _in_parts(session, memory_items.every_row(held.memory, whole=whole, also=also)) if agent_name is not None else []
             return memory_items.document_without_items(held.row), rows
 
-        document, rows = self._call(write=False, operation=read)
-        return document, memory_items.items_of(rows, whole=whole)
+        return self._call(write=False, in_session=read)
 
     def load(self, agent_name=None, *, user_id=None):
-        # An import answers with what it reads at its end, and its owner sees the host's fields too.
-        document, items = self._read(agent_name, user_id, whole=importing.get())
+        document, items = self._read(agent_name, user_id, whole=False)
         return {**document, "facts": items}
 
     def to_choose(self, *, agent_name=None, user_id=None, earlier=False, with_person=False):
-        """The items a run's choice is made from. The loop gets them in parts, and the caller's thread makes them ready.
-
-        *with_person*: what its person has with the synth too, if this run may use that now
-        (``person_memory.py``). It is asked and read in the one transaction, which holds the conversation.
-        """
+        """Read both memories under the same conversation admission when the person is alone."""
         from deerflow.agents.memory import reach
 
         self._scope_args(agent_name, user_id)
         execution, name = self.scope.execution, self.scope.instance.id
         with_person = with_person and reach.may_have_persons(execution)
 
-        async def read(session, held):
-            state = await session.run_sync(person_memory.state_in, execution) if with_person else None
-            beside = memory_items.of_person_with(execution.requester.subject_id, name) if state else None
-            found = await session.stream(memory_items.to_choose(held.memory, earlier=earlier, beside=beside), execution_options={"yield_per": _READ_AT_ONCE})
-            return _number(held), [row async for part in found.partitions() for row in part], state
+        async def read(session, memory):
+            return await session.scalar(memory_items.to_choose(memory, earlier=earlier))
 
-        number, rows, state = self._call(write=False, in_session=read)
+        async def read_admitted(session, held):
+            state = await session.run_sync(person_memory.state_in, execution) if with_person else None
+            if state is None:
+                return _number(held), await read(session, held.memory), None
+            beside = memory_items.of_person_with(execution.requester.subject_id, name)
+            return _number(held), await session.scalar(memory_items.to_choose(held.memory, earlier=earlier, beside=beside)), state
+
+        if self.scope.large and not with_person:
+            number, rows = self.service.read_then_admit(self.scope, read)
+            state = None
+        else:
+            number, rows, state = self._call(write=False, in_session=read_admitted)
         if state is None:
             return self._stored(name, rows, str(number), earlier=earlier)
         theirs = person_memory.note_name(name)
         stored = self._stored(name, rows, str(number), earlier=earlier, key=lambda row: (theirs if row.user_id else name, row.id))
-        return replace(stored, persons=(theirs, person_memory.mark(state)))
+        return replace(stored, others=(), persons=(theirs, person_memory.mark(state)))
 
     def _want_words(self, rows, agent_name, user_id):
         # Two memories can be among these rows, and each is asked for its own.
         by, loop = cutter(), self.scope.owner_loop
-        for with_person in {bool(getattr(row, "user_id", self.scope.with_person)) for row in rows if row.cutter != by}:
+        for with_person in {bool(row.user_id or self.scope.with_person) for row in rows if row.cutter != by}:
             memory_words.store_behind(loop, replace(self.scope, with_person=with_person).memory, memory_words.on_loop(self.service.agents._sf, loop))
 
     def _store_words(self, _agent_name=None, _user_id=None):
@@ -579,13 +633,11 @@ class SqlMemoryStorage(ItemStorage):
         self._scope_args(agent_name, user_id)
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("Invalid fact changes")
-        asked, parts = self._imported(user_id), _parts(change_set)
+        parts = _parts(change_set)
 
         async def apply(session, held):
-            if asked and not self.scope.management_write:
-                raise AgentDenied("Memory replacement requires current management admission")
             row, before, stored = held.row, held.row.revision, []
-            expected, imported = expected_manifest_revision, at_its_turn(asked)
+            expected = expected_manifest_revision
             for part in parts:
                 stored += await session.run_sync(
                     memory_items.apply_changes,
@@ -594,25 +646,29 @@ class SqlMemoryStorage(ItemStorage):
                     scope=self._items_scope(agent_name, user_id),
                     expected_revision=expected,
                     rebase=allow_manifest_rebase,
-                    # Only a file says which facts its owner typed. Any other caller sends facts as it read them.
-                    take_by_hand=imported is not None,
-                    imported=imported,
                 )
                 expected = row.revision
             # One change, however many parts it had.
             row.revision = min(row.revision, before + 1)
-            if imported:
-                _start_anew(row)
-                if row.revision != before:
-                    _forget_what_was_said(row)
             state = memory_items.document_without_items(row)
             return {"complete": False, **{key: state[key] for key in ("version", "revision", "lastUpdated")}, "upsertedFacts": stored, "deletedFactIds": list(change_set.get("deletes") or [])}
 
-        applied = self._call(write=True, in_session=apply, accounts=(asked.by_id,) if asked else ())
-        if asked and change_set.get("upserts"):
-            # Too many texts to cut them all in the change.
-            self._store_words()
-        return applied
+        return self._call(write=True, in_session=apply)
+
+    def _put_in_place(self, planned, imported, revision, agent_name, user_id):
+        async def store(session, held):
+            if not self.scope.management_write:
+                raise AgentDenied("Memory replacement requires current management admission")
+            memory_items.begin_import(held, planned, at_its_turn(imported), revision)
+            for part in planned.parts(_AT_ONCE):
+                await session.run_sync(memory_items.write_planned, part)
+            _start_anew(held.row)
+            if planned.differs:
+                await session.run_sync(memory_items.note_change, held, planned.at)
+                _forget_what_was_said(held.row)
+            return memory_items.document_without_items(held.row)
+
+        return self._call(write=True, in_session=store, accounts={imported.by_id})
 
     def save(self, memory_data, agent_name=None, *, user_id=None, expected_revision=None):
         current = self.load(agent_name, user_id=user_id)
@@ -653,8 +709,10 @@ class SqlMemoryStorage(ItemStorage):
         return document
 
     def replace_from_import(self, memory_data, *, agent_name, user_id, updater):
-        if len(json.dumps(memory_data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_IMPORT_BYTES:
-            raise ValueError("The instance memory import exceeds 4 MiB")
+        facts = memory_data.get("facts") if isinstance(memory_data, dict) else None
+        # One at a time: written at once, a large file would keep the interpreter from the loop.
+        if isinstance(facts, list) and sum(len(json.dumps(fact, ensure_ascii=False, allow_nan=False).encode("utf-8")) for fact in facts) > MAX_IMPORT_BYTES:
+            raise ValueError("The instance memory import exceeds 32 MiB")
         return super().replace_from_import(memory_data, agent_name=agent_name, user_id=user_id, updater=updater)
 
     def record_fact_accesses(self, fact_ids, *, agent_name, user_id=None, accessed_at=None):

@@ -27,7 +27,8 @@ def test_get_reads_only_the_runtime_user_and_agent(tmp_path, monkeypatch, agent_
     manager = DeerMem(backend_config={"retrieval_adapter": ""})
     monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     document, fact_id = manager.create_fact("Prefers Python", user_id="alice", agent_name=agent_name)
-    fact = next(fact for fact in document["facts"] if fact["id"] == fact_id)
+    created = next(fact for fact in document["facts"] if fact["id"] == fact_id)
+    fact = {"id": fact_id, "text": "Prefers Python", "date": created["createdAt"][:10]}
     runtime = SimpleNamespace(server_info=SimpleNamespace(user=SimpleNamespace(identity="alice")), context={"user_id": "bob", "agent_name": agent_name})
     before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
 
@@ -45,7 +46,7 @@ def test_get_matches_id_exactly_and_preserves_unicode(monkeypatch):
     fact = {"id": "fact_1", "content": "喜欢 Python", "category": "preference", "confidence": 0.9}
     manager = SimpleNamespace(get_memory=lambda **kwargs: {"facts": [{"id": "fact_10", "content": "other"}, fact]})
     monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
-    assert _get(SimpleNamespace(context={}), "fact_1") == {"fact": fact}
+    assert _get(SimpleNamespace(context={}), "fact_1") == {"fact": {"id": "fact_1", "text": "喜欢 Python"}}
     assert _get(SimpleNamespace(context={}), "fact_") == {"error": "Fact not found: fact_"}
 
 

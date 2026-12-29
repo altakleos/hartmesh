@@ -350,11 +350,11 @@ PERSONS = {
     "route create": ["backend @ default pool", "person.create_fact(alice, None) @ default pool", 0],
     "route change": ["backend @ default pool", "person.update_fact(alice, None) @ default pool", 0],
     "route delete": ["backend @ default pool", "person.delete_fact(alice, None) @ default pool", 0],
-    "route import": ["backend @ default pool", "person.get_memory(alice, None) @ default pool", "person.import_memory(alice, None) @ default pool", 3],
+    "route import": ["backend @ default pool", "person.get_memory(alice, None) @ default pool", "person.import_memory(alice, None) @ default pool", 5],
     "download of all data": ["backend @ default pool", "person.get_memory(alice, None) @ default pool", 0],
     "download, an agent's part": ["backend @ default pool", "person.get_memory(alice, printer) @ default pool", 0],
     "search of several": ["backend @ search pool", "person.search_memories(None, None) @ search pool", 0],
-    "route clear": ["backend @ default pool", "person.clear_memory(alice, None) @ default pool", 2],
+    "route clear": ["backend @ default pool", "person.clear_memory(alice, None) @ default pool", 3],
     "removal of the account": ["backend @ file pool", "person.clear_memory(alice, None) @ file pool", 0],
 }
 BACKEND = {
@@ -367,11 +367,13 @@ OWNERS = {
     "get": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 24],
     "export": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 23],
     "create": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.create_fact(alice, analyst) @ synth pool", "admit write @ loop", "admit read @ loop", 39],
-    "import": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.import_memory(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", "admit read @ loop", 46],
+    "import": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.import_memory(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", 36],
     "clear": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.clear_memory(alice, analyst) @ synth pool", "admit write in any epoch @ loop", 26],
     "search of several": ["backend @ file pool", "owner? @ loop", "bind owner @ loop", "admit read @ loop", "person.search_memories(None, None) @ search pool", "admit read @ loop", 23],
 }
 # The first use in a run binds the memory; every use is admitted once more.
+# These small memories are read during admission. A large memory can be read
+# beforehand, but the run gets it only after access and revision checks.
 AGAIN = ["allowed? @ default pool", "backend @ default pool"]
 FIRST = [*AGAIN, "bind run @ default pool", "admit read @ loop"]
 READ = ["allowed? @ default pool", "admit read @ loop"]
@@ -384,7 +386,7 @@ RUNS = {
     "compaction off the loop": [[*FIRST, "synth of a run.add_nowait(bob, None) @ default pool", 48], [*AGAIN, "synth of a run.add_nowait(bob, None) @ default pool", 17]],
     "tool search": [[*FIRST, "synth of a run.search(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.search(bob, analyst) @ default pool", *READ, 28]],
     "tool get": [[*FIRST, "synth of a run.read_item(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.read_item(bob, analyst) @ default pool", *READ, 28]],
-    "tool add": [[*FIRST, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 65], [*AGAIN, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 31]],
+    "tool add": [[*FIRST, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 65], [*AGAIN, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 32]],
 }
 
 
@@ -655,7 +657,7 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
     assert shop.statements == 0 and in_any_epoch == ["clear_all"]
     # Nor does the name of another memory reach one, whatever is done with items.
     for scope in ({"agent_name": "analyst", "user_id": "ann"}, {"agent_name": "other", "user_id": "bob"}):
-        for name in ("add_item", "change_item", "remove_item", "read_item", "page", "page of a search", "get_fact_usage", "record_capacity_eviction"):
+        for name in ("add_item", "change_item", "remove_item", "read_item", "to_rank", "page", "page of a search", "get_fact_usage", "record_capacity_eviction"):
             with pytest.raises(AgentDenied, match="cannot change the admitted instance scope"):
                 await asyncio.to_thread(operations[name])
                 pytest.fail(name)

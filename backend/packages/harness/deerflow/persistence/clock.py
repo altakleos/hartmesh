@@ -37,7 +37,16 @@ class UtcDateTime(TypeDecorator):
     def process_result_value(self, value: datetime | None, dialect: Any) -> datetime | None:
         if value is None:
             return None
-        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+        return in_utc(value)
+
+
+def from_text(value: str) -> datetime:
+    """A moment as either database writes it into a text."""
+    return in_utc(datetime.fromisoformat(value))
+
+
+def in_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def db_now(dialect: str) -> Any:

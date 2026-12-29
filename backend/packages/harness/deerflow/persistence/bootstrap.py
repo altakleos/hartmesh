@@ -46,9 +46,8 @@ must be updated to match (the guard test fires otherwise).
 Concurrency safety
 ------------------
 
-Layered, with different guarantees per backend. Postgres has true
-cross-process serialisation. SQLite is single-process safe and cross-process
-best-effort; multi-instance deployments should use Postgres.
+Both backends let one process at a time through the schema step;
+multi-instance deployments should use Postgres.
 
 * **Postgres -- true cross-process serialisation.** A session-level advisory
   lock runs the whole reflect-and-act sequence under an exclusive lock that
@@ -57,19 +56,17 @@ best-effort; multi-instance deployments should use Postgres.
   ``command_timeout`` never cuts the wait short) and the second one observes
   head as a no-op.
 
-* **SQLite -- single-process serialisation, best-effort cross-process.**
-  SQLite is single-node by deployment, so the realistic concurrency case is
-  multiple async tasks inside one Gateway process (tests, lifespan re-entry).
-  A per-engine ``asyncio.Lock`` serialises those. For the rare cross-process
-  case (e.g. two ``make dev`` workers on the same DB file), we rely on
-  SQLite's own file-level write lock plus a 30s ``PRAGMA busy_timeout`` --
-  the latter is set on **both** the production engine
-  (``persistence/engine.py``) and the alembic-spawned engine
-  (``migrations/env.py``) so any writer waits up to 30s for the file lock
-  instead of failing fast. This is best-effort, not a true mutex: under
-  pathological overlap a process can still see ``database is locked`` after
-  30s. For versioned upgrades below head, Alembic takes the writer on its
-  own connection before reading the revision and keeps it through stamping.
+* **SQLite -- in-process lock plus a lock file.** A per-engine ``asyncio.Lock``
+  serialises the tasks of one process. Processes on one machine then take an OS
+  lock on ``<database>.schema-lock``, held for the schema step only and dropped
+  by the system when a holder dies. Without it, a second start on a new file can
+  read the first one's tables before their revision and stamp a second row.
+  Where no lock can be taken (the file cannot be opened, or the filesystem has
+  no locks), the step runs unlocked with one warning. The 30s
+  ``PRAGMA busy_timeout`` (``persistence/engine.py`` and ``migrations/env.py``)
+  still covers other writers. For versioned upgrades below head, Alembic takes
+  the writer on its own connection before reading the revision and keeps it
+  through stamping.
 
 * **Idempotent revisions -- retry fallback.** Column revisions use the helpers
   in ``migrations/_helpers.py`` so repeated post-baseline changes, manual
@@ -88,6 +85,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import weakref
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -102,6 +100,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from deerflow.utils.file_io import await_drained
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+    import msvcrt
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +194,13 @@ _PG_LOCK_KEY = 0x0DEE_12F1_0BEE_3682
 # the bootstrap lock. Waiting is a loop of short statements, so the engine's
 # ``command_timeout`` bounds each attempt instead of the whole wait.
 _PG_LOCK_POLL_INTERVAL_SECONDS = 1.0
+
+# The lock file beside a SQLite database. It stays on disk: removing it would let
+# two processes hold locks on two different files.
+_SQLITE_FILE_LOCK_SUFFIX = ".schema-lock"
+# Long enough for a peer's migration; a holder that hangs must not hang every start.
+_SQLITE_FILE_LOCK_TIMEOUT_SECONDS = 600.0
+_SQLITE_FILE_LOCK_POLL_INTERVAL_SECONDS = 0.1
 
 
 # Tables created by ``0001_baseline.upgrade()``. The legacy branch restricts
@@ -592,30 +603,77 @@ async def _postgres_lock(engine: AsyncEngine):
                 logger.warning("bootstrap: pg_advisory_unlock raised; session close will release", exc_info=True)
 
 
+def _try_lock_file(descriptor: int) -> bool:
+    """Take the lock without waiting; ``False`` means another holder has it."""
+    if fcntl is None:  # pragma: no cover - Windows reports a held lock as a plain OSError
+        try:
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+@asynccontextmanager
+async def _sqlite_file_lock(engine: AsyncEngine):
+    """Let one process at a time through the schema step of a database file."""
+    database = engine.url.database
+    if not database or database == ":memory:" or database.startswith("file:"):
+        yield
+        return
+    path = database + _SQLITE_FILE_LOCK_SUFFIX
+    descriptor: int | None = None
+
+    def open_owned() -> None:
+        nonlocal descriptor, path
+        # One lock for every name that leads to the same database.
+        path = os.path.realpath(database) + _SQLITE_FILE_LOCK_SUFFIX
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+
+    try:
+        try:
+            await await_drained(asyncio.to_thread(open_owned))
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + _SQLITE_FILE_LOCK_TIMEOUT_SECONDS
+            logged_wait = False
+            while not await await_drained(asyncio.to_thread(_try_lock_file, descriptor)):
+                if loop.time() >= deadline:
+                    raise RuntimeError(f"bootstrap: another process has held {path} for {_SQLITE_FILE_LOCK_TIMEOUT_SECONDS:g}s; stop it or wait for its migration to finish, then start again")
+                if not logged_wait:
+                    logger.info("bootstrap: waiting for another process to finish the schema step (%s)", path)
+                    logged_wait = True
+                await asyncio.sleep(_SQLITE_FILE_LOCK_POLL_INTERVAL_SECONDS)
+        except OSError as exc:
+            logger.warning("bootstrap: going on without a lock against other processes, %s cannot be locked: %s", path, exc)
+        yield
+    finally:
+        if descriptor is not None:
+            # Closing drops the lock.
+            await await_drained(asyncio.to_thread(os.close, descriptor))
+
+
 @asynccontextmanager
 async def _sqlite_lock(engine: AsyncEngine):
-    """Serialise SQLite bootstrap inside one process; cross-process is
-    best-effort via SQLite's own file lock + ``PRAGMA busy_timeout``.
+    """Serialise SQLite bootstrap inside one process, then across processes.
 
     Why not ``BEGIN IMMEDIATE`` on a sentinel connection? SQLite is
     single-writer per file. If we held a write lock on one connection,
     alembic's own connection (opened inside ``stamp`` / ``upgrade``) would
-    deadlock against us.
+    deadlock against us. The lock is therefore an OS lock on a file of its own.
 
-    Why not a cross-process OS file lock? It would work, but it adds a hard
-    dependency on platform-specific ``fcntl`` / ``msvcrt`` calls for a
-    deployment shape (multi-process SQLite) that's already discouraged for
-    DeerFlow. The 30s ``busy_timeout`` plus idempotent revisions cover the
-    realistic case; truly multi-instance deployments should use Postgres.
-
-    Note: the 30s ``busy_timeout`` is set by the engine event hooks in
+    The 30s ``busy_timeout`` is set by the engine event hooks in
     ``persistence/engine.py`` (production) and ``migrations/env.py``
     (alembic-spawned). This function relies on those PRAGMAs being in place
     rather than setting one on a probe connection that wouldn't propagate.
     """
     async with _get_sqlite_local_lock(engine):
         logger.info("bootstrap: acquired sqlite in-process lock")
-        yield
+        async with _sqlite_file_lock(engine):
+            yield
 
 
 def _bootstrap_lock(engine: AsyncEngine, *, backend: str):
@@ -634,9 +692,8 @@ def _bootstrap_lock(engine: AsyncEngine, *, backend: str):
 async def bootstrap_schema(engine: AsyncEngine, *, backend: str, postgres_schema: str = "") -> None:
     """Bring the DB schema to head.
 
-    Postgres calls are serialised across processes with an advisory lock.
-    SQLite calls are serialised inside one process and are best-effort across
-    processes via SQLite's file lock and ``busy_timeout``.
+    Calls are serialised across processes: Postgres with an advisory lock,
+    SQLite with a lock file beside the database.
 
     Branch dispatch is documented at module top. ``alembic.command.stamp`` and
     ``alembic.command.upgrade`` are synchronous and would block the event
@@ -703,8 +760,8 @@ async def bootstrap_schema(engine: AsyncEngine, *, backend: str, postgres_schema
                 try:
                     await await_drained(asyncio.to_thread(_upgrade, cfg, "head"))
                 except CommandError:
-                    # SQLite has no cross-process bootstrap mutex. Another
-                    # process may advance 0018 to the reviewed 0019 after this
+                    # A process without the lock file (an older binary, or a
+                    # folder that takes no locks) may advance 0018 to the reviewed 0019 after this
                     # process reads the version but before Alembic starts.
                     # Do not apply this recovery once 0019 belongs to the local
                     # tree: a new binary's migration failure must stay fatal.

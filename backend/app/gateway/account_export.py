@@ -183,6 +183,15 @@ async def synth_memory_export_document(user_id: str, synth_id: str) -> dict[str,
     return {"synth_id": synth_id, **({"synth_name": name} if name else {}), **document}
 
 
+async def _agents_with_memories(user_id: str) -> list[str]:
+    """A memory may outlive the file that defined the agent."""
+    from deerflow.agents.memory import reach
+
+    manager = await reach.of_person(user_id)
+    names = getattr(manager, "agent_memories", None)
+    return await asyncio.to_thread(names, user_id) if names else []
+
+
 async def preferences_export_document(user_id: str) -> dict[str, Any] | None:
     """Only durable user settings, never arbitrary rows or operator configuration."""
     from deerflow.persistence.engine import get_session_factory
@@ -1528,13 +1537,18 @@ class AccountExportService:
             agents = await self._off_loop(job, owned_agent_documents, user_id)
             if agents is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "agents.json", _json(agents)))
-                for agent in agents:
-                    name = str(agent.get("name") or "")
-                    if not name or _unsafe_segment(name):
-                        continue
-                    remembered, _ = await self._memory(user_id, name, skipped)
-                    if remembered is not None:
-                        written.append(await self._off_loop(job, parts.add_bytes, f"agents/{name}/memory.json", _json(remembered)))
+            names = [str(agent.get("name") or "") for agent in agents or ()]
+            if memory is not None:
+                try:
+                    names.extend(await _agents_with_memories(user_id))
+                except Exception:  # noqa: BLE001 -- the rest of the download is still theirs
+                    skipped.append({"path": "agents/*/memory.json", "reason": "unreadable"})
+            for name in dict.fromkeys(names):
+                if not name or _unsafe_segment(name):
+                    continue
+                remembered, _ = await self._memory(user_id, name, skipped)
+                if remembered is not None:
+                    written.append(await self._off_loop(job, parts.add_bytes, f"agents/{name}/memory.json", _json(remembered)))
             synth_memories = await self._synth_memories(user_id, skipped)
             for remembered in synth_memories:
                 if "synth_name" in remembered:

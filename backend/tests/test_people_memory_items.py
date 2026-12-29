@@ -26,6 +26,7 @@ from deerflow.agents.memory.manager import MemoryConflictError, MemoryReader
 from deerflow.client import DeerFlowClient
 from deerflow.persistence import memory_items
 from deerflow.persistence.memory_clearings import MemoryClearingRow
+from deerflow.persistence.memory_item_fields import IMPORT, Origin
 from deerflow.persistence.memory_items import MemoryItemRow, of_person
 from deerflow.persistence.projects.model import ProjectRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -35,6 +36,7 @@ from deerflow.utils.messages import SENDER_KIND_STRANGER
 
 OPEN, SHUT, LATE = "The kiln is lit on Mondays", "The kiln is lit on Fridays", "Clay comes late"
 FOR_A_RUN = {"id", "content", "category", "confidence", "createdAt"}
+TOLD_TO_A_MODEL = {"id", "text", "date", "from"}
 
 
 @pytest.fixture
@@ -101,9 +103,9 @@ def test_a_run_says_in_which_reply_it_wrote_and_is_told_nothing_of_where_items_c
     assert use(tools.memory_add_tool, OPEN + " ") == {"error": "Duplicate fact"}
     assert use(tools.memory_update_tool, fact_id, SHUT) == {"fact_id": fact_id, "status": "updated"}
     assert [old["text"] for old in whole(db)[0]["earlier"]] == [OPEN]
-    assert use(tools.memory_get_tool, fact_id)["fact"].keys() == FOR_A_RUN
+    assert use(tools.memory_get_tool, fact_id)["fact"].keys() == TOLD_TO_A_MODEL
     [found] = use(tools.memory_search_tool, "kiln")["results"]
-    assert found.keys() == FOR_A_RUN and use(tools.memory_search_tool, "Mondays")["count"] == 0
+    assert found.keys() == TOLD_TO_A_MODEL and use(tools.memory_search_tool, "Mondays")["count"] == 0
     # The same item on the page.
     assert page.read_item(fact_id, user_id=ANN)["origin"]["thread"] == "desk"
     assert page.search("kiln", user_id=ANN)[0]["content"] == SHUT
@@ -230,6 +232,44 @@ def test_an_import_over_an_item_leaves_nothing_of_what_it_said_before(base, page
     assert "spare key" not in raw(db) + repr(answer)
 
 
+@pytest.mark.parametrize("action", ["edit", "clear"])
+def test_import_refuses_a_change_between_reading_the_revision_and_the_items(page, monkeypatch, action):
+    key = page.add_item(OPEN, user_id=ANN).item["id"]
+    original = memory_items.read_rows
+
+    def during(*args, **kwargs):
+        rows = original(*args, **kwargs)
+        monkeypatch.setattr(memory_items, "read_rows", original)
+        if action == "edit":
+            page.change_item(key, SHUT, user_id=ANN)
+        else:
+            page.clear_memory(user_id=ANN)
+        return rows
+
+    monkeypatch.setattr(memory_items, "read_rows", during)
+    with pytest.raises(MemoryConflictError):
+        page.import_memory({"facts": [{"content": LATE}]}, user_id=ANN)
+    assert [fact["content"] for fact in page.get_memory(user_id=ANN)["facts"]] == ([SHUT] if action == "edit" else [])
+
+
+@pytest.mark.parametrize("changed", [{"user_id": BEN}, {"agent_name": "helper"}, {"id": "other"}])
+def test_an_import_never_updates_or_deletes_a_different_item_at_the_same_row_number(page, db, changed):
+    key = page.add_item(OPEN, user_id=ANN).item["id"]
+    page.add_item(SHUT, user_id=ANN)
+    memory = of_person(ANN)
+    with db.sf.begin() as session:
+        rows = memory_items.read_rows(session, memory, whole=True, also=(MemoryItemRow.n,))
+        origin = Origin(IMPORT, datetime.now(UTC).isoformat(), by_id=ANN)
+        plan, _ = memory_items.plan_import(memory, rows, [{"id": key, "content": LATE}], scope={"userId": ANN}, imported=origin)
+        assert len(plan.going) == len(plan.other) == 1
+        # Keep the row numbers, but give each row another identity.
+        for row in rows:
+            values = {"id": f"other_{row.n}"} if "id" in changed else changed
+            session.execute(sa.update(MemoryItemRow).where(MemoryItemRow.n == row.n).values(**values))
+        memory_items.write_planned(session, plan)
+        assert set(session.scalars(sa.select(MemoryItemRow.text))) == {OPEN, SHUT}
+
+
 def test_a_file_brings_old_texts_and_what_was_typed_and_no_origin(page, db):
     typed = page.add_item(OPEN, user_id=ANN).item["id"]
     page.change_item(typed, SHUT, user_id=ANN)
@@ -262,7 +302,7 @@ def test_the_routes_give_a_page_at_a_time_and_search_it(browser, page, db):
     with db.sf.begin() as session:
         session.execute(sa.update(MemoryItemRow).values(made_at=datetime(2026, 1, 1, tzinfo=UTC)))
     shown = browser.get("/api/memory/items?limit=2").json()
-    assert ([item["content"] for item in shown["items"]], shown["found"], shown["total"], shown["limit"], shown["full"]) == (["窑炉周一点火", "Café on Friday"], 3, 3, 100, [])
+    assert ([item["content"] for item in shown["items"]], shown["found"], shown["total"], shown["limit"], shown["full"]) == (["窑炉周一点火", "Café on Friday"], 3, 3, 5000, [])
     rest = browser.get(f"/api/memory/items?limit=2&before={shown['next']}").json()
     assert ([item["content"] for item in rest["items"]], rest["next"]) == (["Tea at four"], None)
     for search, text in (("cafe", "Café on Friday"), ("周一", "窑炉周一点火")):

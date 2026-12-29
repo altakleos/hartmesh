@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import type { MemoryFact, UserMemory } from "../../src/core/memory/types";
+import type { MemoryItem } from "../../src/core/memory/types";
+import { memoryStandIn } from "../fixtures/memory-stand-in";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 import {
@@ -12,91 +13,58 @@ import {
 const route = "/workspace/chats/new?settings=memory";
 const source = "workshop-handover-2026";
 const privateSource = "b1234567-0000-4000-8000-0123456789ab";
-const blank = { summary: "", updatedAt: "" };
-const memory: UserMemory = {
-  version: "1",
-  lastUpdated: "2026-12-06",
-  user: {
-    workContext: { ...blank, summary: "Coordinates weekly support handovers." },
-    personalContext: blank,
-    topOfMind: blank,
-  },
-  history: {
-    recentMonths: blank,
-    earlierContext: blank,
-    longTermBackground: blank,
-  },
-  facts: [
-    {
-      id: "first",
-      content: "Likes concise handover notes.",
-      category: "preference",
-      confidence: 0.72,
-      createdAt: "2026-12-03T16:00:00Z",
-      source,
-    },
-    {
-      id: "second",
-      content: "Keeps the checklist current.",
-      category: "context",
-      confidence: 0.9,
-      createdAt: "2026-11-20T16:00:00Z",
-      source: "manual",
-    },
-    {
-      id: "third",
-      content: "Checks the service calendar.",
-      category: "context",
-      confidence: 0.8,
-      createdAt: "2026-11-19T16:00:00Z",
-      source: privateSource,
-    },
-  ],
-};
+const item = (
+  id: string,
+  content: string,
+  createdAt: string,
+  more: Partial<MemoryItem>,
+): MemoryItem => ({
+  id,
+  agent_name: null,
+  content,
+  category: "context",
+  confidence: 0.8,
+  createdAt,
+  ...more,
+});
+const facts: MemoryItem[] = [
+  item("first", "Likes concise handover notes.", "2026-12-03T16:00:00Z", {
+    category: "preference",
+    confidence: 0.72,
+    source,
+  }),
+  item("second", "Keeps the checklist current.", "2026-11-20T16:00:00Z", {
+    confidence: 0.9,
+    source: "manual",
+  }),
+  item("third", "Checks the service calendar.", "2026-11-19T16:00:00Z", {
+    source: privateSource,
+  }),
+];
 
-async function mockMemory(page: Page, initial = memory) {
+async function mockMemory(page: Page, initial = facts) {
   mockLangGraphAPI(page, {
     threads: [{ thread_id: source, title: "Weekly handover" }],
   });
-  const state = { memory: structuredClone(initial), writes: [] as unknown[] };
-  await page.route(
-    /\/api\/memory(?:$|\/facts(?:\/[^/?]+)?$)/,
-    async (route) => {
-      const request = route.request();
-      const method = request.method();
-      const path = new URL(request.url()).pathname;
-      const body = request.postDataJSON() as Record<string, unknown> | null;
-      if (method !== "GET") state.writes.push({ method, path, body });
-      if (method === "PATCH") {
-        state.memory.facts = state.memory.facts.map((fact) =>
-          path.endsWith("/" + fact.id) ? { ...fact, ...body } : fact,
-        );
-      } else if (method === "POST") {
-        state.memory.facts.unshift({
-          ...memory.facts[1],
-          ...body,
-          id: "new",
-        } as MemoryFact);
-      } else if (method === "DELETE") {
-        if (path.endsWith("/memory")) {
-          state.memory = {
-            ...memory,
-            facts: [],
-            user: {
-              workContext: blank,
-              personalContext: blank,
-              topOfMind: blank,
-            },
-          };
-        } else {
-          state.memory.facts = state.memory.facts.filter(
-            (fact) => !path.endsWith("/" + fact.id),
-          );
-        }
-      }
-      await route.fulfill({ json: state.memory });
-    },
-  );
+  const server = memoryStandIn(initial, {
+    summary: ["Coordinates weekly support handovers."],
+  });
+  const state = { writes: [] as unknown[] };
+  await page.route(/\/api\/memory(?:$|\?|\/items|\/facts)/, async (route) => {
+    const request = route.request();
+    const method = request.method();
+    const url = new URL(request.url());
+    const body = request.postDataJSON() as Record<string, unknown> | null;
+    if (method !== "GET")
+      state.writes.push({ method, path: url.pathname, body });
+    const answer = server.handle(
+      method,
+      url.pathname.replace(/^.*\/api\/memory\/?/, ""),
+      url.searchParams,
+      body,
+    );
+    await route.fulfill({ status: answer.status, json: answer.json });
+  });
   return state;
 }
 
@@ -111,7 +79,7 @@ test(
       .click();
     const dialog = page.getByRole("dialog", { name: "A fact about you" });
     await expect(
-      dialog.getByText(memory.facts[0]!.content, { exact: true }),
+      dialog.getByText(facts[0]!.content, { exact: true }),
     ).toBeVisible();
     await expect(
       dialog.getByRole("link", { name: "Open the conversation" }),
@@ -120,7 +88,7 @@ test(
     const form = page.getByRole("dialog", { name: "Change this fact" });
     const field = form.getByLabel("What HartMesh should remember");
     await expect(field).toBeFocused();
-    await expect(field).toHaveValue(memory.facts[0]!.content);
+    await expect(field).toHaveValue(facts[0]!.content);
     await field.fill("");
     await form.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -171,7 +139,7 @@ test(
       path: "/api/memory/facts",
       body: {
         content: "Group afternoon calls.",
-        category: "context",
+        category: "preference",
         confidence: 0.8,
       },
     });
@@ -193,7 +161,7 @@ test(
       question.getByRole("button", { name: "Cancel" }),
     ).toBeFocused();
     await expect(
-      question.getByText(memory.facts[0]!.content, { exact: true }),
+      question.getByText(facts[0]!.content, { exact: true }),
     ).toBeVisible();
     expect(state.writes).toEqual([]);
     await question.getByRole("button", { name: "Delete fact" }).click();
@@ -372,10 +340,7 @@ test(
   { tag: "@phone" },
   async ({ page }) => {
     const content = "A".repeat(80) + " handover ".repeat(52);
-    await mockMemory(page, {
-      ...memory,
-      facts: [{ ...memory.facts[0]!, content }],
-    });
+    await mockMemory(page, [{ ...facts[0]!, content }]);
     for (const width of [320, 360, 375, 768, 1280]) {
       await page.setViewportSize({ width, height: 640 });
       for (const theme of ["light", "dark"] as const) {

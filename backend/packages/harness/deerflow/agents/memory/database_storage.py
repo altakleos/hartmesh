@@ -10,7 +10,7 @@ Order of the locks of a write, as the removal of an account takes them: the pers
 account, shared; the synth, if it is about what they have with one, shared; the row of
 the main chat's memory; the memory's own.
 
-Nobody's memory is here yet: ``kept_in_database`` says where people's memories are.
+``kept_in_database`` says where people's memories are.
 """
 
 from __future__ import annotations
@@ -18,16 +18,18 @@ from __future__ import annotations
 import copy
 import functools
 import logging
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, type_coerce
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Stored
+from deerflow.agents.memory import memory_files
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
@@ -42,17 +44,19 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     handed_over_at,
 )
 from deerflow.agents.memory.clearings import not_older
-from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, MemoryUnavailable, close_pool, pool_of
-from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
+from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, MemoryUnavailable, give_back, pool_of
+from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn
 from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
+from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses, memory_words
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.engine import bring_schema_up_to_date
-from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, memory_name, read_now
-from deerflow.persistence.memory_item_fields import for_person, for_run
+from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingPendingRow, MemoryClearingRow, memory_name, read_now
+from deerflow.persistence.memory_item_fields import Origin, for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta.beginning import beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
@@ -63,8 +67,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Not before what lies in files is moved here.
-PEOPLE_MOVED = False
 # A use is a hint for later: its note gives up its place in the pool after this.
 _USE_SECONDS = 0.5
 # Between an item's id and the name of the memory it is in; no id and no agent's name has this sign.
@@ -80,19 +82,28 @@ def kept_in_database(memory: MemoryConfig, database: DatabaseConfig) -> bool:
     """
     from deerflow.agent_instances.memory import _settings_keep_instance_memory
 
-    return PEOPLE_MOVED and database.backend in ("sqlite", "postgres") and _settings_keep_instance_memory(memory)
+    return database.backend in ("sqlite", "postgres") and _settings_keep_instance_memory(memory)
 
 
 def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
     """The host hook that gives the default backend this storage; empty where people's memories are in files."""
-    if not PEOPLE_MOVED:
-        return {}  # Without a look at the settings of the database, which a program may not have.
     from deerflow.config.app_config import get_app_config
 
-    database = get_app_config().database
+    try:
+        database = get_app_config().database
+    except FileNotFoundError:
+        return {}  # Standalone use with no installation settings.
     if not kept_in_database(memory, database):
+        _say_files(database.backend)
         return {}
     return {"make_storage": lambda config: _storage_at(database, config)}
+
+
+@functools.cache
+def _say_files(backend: str) -> None:
+    """Once for a process: what the settings say of the database can be read as if it held for these too."""
+    if backend not in ("sqlite", "postgres"):
+        logger.warning("People's memories are kept in files, because database.backend is %r", backend)
 
 
 def people_in_database() -> bool:
@@ -100,8 +111,6 @@ def people_in_database() -> bool:
 
     Without settings it is files. Settings that are there but cannot be read raise.
     """
-    if not PEOPLE_MOVED:
-        return False
     from deerflow.config.app_config import get_app_config
 
     try:
@@ -118,7 +127,7 @@ def _storage_at(database: DatabaseConfig, config: Any) -> MemoryStorage:
     a memory, unless its settings say that it must have one.
     """
     try:
-        return DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url), prepare=functools.partial(_prepare, database))
+        return DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url, for_storage=True), prepare=functools.partial(_prepare, database))
     except Exception as error:  # noqa: BLE001 -- whatever it is, it can hold the address and its password
         failed = type(error).__name__
     logger.warning("The database of people's memories cannot be used (%s)", failed)
@@ -143,6 +152,8 @@ def _prepare(database: DatabaseConfig) -> None:
 class PeoplesMemories:
     """Who may. ``write`` stores, for a person whose account is not deleted; ``empty`` only takes away. Both hold the account.
 
+    ``read`` with *user_id* refuses a deleted account too: its rows can still be there. Without, the caller asks for itself.
+
     The note of a use goes past this: it adds no row and waits for nobody's on PostgreSQL.
     """
 
@@ -151,9 +162,13 @@ class PeoplesMemories:
         # Before each transaction, on the caller's thread and outside its time limit.
         self._prepare = prepare
 
-    def read[T](self, work: Callable[[Session], T]) -> T:
+    def read[T](self, work: Callable[[Session], T], *, user_id: str | None = None) -> T:
+        def admitted(session: Session) -> T:
+            require_account(session, user_id)
+            return work(session)
+
         self._prepare()
-        return self.pool.read(work)
+        return self.pool.read(work if user_id is None else admitted)
 
     def write[T](self, user_id: str, work: Callable[[Session], T], *, with_synth: str | None = None, seconds: float = WAIT_SECONDS) -> T:
         """Store what *work* does, with the account held, so that its deletion comes before or after.
@@ -163,30 +178,31 @@ class PeoplesMemories:
 
         def admitted(session: Session) -> T:
             require_account(session, user_id, hold=True)
-            if with_synth is not None:
-                status = session.scalar(select(AgentInstanceRow.status).where(AgentInstanceRow.id == with_synth).with_for_update(read=True))
-                if status in (None, "deleted"):
-                    raise MemoryOwnerGone("Nothing more is remembered with this synth")
+            if with_synth is not None and not memory_items.hold_synth(session, with_synth):
+                raise MemoryOwnerGone("Nothing more is remembered with this synth")
             return work(session)
 
         self._prepare()
         return self.pool.write(admitted, seconds=seconds)
 
-    def empty[T](self, user_id: str, work: Callable[[Session], T]) -> T:
-        """A write that only takes away. It holds the account too, and the removal of a deleted one makes it as well."""
+    def empty[T](self, user_id: str, work: Callable[[Session], T], *, of_deleted: Callable[[Session], T]) -> T:
+        """A write that only takes away. It holds the account too. The removal of a deleted one makes it as well: *of_deleted*, which leaves no new row."""
 
         def held(session: Session) -> T:
-            session.execute(select(UserRow.id).where(UserRow.id == user_id).with_for_update(read=True))
-            return work(session)
+            return (of_deleted if _account_gone(session, user_id, hold=True) else work)(session)
 
         self._prepare()
         return self.pool.write(held)
 
 
+def _account_gone(session: Session, user_id: str, *, hold: bool = False) -> bool:
+    asked = select(UserRow.released_at).where(UserRow.id == user_id)
+    return session.scalar(asked.with_for_update(read=True) if hold else asked) is not None
+
+
 def require_account(session: Session, user_id: str, *, hold: bool = False) -> None:
     """Refuse a deleted account. An id without one, as where nobody signs in, has a memory."""
-    asked = select(UserRow.released_at).where(UserRow.id == user_id)
-    if session.scalar(asked.with_for_update(read=True) if hold else asked) is not None:
+    if _account_gone(session, user_id, hold=hold):
         raise MemoryOwnerGone("Nothing more is remembered of this person")
 
 
@@ -241,6 +257,28 @@ def _memory(user_id: str, agent_name: str | None) -> Memory:
     return of_person(user_id, agent_name)
 
 
+def clear_rows(session: Session, user_id: str, agent_name: str | None) -> None:
+    """After holding the account, give the cleared memories new names and remove their items together."""
+    if agent_name is None:
+        for row in memory_items.clear_person(session, user_id):
+            row.number += 1
+            _now(row, "cleared_at")
+            if row.agent_name == WHOLE:
+                row.files = memory_files.CLEARED_ALL
+        return
+    held = memory_items.lock(session, _memory(user_id, agent_name))
+    held.row.number += 1
+    _note_cleared(session, held)
+    if held.row.files != memory_files.CLEARED_ALL:
+        held.row.files = memory_files.MOVED
+    memory_items.clear(session, held)
+
+
+def other_memory(item_id: str) -> str | None:
+    """The agent whose memory an item is in that a run found in another one than its own, ``DEFAULT_AGENT_BUCKET`` for the main chat's; ``None``: in its own."""
+    return item_id.rpartition(_IN)[2] if _IN in item_id else None
+
+
 def _of_somebody(method):
     """Without a ``user_id`` the call goes to the files, where installations without accounts kept theirs."""
 
@@ -274,8 +312,9 @@ class DatabaseMemoryStorage(ItemStorage):
     short_lived = True
 
     def __init__(self, config: Any, pool: MemoryPool, *, prepare: Callable[[], None] = lambda: None) -> None:
-        self._config = config
+        self._config = config.in_rows()
         self._people = PeoplesMemories(pool, prepare)
+        self._closed = False
         # Touches no file until it is asked. The search index is about people, so it has none.
         self._nobodys = create_storage(config.model_copy(update={"retrieval_adapter": ""}))
         self._reader = MemoryReader()
@@ -287,7 +326,9 @@ class DatabaseMemoryStorage(ItemStorage):
 
     def close(self) -> None:
         self._nobodys.close()
-        close_pool(self._people.pool)
+        if not self._closed:
+            self._closed = True
+            give_back(self._people.pool)
 
     def with_synth(self, user_id: str, instance_id: str, *, changes: bool = False) -> WithSynthStorage:
         """What this person has with this synth, for them alone; to be read, and with *changes* changed or cleared."""
@@ -320,6 +361,20 @@ class DatabaseMemoryStorage(ItemStorage):
     def _finds_all(self) -> bool:
         return self._reads_others
 
+    def _rows_to_rank(self, agent_name: str | None, user_id: str, also: Sequence[Any]) -> Sequence[Any]:
+        """Check the account and read its items in the same snapshot, even with no items."""
+        memory = self._allowed(user_id, agent_name)
+        gone = select(UserRow.id).where(UserRow.id == user_id, UserRow.released_at.is_not(None)).exists()
+        admitted = select(1).where(~gone).subquery()
+        items = memory_items.all_of(memory) if self._finds_all else memory_items.where(memory)
+        row = memory_items.MemoryItemRow
+        asked = select(*memory_items.row_columns(), *also).select_from(admitted).outerjoin(row, items).order_by(row.n)
+        rows = self._people.read(lambda session: session.execute(asked).all())
+        if not rows:
+            raise MemoryOwnerGone("Nothing more is remembered of this person")
+        # The outer join leaves one empty row for an admitted reader with no items.
+        return [] if rows[0].id is None else rows
+
     @property
     def _see(self) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
         return for_person if self._typed else for_run
@@ -333,22 +388,71 @@ class DatabaseMemoryStorage(ItemStorage):
     def _admitted(self, work: Callable[[Session, Held], Any], agent_name: str | None, user_id: str, *, write: bool, accounts: Collection[str] = ()) -> Any:
         memory, among_all, other = self._allowed(user_id, agent_name, write=write), self._reads_others or self._typed, self._item_of is not None
         if not write:
-            return self._people.read(lambda session: work(session, Held(memory, None, among_all=among_all)))
+            return self._people.read(lambda session: work(session, Held(memory, None, among_all=among_all)), user_id=user_id)
 
         def store(session: Session) -> Any:
             people = memory_items.hold_accounts(session, accounts)
             held = memory_items.lock(session, memory)._replace(people=people, among_all=among_all)
-            if other and memory_items.is_going(session, memory):
+            if (other or self._typed and memory.agent_name) and memory_items.is_going(session, memory):
                 raise KeyError(agent_name)
             _require_not_cleared(session, user_id)
+            self._require_not_deleted(session, held)
             return work(session, held)
 
         return self._people.write(user_id, store)
 
-    def _read(self, agent_name: str | None, user_id: str, *, whole: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        memory = self._allowed(user_id, agent_name)
-        document = self._people.read(lambda session: memory_items.read_document(session, memory, whole=whole))
-        return document, document["facts"]
+    def _require_not_deleted(self, session: Session, held: Held) -> None:
+        """Refuse what a run of a deleted custom agent still writes: an agent made under that name since would find it.
+
+        Asked with the memory's row held. What counts is when the run was accepted, not when it
+        started: by its record and by the message it answers, whichever is earlier. If neither is
+        known, it is refused. A learning step goes by its messages (``_require_not_cleared``).
+
+        A deletion of which nobody has said how it ended counts from when it began: what the
+        agent's runs store now would outlast it.
+        """
+        if held.memory.agent_name == WHOLE or held.memory != self._own or _learning.get() is not None:
+            return
+        pending = MemoryClearingPendingRow
+        of_this = (pending.user_id == held.memory.user_id, pending.agent_name == held.memory.agent_name, pending.renews)
+        began = session.scalar(select(type_coerce(func.max(pending.started_at), UtcDateTime)).where(*of_this))
+        deleted_at = max(filter(None, (held.row.one_cleared_at, began)), default=None)
+        if deleted_at is None:
+            return
+        run = RunRow
+        accepted = [session.scalar(select(type_coerce(run.created_at, UtcDateTime)).where(run.run_id == self._reader.run)), self._reader.asked_at]
+        if min(filter(None, accepted), default=deleted_at) <= deleted_at:
+            raise MemoryNotTheirs("This run changes nothing in a memory: its agent was deleted.")
+
+    def _names(self, agent_name: str | None, user_id: str) -> Memory:
+        return self._allowed(user_id, agent_name)
+
+    def _rows(self, agent_name: str | None, user_id: str, *, whole: bool, also: Sequence[Any] = (), to_learn: bool = False) -> tuple[dict[str, Any], Sequence[Any]]:
+        memory, among_all = self._allowed(user_id, agent_name), to_learn and (self._reads_others or self._typed)
+
+        def read(session: Session) -> tuple[dict[str, Any], Sequence[Any]]:
+            if _account_gone(session, user_id) or self._typed and memory.agent_name and memory_items.is_going(session, memory):
+                return create_empty_memory(), []
+            # A change between these reads must leave the import with the earlier revision.
+            document = memory_items.document_without_items(memory_items.read_state(session, memory))
+            return document, memory_items.read_rows(session, memory, whole=whole, also=also, among_all=among_all)
+
+        return self._people.read(read)
+
+    def _put_in_place(self, planned: memory_items.Planned, imported: Origin, revision: int, agent_name: str | None, user_id: str) -> dict[str, Any]:
+        def store(session: Session, held: Held) -> dict[str, Any]:
+            # A file can bring the id of one that has run out, whose row is still there.
+            memory_items.drop_run_out(session, held)
+            memory_items.begin_import(held, planned, at_its_turn(imported), revision)
+            memory_items.write_planned(session, planned)
+            if planned.differs:
+                memory_items.note_change(session, held, planned.at)
+                # The memory then counts as cleared. The person's others stay as they are, also with a file for the main chat's.
+                _note_cleared(session, held)
+            planned.trimmed.update(memory_items.keep_short(session, held))
+            return memory_items.document_without_items(held.row)
+
+        return self._admitted(store, agent_name, user_id, write=True, accounts={user_id})
 
     # --- what a run may read --------------------------------------------------------------
     # ``reach.readable`` says it, and what is bound here keeps to it, whatever a call names.
@@ -399,15 +503,60 @@ class DatabaseMemoryStorage(ItemStorage):
             there, plain, agent_name = self._where(item_id, user_id, agent_name)
         except KeyError:
             return None
-        if there is self:
+        if there is self and not (self._typed and memory_name(agent_name)):
             return super().read_item(plain, agent_name=agent_name, user_id=user_id)
-        row, memory = memory_items.MemoryItemRow, there._item_of
+        row, memory = memory_items.MemoryItemRow, there._item_of or self._allowed(user_id, agent_name)
         this = (row.agent_name == memory.agent_name, row.id.in_(memory_items.findable(plain)))
-        found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True))
+        found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True), user_id=user_id)
         return self.as_shown(self._named_by(*found[0])) if found else None
 
     def _listed(self, agent_name: str | None, user_id: str) -> Sequence[Any]:
         return self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)
+
+    def agent_memories(self, user_id: str) -> list[str]:
+        """The custom agents with items to include in this person's account download."""
+        if not self._typed:
+            raise MemoryNotTheirs("An account download requires the person's own memory.")
+        memory = self._allowed(user_id, None)
+        agent = memory_items.MemoryItemRow.agent_name
+        asked = select(agent).where(memory_items.all_of(memory), agent != WHOLE).distinct().order_by(agent)
+        return self._people.read(lambda session: list(session.scalars(asked)), user_id=user_id)
+
+    def page(self, *, before, search, limit, agent_name=None, user_id=None):
+        """A person's page lists their main chat and custom agents together unless they name one."""
+        if not self._typed or memory_name(agent_name) != WHOLE:
+            if self._typed and self._people.read(lambda session: memory_items.is_going(session, self._allowed(user_id, agent_name)), user_id=user_id):
+                return MemoryPage(limit=self._config.max_facts)
+            return super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
+        memory = self._allowed(user_id, agent_name)
+        most, query = self._config.max_facts, searched(search)
+
+        def address(row):
+            return f"{row.id}{_IN}{row.agent_name}" if row.agent_name else row.id
+
+        def read(session):
+            row = memory_items.MemoryItemRow
+            if query:
+                return [], session.execute(select(row.n, row.id, row.agent_name, row.made_at, row.text, row.expires_at, row.by_hand).where(memory_items.all_of(memory))).all()
+            return memory_items.person_page_counts(session, memory), memory_items.person_page_rows(session, memory, before=before, limit=limit + 1)
+
+        counts, rows = self._people.read(read, user_id=user_id)
+        if query:
+            total = len(rows)
+            lasting = Counter(row.agent_name for row in rows if row.expires_at is None)
+            typed = Counter(row.agent_name for row in rows if row.expires_at is None and row.by_hand)
+            full = [(agent or None, typed[agent] == number) for agent, number in sorted(lasting.items()) if number >= most]
+            entries = (Entry(row.made_at, row.n, address(row), row.text) for row in rows)
+            page, found, after = cut(entries, before=before, query=query, limit=limit)
+            numbers = [entry.order for entry in page]
+            rows = self._people.read(lambda session: memory_items.person_page_rows(session, memory, before=None, limit=limit, numbers=numbers), user_id=user_id) if numbers else []
+        else:
+            total = sum(number for _, number, _, _ in counts)
+            full = [(agent or None, manual == kept) for agent, _, kept, manual in counts if kept >= most]
+            found, more, rows = total, len(rows) > limit, rows[:limit]
+            after = mark_of(rows[-1].made_at, address(rows[-1])) if more else None
+        items = [self.as_shown(item) for item in memory_items.items_of(rows, whole=True)]
+        return MemoryPage(items=items, found=found, total=total, limit=most, full=bool(full), only_by_hand=(None, True) in full, next=after, agents=[row.agent_name or None for row in rows], full_agents=full)
 
     # --- the whole memory -----------------------------------------------------------------
 
@@ -416,8 +565,8 @@ class DatabaseMemoryStorage(ItemStorage):
         if agent_name is None:
             # What the memories of a person share are summaries, and there are none here.
             return create_empty_memory()
-        # An import answers with what it reads at its end.
-        return self._read(agent_name, user_id, whole=importing.get())[0]
+        document, items = self._read(agent_name, user_id, whole=False)
+        return {**document, "facts": items}
 
     @_of_somebody
     def reload(self, agent_name: str | None = None, *, user_id: str) -> dict[str, Any]:
@@ -428,11 +577,7 @@ class DatabaseMemoryStorage(ItemStorage):
         """One item, for somebody who is about to change it."""
         memory = _memory(user_id, agent_name)
 
-        def read(session: Session) -> dict[str, Any] | None:
-            require_account(session, user_id)
-            return next(iter(memory_items.read_items(session, memory, [fact_id])), None)
-
-        return self._people.read(read)
+        return self._people.read(lambda session: next(iter(memory_items.read_items(session, memory, [fact_id])), None), user_id=user_id)
 
     @_of_somebody
     def apply_changes(
@@ -447,23 +592,16 @@ class DatabaseMemoryStorage(ItemStorage):
         if agent_name is None and (change_set.get("upserts") or change_set.get("deletes")):
             raise ValueError("agent_name is required for fact repository changes")
         revisions = {str(fact.get("id")): fact.get("revision") for fact in change_set.get("upserts") or []} | (change_set.get("upsertRevisions") or {})
-        asked = self._imported(user_id)
 
         def store(session: Session, held: Held) -> dict[str, Any]:
-            before, imported = held.row.revision, at_its_turn(asked)
             stored = memory_items.apply_changes(
                 session,
                 held,
                 {**change_set, "upsertRevisions": revisions},
                 scope=self._items_scope(agent_name, user_id),
-                expected_revision=before if expected_manifest_revision is None else expected_manifest_revision,
+                expected_revision=held.row.revision if expected_manifest_revision is None else expected_manifest_revision,
                 rebase=allow_manifest_rebase,
-                take_by_hand=imported is not None,
-                imported=imported,
             )
-            # The memory then counts as cleared. The person's others stay as they are, also with a file for the main chat's.
-            if imported and held.row.revision != before:
-                _note_cleared(session, held)
             return {
                 "complete": False,
                 "version": DOCUMENT_VERSION,
@@ -473,11 +611,7 @@ class DatabaseMemoryStorage(ItemStorage):
                 "deletedFactIds": [str(key) for key in change_set.get("deletes") or []],
             }
 
-        applied = self._admitted(store, agent_name, user_id, write=True, accounts=(asked.by_id,) if asked else ())
-        if asked and change_set.get("upserts"):
-            # Too many texts to cut them all in the change.
-            self._store_words(agent_name, user_id)
-        return applied
+        return self._admitted(store, agent_name, user_id, write=True)
 
     @_of_somebody
     def save(self, memory_data: dict[str, Any], agent_name: str | None = None, *, user_id: str, expected_revision: int | None = None) -> bool:
@@ -502,35 +636,37 @@ class DatabaseMemoryStorage(ItemStorage):
         memory = _memory(user_id, agent_name)
 
         def clear(session: Session) -> dict[str, Any]:
-            held = memory_items.lock(session, memory)
-            held.row.number += 1
-            _note_cleared(session, held)
-            memory_items.clear(session, held)
+            clear_rows(session, user_id, agent_name)
             return memory_items.read_document(session, memory)
 
-        return self._cleared(user_id, clear)
+        return self._cleared(user_id, clear, agent_name)
 
     @_of_somebody
     def clear_all(self, *, user_id: str) -> dict[str, Any]:
         """Forget everything of this person's, what they have with a synth included."""
 
         def clear(session: Session) -> dict[str, Any]:
-            for row in memory_items.clear_person(session, user_id):
-                row.number += 1
-                _now(row, "cleared_at")
+            clear_rows(session, user_id, None)
             return memory_items.read_document(session, of_person(user_id))
 
         return self._cleared(user_id, clear)
 
-    def _cleared(self, user_id: str, clear: Callable[[Session], dict[str, Any]]) -> dict[str, Any]:
-        document = self._people.empty(user_id, clear)
+    def _cleared(self, user_id: str, clear: Callable[[Session], dict[str, Any]], agent_name: str | None = None) -> dict[str, Any]:
+        def of_deleted(session: Session) -> dict[str, Any]:
+            memory_items.forget_person(session, user_id, agent_name=agent_name)
+            return create_empty_memory()
+
+        document = self._people.empty(user_id, clear, of_deleted=of_deleted)
         self._people.pool.checkpoint()
+        # Those that could not be moved, and those that are still to be.
+        memory_files.remove(self._config, user_id, agent_name)
         return document
 
     @_of_somebody
     def settle_writes(self, *, user_id: str) -> None:
         # Every write into a memory of this person's holds the main chat's row until it is stored.
-        self._people.empty(user_id, lambda session: memory_items.lock(session, of_person(user_id)) and None)
+        # Into a deleted account's nothing is written any more.
+        self._people.empty(user_id, lambda session: memory_items.lock(session, of_person(user_id)) and None, of_deleted=lambda _session: None)
 
     # --- learning ------------------------------------------------------------------------
 
@@ -566,7 +702,7 @@ class DatabaseMemoryStorage(ItemStorage):
     def before_extraction(self, user_id: str | None = None) -> None:
         if user_id is None:
             return self._nobodys.before_extraction(None)
-        self._people.read(lambda session: require_account(session, user_id))
+        self._people.read(lambda _session: None, user_id=user_id)
 
     @_of_somebody
     def still_to_learn(self, messages: list[Any], *, agent_name: str | None = None, user_id: str) -> list[Any]:
@@ -624,9 +760,9 @@ class DatabaseMemoryStorage(ItemStorage):
     def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False) -> Stored:
         """The items a run's choice is made from: of all memories it reads, by one statement."""
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
-        cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.to_choose(memory, earlier=earlier, among_all=among_all)).all()))
-        others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {memory.agent_name})) if among_all else ()
-        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=lambda row: (row.agent_name, self._known_by(row)), others=others)
+        cleared, found = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all))))
+        key = (lambda row: (row.agent_name, self._known_by(row))) if among_all else None
+        return self._stored(memory.agent_name, found, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=key)
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
         """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.

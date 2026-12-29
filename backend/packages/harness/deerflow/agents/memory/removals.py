@@ -78,17 +78,21 @@ async def remove_from(manager: MemoryManager, names: Sequence[MemoryName], *, se
 
 
 def _empty_default_copy(user_id: str, agent_name: str | None) -> None:
+    from deerflow.agents.memory import database_storage, memory_files
     from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
     from deerflow.agents.memory.backends.deermem.deermem.core.paths import memory_file_path, retrieval_index_directory
     from deerflow.agents.memory.backends.deermem.deermem.core.retrieval import forget_user
     from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMemoryStorage
     from deerflow.agents.memory.backends.deermem.deermem.core.updater import MemoryUpdater
 
-    settings = get_memory_config().backend_config or {}
+    memory_config = get_memory_config()
+    settings = memory_config.backend_config or {}
     root = resolve_deermem_storage_path(settings)
     config = DeerMemConfig(storage_path=root, retrieval_adapter="")
     memory = memory_file_path(config, user_id=user_id)
-    if _holds_something(memory, agent_name):
+    if database_storage.people_in_database():
+        memory_files.remove(memory_files.file_settings(memory_config), user_id, agent_name)
+    elif _holds_something(memory, agent_name):
         updater = MemoryUpdater(config, FileMemoryStorage(config))
         if agent_name is None:
             updater.clear_all_memory_data(user_id=user_id)

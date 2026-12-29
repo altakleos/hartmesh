@@ -734,11 +734,11 @@ def test_the_tool_searches_for_the_question_and_saves_nothing() -> None:
     fact = {"id": "f1", "content": FOUND}
     saved, read, manager = ask(memory_search_tool, {"query": ASKED, "limit": "3", "category": "context"}, [fact])
     assert (saved.content, saved.tool_call_id, saved.additional_kwargs) == ("", "c1", {LOOKUPS_KEY: ["c1"]})
-    assert json.loads(read) == {"results": [fact], "count": 1}
+    assert json.loads(read) == {"results": [{"id": "f1", "text": FOUND}], "count": 1}
     assert manager.asked[0][0] == ASKED and (manager.asked[0][1]["top_k"], manager.asked[0][1]["category"]) == (3, "context")
 
     saved, read, _ = ask(memory_get_tool, {"fact_id": "f1"}, [fact])
-    assert saved.content == "" and json.loads(read) == {"fact": fact}
+    assert saved.content == "" and json.loads(read) == {"fact": {"id": "f1", "text": FOUND}}
 
 
 def test_a_question_of_a_run_that_is_gone_is_not_searched_for() -> None:
@@ -820,7 +820,7 @@ def test_questions_and_answers_have_a_greatest_length() -> None:
     facts = [{"id": str(number), "content": "b" * 4_000} for number in range(10)]
     _, read, _ = ask(memory_search_tool, {"query": "a"}, facts)
     told = json.loads(read)
-    assert len(read) <= 12_100 and told["results"] == facts[: told["count"]] and told["count"] + told["left_out"] == 10
+    assert len(read) <= 12_100 and told["results"] == [{"id": fact["id"], "text": fact["content"]} for fact in facts[: told["count"]]] and told["count"] + told["left_out"] == 10
     _, read, _ = ask(memory_search_tool, {"query": "a"}, [{"id": "1", "content": "b" * 40_000}])
     assert len(read) == 12_000
 

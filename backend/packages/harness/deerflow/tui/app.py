@@ -704,21 +704,24 @@ class DeerFlowTUI(App):
     async def _show_memory(self) -> None:
         try:
             # A memory in the database is not read on the event loop.
-            data = await asyncio.to_thread(self.session.client.get_memory)
+            client = self.session.client
+            data = await asyncio.to_thread(getattr(client, "memory_for_display", client.get_memory))
         except Exception:  # noqa: BLE001
             self._dispatch(SystemMessage("Could not read memory.", tone="error"))
             return
+        total = data if type(data) is int else None
         data = data if isinstance(data, dict) else {}
         facts = data.get("facts")
-        count = len(facts) if isinstance(facts, list) else 0
+        count = total if total is not None else len(facts) if isinstance(facts, list) else 0
         user = data.get("user")
         focus = user.get("topOfMind") if isinstance(user, dict) else None
         summary = focus.get("summary") if isinstance(focus, dict) else None
         if "user" not in data:
             summary = data.get("topOfMind")
-        top = format_listing_text(summary, "—")
+        # Named only where there is one: memories in the database keep no summary.
+        top = format_listing_text(summary, "")
         noun = "fact" if count == 1 else "facts"
-        self._dispatch(SystemMessage(f"Memory: {count} {noun} · top of mind: {top}"))
+        self._dispatch(SystemMessage(f"Memory: {count} {noun}" + (f" · top of mind: {top}" if top else "")))
 
     def _show_usage(self) -> None:
         usage = self.state.usage or {}
