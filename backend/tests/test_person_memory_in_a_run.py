@@ -38,7 +38,7 @@ from deerflow.agent_instances import conversation_people, memory, person_memory
 from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.agents.lead_agent.prompt import SYNTH_MEMORY_INTRODUCTION
-from deerflow.agents.memory import copies, reach
+from deerflow.agents.memory import copies, database_storage, reach
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.lookups import RUN_LOOKUPS_CONTEXT_KEY, RunLookups
 from deerflow.agents.memory.manager import OWN, WITH_PERSON, memory_execution_scope
@@ -168,8 +168,10 @@ async def change_items(pottery, *only, **values):
 
 
 @each
-async def test_the_persons_own_conversation_is_given_it_under_its_own_heading(pottery, kind):
+async def test_the_persons_own_conversation_is_given_it_under_its_own_heading(pottery, kind, monkeypatch):
     await both_know_something(pottery, kind)
+    # Every synth run must check this conversation on its own, even for the same requester.
+    monkeypatch.setattr(database_storage._Starts, "read", lambda *_: pytest.fail("A synth joined a shared read"))
     chat = await Chat(pottery).turn()
     own, theirs = chat.copy.split(HEADING)
     assert own.strip().startswith("<memory>\n" + SYNTH_MEMORY_INTRODUCTION) and CLAY in own and WITHOUT_VAT not in own
