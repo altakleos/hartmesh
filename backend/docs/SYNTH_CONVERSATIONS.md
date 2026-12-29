@@ -47,6 +47,9 @@ conversation; `app/gateway/conversation_people.py` words the refusals and gates
 the routes. Every change locks the thread's row and then the synth's, and asks
 the read rule again under those locks.
 
+While a branch is being made it takes nobody and no file (`storage-busy`): its
+reservation is a checkpoint write marked `branch_being_made`.
+
 A **current participant** has a row without `left_at`, and their seat is not
 released. A person whose account is off, or whose access was removed, still
 counts, because their conversations come back.

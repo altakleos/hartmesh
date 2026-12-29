@@ -57,6 +57,10 @@ class Here:
     pictures_built_in: bool = False
     # Chats or files are stored under an address beyond this installation.
     stored_outside: bool = False
+    # A service keeps what the AI remembers, instead of this server.
+    memory_service: bool = False
+    # It keeps what synths remember, too.
+    memory_of_synths: bool = False
     # Whether the company can add a key of its own.
     own_keys: bool = False
 
@@ -359,6 +363,11 @@ class _Page:
         else:
             # Only the browser knows whether it can listen, so the page decides on this one.
             rows.append({"title": self.texts["speaking"], "text": self.texts["speaking_text"], "speaking": True})
+        if self.here.memory_service:
+            told = self.say("memory_service_text", provider=self.provider)
+            if self.here.synths and self.here.memory_of_synths:
+                told = self.together(told, self.texts["memory_service_synths"])
+            rows.append({"title": self.texts["memory_service"], "text": told, "speaking": False})
         if self.here.other_parts:
             rows.append({"title": self.texts["other_parts"], "text": self.say("other_parts_text", provider=self.provider), "speaking": False})
         if self.here.recorded:

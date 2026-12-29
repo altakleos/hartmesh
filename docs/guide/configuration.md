@@ -392,6 +392,17 @@ fences, including unclosed fences, in complete and streamed replies.
    and redacted-thinking history without placing cache breakpoints directly on
    those blocks. Extended-thinking tool follow-ups can keep using prompt caching.
 
+   Claude Opus 5.5 and other newer Claude models can refuse earlier thinking when
+   something before it changed, such as after a compaction. DeerFlow asks the
+   API to leave out the thinking that no longer fits, so the chat goes on. When
+   thinking is off, or `base_url` is an address not known to take this setting,
+   such as your own gateway, DeerFlow sends no earlier thinking to these models.
+   The same holds for a name that does not say which Claude model it is, such as
+   `claude-prod`, unless the model entry sets `thinking`.
+   If your gateway passes Anthropic's beta header and `thinking` settings on,
+   add `betas: ["thinking-binding-controls-2026-08-01"]` to the model to keep the
+   thinking that still fits.
+
    The Anthropic setup preset, YAML example and managed Anthropic models place
    ephemeral cache marks on eligible request blocks. They require a standard
    API key, sent as `x-api-key`. The YAML key may reference an environment

@@ -1469,11 +1469,10 @@ def test_memory_middleware_uses_explicit_memory_config_without_global_read(monke
 
 
 def test_memory_middleware_async_path_uses_async_manager_call(monkeypatch):
-    from deerflow.agents.middlewares import memory_middleware as memory_middleware_module
     from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 
     manager = SimpleNamespace(aadd=AsyncMock(), add=MagicMock(side_effect=AssertionError("sync add must not run")))
-    monkeypatch.setattr(memory_middleware_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True))
     runtime = MagicMock(context={"thread_id": "thread-1", "user_id": "user-1"})
 

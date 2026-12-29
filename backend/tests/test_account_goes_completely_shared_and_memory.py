@@ -299,7 +299,7 @@ def test_a_memory_service_that_does_not_delete_is_not_called_done(copies, tmp_pa
         async with company(copies(), tmp_path / "home", monkeypatch) as made:
             make, reason = REFUSALS[service]
             in_use = make(made, monkeypatch)
-            monkeypatch.setattr(removal, "get_memory_manager", lambda: in_use)
+            monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: in_use)
             await _delete(made)
             await made.space_is_reclaimed()
             if reason is None:
@@ -317,7 +317,7 @@ def test_a_memory_service_that_does_not_delete_is_not_called_done(copies, tmp_pa
 def test_what_the_file_memory_indexed_goes_whatever_memory_is_in_use_now(copies, tmp_path, monkeypatch):
     async def body():
         async with company(copies(), tmp_path / "home", monkeypatch) as made:
-            monkeypatch.setattr(removal, "get_memory_manager", lambda: NoopMemoryManager())
+            monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: NoopMemoryManager())
             await _delete(made)
             await made.space_is_reclaimed()
             await made.finish()

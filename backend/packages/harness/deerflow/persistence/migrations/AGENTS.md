@@ -1,5 +1,11 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0102_conversations_begun_alone`: how a conversation with a synth began, empty for earlier ones.
+Downgrade drops it; empty never counts as alone.
+
+`0101_memory_numbers`: the numbers of memories' names and the names of deleted private instances.
+A number above 0, an agent's row without a time or a name left blocks downgrade.
+
 `0100_memory_clearings`, after 0098: records of cleared memories and synths' memory marks.
 Anything recorded blocks downgrade; a `memory_clearings` row without a time records nothing.
 

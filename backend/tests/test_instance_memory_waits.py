@@ -45,7 +45,6 @@ PERMISSIONS = ["agents:read", "agents:write", "memory:read", "memory:write"]
 
 async def installation(instances, tmp_path, monkeypatch):
     """Alice's instance, its memory, the real accounts of the two people and Alice's browser."""
-    from app.gateway.routers import agent_instances as routes
 
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     monkeypatch.setattr(app_config, "_app_config", config)
@@ -60,7 +59,7 @@ async def installation(instances, tmp_path, monkeypatch):
     monkeypatch.setattr(agents.files.registry._resolver, "_human", human)
     agent = await create(agents, actor=ALICE, name="Orders", shared_with=BOB)
     base = backend(tmp_path)
-    monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: base)
+    monkeypatch.setattr("deerflow.agents.memory.manager._get_host_memory_manager", lambda: base)
     app = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=PERMISSIONS)
 
     async def ask(method, path="", **options):

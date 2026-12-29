@@ -106,7 +106,7 @@ class Company:
         self.made, self.sf, self.home = made, made.sf, made.home
         self.users = SQLiteUserRepository(made.sf)
         self.memory = _Memory(made.home)
-        monkeypatch.setattr(removal, "get_memory_manager", lambda: self.memory)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: self.memory)
         state = made.app.state
         self.reach = account_work.Reach(
             sf=made.sf,

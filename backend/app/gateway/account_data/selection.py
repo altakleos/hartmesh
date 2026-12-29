@@ -20,6 +20,7 @@ from deerflow.persistence.agent_instances.proposals import AgentProposalRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
+from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.service_connections.model import ServiceSignInRow
 from deerflow.persistence.service_connections.sql import released_sign_ins
@@ -286,6 +287,11 @@ def _locks(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Select]]:
         yield UserRow.__tablename__, person_key(gone.account_id)
     for column, ids in ((SpaceRow.id, gone.space_ids), (ThreadMetaRow.thread_id, gone.thread_ids), (UserRow.id, (gone.account_id,)), (AgentInstanceRow.id, gone.synth_ids)):
         yield column.table.name, sa.select(column).where(column.in_(list(ids))).order_by(column).with_for_update()
+    if dialect == "postgresql":
+        # As whoever reads or clears a memory takes them: a delete takes rows in whatever order they are stored.
+        pending, done = MemoryClearingPendingRow, MemoryClearingRow
+        yield pending.__tablename__, sa.select(pending.token).where(rows(_ENTRIES[pending.__tablename__], gone)).order_by(pending.token).with_for_update()
+        yield done.__tablename__, sa.select(done.user_id).where(rows(_ENTRIES[done.__tablename__], gone), done.agent_name == WHOLE).with_for_update()
 
 
 def statements(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Executable]]:
@@ -293,8 +299,10 @@ def statements(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Executable]]:
 
     The first ones only lock, in the one order of ``persistence/user/AGENTS.md``: the
     person's connect codes and key, the Spaces, the conversations, the account, the
-    synths. In another order this and a turn of a synth, or turning an account off,
-    could wait for each other. Each later statement then sees who came before the lock;
+    synths; and last the changes under way of the person's memory and its main chat's
+    row. Whoever else holds one of those waits only for the next of them. In another
+    order this and a turn of a synth, or turning an account off, could wait for each
+    other. Each later statement then sees who came before the lock;
     that needs READ COMMITTED, the default. SQLite has no such lock, so there the
     transaction begins with ``BEGIN IMMEDIATE``, as the product's own do.
 

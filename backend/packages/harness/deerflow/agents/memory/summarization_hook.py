@@ -5,10 +5,9 @@ from __future__ import annotations
 import dataclasses
 import logging
 
-from deerflow.agents.memory import get_memory_manager
-from deerflow.agents.memory.clearings import memory_of_run, messages_to_learn, read_clearing_sync
 from deerflow.agents.memory.locale import with_memory_locale
 from deerflow.agents.memory.manager import takes_argument
+from deerflow.agents.memory.reach import to_learn_sync
 from deerflow.agents.middlewares.memory_middleware import redact_queued_messages
 from deerflow.agents.middlewares.summarization_middleware import SummarizationEvent
 from deerflow.config.memory_config import get_memory_config
@@ -34,18 +33,15 @@ def memory_flush_hook(event: SummarizationEvent, pii_redaction_config: PiiRedact
         return
 
     user_id = resolve_runtime_user_id(event.runtime)
-    manager, clearing = memory_of_run(event.runtime, get_memory_manager)
-    if manager is None:
+    learning = to_learn_sync(event.runtime, event.messages_to_summarize, user_id=user_id, agent_name=event.agent_name, conversation=event.conversation, clearing_read=event.clearing)
+    if learning is None:
         return
-    if clearing is None:
-        clearing = event.clearing() if event.clearing is not None else read_clearing_sync(user_id, event.agent_name)
-    going = messages_to_learn(event.messages_to_summarize, clearing, conversation=event.conversation)
-    messages = own_messages_for_memory(going, event.imported_history)
+    messages = own_messages_for_memory(learning.messages, event.imported_history)
     if not messages:
         return
-    event = dataclasses.replace(event, conversation=tuple(messages_to_learn(event.conversation, clearing)))
+    event = dataclasses.replace(event, conversation=tuple(learning.conversation))
 
-    add_nowait = manager.add_nowait
+    add_nowait = learning.manager.add_nowait
     redacted, conversation = None, {}
     if event.conversation and takes_argument(add_nowait, "conversation"):
         redacted, conversation = _redact_in_order(messages, event, pii_redaction_config)

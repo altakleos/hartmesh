@@ -312,6 +312,8 @@ ROWS = (
     ("agent_instances", {"id": "s-ben", "owner_id": "ben", "creator_id": "ann", "sharing": "private", "home_id": "p-ben"}, False),
     ("agent_instance_memory", {"instance_id": "s-ann"}, True),
     ("agent_instance_memory", {"instance_id": "s-team"}, False),
+    ("instance_memory_names_left", {"account_id": "ann", "instance_id": "s-ann"}, True),
+    ("instance_memory_names_left", {"account_id": "ben", "instance_id": "s-ben"}, False),
     ("agent_instance_memory_marks", {"instance_id": "s-ann", "thread_id": "t-new"}, True),
     ("agent_instance_memory_marks", {"instance_id": "s-team", "thread_id": "t-ann"}, True),
     ("agent_instance_memory_marks", {"instance_id": "s-team", "thread_id": "t-both"}, False),

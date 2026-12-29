@@ -240,7 +240,6 @@ async def _tables(sf):
 @pytest_asyncio.fixture
 async def surface(instances, tmp_path, monkeypatch):
     """One agent, one deleted agent and one conversation; only the caller's rows vary."""
-    from app.gateway.routers import agent_instances as routes
 
     # A conversation's file receipt is named with the deployment's signing key.
     monkeypatch.setattr("app.gateway.auth.config._auth_config", AuthConfig(jwt_secret="s" * 48))
@@ -250,7 +249,7 @@ async def surface(instances, tmp_path, monkeypatch):
     agents.execution_probe = AsyncMock(return_value=SimpleNamespace(execution="ready", reason=None))
     SpaceAttachments(agents.files, ContainedProvider())
     monkeypatch.setattr(agents.files, "quota", AsyncMock(return_value={"available_bytes": 128 << 20, "available_inodes": 100}))
-    monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: backend(tmp_path))
+    monkeypatch.setattr("deerflow.agents.memory.manager._get_host_memory_manager", lambda: backend(tmp_path))
     monkeypatch.setattr("deerflow.config.app_config.agent_connections_enabled", lambda: False)
     snapshot = DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Help.")
     agent = await create(agents, custody="company", snapshot=snapshot)

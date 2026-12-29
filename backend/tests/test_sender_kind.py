@@ -37,6 +37,7 @@ from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY
 from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, make_origin
 from deerflow.runtime.runs.input_control import RunInputControl
 from deerflow.utils.messages import SENDER_KIND_KEY
+from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, without_thinking
 
 PAYLOADS = next(mark for mark in test_no_provider_is_sent_the_time.pytestmark if mark.name == "parametrize")
 
@@ -805,3 +806,44 @@ async def test_a_synths_conversation_keeps_who_sent_a_message_too(case, stored, 
     assert (answer := await send(case, BOB, chat, body)).status_code == 200, answer.text
     [given_input] = case.inputs
     assert [kind_of(message) for message in given_input["messages"]] == [stored] + ([] if replay else ["person"])
+
+
+# -- a message written back keeps everything that stays with it ---------------
+
+ANSWER = without_thinking(AIMessage(id="a", content="Nothing", additional_kwargs={"reasoning_content": "wombat"}), shown=True)
+# As a client reads it, and sends it back.
+ANSWER_BACK = {"type": "ai", "id": "a", "content": "Nothing", "additional_kwargs": {"reasoning_content": "wombat"}}
+
+
+def assert_both_kept(messages):
+    asked, answered = messages[:2]
+    assert kind_of(asked) == "stranger"
+    marks = answered.additional_kwargs
+    assert (marks.get(THINKING_GONE_KEY), marks.get(SHOWN_THINKING_KEY), "reasoning_content" in marks) == (True, "wombat", False)
+
+
+@pytest.mark.asyncio
+async def test_a_run_input_that_writes_back_keeps_sender_and_removed_thinking(kinds):
+    async with kinds.gateway.history(stored_message("q", "stranger"), ANSWER) as read:
+        sent = await kinds.send(given("q"), ANSWER_BACK, human("and tomorrow?"))
+    assert_both_kept(sent)
+    assert read.await_count == 1
+
+
+def test_a_state_write_that_writes_back_keeps_sender_and_removed_thinking(gateway, monkeypatch):  # noqa: F811
+    app, _store, saver = _build_thread_app()
+    reads = []
+    read = CheckpointStateAccessor.aget
+
+    async def counted(accessor, config):
+        reads.append(None)
+        return await read(accessor, config)
+
+    monkeypatch.setattr(CheckpointStateAccessor, "aget", counted)
+    with TestClient(app) as client:
+        assert client.post("/api/threads", json={"thread_id": "desk"}).status_code == 200
+        asyncio.run(_seed(saver, [stored_message("q", "stranger"), ANSWER]))
+        written = client.post("/api/threads/desk/state", json={"values": {"messages": [{"type": "human", "id": "q", "content": "x"}, ANSWER_BACK]}})
+        assert written.status_code == 200, written.text
+    assert_both_kept(_state(saver, "desk"))
+    assert len(reads) == 2  # one before the write and one of what it left

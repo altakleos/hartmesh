@@ -13,6 +13,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from deerflow.utils.thinking import with_shown_thinking
+
 
 def serialize_lc_object(obj: Any) -> Any:
     """Recursively serialize a LangChain object to a JSON-serialisable dict.
@@ -29,6 +31,10 @@ def serialize_lc_object(obj: Any) -> Any:
     a display/wire normalization only; persisted checkpoint state is never routed
     through here.
     """
+    return with_shown_thinking(_serialize(obj))
+
+
+def _serialize(obj: Any) -> Any:
     if obj is None:
         return None
     # ``bool`` is a subclass of ``int``, so it passes through unchanged here.
@@ -37,20 +43,20 @@ def serialize_lc_object(obj: Any) -> Any:
     if isinstance(obj, float):
         return obj if math.isfinite(obj) else None
     if isinstance(obj, dict):
-        return {k: serialize_lc_object(v) for k, v in obj.items()}
+        return {k: _serialize(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
-        return [serialize_lc_object(item) for item in obj]
+        return [_serialize(item) for item in obj]
     # Pydantic v2 — recurse so non-finite floats nested in the dump (e.g. a
     # message's ``response_metadata``) are normalized too, not returned raw.
     if hasattr(obj, "model_dump"):
         try:
-            return serialize_lc_object(obj.model_dump())
+            return _serialize(obj.model_dump())
         except Exception:
             pass
     # Pydantic v1 / older objects
     if hasattr(obj, "dict"):
         try:
-            return serialize_lc_object(obj.dict())
+            return _serialize(obj.dict())
         except Exception:
             pass
     # Interrupt is a __slots__ class — no model_dump/dict/__dict__, so it
@@ -61,7 +67,7 @@ def serialize_lc_object(obj: Any) -> Any:
         pass
     else:
         if isinstance(obj, Interrupt):
-            return serialize_lc_object(
+            return _serialize(
                 {
                     "value": obj.value,
                     "id": getattr(obj, "id", None),

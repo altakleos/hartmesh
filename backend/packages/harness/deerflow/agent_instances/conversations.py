@@ -8,7 +8,7 @@ from hashlib import sha256
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import and_, false, func, or_, select
+from sqlalchemy import and_, exists, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from deerflow.agent_instances import agent_access, task_access
@@ -382,8 +382,14 @@ class AgentConversations:
         creation_id = sha256(("synth-assignment-conversation-v1:" + work_id).encode()).hexdigest()[:32]
         return await self.create(actor=actor, instance_id=instance_id, kind="assignment", work_id=work_id, creation_id=creation_id)
 
-    async def create(self, *, actor, instance_id, kind="conversation", thread_id=None, creation_id=None, metadata=None, display_name=None, source_thread_id=None, work_id=None):
-        """Start a conversation of one ``kind``; whoever starts it is its first participant."""
+    async def create(self, *, actor, instance_id, kind="conversation", thread_id=None, creation_id=None, metadata=None, display_name=None, source_thread_id=None, work_id=None, starts_empty=False):
+        """Start a conversation of one ``kind``; whoever starts it is its first participant.
+
+        ``starts_empty`` says that nothing anybody else wrote will be put into it. A
+        caller that does not say so, or that copies history from elsewhere, leaves the
+        conversation recorded as not begun alone. A branch takes its record from
+        ``source_thread_id`` instead.
+        """
         from deerflow.persistence.agent_instances.work import AgentWorkRow
         from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
@@ -412,6 +418,7 @@ class AgentConversations:
             await self.instances._human(actor, session=session)
             if await session.get(AgentConversationRow, thread_id) is not None:
                 raise AgentDenied("Conversation identity cannot be reused")
+            begun_alone = starts_empty
             if source_thread_id is not None:
                 source = await session.get(AgentConversationRow, source_thread_id)
                 if source is None or source.instance_id != instance_id:
@@ -421,11 +428,13 @@ class AgentConversations:
                 # Only a conversation is branched; Telegram's and an assignment's are not.
                 if source.kind != "conversation":
                     raise AgentDenied("Branch source is not a conversation")
+                # Under the source thread's row lock, which adding a person takes too.
+                begun_alone = source.begun_alone is True and await self._nobody_elses(session, source_thread_id, actor.subject_id)
             if work_id is not None:
                 here = await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)) is not None
                 if not here or not await task_access.may_read(session, work_id, actor.subject_id):
                     raise AgentDenied("Work is unavailable")
-            session.add(AgentConversationRow(thread_id=thread_id, instance_id=instance_id, requester_id=actor.subject_id, creation_id=creation_id, kind=kind, work_id=work_id))
+            session.add(AgentConversationRow(thread_id=thread_id, instance_id=instance_id, requester_id=actor.subject_id, creation_id=creation_id, kind=kind, work_id=work_id, begun_alone=begun_alone))
             await session.flush()
             if work_id is None:
                 session.add(AgentConversationParticipantRow(thread_id=thread_id, user_id=actor.subject_id, added_at=datetime.now(UTC)))
@@ -449,6 +458,16 @@ class AgentConversations:
             except IntegrityError as exc:
                 if attempt == 2:
                     raise AgentConflict("Conversation identity was claimed concurrently") from exc
+
+    @staticmethod
+    async def _nobody_elses(session, thread_id, user_id) -> bool:
+        """Whether only this person was ever in the conversation and every run in it is theirs."""
+        from deerflow.persistence.run.model import RunRow
+
+        person = AgentConversationParticipantRow
+        another = exists().where(person.thread_id == thread_id, person.user_id != user_id)
+        others_run = exists().where(RunRow.thread_id == thread_id, or_(RunRow.user_id.is_(None), RunRow.user_id != user_id))
+        return bool(await session.scalar(select(and_(~another, ~others_run))))
 
     async def execution(self, *, actor, thread_id, require_ready=False, work=None):
         """What a run in this conversation may do for ``actor``. ``work`` is the attempt it runs for, already reserved."""

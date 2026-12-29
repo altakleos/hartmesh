@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from deerflow_extension_api import PROVENANCE_KEYS
 from fastapi import HTTPException, Request
-from langchain_core.messages import BaseMessage, ChatMessage, HumanMessage, RemoveMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, ChatMessage, HumanMessage, RemoveMessage, SystemMessage
 from langchain_core.messages.utils import convert_to_messages
 from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
 from langgraph.types import Command
@@ -161,6 +161,7 @@ from deerflow.utils.messages import (
     message_to_text,
     strip_injected_user_message_id_suffix,
 )
+from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, with_removals_kept
 from deerflow.utils.thread_id import validate_thread_id
 
 if TYPE_CHECKING:
@@ -192,6 +193,7 @@ async def reserve_checkpoint_write(
     thread_id: str,
     *,
     user_id: str | None = None,
+    metadata: dict | None = None,
 ) -> AsyncIterator[RunRecord]:
     """Serialize an out-of-run checkpoint writer against all thread operations."""
     run_manager = get_run_manager(request)
@@ -203,6 +205,7 @@ async def reserve_checkpoint_write(
             thread_id,
             kind=ThreadOperationKind.checkpoint_write,
             user_id=user_id,
+            **({"metadata": metadata} if metadata else {}),
         ) as reservation:
             yield reservation
 
@@ -276,6 +279,9 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             SUBAGENT_ACCEPTANCE_VERDICT_KEY,
             UNTRUSTED_INPUT_KEY,
             SUBTASK_INSTRUCTION_KEY,
+            # Only the host says that a message lost its thinking, and what a reader was shown of it.
+            THINKING_GONE_KEY,
+            SHOWN_THINKING_KEY,
             "run_input_id",
             "run_input_source",
             "origin_task_id",
@@ -2631,27 +2637,29 @@ async def _recover_run_knowledge_scope(
     target_message_id: str | None,
     checkpoint_id: str | None = None,
     checkpoint_ns: str = "",
+    messages: list[Any] | None = None,
 ) -> RepeatedMessage:
     """Recover the source turn's scope, and its time, from the selected checkpoint or head."""
-    checkpoint_kwargs: dict[str, Any] = {}
-    if checkpoint_id is not None:
-        checkpoint_kwargs["checkpoint_id"] = checkpoint_id
-    if checkpoint_ns:
-        checkpoint_kwargs["checkpoint_ns"] = checkpoint_ns
-    accessor, config = await build_thread_checkpoint_state_accessor(
-        request,
-        thread_id=thread_id,
-        **checkpoint_kwargs,
-    )
-    try:
-        snapshot = await accessor.aget(config)
-    except Exception as exc:
-        logger.exception("Failed to recover knowledge scope for thread %s", sanitize_log_param(thread_id))
-        raise HTTPException(status_code=500, detail="Failed to recover knowledge scope") from exc
-    values = getattr(snapshot, "values", None)
-    messages = values.get("messages") if isinstance(values, Mapping) else None
-    if not isinstance(messages, list):
-        messages = []
+    if messages is None:
+        checkpoint_kwargs: dict[str, Any] = {}
+        if checkpoint_id is not None:
+            checkpoint_kwargs["checkpoint_id"] = checkpoint_id
+        if checkpoint_ns:
+            checkpoint_kwargs["checkpoint_ns"] = checkpoint_ns
+        accessor, config = await build_thread_checkpoint_state_accessor(
+            request,
+            thread_id=thread_id,
+            **checkpoint_kwargs,
+        )
+        try:
+            snapshot = await accessor.aget(config)
+        except Exception as exc:
+            logger.exception("Failed to recover knowledge scope for thread %s", sanitize_log_param(thread_id))
+            raise HTTPException(status_code=500, detail="Failed to recover knowledge scope") from exc
+        values = getattr(snapshot, "values", None)
+        messages = values.get("messages") if isinstance(values, Mapping) else None
+        if not isinstance(messages, list):
+            messages = []
 
     source: Any | None = None
     if target_message_id:
@@ -3401,6 +3409,19 @@ async def _start_run(
             return await require_own_changes(request, thread_id, instance_execution.requester.subject_id, body=body, config=config, metadata=run_metadata, graph_input=graph_input, given_ids=given_message_ids)
 
         read_history = await own_changes()
+        run_checkpoint = {key: value for key in ("checkpoint_id", "checkpoint_ns") if (value := (config.get("configurable") or {}).get(key))}
+        # What the conversation holds, read once for each checkpoint asked for.
+        reads: dict[tuple[str | None, str | None], list[Any]] = {}
+
+        async def stored_at(checkpoint: dict[str, Any]) -> list[Any]:
+            key = (checkpoint.get("checkpoint_id"), checkpoint.get("checkpoint_ns"))
+            if key not in reads:
+                reads[key] = await _stored_messages(request, thread_id, **checkpoint)
+            return reads[key]
+
+        # A message with a saved answer's id replaces it: thinking that was removed stays removed.
+        if given_message_ids and any(isinstance(message, AIMessage) and message.id in given_message_ids for message in graph_input["messages"]):
+            graph_input = {**graph_input, "messages": with_removals_kept(graph_input["messages"], await stored_at(run_checkpoint))}
         replay_kind = run_metadata.get("replay_kind")
         target_message_id = run_metadata.get("regenerate_from_message_id")
         scope_graph_input = graph_input if isinstance(graph_input, dict) else {"messages": []}
@@ -3435,6 +3456,8 @@ async def _start_run(
                 request,
                 thread_id=thread_id,
                 target_message_id=(target_message_id if isinstance(target_message_id, str) else None),
+                # The head may have been read for the input's own ids already.
+                **({"messages": reads[None, None]} if graph_input is not None and (None, None) in reads else {}),
                 **recovery_checkpoint,
             )
             if is_scope_recovery
@@ -3464,11 +3487,12 @@ async def _start_run(
         made_here = getattr(request.state, "host_message_id", None)
         given = [] if getattr(request.state, "queued_accepted_at", None) is not None else [message for message in said if message.id in given_message_ids and message.id != made_here]
         edited = replay_kind == "edit" and isinstance(target_message_id, str) and bool(target_message_id) and current_human_message is not None
-        run_checkpoint = {key: value for key in ("checkpoint_id", "checkpoint_ns") if (value := (config.get("configurable") or {}).get(key))}
+        if graph_input is not None and repeated.messages is not None:
+            reads[None, None] = repeated.messages
         stored, stored_at_start = repeated.messages, graph_input is None or not run_checkpoint
         if stored is None and isinstance(graph_input, dict) and (given or edited or not any(map(is_genuine_user_message, said))):
             at_start = not (given or edited) or not run_checkpoint
-            stored = await _stored_messages(request, thread_id, **(run_checkpoint if at_start else {}))
+            stored = await stored_at(run_checkpoint if at_start else {})
             stored_at_start = at_start
         source_kind, source_id, again = repeated.sender_kind, repeated.source_id, repeats
         if edited:
@@ -3494,7 +3518,7 @@ async def _start_run(
             found = {id(message) for message in keep_given_sender_kinds(others, stored)}
             missing = [message for message in others if id(message) not in found]
             if missing and run_checkpoint:
-                at_start = at_start if at_start is not None else await _stored_messages(request, thread_id, **run_checkpoint)
+                at_start = at_start if at_start is not None else await stored_at(run_checkpoint)
                 keep_given_sender_kinds(missing, at_start)
         # A run that brings no new message of anybody's is for whoever sent the
         # last one once its input is merged: a note, old messages in another
@@ -3505,7 +3529,7 @@ async def _start_run(
             known = {strip_injected_user_message_id_suffix(identifier) for message in [*stored, *(at_start or [])] if (identifier := _message_identifier(message))}
             if not any(is_genuine_user_message(message) and strip_injected_user_message_id_suffix(message.id) not in known for message in said):
                 if at_start is None:
-                    at_start = await _stored_messages(request, thread_id, **run_checkpoint)
+                    at_start = await stored_at(run_checkpoint)
                 last = latest_genuine_user_message(_merged_messages(at_start, new_input))
                 kind = stored_sender_kind(last.additional_kwargs) if last is not None else None
                 if kind == SENDER_KIND_STRANGER:

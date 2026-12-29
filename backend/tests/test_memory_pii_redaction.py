@@ -6,7 +6,6 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.runtime import Runtime
 
 from deerflow.agents.human_input import HUMAN_INPUT_RESPONSE_KEY
-from deerflow.agents.middlewares import memory_middleware as memory_middleware_module
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_text
 from deerflow.config.memory_config import MemoryConfig
@@ -29,7 +28,7 @@ def _middleware(pii_config):
 
 
 def _run(mw, manager, monkeypatch, messages):
-    monkeypatch.setattr(memory_middleware_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     runtime = Runtime(context={"thread_id": "thread-123", "user_id": "runtime-user"})
     mw.after_agent({"messages": messages}, runtime)
     return manager.add.call_args
@@ -106,7 +105,7 @@ def _flush_hook_call(monkeypatch, pii_config, messages):
 
     manager = MagicMock()
     monkeypatch.setattr(hook_module, "get_memory_config", lambda: MemoryConfig(enabled=True))
-    monkeypatch.setattr(hook_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(hook_module, "resolve_runtime_user_id", lambda runtime: "u1")
     event = SummarizationEvent(
         messages_to_summarize=tuple(messages),
@@ -148,7 +147,7 @@ def test_compaction_flush_hook_does_not_capture_when_memory_is_disabled(monkeypa
 
     manager_factory = MagicMock()
     monkeypatch.setattr(hook_module, "get_memory_config", lambda: MemoryConfig(enabled=False))
-    monkeypatch.setattr(hook_module, "get_memory_manager", manager_factory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", manager_factory)
     event = SummarizationEvent(
         messages_to_summarize=(HumanMessage("reach alice@example.com"),),
         preserved_messages=(),

@@ -1,4 +1,7 @@
-"""SQL platform memory through DeerMem's portable storage port.
+"""An instance's memory: every check before a use of it, and SQL platform memory through DeerMem's portable storage port.
+
+``InstanceMemory.admit`` holds the checks for every backend. For one that keeps memories
+under names, ``admitted_memory.py`` calls it before each use; the rest here is DeerMem's.
 
 This is not a Home filesystem writer. Resource READ admission checks the
 current audience and lifecycle; native Home writes keep their existing fence.
@@ -25,6 +28,7 @@ from functools import partial
 from sqlalchemy import select
 
 from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
@@ -38,6 +42,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     normalize_memory_data,
     utc_now_iso_z,
 )
+from deerflow.agents.memory.removals import class_takes_names, takes_names
 from deerflow.persistence.agent_instances import memory_marks
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.memory_clearings import Clearing
@@ -202,11 +207,40 @@ class InstanceMemory:
         except SpaceDenied:
             raise AgentDenied("Instance memory Home audience is unavailable") from None
 
+    def admit(self, scope, *, write, operation=None, in_session=None, check_epoch=True):
+        """Every check before one use of a bound memory, whoever keeps it, and all of them. Called off-loop.
+
+        In the admitted transaction, run ``operation`` on the memory's row or await ``in_session``.
+        A write needs the epoch it was bound to; only ``clear_all`` may pass a false ``check_epoch``.
+        """
+        if scope.execution is not None:
+            from deerflow.config.memory_config import get_memory_config
+
+            if not execution_memory_enabled(scope.execution, get_memory_config()):
+                raise AgentDenied("Instance memory is disabled")
+
+        async def run():
+            async with self._admitted(scope, write=write, check_epoch=check_epoch) as (session, row):
+                if in_session is not None:
+                    return await in_session(session)
+                result = operation(row)
+                if write:
+                    _document(row.document, scope.instance.id)
+                return copy.deepcopy(result)
+
+        async def owned():
+            return await await_drained(run())
+
+        return _bridge(scope.owner_loop, owned())
+
     def manager(self, execution, base):
-        """Called off-loop. Keep a bounded set of independent run-bound queues."""
+        """Called off-loop. Keep a bounded set of independent run-bound queues.
+
+        A backend that takes names queues nothing here: what is kept for its run is the epoch.
+        """
         from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 
-        if type(base) is not DeerMem:
+        if type(base) is not DeerMem and not takes_names(base):
             raise NotImplementedError("The configured memory backend has no qualified instance scope")
         retiring = []
         key = id(execution)
@@ -216,7 +250,7 @@ class InstanceMemory:
             if key in self._managers:
                 return self._managers[key][1]
             for old_key, (_execution, manager) in list(self._managers.items()):
-                if old_key in self._finished and not manager._queue.pending_count and not manager._queue.is_processing:
+                if old_key in self._finished and (isinstance(manager, AdmittedMemory) or not manager._queue.pending_count and not manager._queue.is_processing):
                     del self._managers[old_key]
                     self._finished.discard(old_key)
                     retiring.append(manager)
@@ -235,8 +269,11 @@ class InstanceMemory:
             return pending.result()
         try:
             storage = _bridge(execution.owner_loop, self.bind(actor=execution.requester, instance_id=execution.instance.id, execution=execution))
-            # The synth's brief is the one this run was admitted with; a write made after the owner changed it is refused.
-            manager = base.with_storage(storage, synth=True, brief=execution.definition.soul)
+            if takes_names(base):
+                manager = AdmittedMemory.of(self, storage.scope, base)
+            else:
+                # The synth's brief is the one this run was admitted with; a write made after the owner changed it is refused.
+                manager = base.with_storage(storage, synth=True, brief=execution.definition.soul)
             with self._lock:
                 if self._closed:
                     raise AgentDenied("The instance memory service is closed")
@@ -311,26 +348,7 @@ class SqlMemoryStorage(MemoryStorage):
             raise AgentDenied("Memory arguments cannot change the admitted instance scope")
 
     def _call(self, *, write, operation=None, in_session=None, check_epoch=True):
-        """Run ``operation`` on the memory's row, or await ``in_session``, in one admitted transaction."""
-        if self.scope.execution is not None:
-            from deerflow.config.memory_config import get_memory_config
-
-            if not execution_memory_enabled(self.scope.execution, get_memory_config()):
-                raise AgentDenied("Instance memory is disabled")
-
-        async def run():
-            async with self.service._admitted(self.scope, write=write, check_epoch=check_epoch) as (session, row):
-                if in_session is not None:
-                    return await in_session(session)
-                result = operation(row)
-                if write:
-                    _document(row.document, self.scope.instance.id)
-                return copy.deepcopy(result)
-
-        async def owned():
-            return await await_drained(run())
-
-        return _bridge(self.scope.owner_loop, owned())
+        return self.service.admit(self.scope, write=write, operation=operation, in_session=in_session, check_epoch=check_epoch)
 
     def before_extraction(self, user_id=None):
         self._call(write=True, operation=lambda _row: None)
@@ -594,6 +612,13 @@ def _settings_keep_instance_memory(config) -> bool:
     return _keeps_instance_memory(config.backend_config.get("storage_class", ""), config.backend_config.get("retrieval_adapter", "fts5"))
 
 
+def _keeps_instances(manager_class, config) -> bool:
+    """Whether instances have a memory under this backend: one that takes names, or DeerMem with these settings."""
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+
+    return class_takes_names(manager_class) or manager_class is DeerMem and _settings_keep_instance_memory(config)
+
+
 def instance_memory_backend(host_factory):
     """The installation's backend if instances have a memory under it, otherwise None. Called off-loop.
 
@@ -601,38 +626,43 @@ def instance_memory_backend(host_factory):
     ``execution_memory_enabled``. It looks at the settings and at the backend in
     use, which was built from the settings of its time.
     """
-    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
     from deerflow.agents.memory.manager import _resolve_manager_class
     from deerflow.config.memory_config import get_memory_config
 
     config = get_memory_config()
-    if _resolve_manager_class(config.manager_class) is not DeerMem or not _settings_keep_instance_memory(config):
+    manager_class = _resolve_manager_class(config.manager_class)
+    if not _keeps_instances(manager_class, config):
         return None
     base = host_factory()
-    return base if type(base) is DeerMem and _keeps_instance_memory(base._config.storage_class, base._config.retrieval_adapter) else None
+    if type(base) is not manager_class:
+        return None
+    return base if takes_names(base) or _keeps_instance_memory(base._config.storage_class, base._config.retrieval_adapter) else None
 
 
 def execution_memory_enabled(execution, config):
     """Cheap class capability resolution during off-loop graph assembly."""
-    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
     from deerflow.agents.memory.manager import _resolve_manager_class
 
     if not isinstance(execution, AgentExecution) or not execution.execution_allowed or not config.enabled or execution.definition.config.get("memory_enabled", True) is False:
         return False
     if not agent_access.meets(getattr(execution.instance, "access", None)):
         return False
-    if not _settings_keep_instance_memory(config):
-        return False
-    return _resolve_manager_class(config.manager_class) is DeerMem
+    return _keeps_instances(_resolve_manager_class(config.manager_class), config)
 
 
 def get_instance_memory_manager(execution, host_factory):
+    from deerflow.agents.memory.manager import _resolve_manager_class
     from deerflow.config.memory_config import get_memory_config
 
-    if not execution_memory_enabled(execution, get_memory_config()):
+    config = get_memory_config()
+    if not execution_memory_enabled(execution, config):
         raise NotImplementedError("Instance memory is disabled or the configured backend scope is unsupported")
     execution.validate_sync()
-    return instance_memory_service(execution.authority.instances).manager(execution, host_factory())
+    base = host_factory()
+    # The settings of now chose; the backend in use was built from those of its time.
+    if type(base) is not _resolve_manager_class(config.manager_class):
+        raise NotImplementedError("The configured memory backend is not the one in use")
+    return instance_memory_service(execution.authority.instances).manager(execution, base)
 
 
 def synth_clearing(manager) -> Clearing | None:
@@ -640,20 +670,8 @@ def synth_clearing(manager) -> Clearing | None:
 
     A clearing since then has raised the epoch, so this binding stores nothing any more.
     """
-    storage = getattr(manager, "_storage", None)
-    return Clearing(storage.scope.cleared_at, under_way=False) if isinstance(storage, SqlMemoryStorage) else None
-
-
-def runtime_memory_manager(runtime, legacy_factory):
-    """An explicit host runtime binding also covers compaction and children."""
-    from deerflow.agent_instances.conversations import execution_of
-
-    execution = execution_of(runtime)
-    if execution is not None:
-        from deerflow.agents.memory.manager import _get_host_memory_manager
-
-        return get_instance_memory_manager(execution, _get_host_memory_manager)
-    return legacy_factory()
+    bound = manager if isinstance(manager, AdmittedMemory) else getattr(manager, "_storage", None)
+    return Clearing(bound.scope.cleared_at, under_way=False) if isinstance(bound, AdmittedMemory | SqlMemoryStorage) else None
 
 
 async def validate_memory_audience(execution):

@@ -616,7 +616,7 @@ async def test_a_deletion_ends_with_the_real_storage_and_the_next_person_gets_th
     monkeypatch.setenv("DEER_FLOW_HOME", str(home))
     monkeypatch.setattr(config_paths, "_paths", None)
     monkeypatch.setattr(chats, "get_session_factory", lambda: sf)
-    monkeypatch.setattr(removal, "get_memory_manager", lambda: SimpleNamespace(clear_memory=lambda **_person: {}))
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: SimpleNamespace(clear_memory=lambda **_person: {}))
 
     class Sandboxes:
         @asynccontextmanager
@@ -681,7 +681,7 @@ async def test_without_a_proven_host_the_space_is_said_to_wait(account_storage, 
     app, repo, sf, _files, _catalog, _company = account_storage
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(config_paths, "_paths", None)
-    monkeypatch.setattr(removal, "get_memory_manager", lambda: SimpleNamespace(clear_memory=lambda **_person: {}))
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: SimpleNamespace(clear_memory=lambda **_person: {}))
     await repo.create_first_admin(User(email="owner@example.com", system_role="admin"))
     person = await repo.create_user(User(email="leaver@example.com"))
     await ss.assign_user_space(app, person)

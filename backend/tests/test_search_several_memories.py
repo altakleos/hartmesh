@@ -89,11 +89,11 @@ def files(tmp_path):
 # ── The contract and the default backend, without a host ──────────────────
 
 
-def test_every_backend_but_deermem_keeps_the_default_that_raises():
+def test_every_backend_but_deermem_and_mem0_keeps_the_default_that_raises():
     with pytest.raises(NotImplementedError, match="search_memories not supported by _MinimalBackend"):
         _MinimalBackend().search_memories("q", [MAIN])
-    others = {name: backend for name, backend in manager_module._scan_backends().items() if name != "deermem"}
-    assert {"noop", "mem0", "honcho", "openviking"} <= set(others)
+    others = {name: backend for name, backend in manager_module._scan_backends().items() if name not in ("deermem", "mem0")}
+    assert {"noop", "honcho", "openviking"} <= set(others)
     assert all(backend.search_memories is MemoryManager.search_memories for backend in others.values())
 
 
@@ -867,10 +867,8 @@ async def test_the_owners_route_asks_the_settings_and_the_backend_in_use(instanc
     import httpx
     from test_agent_conversation_http import app_for
 
-    from app.gateway.routers import agent_instances as routes
-
     host = await installation(instances, tmp_path, monkeypatch)
-    monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: host.base)
+    monkeypatch.setattr("deerflow.agents.memory.manager._get_host_memory_manager", lambda: host.base)
     app = app_for(host.agents, host.authority, None, monkeypatch, actor=ALICE, permissions=["agents:read", "memory:read"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         path = f"/api/agent-instances/{host.agent.id}/memory"

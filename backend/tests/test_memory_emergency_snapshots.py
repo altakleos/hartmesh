@@ -67,7 +67,7 @@ def test_disjoint_compaction_snapshots_persist_while_extraction_is_busy(tmp_path
     queue = manager._queue
     worker = None
     try:
-        with patch(QUEUE_MODULE + ".threading.Timer"), patch(HOOK_MODULE + ".get_memory_config", return_value=MemoryConfig(enabled=True)), patch(HOOK_MODULE + ".get_memory_manager", return_value=manager):
+        with patch(QUEUE_MODULE + ".threading.Timer"), patch(HOOK_MODULE + ".get_memory_config", return_value=MemoryConfig(enabled=True)), patch("deerflow.agents.memory.get_memory_manager", return_value=manager):
             try:
                 # A real consumer holds another thread's work at the provider boundary.
                 manager.add_nowait("unrelated", _pair("BLOCK_OTHER_THREAD", "busy"), user_id="alice")
@@ -152,8 +152,7 @@ def test_shared_words_are_excluded_through_compaction_and_durable_memory(tmp_pat
 
     extractor = _BlockingExtractor()
     manager = DeerMem(backend_config={"storage_path": str(tmp_path), "retrieval_adapter": "", "host_llm": extractor})
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
-    monkeypatch.setattr(HOOK_MODULE + ".get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(HOOK_MODULE + ".get_memory_config", lambda: MemoryConfig(enabled=True))
     summary_model = MagicMock()
     summary_model.with_config.return_value = summary_model

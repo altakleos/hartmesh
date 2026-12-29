@@ -158,7 +158,7 @@ def test_memory_search_tool_preserves_empty_category(tmp_path, monkeypatch, adap
     manager = DeerMem(backend_config={"storage_path": str(tmp_path), "token_counting": "char", "retrieval_adapter": adapter})
     try:
         _, fact_id = manager.create_fact(QUERY, user_id=OWNER, agent_name=AGENT)
-        monkeypatch.setattr(tools, "get_memory_manager", lambda: manager)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
         monkeypatch.setattr(tools, "resolve_runtime_user_id", lambda runtime: OWNER)
         runtime = SimpleNamespace(context={"agent_name": AGENT})
         unfiltered = json.loads(tools.memory_search_tool.func(runtime, QUERY))

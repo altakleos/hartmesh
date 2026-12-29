@@ -117,7 +117,7 @@ app/gateway/routers/console.py: ConsoleRunItem
 app/gateway/work_execution.py: contain_orphaned_work
 app/scheduler/service.py: ScheduledTaskService._enqueue_notice ScheduledTaskService._record_chat_events _origin_thread_share_lock
 h/agent_instances/attention.py: Attention._questions _of_work
-h/agent_instances/conversations.py: AgentConversations._bound AgentConversations._synth_by AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
+h/agent_instances/conversations.py: AgentConversations._bound AgentConversations._nobody_elses AgentConversations._synth_by AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
 h/agent_instances/earlier_files.py: _began_before task_of
 h/agent_instances/human_input.py: HumanInput._answered_first HumanInput._event HumanInput._mutable_work HumanInput._require_first HumanInput._response_ids HumanInput.decision_sources HumanInput.require_may_answer HumanInput.work_transition
 h/agent_instances/timed_acts.py: TimedTasks._new_files TimedTasks._started TimedTasks._synth_of TimedTasks._tell_the_piece TimedTasks.runs_to_stop
@@ -227,7 +227,7 @@ app/gateway/routers/agent_instances.py: _present_memory instance_connections
 app/gateway/routers/service_questions.py: _incarnation
 app/gateway/synth_branch.py: SynthBranchSource._guard SynthBranchSource.create
 h/agent_instances/agent_files.py: AgentFiles.status
-h/agent_instances/areas.py: <module> branching
+h/agent_instances/areas.py: <module> _holding
 h/agent_instances/conversation_folders.py: _deleted_among _guard remove_for_thread
 h/agent_instances/conversation_people.py: _locked _nobody_remains add delete_if_nobody_remains nobody_remains participants require_alone
 h/agent_instances/file_recovery.py: _synth

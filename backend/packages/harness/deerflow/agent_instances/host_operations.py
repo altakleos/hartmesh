@@ -7,6 +7,7 @@ from sqlalchemy import select
 from deerflow.agent_instances import ownership
 from deerflow.agent_instances.contract import PRIVATE, AgentConflict, AgentDenied, Refusal
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.memory_clearings import instance_names_so_far
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.spaces.recovery import SpaceRecovery
 
@@ -27,6 +28,7 @@ async def require_orphaned(agents, session, row):
 
 
 async def host_delete(agents, instance_id, *, host_id, dry_run):
+    """Delete an instance by the host's authority: its Home's id, and every name its memory has had."""
     if not isinstance(host_id, str) or not host_id or len(host_id) > 128 or type(dry_run) is not bool:
         raise ValueError("Host deletion requires a Docker host identity and a boolean dry run")
     for _ in range(3):
@@ -54,7 +56,7 @@ async def host_delete(agents, instance_id, *, host_id, dry_run):
             if row.status == "provisioning":
                 raise AgentConflict("The agent is not set up; the host removes an unfinished creation after 24 hours")
             if row.status == "deleted" or dry_run:
-                return home_id
+                return home_id, ()
             home = homes.get(home_id)
             if home is None:
                 raise AgentConflict("The agent's Home is unavailable")
@@ -67,6 +69,7 @@ async def host_delete(agents, instance_id, *, host_id, dry_run):
             row.generation += 1
             row.updated_at = datetime.now(UTC)
             # Its memory and the record of its library go in the transaction that deletes it.
+            names = await instance_names_so_far(session, row.id)
             await ownership.forget(session, [row.id])
-            return home_id
+            return home_id, names
     raise AgentConflict("The agent's Home changed; retry the deletion")

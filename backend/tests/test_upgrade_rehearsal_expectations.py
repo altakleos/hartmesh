@@ -8,7 +8,7 @@ expectation fails in the ordinary suite instead of after an hour of CI.
 """
 
 import pytest
-from _compose_upgrade_rehearsal import AGENTS, ALL, MIGRATION, PEOPLE, conversations, expected_status_counts, live, migration_line, participants
+from _compose_upgrade_rehearsal import AGENTS, ALL, MIGRATION, PEOPLE, conversations, expected_status_counts, live, migration_line, participants, row_problems
 from test_migration_0059_synths import EARLIER, LOCAL_ISSUER, PREVIOUS, TELEGRAM, Database, Seed, operator_lines
 
 PHASES = {"complete": "complete", "abandoned": "abandoned", "kept": "pending"}
@@ -161,3 +161,21 @@ def test_status_counts_follow_the_expected_synths():
     assert sum(counts[status] for status in ("provisioning", "active", "suspended", "deleted")) == len(AGENTS)
     assert counts["private"] + counts["shared"] == len(live())
     assert all(level <= ALL for agent in AGENTS.values() for level in agent.grant_rows().values())
+
+
+OLDER = {"thread_id": "t", "kind": "conversation"}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "problem"),
+    [
+        (OLDER, {**OLDER, "begun_alone": None}, False),
+        (OLDER, {**OLDER, "begun_alone": True}, True),
+        (OLDER, {**OLDER, "something_else": None}, True),
+        # An older release that has the column already: it is compared like every other.
+        ({**OLDER, "begun_alone": None}, {**OLDER, "begun_alone": None}, False),
+    ],
+)
+def test_a_column_the_upgrade_adds_empty_does_not_change_a_saved_row(before, after, problem):
+    saved, current = {"agent_conversations": [before]}, {"agent_conversations": [after]}
+    assert bool(row_problems(saved, current, ["agent_conversations"])) is problem

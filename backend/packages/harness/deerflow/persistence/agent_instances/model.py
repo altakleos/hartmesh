@@ -91,6 +91,11 @@ class AgentConversationRow(Base):
     creation_id: Mapped[str] = mapped_column(String(32))
     kind: Mapped[str] = mapped_column(String(16))
     work_id: Mapped[str | None] = mapped_column(String(32), ForeignKey("agent_work.id"), nullable=True)
+    # Whether it began with one person's words only, written when it is made and never
+    # changed. Empty for an older one, where that can't be told; only true counts.
+    # True covers the beginning alone: whoever relies on it also checks the
+    # participants and the runs at that moment.
+    begun_alone: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
 
 class AgentConversationParticipantRow(Base):
