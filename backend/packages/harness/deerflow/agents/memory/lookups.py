@@ -6,8 +6,9 @@ the model looked and nothing else, so nothing has to be removed later and a proc
 that dies leaves nothing. The run's own requests get the originals back
 (:meth:`RunLookups.restore`); later runs are given no trace (:func:`without_lookups`).
 
-A tool is known by being the host's own object, never by its name: an installation can
-have a tool of its own that is called the same.
+A tool is known by running the host's own function, never by its name: an installation can
+have a tool of its own that is called the same. Its calls and results are marked with an
+empty list, so that nobody takes them for lookups that were saved before there were marks.
 """
 
 from __future__ import annotations
@@ -23,16 +24,18 @@ from uuid import uuid4
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
 
+from deerflow.agents.middlewares.dangling_tool_call_middleware import _normalize_tool_arguments as readable_arguments
 from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.utils.thinking import _THINKING_BLOCKS as THINKING_BLOCKS
 from deerflow.utils.thinking import _THINKING_KWARGS as THINKING_KWARGS
-from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, without_thinking
+from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, both_contents, says_nothing, without_thinking
 
 #: Where whoever starts a run puts its lookups; never a client. Here and not with the other
 #: keys, as importing those imports the worker, which imports this.
 RUN_LOOKUPS_CONTEXT_KEY = "__deerflow_run_lookups"
 #: Server-owned: the ids of the calls of a message that looked something up, and on a result its own.
+#: An empty list: a tool of the installation's own has the name of a lookup, and this is none.
 LOOKUPS_KEY = "deerflow_lookups"
 #: The host's tools that look something up, and the one field each keeps in what is saved.
 _FIELDS = {"memory_search": "query", "memory_get": "fact_id"}
@@ -46,19 +49,35 @@ class _Call(NamedTuple):
     said: str
 
 
+class _Asked(NamedTuple):
+    """A lookup's call in one place of an answer, as it was and as it is saved."""
+
+    place: str
+    id: str
+    original: dict[str, Any]
+    quiet: dict[str, Any]
+
+
 class _Taken(NamedTuple):
     given: AIMessage
     original: AIMessage
     saved: AIMessage
+    asked: list[_Asked]
 
 
 class _Slot:
-    """One call of a live answer, whose name and id come before its arguments."""
+    """One place of a live answer: the call that is written there now, as far as it can be told."""
 
-    __slots__ = ("name", "id", "told")
+    __slots__ = ("begun", "name", "id", "arguments", "looked", "held")
 
     def __init__(self) -> None:
-        self.name, self.id, self.told = "", "", False
+        #: What the pieces of the name can be: a lookup's, or the beginning of one. ``None``: no name yet; none: another tool's.
+        self.begun: set[str] | None = None
+        self.id = ""
+        #: The last piece of a name, whether arguments followed it, and whether a lookup was here.
+        self.name, self.arguments, self.looked = "", False, False
+        #: Arguments that wait for the whole name.
+        self.held = ""
 
 
 def run_lookups(runtime: Any) -> RunLookups | None:
@@ -68,10 +87,17 @@ def run_lookups(runtime: Any) -> RunLookups | None:
     return found if isinstance(found, RunLookups) else None
 
 
-def _own_tools(tools: Iterable[Any]) -> dict[str, str]:
+def _field(tool: Any) -> str | None:
+    """The field that *tool* keeps if it is a lookup of the host's, also a copy with another name or description."""
     from deerflow.agents.memory.tools import memory_get_tool, memory_search_tool
 
-    return {tool.name: _FIELDS[tool.name] for tool in tools if tool is memory_search_tool or tool is memory_get_tool}
+    runs = getattr(tool, "func", None)
+    return next((_FIELDS[own.name] for own in (memory_search_tool, memory_get_tool) if runs is not None and runs is own.func), None)
+
+
+def _plain(name: Any) -> str:
+    """*name* without what a model gets wrong when it writes one."""
+    return name.strip().casefold() if isinstance(name, str) else ""
 
 
 class RunLookups:
@@ -85,6 +111,7 @@ class RunLookups:
         self._shown = shown
         self._key = secrets.token_bytes(16)
         self._names: dict[str, str] = {}
+        self._others: set[str] = set()
         #: Whether all thinking from here on stays in here.
         self.apart = False
         self._thinking_gone = False
@@ -93,20 +120,39 @@ class RunLookups:
         self._asked_by: dict[str, str] = {}
         self._found: dict[str, str] = {}
         self._pieces: dict[Any, dict[Any, _Slot]] = {}
+        self._told: set[tuple[Any, str]] = set()
 
     def know(self, tools: Iterable[Any]) -> None:
         """Learn from a request which of its tools are the host's lookups."""
-        self._names |= _own_tools(tools)
+        for tool in tools:
+            if (name := getattr(tool, "name", None)) is None:
+                continue
+            if (field := _field(tool)) is not None:
+                self._names[_plain(name)] = field
+            else:
+                self._others.add(name)
+
+    @property
+    def offered(self) -> bool:
+        """Whether the model can look something up, so that an error can quote its question before there is an answer."""
+        return bool(self._names)
+
+    def _is_lookup(self, name: Any) -> bool:
+        return _plain(name) in self._names and name not in self._others
 
     # ── What is saved ────────────────────────────────────────────────────
 
     def take(self, message: AIMessage) -> AIMessage:
         """Keep a complete answer of the model and return what may be saved of it, the same each time."""
-        if not self._names or LOOKUPS_KEY in message.additional_kwargs:
-            return message
+        if LOOKUPS_KEY in message.additional_kwargs:
+            return message  # A copy of a saved answer: what stands for the question is no question.
+        if not self._names:
+            return self._marked_other(message)
         if not message.id:
             message.id = f"lc_run--{uuid4()}"  # Both places that save it are given this object.
         taken = self._taken.get(message.id)
+        if taken is not None and THINKING_GONE_KEY in message.additional_kwargs:
+            return message  # Such a copy as well; the original keeps its thinking.
         if taken is not None and (message is taken.given or message is taken.saved):
             if message.usage_metadata != taken.saved.usage_metadata:  # Some providers add it late, to the same object.
                 taken = taken._replace(saved=taken.saved.model_copy(update={"usage_metadata": message.usage_metadata}))
@@ -114,10 +160,11 @@ class RunLookups:
             return taken.saved
         original, calls = self._with_ids(message)
         if not calls and not self.apart:
-            return message
+            return self._marked_other(message)
         self.apart = True
         self._calls |= calls
-        quiet = _over_calls(original, lambda _place: lambda part: self._quiet(part, calls))
+        asked: list[_Asked] = []
+        quiet = _over_calls(original, lambda place: lambda part: self._quiet(part, calls, place, asked))
         # A service that keeps the conversation itself still has the question behind this id.
         saved = without_thinking(without_response_chain_id(quiet), shown=self._shown)
         self._thinking_gone |= THINKING_GONE_KEY in saved.additional_kwargs
@@ -125,9 +172,15 @@ class RunLookups:
         if self._thinking_gone:
             # Every later step, also one that did not think: a service can want what came before its call.
             marks[THINKING_GONE_KEY] = True
-        saved = saved.model_copy(update={"additional_kwargs": {**saved.additional_kwargs, **marks}})
-        self._taken[message.id] = _Taken(message, original, saved)
+        saved = self._marked_other(saved.model_copy(update={"additional_kwargs": {**saved.additional_kwargs, **marks}}))
+        self._taken[message.id] = _Taken(message, original, saved, asked)
         return saved
+
+    def _marked_other(self, message: AIMessage) -> AIMessage:
+        """*message* with the mark of a tool that only has the name of a lookup, if it calls one and no lookup."""
+        if LOOKUPS_KEY in message.additional_kwargs or not any(_plain(call.get("name")) in _FIELDS for call in [*message.tool_calls, *message.invalid_tool_calls]):
+            return message
+        return message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, LOOKUPS_KEY: []}})
 
     def _with_ids(self, message: AIMessage) -> tuple[AIMessage, dict[str, _Call]]:
         """*message* with an id of its own for each lookup, and those lookups."""
@@ -135,17 +188,18 @@ class RunLookups:
         identity = message.id
 
         def start(place: str) -> Callable[[Any], Any]:
-            seen: Counter[Any] = Counter()
+            # A call that cannot be read stands in a list of its own, after those that can.
+            seen = Counter(call["id"] or "" for call in message.tool_calls if self._is_lookup(call["name"])) if place == "invalid" else Counter()
 
             def change(part: Any) -> Any:
-                if not isinstance(part, dict) or _name(part) not in self._names:
+                if not isinstance(part, dict) or not self._is_lookup(_name(part)):
                     return part
                 key = "call_id" if part.get("type") == "function_call" and "call_id" in part else "id"
                 if key not in part:
                     return part  # Gemini's own form names no id.
                 old = part[key]
                 old = old if isinstance(old, str) and old else ""
-                new = self._own_id(identity, old, seen[old], place if place == "invalid" else "")
+                new = self._own_id(identity, old, seen[old])
                 seen[old] += 1
                 return part if new == old else {**part, key: new}
 
@@ -154,16 +208,16 @@ class RunLookups:
         original = _over_calls(message, start)
         calls: dict[str, _Call] = {}
         for call in [*original.tool_calls, *original.invalid_tool_calls]:
-            if call.get("name") in self._names:
+            if self._is_lookup(call.get("name")):
                 args = call.get("args")
                 calls[str(call["id"])] = _Call(str(call["name"]), args if isinstance(args, dict) else None, self._said(args))
         return original, calls
 
-    def _own_id(self, message_id: str, old: str, earlier: int, place: str) -> str:
+    def _own_id(self, message_id: str, old: str, earlier: int) -> str:
         """The call's own id, or a new one if it has none or another call of this run had it."""
         if old and not earlier and self._asked_by.setdefault(old, message_id) == message_id:
             return old
-        return f"lookup_{self._sealed(message_id, old, str(earlier), place)[:16]}"
+        return f"lookup_{self._sealed(message_id, old, str(earlier))[:16]}"
 
     def _sealed(self, *parts: str) -> str:
         return hmac.new(self._key, json.dumps(parts).encode(), hashlib.sha256).hexdigest()
@@ -172,15 +226,18 @@ class RunLookups:
         """What stands for the question: equal for equal ones in this run, and nothing outside this process can tell which."""
         return self._sealed(args if isinstance(args, str) else json.dumps(args, sort_keys=True, default=str))[:8]
 
-    def _quiet(self, part: Any, calls: Mapping[str, _Call]) -> Any:
+    def _quiet(self, part: Any, calls: Mapping[str, _Call], place: str, asked: list[_Asked]) -> Any:
         if not isinstance(part, dict):
             return part
-        call = next((calls[value] for key in ("call_id", "id") if isinstance(value := part.get(key), str) and value in calls), None)
+        identity = next((value for key in ("call_id", "id") if isinstance(value := part.get(key), str) and value in calls), "")
+        call = calls.get(identity)
         name = call.name if call is not None else _name(part)
-        if name not in self._names:
+        if not self._is_lookup(name):
             return part
         said = call.said if call is not None else next((one.said for one in calls.values() if one.name == name), "")
-        return _with_args(part, {self._names[name]: said})
+        quiet = _with_args(part, {self._names[_plain(name)]: said})
+        asked.append(_Asked(place, identity, part, quiet))
+        return quiet
 
     # ── In the run ───────────────────────────────────────────────────────
 
@@ -192,7 +249,18 @@ class RunLookups:
     def found(self, call_id: str, text: str, *, name: str | None = None) -> ToolMessage:
         """Keep the answer to a call and return the result that may be saved: that there is one."""
         self._found[call_id] = text
+        if (call := self._calls.get(call_id)) is not None:
+            name = call.name
         return ToolMessage(content="", tool_call_id=call_id, name=name, additional_kwargs={LOOKUPS_KEY: [call_id]})
+
+    def mark_other(self, result: ToolMessage) -> None:
+        """Say of *result*, in place, that it is no lookup, whatever its tool says, unless it is one."""
+        if result.tool_call_id in self._found:
+            return
+        kwargs = {key: value for key, value in result.additional_kwargs.items() if key != LOOKUPS_KEY}
+        if _plain(result.name) in _FIELDS:
+            kwargs[LOOKUPS_KEY] = []
+        result.additional_kwargs = kwargs
 
     def restore(self, messages: list[BaseMessage]) -> list[BaseMessage]:
         """*messages* as this run's model reads them; the same list if nothing was looked up."""
@@ -203,7 +271,7 @@ class RunLookups:
         for message in messages:
             if isinstance(message, AIMessage) and (taken := self._taken.get(message.id or "")) is not None:
                 message = _put_back(message, taken)
-            elif isinstance(message, ToolMessage) and LOOKUPS_KEY in message.additional_kwargs:
+            elif isinstance(message, ToolMessage) and message.additional_kwargs.get(LOOKUPS_KEY):
                 message = message.model_copy(update={"content": self._found.get(message.tool_call_id, "")})
             given.append(message)
         return given
@@ -212,31 +280,35 @@ class RunLookups:
 
     def live(self, frame: Any) -> Any:
         """A ``(message, metadata)`` frame of the run's own graph as it may be sent; the same one if it may as it is."""
-        if not self._names or not isinstance(frame, tuple) or len(frame) != 2 or not isinstance(frame[0], AIMessage):
+        if not isinstance(frame, tuple) or len(frame) != 2 or not isinstance(frame[0], AIMessage):
             return frame
         message = self._piece(frame[0]) if isinstance(frame[0], AIMessageChunk) else self.take(frame[0])
         return frame if message is frame[0] else (message, frame[1])
 
     def _piece(self, piece: AIMessageChunk) -> AIMessageChunk:
+        if not self._names:
+            return self._marked_other(piece) if piece.tool_call_chunks else piece
         slots = self._pieces.setdefault(piece.id, {})
         told: list[str] = []
 
-        def change(part: Any) -> Any:
-            if not isinstance(part, dict) or not _may_hold_arguments(part):
-                return part
-            slot = slots.setdefault(part.get("index"), _Slot())
-            self._note(slot, part)
-            # A name that is not whole yet, or not there, can still become a lookup's.
-            if slot.name not in self._names and not any(name.startswith(slot.name) for name in self._names):
-                return part
-            if slot.name in self._names and slot.id and not slot.told:
-                slot.told = True
-                told.append(slot.id)
-            return _with_args(part, None)
-
         def start(place: str) -> Callable[[Any], Any]:
-            # What LangChain has read from the pieces is read again below.
-            return (lambda part: part) if place in ("tool_calls", "invalid") else change
+            if place in ("tool_calls", "invalid"):
+                return lambda part: part  # What LangChain has read from the pieces is read again below.
+
+            def change(part: Any) -> Any:
+                if not isinstance(part, dict) or not _may_hold_arguments(part):
+                    return part
+                index = part.get("index")
+                slot = slots.setdefault((place, index), _Slot())
+                if not self._note(slot, part, alone=index is not None):
+                    held, slot.held = slot.held, ""
+                    return _with_text(part, held) if held else part
+                if slot.id and (piece.id, slot.id) not in self._told and self._whole(slot):
+                    self._told.add((piece.id, slot.id))
+                    told.append(slot.id)
+                return _with_args(part, None)
+
+            return change
 
         quiet = _over_calls(piece, start)
         update: dict[str, Any] = {}
@@ -251,19 +323,52 @@ class RunLookups:
                 content = [block for block in content if not (isinstance(block, dict) and block.get("type") in THINKING_BLOCKS)]
         if kwargs != quiet.additional_kwargs or content != quiet.content:
             update |= {"additional_kwargs": kwargs, "content": content}
-        return quiet.model_copy(update=update) if update else piece
+        if update:
+            return quiet.model_copy(update=update)
+        return self._marked_other(piece) if piece.tool_call_chunks else piece
 
-    @staticmethod
-    def _note(slot: _Slot, part: dict[str, Any]) -> None:
+    def _note(self, slot: _Slot, part: dict[str, Any], *, alone: bool) -> bool:
+        """Add a piece to its place, and whether its arguments stay here: they can be a lookup's.
+
+        Pieces without a place or an id of their own can belong to any call before them, so
+        after a lookup only a piece that brings another name is let out. ``alone``: the place
+        is one call's until an id says that the next one begins.
+        """
         identity = part.get("call_id") or part.get("id")
-        if isinstance(identity, str) and identity and not identity.startswith("fc_"):
-            if slot.id and slot.id != identity:
-                slot.name, slot.told = "", False
+        identity = identity if isinstance(identity, str) and not identity.startswith("fc_") else ""
+        if identity and identity != slot.id:
+            if slot.id:
+                slot.begun, slot.name, slot.arguments, slot.held = None, "", False, ""
+                slot.looked = slot.looked and not alone
             slot.id = identity
         name = _name(part)
-        # Some services repeat the whole name with every piece, some send it in parts.
-        if name and slot.name != name and slot.name not in _FIELDS:
-            slot.name += name
+        if name:
+            if slot.name and slot.arguments and name != slot.name:
+                slot.begun, slot.id, slot.held = None, identity, ""  # A name after arguments is the next call's.
+            # Some services send the name in parts, some all of it with every piece, and a new call can begin here.
+            joined = {before + name for before in slot.begun or ()}
+            slot.begun = {one for one in (name, *joined) if self._can_be_lookup(one)}
+            if slot.begun and slot.name and slot.name != name and not any(map(self._can_be_lookup, joined)):
+                slot.id, slot.held = identity, ""  # Not a further part of the name: another call without an id.
+            slot.name, slot.arguments = name, False
+        text = _text(part)
+        slot.arguments = slot.arguments or bool(text) or _with_args(part, None) != part
+        if self._whole(slot):
+            slot.looked, slot.held = True, ""
+            return True
+        if slot.begun and slot.arguments and slot.begun & self._others:
+            slot.begun = set()  # The arguments come after the whole name, and a tool is called just that.
+        if slot.begun is None or slot.begun:
+            slot.held += text
+            return True
+        return slot.looked and not name and not identity
+
+    def _can_be_lookup(self, begun: str) -> bool:
+        plain = _plain(begun)
+        return self._is_lookup(begun) if plain in self._names else any(name.startswith(plain) for name in self._names)
+
+    def _whole(self, slot: _Slot) -> bool:
+        return any(_plain(name) in self._names for name in slot.begun or ())
 
 
 # ── The places a call can be in ───────────────────────────────────────────
@@ -277,6 +382,20 @@ def _name(part: Mapping[str, Any]) -> str:
 
 def _may_hold_arguments(part: Mapping[str, Any]) -> bool:
     return isinstance(part.get("function"), dict) or "partial_json" in part or any(key in part for key in _ARGUMENTS)
+
+
+def _text(part: Mapping[str, Any]) -> str:
+    """The piece of a call's arguments that *part* brings."""
+    holder = part["function"] if isinstance(part.get("function"), dict) else part
+    return next((text for key in ("partial_json", *_ARGUMENTS) if isinstance(text := holder.get(key), str) and text), "")
+
+
+def _with_text(part: dict[str, Any], before: str) -> dict[str, Any]:
+    """*part* with the arguments that came *before* it in front of its own."""
+    if isinstance(part.get("function"), dict):
+        return {**part, "function": _with_text(part["function"], before)}
+    key = next((key for key in ("partial_json", *_ARGUMENTS) if key in part and not isinstance(part[key], dict)), None)
+    return part if key is None else {**part, key: before + (part[key] or "")}
 
 
 def _over_calls(message: Any, start: Callable[[str], Callable[[Any], Any]]) -> Any:
@@ -299,7 +418,7 @@ def _over_calls(message: Any, start: Callable[[str], Callable[[Any], Any]]) -> A
             update[name] = new
     kwargs = fields.get("additional_kwargs")
     if isinstance(kwargs, dict):
-        changed = {name: over(kwargs[name], "raw") for name in ("tool_calls", "tool_outputs") if name in kwargs}
+        changed = {name: over(kwargs[name], place) for name, place in (("tool_calls", "raw"), ("tool_outputs", "outputs")) if name in kwargs}
         if isinstance(kwargs.get("function_call"), dict):
             changed["function_call"] = start("function_call")(kwargs["function_call"])
         if any(new is not kwargs[name] for name, new in changed.items()):
@@ -341,21 +460,61 @@ def _with_args(part: dict[str, Any], args: dict[str, Any] | None) -> dict[str, A
 
 
 def _put_back(message: AIMessage, taken: _Taken) -> AIMessage:
-    """The original of a saved answer, with what the run has changed of it since: calls held back, a notice added."""
+    """*message* with what was taken out of it: the lookups' arguments, the thinking and the response's id.
+
+    Everything else stays as the run has it by now: other calls are repaired or held back on
+    the way to a request, a notice is added.
+    """
     original, saved = taken.original, taken.saved
-    kept = [call.get("id") for call in [*message.tool_calls, *message.invalid_tool_calls]]
-    if kept != [call.get("id") for call in [*saved.tool_calls, *saved.invalid_tool_calls]]:
-        original, saved = (_with_calls(one, kept) for one in (original, saved))
-    content = original.content
-    if message.content != saved.content:
-        before = saved.content
-        if isinstance(message.content, list) and isinstance(before, list) and isinstance(content, list) and message.content[: len(before)] == before:
-            content = [*content, *message.content[len(before) :]]
-        else:
-            content = message.content
-    marks = (LOOKUPS_KEY, THINKING_GONE_KEY, SHOWN_THINKING_KEY, "tool_calls", "function_call", "tool_outputs")
+    content = message.content
+    if content == saved.content:
+        content = original.content
+    else:
+        kept = [call.get("id") for call in [*message.tool_calls, *message.invalid_tool_calls]]
+        gone = [one for call in [*saved.tool_calls, *saved.invalid_tool_calls] if (one := call.get("id")) and one not in kept]
+        before, whole = (_without_calls(one, gone).content for one in (saved, original))
+        if content == before:
+            content = whole
+        elif isinstance(content, list) and isinstance(before, list) and isinstance(whole, list) and content[: len(before)] == before:
+            content = [*whole, *content[len(before) :]]
+    marks = (LOOKUPS_KEY, THINKING_GONE_KEY, SHOWN_THINKING_KEY)
     kwargs = {key: value for key, value in message.additional_kwargs.items() if key not in marks}
-    return original.model_copy(update={"content": content, "additional_kwargs": {**kwargs, **original.additional_kwargs}})
+    update = {"content": content, "additional_kwargs": _back(kwargs, original.additional_kwargs, saved.additional_kwargs), "response_metadata": _back(message.response_metadata, original.response_metadata, saved.response_metadata)}
+    message = message.model_copy(update=update)
+
+    def start(place: str) -> Callable[[Any], Any]:
+        here = [one for one in taken.asked if one.place == place]
+        before, whole = (one.additional_kwargs.get("tool_calls") if place == "raw" else None for one in (saved, original))
+        # Thinking can also be a signature beside another call.
+        signed = {part["id"]: (part, old) for part, old in zip(whole or (), before or (), strict=True) if isinstance(part, dict) and part.get("id")}
+
+        def change(part: Any) -> Any:
+            if not isinstance(part, dict):
+                return part
+            for one in here:
+                if one.id in (part.get("call_id"), part.get("id")) if one.id else one.quiet == part:
+                    return _readable(one.original) if place in ("invalid", "raw") else one.original
+            return _back(part, *signed[part["id"]]) if part.get("id") in signed else part
+
+        return change
+
+    return _over_calls(message, start)
+
+
+def _back(now: Mapping[str, Any], original: Mapping[str, Any], saved: Mapping[str, Any]) -> dict[str, Any]:
+    """*now* with what was taken out of *original* for *saved*."""
+    return {**now, **{key: value for key, value in original.items() if key not in saved}}
+
+
+def _readable(part: dict[str, Any]) -> dict[str, Any]:
+    """*part* as it can be sent again: services refuse arguments that are no JSON object."""
+    if isinstance(part.get("function"), dict):
+        return {**part, "function": {**part["function"], "arguments": readable_arguments(part["function"].get("arguments"))}}
+    return {**part, "args": readable_arguments(part["args"])} if "args" in part else part
+
+
+def _without_calls(message: AIMessage, gone: Iterable[Any]) -> AIMessage:
+    return _with_calls(message, [one for call in [*message.tool_calls, *message.invalid_tool_calls] if (one := call.get("id")) not in gone])
 
 
 def _with_calls(message: AIMessage, kept: list[Any]) -> AIMessage:
@@ -370,27 +529,27 @@ def without_lookups(messages: list[BaseMessage], *, own: Mapping[str, Any] | Non
     conversation reads the same in every later request.
     """
     own = own or {}
-    if not any(LOOKUPS_KEY in message.additional_kwargs and message.id not in own for message in messages):
+    if not any(message.additional_kwargs.get(LOOKUPS_KEY) and message.id not in own for message in messages):
         return messages
     left: list[BaseMessage] = []
     gone: set[Any] = set()
     here = False
     words: AIMessage | None = None  # Said beside a lookup, with no call left.
     for message in messages:
-        if isinstance(message, ToolMessage) and (message.tool_call_id in gone or (LOOKUPS_KEY in message.additional_kwargs and not here)):
+        if isinstance(message, ToolMessage) and (message.tool_call_id in gone or (message.additional_kwargs.get(LOOKUPS_KEY) and not here)):
             continue
         if isinstance(message, AIMessage):
             here = message.id in own
             gone = set() if here else {*_ids(message.additional_kwargs.get(LOOKUPS_KEY))}
             if gone:
-                message = _with_calls(message, [call.get("id") for call in [*message.tool_calls, *message.invalid_tool_calls] if call.get("id") not in gone])
+                message = _without_calls(message, gone)
             if words is not None:
                 if (joined := _joined(words, message)) is not None:
                     left.pop()
                     message = joined
                 words = None
             if gone and not message.tool_calls and not message.invalid_tool_calls:
-                if _says_nothing(message.content):
+                if says_nothing(message.content):
                     continue
                 words = message
         else:
@@ -400,69 +559,61 @@ def without_lookups(messages: list[BaseMessage], *, own: Mapping[str, Any] | Non
 
 
 def with_lookups_kept(messages: list[Any], stored: list[Any]) -> list[Any]:
-    """*messages* a client writes, over *stored*: only the host marks a lookup, so the mark stays with its answer."""
-    marks = {message.id: message.additional_kwargs[LOOKUPS_KEY] for message in stored if isinstance(message, AIMessage) and message.id and LOOKUPS_KEY in message.additional_kwargs}
+    """*messages* a client writes, over *stored*: only the host marks a lookup, so the mark stays with its own calls."""
+    marks = {message.id: _marked(message) for message in stored if isinstance(message, AIMessage) and message.id and LOOKUPS_KEY in message.additional_kwargs}
     if not marks:
         return messages
-    return [message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, LOOKUPS_KEY: marks[message.id]}}) if isinstance(message, AIMessage) and message.id in marks else message for message in messages]
+
+    def kept(message: Any) -> Any:
+        if not isinstance(message, AIMessage) or message.id not in marks:
+            return message
+        mark = [call["id"] for call in [*message.tool_calls, *message.invalid_tool_calls] if (call.get("id"), call.get("name")) in marks[message.id]]
+        return message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, LOOKUPS_KEY: mark}})
+
+    return [kept(message) for message in messages]
+
+
+def _marked(message: AIMessage) -> set[tuple[Any, Any]]:
+    """The lookups of a saved answer, by id and name."""
+    ids = _ids(message.additional_kwargs[LOOKUPS_KEY])
+    return {(call.get("id"), call.get("name")) for call in [*message.tool_calls, *message.invalid_tool_calls] if call.get("id") in ids}
 
 
 def _ids(value: Any) -> list[str]:
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
-def _says_nothing(content: Any) -> bool:
-    blocks = content if isinstance(content, list) else [content]
-    return not any(block.strip() if isinstance(block, str) else block.get("type") != "text" or str(block.get("text") or "").strip() for block in blocks)
-
-
 def _joined(words: AIMessage, answer: AIMessage) -> AIMessage | None:
     """*answer* with the *words* before it: some chat templates refuse two answers in a row."""
-    if isinstance(words.content, str) and isinstance(answer.content, str):
-        content: Any = "\n\n".join(text for text in (words.content, answer.content) if text)
-    else:
-        parts = [content if isinstance(content, list) else [{"type": "text", "text": content}] if content else [] for content in (words.content, answer.content)]
-        if any(isinstance(block, dict) and block.get("type") in THINKING_BLOCKS for block in parts[1]):
-            return None  # Thinking stands first in its message.
-        content = [*parts[0], *parts[1]]
+    if isinstance(answer.content, list) and any(isinstance(block, dict) and block.get("type") in THINKING_BLOCKS for block in answer.content):
+        return None  # Thinking stands first in its message.
     marks = {THINKING_GONE_KEY: True} if words.additional_kwargs.get(THINKING_GONE_KEY) else {}
-    return without_response_chain_id(answer.model_copy(update={"content": content, "additional_kwargs": {**answer.additional_kwargs, **marks}}))
+    return without_response_chain_id(answer.model_copy(update={"content": both_contents(words.content, answer.content), "additional_kwargs": {**answer.additional_kwargs, **marks}}))
 
 
 # ── From before lookups were kept apart ───────────────────────────────────
 
 
-def _old_names() -> frozenset[str]:
-    """The names lookups had, without those an installation gives a tool of its own."""
-    from deerflow.config.app_config import get_app_config
-
-    try:
-        configured = {tool.name for tool in get_app_config().tools}
-    except Exception:
-        configured = set()
-    return frozenset(_FIELDS.keys() - configured)
-
-
-def quiet_old_message(message: dict[str, Any], names: frozenset[str] | None = None) -> dict[str, Any]:
+def quiet_old_message(message: dict[str, Any]) -> dict[str, Any]:
     """A serialized message as people get it: a lookup saved by an earlier release says only that it was one.
 
     Nothing saved is rewritten and models are given it as before. Such a call has no mark, so
-    its name is all there is to know it by.
+    its name is all there is to know it by, and an installation's own tool of that name is left
+    out with it: whether it was the host's then, neither the message nor a setting says. What
+    is saved today has a mark in both cases.
     """
     kwargs = message.get("additional_kwargs")
     if not isinstance(kwargs, dict) or LOOKUPS_KEY in kwargs or "content" not in message:
         return message
     kind = message.get("type")
-    if kind == "tool" and message.get("name") in _FIELDS:
-        if message["name"] not in (_old_names() if names is None else names):
-            return message
+    if kind == "tool" and _plain(message.get("name")) in _FIELDS:
         return {**message, "content": "", "artifact": None, "additional_kwargs": {**kwargs, LOOKUPS_KEY: _ids([message.get("tool_call_id")])}}
     calls = [*(message.get("tool_calls") or ()), *(message.get("invalid_tool_calls") or ())] if kind in ("ai", "AIMessageChunk") else []
-    if not any(isinstance(call, dict) and call.get("name") in _FIELDS for call in calls):
+    named = [call for call in calls if isinstance(call, dict) and _plain(call.get("name")) in _FIELDS]
+    if not named:
         return message
-    names = _old_names() if names is None else names
-    ids = _ids([call.get("id") for call in calls if isinstance(call, dict) and call.get("name") in names])
-    quiet = _over_calls(message, lambda _place: lambda part: _with_args(part, {}) if isinstance(part, dict) and (_name(part) in names or part.get("id") in ids) else part)
+    ids = _ids([call.get("id") for call in named])
+    quiet = _over_calls(message, lambda _place: lambda part: _with_args(part, {}) if isinstance(part, dict) and (_plain(_name(part)) in _FIELDS or part.get("id") in ids) else part)
     return message if quiet is message else {**quiet, "additional_kwargs": {**quiet["additional_kwargs"], LOOKUPS_KEY: ids}}
 
 

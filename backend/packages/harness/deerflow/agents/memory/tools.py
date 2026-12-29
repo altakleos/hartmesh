@@ -19,6 +19,7 @@ overrides those ops (DeerMem does; noop inherits the raises -> errors).
 import json
 import logging
 from collections.abc import Callable
+from itertools import accumulate
 from typing import Any
 
 from langchain.tools import tool
@@ -72,7 +73,7 @@ def _kept_in_run(runtime: Runtime, own: BaseTool, look: Callable[..., str], **gi
     The call then arrives without its question, which the run has by the call's id.
     """
     lookups = run_lookups(runtime)
-    if lookups is None:
+    if lookups is None or not lookups.offered:
         return look(runtime, **given)
     call_id = runtime.tool_call_id
     try:
@@ -80,7 +81,12 @@ def _kept_in_run(runtime: Runtime, own: BaseTool, look: Callable[..., str], **gi
     except ValidationError as error:
         # Also for a call of a run that ended before its answer: only that run knew the question.
         return lookups.found(call_id, json.dumps({"error": str(error)}), name=own.name)
-    return lookups.found(call_id, _fitting(look(runtime, **asked)), name=own.name)
+    try:
+        answer = _fitting(look(runtime, **asked))
+    except Exception as error:  # Raised, its text would be saved as the result and logged.
+        logger.error("%s failed (%s)", own.name, type(error).__name__)
+        answer = json.dumps({"error": _UNREADABLE})
+    return lookups.found(call_id, answer, name=own.name)
 
 
 def _fitting(answer: str) -> str:
@@ -88,12 +94,8 @@ def _fitting(answer: str) -> str:
     if len(answer) <= _ANSWER_CHARS:
         return answer
     results = json.loads(answer).get("results") or []
-    kept, size = [], 0
-    for result in results:
-        size += len(json.dumps(result, ensure_ascii=False)) + 2
-        if size > _ANSWER_CHARS:
-            break
-        kept.append(result)
+    sizes = accumulate(len(json.dumps(result, ensure_ascii=False)) + 2 for result in results)
+    kept = [result for result, size in zip(results, sizes, strict=True) if size <= _ANSWER_CHARS]
     if not kept:
         return answer[:_ANSWER_CHARS]
     return json.dumps({"results": kept, "count": len(kept), "left_out": len(results) - len(kept)}, ensure_ascii=False)

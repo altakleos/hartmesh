@@ -311,7 +311,11 @@ def _stays_behind(message: BaseMessage, *, keeps_blocks: bool) -> bool:
         return not message.content and not _own_words(message) and (keeps_blocks or not _THINKING_KWARGS & message.additional_kwargs.keys())
     if not keeps_blocks:
         return not _own_words(message).strip()
-    blocks = message.content if isinstance(message.content, list) else [message.content]
+    return says_nothing(message.content)
+
+
+def says_nothing(content: Any) -> bool:
+    blocks = content if isinstance(content, list) else [content]
     return not any(block.strip() if isinstance(block, str) else block.get("type") != "text" or str(block.get("text") or "").strip() for block in blocks)
 
 
@@ -339,11 +343,14 @@ def _made_here(message: AIMessage) -> bool:
 
 def _one_answer(keeper: AIMessage, first: Any, second: Any) -> AIMessage:
     """``keeper`` with both contents. The mark tells the adapter that something is missing beside it."""
+    return keeper.model_copy(update={"content": both_contents(first, second), "additional_kwargs": {**keeper.additional_kwargs, THINKING_GONE_KEY: True}})
+
+
+def both_contents(first: Any, second: Any) -> Any:
+    """Two answers' contents as one."""
     if isinstance(first, str) and isinstance(second, str):
-        content: Any = "\n\n".join(part for part in (first, second) if part)
-    else:
-        content = [block for part in (first, second) for block in (part if isinstance(part, list) else [{"type": "text", "text": part}])]
-    return keeper.model_copy(update={"content": content, "additional_kwargs": {**keeper.additional_kwargs, THINKING_GONE_KEY: True}})
+        return "\n\n".join(part for part in (first, second) if part)
+    return [block for part in (first, second) if part for block in (part if isinstance(part, list) else [{"type": "text", "text": part}])]
 
 
 def _results_of(calls: list[Any], messages: list[BaseMessage], index: int) -> tuple[list[int], BaseMessage | None]:

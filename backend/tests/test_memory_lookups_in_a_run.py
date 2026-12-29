@@ -8,13 +8,17 @@ and what it found in its thinking, as models do.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
+import sqlite3
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
+import openai
 import pytest
 import yaml
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
@@ -24,7 +28,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.tools import tool
 from pydantic import Field
 
-from deerflow.agents.memory.lookups import LOOKUPS_KEY, RunLookups
+from deerflow.agents.memory.lookups import LOOKUPS_KEY, RunLookups, quiet_old_lookups
 from deerflow.runtime import RunManager
 from deerflow.runtime.runs import worker
 from deerflow.runtime.runs.schemas import RunStatus
@@ -104,6 +108,15 @@ def pieces_of(answer: AIMessage, identity: str):
             yield "arguments", AIMessageChunk("", id=identity, tool_call_chunks=[{"name": None, "args": part, "id": None, "index": index}])
 
 
+def values_in(database) -> list[str]:
+    """Every value of every row, as another process reads them."""
+    with contextlib.closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=30)) as reader:
+        reader.text_factory = lambda value: value.decode("utf-8", "replace")
+        tables = [name for (name,) in reader.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        values = [value for table in tables for row in reader.execute(f'SELECT * FROM "{table}"') for value in row]
+    return [value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value) for value in values]
+
+
 class Bridge(MemoryStreamBridge):
     def __init__(self) -> None:
         super().__init__()
@@ -170,11 +183,17 @@ class Place:
 
     # ── Everywhere ───────────────────────────────────────────────────────
 
-    def written(self) -> dict[str, str]:
-        """All that a process killed now leaves behind, and what it has sent and logged."""
+    def written(self, *, rows=False) -> dict[str, str]:
+        """All that a process killed now leaves behind, and what it has sent and logged.
+
+        With *rows*, the values in the databases in place of their files, where a long value
+        lies in several pages and what stands before a word can be somewhere else.
+        """
         found = {}
         for path in self.folder.rglob("*"):
-            if path.is_file():
+            if rows and path.suffix == ".db" and path not in self.memory:
+                found[str(path.relative_to(self.folder))] = "\n".join(values_in(path))
+            elif path.is_file() and not (rows and path.name.endswith((".db-wal", ".db-shm"))):
                 text = path.read_bytes().decode("utf-8", "replace")
                 # The memory has what was found in it, and only that.
                 memory = path in self.memory or path.name.startswith("memory-fts5.")
@@ -187,7 +206,7 @@ class Place:
     def leaks(self, *, thinking=False) -> list[str]:
         """Where a word is; with *thinking*, outside the thinking a person's own chat shows."""
         words = (ASKED, FOUND, *PIECES)
-        places = self.written()
+        places = self.written(rows=thinking)
         if thinking:
             places = {place: THOUGHT.sub("", text) for place, text in places.items()}
         return [f"{word} in {place}: ...{text[max(0, text.index(word) - 300) : text.index(word) + 40]}" for place, text in places.items() for word in words if word in text]
@@ -219,6 +238,8 @@ def place(tmp_path, monkeypatch, caplog):
     monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(folder / "config.yaml"))
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(folder / "extensions_config.json"))
     monkeypatch.setattr(lead_agent_module, "build_tracing_callbacks", lambda: [])
+    # Learning from a chat starts later on a thread of its own, in another test, and calls a real address.
+    monkeypatch.setattr("deerflow.agents.memory.backends.deermem.deermem.core.queue.MemoryUpdateQueue._schedule_timer", lambda *_: None)
 
     def configure(**more):
         document = {
@@ -251,24 +272,31 @@ def given(messages) -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reader", ["nobody", "a person"])
+@pytest.mark.parametrize("reader", ["nobody", "a person", "a person, thinking of other things"])
 async def test_question_and_result_are_nowhere_whenever_the_run_is_killed(place, reader):
+    """In a person's chat the thinking may have both, so the files are searched byte by byte with thinking that has neither."""
+    repeats = reader == "a person"
+    steps = [LOOK, USE, ANSWER]
+    if reader.endswith("other things"):
+        steps = [one.model_copy(update={"additional_kwargs": {"reasoning_content": "[[Where was I?]]"}}) for one in steps]
     seen: list[tuple[int, str]] = []
     leaks: list[str] = []
 
     def killed(number, moment):
         seen.append((number, moment))
-        leaks.extend(f"{number} {moment}: {leak}" for leak in place.leaks(thinking=reader == "a person"))
+        leaks.extend(f"{number} {moment}: {leak}" for leak in place.leaks(thinking=repeats))
 
-    model = Scripted(steps=[LOOK, USE, ANSWER], at=killed)
+    model = Scripted(steps=steps, at=killed)
     async with place:
-        record = await place.run(model, shown=reader == "a person")
+        record = await place.run(model, shown=reader != "nobody")
         killed(3, "after")
+        if reader != "nobody":
+            assert "[[" in "".join(values_in(place.folder / "data" / "checkpoints.db")) and "[[" in "".join(values_in(place.folder / "data" / "app.db"))
         texts = {"checkpoints": await place.checkpoints(), "events": await place.stored()}
 
     assert record.status == RunStatus.success, record.error
     assert {number for number, _ in seen} == {0, 1, 2, 3}
-    if reader == "a person":
+    if repeats:
         texts = {name: THOUGHT.sub("", text) for name, text in texts.items()}
     leaks += [f"{word} in {name}" for name, text in texts.items() for word in (ASKED, FOUND) if word in text]
     assert leaks == []
@@ -298,6 +326,100 @@ async def test_a_run_that_ends_early_leaves_neither(place, ending, number, momen
 
     assert left == []
     assert ASKED not in texts and FOUND not in texts
+
+
+def provider_error(kind, words) -> Exception:
+    """An error as the clients raise it, with words of the request in it."""
+    if kind == "a bug":
+        return ValueError(f"cannot read {words}")
+    if kind == "in a 200":
+        return ValueError({"message": f"cannot read {words}", "code": 400})
+    if kind == "a check":
+        from pydantic import BaseModel, ValidationError
+
+        class Answer(BaseModel):
+            count: int
+
+        try:
+            Answer(count=words)
+        except ValidationError as error:
+            return error
+    status = int(kind)
+    body = {"message": f"bad input: {words}", "code": status}
+    response = httpx.Response(status, request=httpx.Request("POST", "http://offline.invalid/v1/chat"), json=body)
+    made = openai.BadRequestError if status == 400 else openai.InternalServerError
+    return made(f"Error code: {status} - {body}", response=response, body=body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moment", ["asked", "thinking", "arguments"])
+@pytest.mark.parametrize("kind", ["a bug", "a check", "in a 200", "400", "500"])
+async def test_an_error_that_quotes_the_request_is_told_without_it(place, kind, moment):
+    """The question, before there is an answer to take it from, and later both."""
+    # The first answer can only be quoted by a client that read it.
+    first = 0 if moment == "arguments" and kind not in ("400", "500") else 1
+
+    def fail(number, now):
+        if number >= first and now == moment:
+            raise provider_error(kind, f"{ASKED} {FOUND}")
+
+    async with place:
+        record = await place.run(Scripted(steps=[LOOK, USE, ANSWER], at=fail))
+        left = place.leaks()
+        texts = await place.checkpoints() + await place.stored() + repr(record.error)
+    assert left == [] and ASKED not in texts and FOUND not in texts
+    # What it was and where is still told.
+    log = "\n".join(one.getMessage() for one in place.caplog.records if one.name.endswith("model_switch_middleware"))
+    if kind in ("400", "500"):
+        assert f"HTTP {kind}" in log and "(left out)" in log
+    elif kind == "in a 200":
+        assert "code 400" in log and "(left out)" in log
+    else:
+        assert {"a bug": "ValueError", "a check": "ValidationError"}[kind] in log and "in _astream" in log
+
+
+@pytest.mark.asyncio
+async def test_without_lookups_an_error_is_logged_as_before(place):
+    place.configure(memory={"enabled": True, "mode": "middleware"})
+
+    def fail(kind):
+        def at(number, now):
+            if now == "asked":
+                raise provider_error(kind, "a wombat")
+
+        return at
+
+    async with place:
+        for kind in ("a bug", "400"):
+            await place.run(Scripted(steps=[ANSWER], at=fail(kind)))
+    log = "\n".join(one.getMessage() for one in place.caplog.records)
+    assert "cannot read a wombat" in log and "The model provider said: bad input: a wombat" in log
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("beside", ["unreadable", "no id"])
+async def test_a_call_beside_a_lookup_that_needs_repair_is_sent_repaired(place, beside):
+    first = (
+        step("", call(), {**call("jot", "b1", text="pepper"), "id": ""})
+        if beside == "no id"
+        else AIMessage("", tool_calls=[call()], invalid_tool_calls=[{"type": "invalid_tool_call", "name": "jot", "args": "text=pepper", "id": "b1", "error": "no"}])
+    )
+
+    class Whole(Scripted):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            number, answer = self._next(messages)
+            chunks = [{"name": one["name"], "args": one["args"] if isinstance(one["args"], str) else json.dumps(one["args"]), "id": one["id"], "index": index} for index, one in enumerate([*answer.tool_calls, *answer.invalid_tool_calls])]
+            yield ChatGenerationChunk(message=AIMessageChunk(answer.content, id=f"answer-{number}", tool_call_chunks=chunks))
+
+    async with place:
+        model = Whole(steps=[first, ANSWER])
+        await place.run(model)
+        assert place.leaks() == []
+    answer = next(message for message in model.sent[1] if isinstance(message, AIMessage))
+    calls = [*answer.tool_calls, *answer.invalid_tool_calls]
+    assert calls[0]["args"] == {"query": f"pepper {ASKED}"}
+    assert calls[1]["args"] == ({"text": "pepper"} if beside == "no id" else "{}")
+    assert [one["id"] for one in calls] == [message.tool_call_id for message in model.sent[1] if isinstance(message, ToolMessage)]
 
 
 @pytest.mark.asyncio
@@ -372,11 +494,25 @@ async def test_a_tool_of_the_installation_with_the_same_name_is_its_own(place):
     async with place:
         record = await place.run(Scripted(steps=[step("", call()), ANSWER]), tools=(theirs,))
         messages = await place.state()
+        rows = await place.events.list_events(THREAD, record.run_id)
 
     assert get_app_config().memory.mode == "tool" and record.status == RunStatus.success
     result = next(message for message in messages if isinstance(message, ToolMessage))
     assert result.content == f"the archive on pepper {ASKED}"
-    assert LOOKUPS_KEY not in result.additional_kwargs
+    # Said of each of them, so that whoever reads them does not take them for lookups of an earlier release.
+    asked = next(message for message in messages if isinstance(message, AIMessage))
+    assert asked.tool_calls[0]["args"] == {"query": f"pepper {ASKED}"}
+    assert asked.additional_kwargs[LOOKUPS_KEY] == result.additional_kwargs[LOOKUPS_KEY] == []
+    frames = [frame.model_dump() if hasattr(frame, "model_dump") else frame for event, payload in place.bridge.published if event == "messages" for frame in payload[:1]]
+    for shown in (quiet_old_lookups([message.model_dump() for message in messages]), quiet_old_lookups(frames), quiet_old_lookups(rows)):
+        assert f"the archive on pepper {ASKED}" in repr(shown) and not [one for one in marks_in(shown) if one]
+    assert "zanthox" in "".join(chunk["args"] or "" for frame in quiet_old_lookups(frames) for chunk in frame.get("tool_call_chunks") or ())
+
+
+def marks_in(value) -> list:
+    if isinstance(value, dict):
+        return [value[LOOKUPS_KEY]] if LOOKUPS_KEY in value else [one for item in value.values() for one in marks_in(item)]
+    return [one for item in value for one in marks_in(item)] if isinstance(value, list) else []
 
 
 @pytest.mark.asyncio
@@ -499,6 +635,54 @@ def test_the_embedded_client_keeps_them_too(place, monkeypatch):
     assert place.leaks(thinking=True) == []
 
 
+@pytest.mark.asyncio
+async def test_the_pieces_of_another_graph_are_not_the_runs(place):
+    """A subagent's answers can have the ids and places of the run's own."""
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    def answering(identity):
+        async def answer(state):
+            return {"messages": [AIMessage("Hi", id=identity)]}
+
+        return answer
+
+    def graph(node):
+        built = StateGraph(MessagesState)
+        built.add_node("answer", node)
+        built.add_edge(START, "answer")
+        built.add_edge("answer", END)
+        return built
+
+    outer = graph(graph(answering("child")).compile())
+    outer.add_node("last", answering("own"))
+    outer.add_edge("answer", "last")
+    compiled = outer.compile()
+    seen = []
+
+    class Noting(RunLookups):
+        def live(self, frame):
+            seen.append(frame[0].id)
+            return super().live(frame)
+
+    async with place:
+        place.monkeypatch.setattr(worker, "RunLookups", Noting)
+        manager = RunManager()
+        ctx = worker.RunContext(checkpointer=None, event_store=place.events)
+        await worker.run_agent(
+            place.bridge,
+            manager,
+            await manager.create(THREAD),
+            ctx=ctx,
+            agent_factory=lambda config: compiled,
+            graph_input={"messages": [HumanMessage("Hi", id="asked")]},
+            config={"configurable": {"thread_id": THREAD}},
+            stream_modes=["messages-tuple"],
+            stream_subgraphs=True,
+        )
+    assert "child" in repr(place.bridge.published)
+    assert "own" in seen and "child" not in seen
+
+
 def test_a_caller_cannot_hand_in_lookups_and_an_ended_run_keeps_none():
     from deerflow.agents.memory.lookups import RUN_LOOKUPS_CONTEXT_KEY
 
@@ -515,5 +699,9 @@ def test_a_run_with_the_middleware_can_still_have_its_output_captured(monkeypatc
     from deerflow.agents.middlewares.memory_lookup_middleware import MemoryLookupMiddleware
 
     assembly, built, _ = assemble_offline(monkeypatch)
-    assert MemoryLookupMiddleware in map(type, built["middleware"])
+    kinds = [type(one).__name__ for one in built["middleware"]]
+    # Inside of what repairs a request and reads its failure, outside of what fits it to the model.
+    place = kinds.index(MemoryLookupMiddleware.__name__)
+    assert kinds[place + 1 : place + 3] == ["ModelContentCompatibilityMiddleware", "ContextBudgetMiddleware"]
+    assert max(kinds.index("DanglingToolCallMiddleware"), kinds.index("ModelSwitchMiddleware")) < place
     assert assembly.inventory_profile is not None

@@ -1268,6 +1268,8 @@ class RunJournal(BaseCallbackHandler):
                 # callback. Normalize it before freezing the immutable body.
                 if not message.name and active_tool_name:
                     message.name = active_tool_name
+                if self._lookups is not None:
+                    self._lookups.mark_other(message)
         inventory = getattr(self._output_capture, "inventory", None)
         if inventory is not None and not self._closed:
             inventory.tool_end(output, run_id=run_id, parent_run_id=parent_run_id)

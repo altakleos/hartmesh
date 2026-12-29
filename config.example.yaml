@@ -2668,8 +2668,9 @@ memory:
   #   tool - experimental opt-in; the model calls memory_search/memory_get/memory_add/
   #     memory_update/memory_delete directly. This gives the model agency over
   #     memory writes, but effectiveness depends on model tool-use behavior.
-  #     A search and its result are kept out of the saved chat, its events and logs;
-  #     tracing (below the application) still records the requests sent to models.
+  #     A search and its result are kept out of the saved chat, its events and logs.
+  #     If you turn tracing on (LangSmith, Langfuse), it still records every request
+  #     to a model in full, and with it what was searched for and found.
   # Normally only one mode runs at a time. A backend that needs conversation-
   # level extraction may retain passive writes in tool mode while still
   # exposing query-aware search (mem0 does this). Tool calls go through the
