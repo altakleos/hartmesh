@@ -121,7 +121,7 @@ If yours does:
 - Return facts as `search` does, each with `memory`: the name it was asked under, or the first one where several name one memory. Only your backend knows which names are the same place; count it once.
 - Leave out `source` for a fact of an instance's memory. It can be the id of a conversation.
 - Rank all facts by the same rule, and let only facts of `memories` influence it. Shuffling `memories` must give the same facts in the same order; only `memory` may differ, for a place named twice.
-- Without names of your own, read an instance's memory with `instance_readers[instance_id]()`, which returns what `get_memory` returns. The host admits each read; let what it raises through. Fail when a memory cannot be read: never answer with a part.
+- A backend without `bind` and `remove` reads an instance's memory with `instance_readers[instance_id]()`, which returns what `get_memory` returns. The host admits each read; let what it raises through. Fail when a memory cannot be read: never answer with a part.
 - Change nothing: no count of use either.
 - Do not check who asks. `deerflow/agent_instances/memory_search.py` does, and nothing else calls you. It calls from a worker thread. What its own callers have to see to (kind of sign-in, permissions, event loop) is in `deerflow/agent_instances/AGENTS.md`.
 

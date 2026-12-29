@@ -212,7 +212,7 @@ async def person_names(user_id: str, agent_names: Sequence[str | None]) -> list[
     For a backend that takes names, on the loop, by one look at the record, which leaves no
     row. Raises ``MemoryReadError`` if the names cannot be found out.
     """
-    state = await read_clearing(user_id, None, named=True, write=False)
+    state = await read_clearing(user_id, None, named=True)
     if not isinstance(state, MemoryState):
         raise MemoryReadError("The memory could not be read.")
     # The main chat's read has every agent that was ever written to or cleared.

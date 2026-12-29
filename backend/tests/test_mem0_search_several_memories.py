@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import logging
+import threading
 
 import httpx
 import pytest
@@ -20,10 +21,12 @@ from test_synth_memory_names import pottery as pottery
 
 from app.gateway.routers import memory as memory_routes
 from deerflow.agent_instances import memory_search
+from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agent_instances.memory_search import MemorySearchRefused, search_memories
 from deerflow.agents.memory import InstanceMemoryName, MemoryReadError, PersonMemoryName, reach
 from deerflow.agents.memory.backends.deermem.deer_mem import _resolve_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import validate_agent_name
+from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.memory_clearings import MemoryClearings
 
 pytestmark = pytest.mark.asyncio
@@ -242,12 +245,14 @@ async def test_an_absurd_score_and_a_query_that_cannot_be_sent_fail_the_question
 async def test_a_record_sent_twice_counts_once_and_no_more_than_were_asked_for_come_back(pottery, monkeypatch):
     await filled(pottery)
     records = [{"id": key, "user_id": "alice", "memory": key, "score": score} for key, score in (("a", 0.2), ("b", 0.9), ("b", 0.9), ("c", 0.5))]
+    records[2]["memory"] = "b, worded otherwise"
     monkeypatch.setattr(pottery.backend()._client, "search_memories", lambda **kwargs: records)
     assert [result["id"] for result in await asked(pottery, [MAIN])] == ["b", "c", "a"]
     assert [result["id"] for result in await asked(pottery, [MAIN], top_k=2)] == ["b", "c"]
-    records.append({"user_id": "alice", "memory": "no id", "score": 1.0})
-    with pytest.raises(MemoryReadError):
-        await asked(pottery, [MAIN])
+    for record_id in (None, 7, ""):
+        records[:] = [{"id": record_id, "user_id": "alice", "memory": "x", "score": 1.0}]
+        with pytest.raises(MemoryReadError):
+            await asked(pottery, [MAIN])
 
 
 @pytest.mark.parametrize("fault", ["no user_id", "another's", "not a text", "down", "bad record"])
@@ -312,10 +317,87 @@ async def test_the_limit_the_category_and_the_threshold_go_to_mem0(pottery):
 async def test_nothing_to_ask_asks_nothing(pottery):
     synth = await filled(pottery)
     assert await asked(pottery, []) == await asked(pottery, [MAIN, synth], " ") == await asked(pottery, [MAIN], top_k=0) == []
-    assert pottery.backend().search_memories(" ", [MAIN]) == pottery.backend().search_memories("glaze", []) == []
+    assert pottery.backend().search_memories(" ", [MAIN]) == pottery.backend().search_memories("glaze", []) == pottery.backend().search_memories("glaze", [MAIN], 0) == []
     with pytest.raises(ValueError):
         pottery.backend().search_memories("glaze", [MAIN, PersonMemoryName("*")])
     assert pottery.standin.calls == []
+
+
+@pytest.mark.parametrize("step", ["a person's names", "a synth's admission"])
+async def test_a_cancelled_question_lets_the_look_that_is_running_finish(pottery, monkeypatch, step):
+    synth = await filled(pottery)
+    # The first binding is that of the check of who may ask; the second is made before mem0 is asked.
+    owner, attribute, held_call = (reach, "person_names", 1) if step == "a person's names" else (InstanceMemory, "bind", 2)
+    original, reached, release, calls, finished = getattr(owner, attribute), asyncio.Event(), asyncio.Event(), [], []
+
+    async def held(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == held_call:
+            reached.set()
+            await release.wait()
+        result = await original(*args, **kwargs)
+        finished.append(None)
+        return result
+
+    monkeypatch.setattr(owner, attribute, held)
+    question = asyncio.create_task(asked(pottery, [MAIN, synth]))
+    await asyncio.wait_for(reached.wait(), 20)
+    question.cancel()
+    await asyncio.sleep(0.05)
+    assert not question.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await question
+    assert len(finished) == held_call and searches(pottery) == []
+
+
+async def test_mem0_is_asked_neither_on_the_loop_nor_on_the_threads_of_the_searches(pottery, monkeypatch):
+    await filled(pottery)
+    client, threads = pottery.backend()._client, []
+    original = client.search_memories
+
+    def search(**kwargs):
+        threads.append(threading.current_thread())
+        return original(**kwargs)
+
+    monkeypatch.setattr(client, "search_memories", search)
+    await asked(pottery, [MAIN])
+    [thread] = threads
+    assert thread is not threading.current_thread() and not thread.name.startswith("memory-search")
+
+
+async def test_a_question_to_a_synth_alone_reads_no_persons_record(pottery, monkeypatch):
+    synth = await filled(pottery)
+    monkeypatch.setattr(reach, "person_names", lambda *args: pytest.fail("the person's record was read"))
+    assert said(await asked(pottery, [synth])) == [("The kiln wants a slow glaze", synth)]
+
+
+async def test_a_persons_names_carry_the_id_as_the_record_spells_it(pottery):
+    await pottery.use(MEM0)
+    raw = "ann@example.com"
+    assert await reach.person_names(raw, [None, "tides"]) == [PersonMemoryName(make_safe_user_id(raw), agent, 0) for agent in (None, "tides")]
+
+
+@pytest.mark.parametrize("error", ["transport", "value"])
+async def test_what_an_error_quotes_is_in_no_log_and_no_error(pottery, monkeypatch, caplog, error):
+    await filled(pottery)
+    client = pottery.backend()._client
+
+    def refuse(request):
+        raise httpx.ConnectError("The secret of carol")
+
+    if error == "transport":
+        monkeypatch.setattr(client, "_http", httpx.Client(base_url="https://mem0.invalid", transport=httpx.MockTransport(refuse)))
+    else:
+
+        def search(**kwargs):
+            raise ValueError("The secret of carol")
+
+        monkeypatch.setattr(client, "search_memories", search)
+    caplog.set_level(logging.DEBUG, logger="deerflow")
+    with pytest.raises(MemoryReadError) as caught:
+        await asked(pottery, [MAIN])
+    assert "secret" not in caplog.text + str(caught.value) and caught.value.__cause__ is None
 
 
 @pytest.mark.parametrize("name", ["tides", "Tides", "a-1", "__default__", "__DEFAULT__", None, "", " tides", "tides\n", "a_b", "a.b", "über"])
