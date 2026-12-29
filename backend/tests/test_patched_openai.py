@@ -242,9 +242,9 @@ class _SigningService:
         return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
 
 
-def _model(service: _SigningService) -> PatchedChatOpenAI:
+def _model(service, name: str = "gemini") -> PatchedChatOpenAI:
     client = httpx.Client(transport=httpx.MockTransport(service))
-    return PatchedChatOpenAI(model="gemini", api_key="offline", base_url="https://offline.invalid/v1", http_client=client, max_retries=0)
+    return PatchedChatOpenAI(model=name, api_key="offline", base_url="https://offline.invalid/v1", http_client=client, max_retries=0)
 
 
 def _ask(model, messages: list, *, streamed: bool) -> AIMessage:
@@ -304,7 +304,7 @@ def test_signature_in_a_later_frame_stays_with_its_call():
     calls = [_call(1, {}), _call(2, _google("B=="))]
     service = _SigningService(calls, frames=[_frame(1, **_call(1, {})), _frame(2, **_call(2, {})), _frame(2, **_google("B=="))])
     answer = _round_trip(service, streamed=True)
-    assert answer.additional_kwargs["tool_calls"] == [{"id": "call_2", "index": 1, **_google("B==")}]
+    assert answer.additional_kwargs["tool_calls"] == [{"id": "call_2", "index": 1, "model": "gemini", **_google("B==")}]
 
 
 def test_a_streamed_reply_stores_one_entry_for_each_signed_call():
@@ -313,8 +313,8 @@ def test_a_streamed_reply_stores_one_entry_for_each_signed_call():
     service = _SigningService(calls, frames=frames)
     answer = _ask(_model(service), [HumanMessage(content="look")], streamed=True)
     assert answer.additional_kwargs["tool_calls"] == [
-        {"id": "call_1", "index": 0, **_google("A=="), **_top_level("T==")},
-        {"id": "call_2", "index": 1, **_google("B=="), **_top_level("T==")},
+        {"id": "call_1", "index": 0, "model": "gemini", **_google("A=="), **_top_level("T==")},
+        {"id": "call_2", "index": 1, "model": "gemini", **_google("B=="), **_top_level("T==")},
     ]
 
 
@@ -322,7 +322,7 @@ def test_only_the_signature_and_what_names_its_call_are_stored():
     calls = [_call(1, _google("A=="))]
     for streamed, service in ((False, _SigningService(calls)), (True, _SigningService(calls, split=True))):
         answer = _round_trip(service, streamed=streamed)
-        assert answer.additional_kwargs["tool_calls"] == [{"id": "call_1", "index": 0, **_google("A==")}]
+        assert answer.additional_kwargs["tool_calls"] == [{"id": "call_1", "index": 0, "model": "gemini", **_google("A==")}]
 
 
 @pytest.mark.parametrize("signed", [_google("A=="), _top_level("A==")], ids=["extra-content", "older-place"])
@@ -351,6 +351,49 @@ def test_older_saved_call_gives_its_signature_back_and_a_removed_one_stays_remov
     payload = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_2", "type": "function", "function": kept["function"]}]}
     _restore_tool_call_signatures(payload, orig)
     assert payload["tool_calls"] == [{"id": "call_2", "type": "function", "function": kept["function"], **_google("B==")}]
+
+
+def _strict_service(request: httpx.Request) -> httpx.Response:
+    """Another model's service: it refuses any field it does not know."""
+    body = json.loads(request.content)
+    for message in body["messages"]:
+        if any(set(call) - {"id", "type", "function"} for call in message.get("tool_calls", [])):
+            return httpx.Response(400, json={"error": {"message": "unknown field in tool_calls"}})
+    message = {"role": "assistant", "content": "sure"}
+    return httpx.Response(200, json={"id": "c", "created": 0, "model": "other", "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["whole", "streamed"])
+@pytest.mark.parametrize("name", ["gemini", "company-alias"], ids=["same-name", "reported-under-another-name"])
+def test_a_signature_goes_only_to_the_model_that_made_it(name, streamed):
+    calls = [_call(1, {**_google("A=="), **_top_level("A==")}), _call(2, {})]
+    # The frame that repeats the signature must not repeat what is stored beside it.
+    frames = [_frame(number, **call) for number, call in enumerate(calls, 1)] + [_frame(1, **_google("A=="))]
+    service = _SigningService(calls, frames=frames)
+    signer = _model(service, name)
+    conversation: list = [HumanMessage(content="look both up")]
+    conversation.append(_ask(signer, conversation, streamed=streamed))
+    conversation += [ToolMessage(content="ok", tool_call_id=call["id"]) for call in conversation[1].tool_calls]
+
+    assert _model(_strict_service, "other-model").invoke(conversation).content == "sure"
+    # Back again, the signature is still there.
+    assert _ask(signer, conversation, streamed=streamed).content == "done"
+
+
+@pytest.mark.parametrize(
+    ("configured", "reported", "sent"),
+    [("gemini-3-pro", None, True), ("company-alias", "company-alias", True), ("other-model", "gemini-3-pro", False), ("other-model", None, False)],
+)
+def test_an_older_saved_call_that_names_no_model(configured, reported, sent):
+    orig = AIMessage(
+        content="",
+        tool_calls=[{"name": "bash", "args": {}, "id": "call_1"}],
+        additional_kwargs={"tool_calls": [RAW_TC_SIGNED]},
+        response_metadata={"model_name": reported} if reported else {},
+    )
+    model = _model(_strict_service, configured)
+    payload = model._get_request_payload([HumanMessage(content="go"), orig, ToolMessage(content="ok", tool_call_id="call_1")])
+    assert ("thought_signature" in payload["messages"][1]["tool_calls"][0]) is sent
 
 
 def test_removing_thinking_removes_the_signature():

@@ -9,9 +9,14 @@ in its Chat Completions examples, at
 supported. The same documentation says that of parallel calls in one reply only
 the first is signed.
 
+A signature goes back only to the model that made it: another model's service
+can refuse a field it does not know. The stored call names that model, as
+configured here. For a call that names none, the name the reply reported
+decides, or a configured name that says Gemini.
+
 ``langchain_openai.ChatOpenAI`` keeps neither when it reads a reply, nor sends
 them. This adapter keeps, for each signed call of a whole or streamed reply,
-its ``id``, ``index`` and signature in ``additional_kwargs["tool_calls"]``, and
+its ``id``, ``index``, model and signature in ``additional_kwargs["tool_calls"]``, and
 puts the signature back where it was found.
 """
 
@@ -41,7 +46,7 @@ class PatchedChatOpenAI(GuardedChatOpenAI):
         result = super()._create_chat_result(response, generation_info=generation_info)
         source = response if isinstance(response, dict) else response.model_dump(exclude={"choices": {"__all__": {"message": {"parsed"}}}})
         for generation, choice in zip(result.generations, source["choices"]):
-            _keep_signed_calls(generation.message, _whole_reply_entries(choice["message"].get("tool_calls")))
+            _keep_signed_calls(generation.message, _whole_reply_entries(choice["message"].get("tool_calls"), self.model_name))
         return result
 
     def _convert_chunk_to_generation_chunk(self, chunk: dict, default_chunk_class: type, base_generation_info: dict | None) -> ChatGenerationChunk | None:
@@ -49,7 +54,7 @@ class PatchedChatOpenAI(GuardedChatOpenAI):
         choices = chunk.get("choices") or (chunk.get("chunk") or {}).get("choices")
         if generation is not None and choices:
             frame = (choices[0].get("delta") or {}).get("tool_calls")
-            _keep_signed_calls(generation.message, _frame_entries(frame, getattr(self, "_chat_stream_tracker", None)))
+            _keep_signed_calls(generation.message, _frame_entries(frame, self.model_name, getattr(self, "_chat_stream_tracker", None)))
         return generation
 
     def _get_request_payload(
@@ -73,7 +78,11 @@ class PatchedChatOpenAI(GuardedChatOpenAI):
         # Obtain the base payload from the parent implementation.
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
 
-        restore_assistant_payloads(payload.get("messages", []), original_messages, _restore_tool_call_signatures)
+        def restore(payload_msg: dict, orig_msg: AIMessage) -> None:
+            if _made_by(orig_msg, self.model_name):
+                _restore_tool_call_signatures(payload_msg, orig_msg)
+
+        restore_assistant_payloads(payload.get("messages", []), original_messages, restore)
 
         return payload
 
@@ -99,17 +108,17 @@ def _entry(call_id: Any, index: Any, fields: dict) -> dict:
     return {**entry, **fields}
 
 
-def _whole_reply_entries(calls: Any) -> list[dict]:
+def _whole_reply_entries(calls: Any, model: str) -> list[dict]:
     if not isinstance(calls, list):
         return []
-    return [_entry(call.get("id"), position, fields) for position, call in enumerate(calls) if isinstance(call, dict) and (fields := _signature_fields(call))]
+    return [_entry(call.get("id"), position, {"model": model, **fields}) for position, call in enumerate(calls) if isinstance(call, dict) and (fields := _signature_fields(call))]
 
 
-def _frame_entries(calls: Any, tracker: Any) -> list[dict]:
+def _frame_entries(calls: Any, model: str, tracker: Any) -> list[dict]:
     """Entries for one streamed frame; LangChain merges them across frames by ``index``.
 
     A later frame names its call by ``index`` only, so *tracker* supplies the
-    ``id``. It also keeps a repeated signature from being merged onto itself.
+    ``id``. It also keeps a repeated value from being merged onto itself.
     """
     if not isinstance(calls, list):
         return []
@@ -117,7 +126,8 @@ def _frame_entries(calls: Any, tracker: Any) -> list[dict]:
     for call in calls:
         if not isinstance(call, dict):
             continue
-        fields = _signature_fields(call)
+        if fields := _signature_fields(call):
+            fields = {"model": model, **fields}
         call_id, index = call.get("id"), call.get("index")
         if tracker is not None and type(index) is int:
             call_id = call_id or tracker.fragments.identity(index)
@@ -131,6 +141,14 @@ def _frame_entries(calls: Any, tracker: Any) -> list[dict]:
 def _keep_signed_calls(message: Any, entries: list[dict]) -> None:
     if entries:
         message.additional_kwargs["tool_calls"] = entries
+
+
+def _made_by(message: AIMessage, model: str) -> bool:
+    """Whether *model* made the signatures stored on *message*."""
+    raw_tool_calls = message.additional_kwargs.get("tool_calls") or []
+    if named := {call["model"] for call in raw_tool_calls if "model" in call}:
+        return model in named
+    return message.response_metadata.get("model_name") == model or "gemini" in model.lower()
 
 
 def _restore_tool_call_signatures(payload_msg: dict, orig_msg: AIMessage) -> None:
