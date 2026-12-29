@@ -78,9 +78,9 @@ def segmenter(request, monkeypatch):
 
 
 _ENGLISH_WORDS = (
-    "the of a to when does is data date database databases datum deploy deployed deployment school pay paid payment invoice invoices price prices vat Boat boats boathouse tide tides 30 60 2026 alpha_beta real-time don't"
+    "the of a to when does is data date database databases datum deploy deployed deployment orchard prune pruned pruning ladder ladders apple apples Boat boats boathouse tide tides 30 60 2026 alpha_beta real-time don't"
 ).split()
-_CHINESE_WORDS = "学校 付款 发票 价格 什么 时候 的 了 部署 数据库 重试 任务 船 潮汐 我们 客户".split()
+_CHINESE_WORDS = "花园 浇水 梯子 树苗 什么 时候 的 了 部署 数据库 重试 任务 船 潮汐 我们 客户".split()
 
 
 def _sentence(rng, language, length):
@@ -158,8 +158,8 @@ _FOUND_BY_THE_INDEX = [
     ("recreated derived index", "recreated"),
     ("Project uses Python 3.12", "python"),
     ("The café on the quay opens at nine", "when does the café open"),
-    ("Crème brûlée is on Sam's menu", "brûlée recipe"),
-    ("Invoices go to the harbour office", "who gets the invoices"),
+    ("Crème brûlée is on Noor's menu", "brûlée recipe"),
+    ("Ladders hang in the orchard shed", "where are the ladders"),
 ]
 _ACCENTED = str.maketrans("aeiou", "áéíóú")
 _PLAIN = str.maketrans("áéíóúûè", "aeiouue")
@@ -190,9 +190,12 @@ def test_finds_what_the_index_finds(content, question):
 
 def test_folding_takes_accents_and_leaves_other_marks():
     assert fold("  Crème BRÛLÉE Ünïted İ ") == "creme brulee united i"
-    assert fold("Ёлка ΆΛΦΑ") == "елка αλφα"
+    assert fold("Ёлка ΆΛΦΑ") == "ёлка αλφα"
     assert fold("ＡＢＣ１２") == "abc12"
-    for unchanged in ("が", "한글", "मुझे", "学校"):
+    # Signs that decompose into capitals.
+    assert fold("ℌ ™") == "h tm"
+    # On a Cyrillic letter the mark makes another letter; a stress mark beside it goes with no other.
+    for unchanged in ("が", "한글", "मुझे", "花园", "йод", "ёлка", "ўсё", "мої"):
         assert fold(unchanged) == unchanged
 
 
@@ -206,21 +209,21 @@ def test_whole_texts_are_cut_and_stored_once_each(segmenter):
 
 
 def test_stored_words_are_used_as_they_are_and_anothers_are_not():
-    assert rank_items([[Item("a", "Sam sails", words="tides", cutter=cutter())]], "tides")
-    assert not rank_items([[Item("a", "Sam sails", words="tides", cutter="other")]], "tides")
-    assert rank_items([[Item("a", "Sam sails", words="tides", cutter="other")]], "sails")
+    assert rank_items([[Item("a", "Noor sails", words="tides", cutter=cutter())]], "tides")
+    assert not rank_items([[Item("a", "Noor sails", words="tides", cutter="other")]], "tides")
+    assert rank_items([[Item("a", "Noor sails", words="tides", cutter="other")]], "sails")
 
 
 @pytest.mark.parametrize(
     ("content", "question"),
     [
-        ("The harbour is closed", "when does the school pay"),
+        ("The harbour is closed", "when does the orchard open"),
         ("The", "what is the price"),
         ("We start with coffee", "withdrawal"),
         ("We start with coffee", "within"),
-        ("学校在夏天关门", "这个是什么的"),
-        ("我的船很大", "学校的发票"),
-        ("怎么", "怎么付款"),
+        ("花园在夏天关闭", "这个是什么的"),
+        ("我的船很大", "花园的梯子"),
+        ("怎么", "怎么浇水"),
         ("他是谁的客户", "是谁"),
     ],
 )
@@ -231,22 +234,32 @@ def test_common_words_make_nothing_fit_when_asked(segmenter, content, question):
 
 def test_common_words_count_in_a_search():
     items = [[_stored("a", "The harbour is closed")]]
-    assert rank_items(items, "when does the school pay")
-    assert rank_items([[_stored("a", "学校在夏天关门")]], "在")
+    assert rank_items(items, "when does the orchard open")
+    assert rank_items([[_stored("a", "花园在夏天关闭")]], "在")
 
 
 def test_other_words_still_fit_without_common_words(segmenter):
-    items = [[_stored("a", "The school pays on Fridays"), _stored("b", "The boat is blue"), _stored("c", "学校周五付款")]]
-    assert _keys(rank_items(items, "when does the school pay", without_common=True)) == ["a"]
-    assert _keys(rank_items(items, "什么时候付款", without_common=True)) == ["c"]
+    items = [[_stored("a", "The orchard opens on Mondays"), _stored("b", "The boat is blue"), _stored("c", "花园周三浇水")]]
+    assert _keys(rank_items(items, "when does the orchard open", without_common=True)) == ["a"]
+    assert _keys(rank_items(items, "什么时候浇水", without_common=True)) == ["c"]
     # The common words do not weigh either.
-    [(score, _)] = rank_items([[_stored("a", "school")]], "when is the school", without_common=True)
+    [(score, _)] = rank_items([[_stored("a", "orchard")]], "when is the orchard", without_common=True)
     assert score == 1.0
+
+
+@pytest.mark.parametrize("word", ["想", "要", "想要", "需要", "得到", "会所", "应对", "want", "need"])
+def test_words_that_carry_a_wish_or_a_subject_count(word):
+    assert not is_common_word(word)
+
+
+@pytest.mark.parametrize("word", "one something someone anything everything nothing yet already thanks hello 能 每 该 此 非常 以后 之后 一起 通过 根据 除了 任何".split())
+def test_function_words_do_not_count(word):
+    assert is_common_word(word)
 
 
 def test_common_pairs_of_two_common_signs():
     assert is_common_word("么的") and is_common_word("什么") and is_common_word("the")
-    assert not is_common_word("学校") and not is_common_word("的学") and not is_common_word("school")
+    assert not is_common_word("花园") and not is_common_word("的花") and not is_common_word("orchard")
 
 
 def test_only_items_that_can_match_are_held_after_their_slice():
@@ -267,32 +280,32 @@ def test_only_items_that_can_match_are_held_after_their_slice():
 def test_nearest_reads_the_lists_in_turns_the_newest_message_first():
     items = [_stored(f"boat{number}", f"boat number {number}", 0.9 - number / 100) for number in range(5)]
     items += [_stored(f"tide{number}", f"tide table {number}", 0.9 - number / 100) for number in range(5)]
-    items.append(_stored("vat", "prices without VAT", 0.1))
-    messages = ["which boat", "when is the tide", "is VAT in it"]
+    items.append(_stored("lantern", "a lantern hangs by the gate", 0.1))
+    messages = ["which boat", "when is the tide", "is the lantern lit"]
 
-    assert [item.key for item in nearest_items([items], messages, limit=5)] == ["vat", "tide0", "boat0", "tide1", "boat1"]
+    assert [item.key for item in nearest_items([items], messages, limit=5)] == ["lantern", "tide0", "boat0", "tide1", "boat1"]
     assert [item.key for item in nearest_items([items], messages, limit=100)][-2:] == ["tide4", "boat4"]
     assert nearest_items([items], ["what is it", ""]) == []
     assert nearest_items([items], messages, limit=0) == []
 
 
 def test_nearest_takes_an_item_once_and_150_at_most():
-    items = [_stored(number, f"invoice {number}") for number in range(400)]
-    nearest = nearest_items([items], ["invoice", "the invoice"])
+    items = [_stored(number, f"ladder {number}") for number in range(400)]
+    nearest = nearest_items([items], ["ladder", "the ladder"])
     assert [item.key for item in nearest] == list(range(150))
 
 
 def test_nearest_counts_old_texts_and_reads_long_messages_whole():
-    moved = _stored("due", "Payment is due after 30 days")
-    before = {"due": ["Payment is due after six weeks"]}
+    moved = _stored("ferry", "The ferry sails after nine bells")
+    before = {"ferry": ["The ferry sails after six whistles"]}
     other = [_stored(number, f"note {number}") for number in range(200)]
-    message = " ".join(f"chatter{number}" for number in range(500)) + " weeks"
+    message = " ".join(f"chatter{number}" for number in range(500)) + " whistles"
 
     assert nearest_items([other, [moved]], [message]) == []
     assert nearest_items([other, [moved]], [message], also=lambda item: before.get(item.key, [])) == [moved]
     # An old text that is the whole message counts too.
-    assert nearest_items([[moved]], ["ix wee"]) == []
-    assert nearest_items([[moved]], ["ix wee"], also=lambda item: before["due"]) == [moved]
+    assert nearest_items([[moved]], ["ix whi"]) == []
+    assert nearest_items([[moved]], ["ix whi"], also=lambda item: before["ferry"]) == [moved]
 
 
 def test_nearest_is_the_order_of_rank_items_for_one_message(segmenter):
@@ -308,7 +321,38 @@ def test_nearest_takes_from_the_list_rank_items_gives_for_each_message(segmenter
     rng = random.Random("turns")
     items = [_stored(number, _sentence(rng, "mixed", rng.randint(1, 12)), rng.choice([0.2, 0.8])) for number in range(200)]
     for _ in range(20):
-        messages = [_question(rng, "mixed", [item.text for item in items]) for _ in range(rng.randint(2, 8))]
-        lists = [_keys(rank_items([items], message, without_common=True, limit=40)) for message in reversed(messages)]
-        turns = dict.fromkeys(one[place] for place in range(40) for one in lists if place < len(one))
-        assert [item.key for item in nearest_items([items], messages, limit=40)] == list(turns)[:40]
+        messages = [_question(rng, "mixed", [item.text for item in items]) for _ in range(rng.randint(2, 12))]
+        # Small limits are filled by the newest messages before the older ones are looked at.
+        limit = rng.choice([1, 2, 4, 40])
+        lists = [_keys(rank_items([items], message, without_common=True, limit=limit)) for message in reversed(messages)]
+        turns = dict.fromkeys(one[place] for place in range(limit) for one in lists if place < len(one))
+        assert [item.key for item in nearest_items([items], messages, limit=limit)] == list(turns)[:limit]
+
+
+def test_items_that_stand_inside_long_questions_are_found_by_that_alone():
+    word = "abcdefghijklmnopqrstuvwxyz0123456789"
+    question = f"lantern {word} " + " ".join(f"filler{number}" for number in range(50))
+    items = [
+        _stored("long", word[3:30]),
+        _stored("short", word[5:9]),
+        _stored("one sign", word[7]),
+        _stored("end differs", word[3:25] + "qq"),
+        _stored("beginning differs", "qq" + word[10:35]),
+    ]
+    assert sorted(_keys(rank_items([items], question))) == ["long", "one sign", "short"]
+    # Each message is looked in for itself, whatever its length.
+    nearest = nearest_items([items], [question, "boat", f"is {word[3:30]} there"])
+    assert sorted(item.key for item in nearest) == ["long", "one sign", "short"]
+
+
+def test_words_that_share_a_beginning_match_as_in_rank_matching_facts(segmenter):
+    rng = random.Random("beginnings")
+    words = ["abc", "abcd", "abcde", "abcdef", "abcdefgh", "abcdeg", "abcdx", "abcdxyzzy", "abce", "abcf"]
+    for _ in range(200):
+        items = [_stored(number, " ".join(rng.sample(words, rng.randint(1, 3)))) for number in range(8)]
+        question = " ".join(rng.sample(words, rng.randint(1, 8)))
+        facts = [(item.key, {"key": item.key, "content": item.text, "confidence": item.confidence}) for item in items]
+        idf = build_idf([tokenize(item.text) for item in items])
+        ranked = rank_items([items], question)
+        assert _keys(ranked) == [fact["key"] for fact in rank_matching_facts(facts, question)], question
+        assert [score for score, item in ranked] == [lexical_relevance(question, item.text, idf=idf) for _, item in ranked], question

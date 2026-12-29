@@ -27,6 +27,7 @@ import heapq
 import math
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import islice
 from operator import itemgetter
@@ -299,9 +300,12 @@ def order_facts_for_query(
 
 # Whole texts, many items. Nothing below cuts a text short.
 
-#: The combining accents of Latin, Greek and Cyrillic letters. The marks of other
-#: scripts (vowel signs, voicing marks) are part of the word and stay.
-_ACCENTS = re.compile("[\u0300-\u036f]+")
+#: The combining accents of Latin and Greek letters. A mark on a Cyrillic letter
+#: makes another letter (й, ё), and the marks of other scripts (vowel signs,
+#: voicing marks) are part of the word: both stay.
+_ACCENTS = re.compile("(?<![\u0400-\u052f])[\u0300-\u036f]+")
+#: How much of a text is looked up to tell whether it stands inside a query.
+_PIECE = 16
 _HEAD = itemgetter(slice(_PREFIX_MATCH_MIN_CHARS))
 
 
@@ -321,7 +325,7 @@ class RankItem(Protocol):
 
 
 def fold(text: str) -> str:
-    """Lower case, without the accents of Latin, Greek and Cyrillic letters, stripped."""
+    """Lower case, without the accents of Latin and Greek letters, stripped."""
     lowered = text.lower()
     if not lowered.isascii():
         lowered = unicodedata.normalize("NFC", _ACCENTS.sub("", unicodedata.normalize("NFKD", lowered))).lower()
@@ -375,16 +379,54 @@ class _Matches(dict):
         self._without_common = without_common
         # A wanted word of four characters or more also matches by its beginning.
         self._by_head: dict[str, list[str]] = {}
-        for word in wanted:
+        for word in sorted(wanted):
             if len(word) >= _PREFIX_MATCH_MIN_CHARS:
                 self._by_head.setdefault(_HEAD(word), []).append(word)
+        self._longest = max(map(len, wanted), default=0)
 
     def __missing__(self, own: str) -> tuple[str, ...]:
         found = [own] if own in self._wanted else []
         if len(own) >= _PREFIX_MATCH_MIN_CHARS and not (self._without_common and is_common_word(own)):
-            found += [word for word in self._by_head.get(_HEAD(own), ()) if word != own and (word.startswith(own) or own.startswith(word))]
+            # Looked up, not compared one by one: thousands of words may begin alike.
+            alike = self._by_head.get(_HEAD(own))
+            if alike:
+                beginnings = (own[:end] for end in range(_PREFIX_MATCH_MIN_CHARS, min(len(own), self._longest + 1)))
+                found += [word for word in beginnings if word in self._wanted]
+                # Every longer word that begins with ``own`` sorts between these two.
+                found += alike[bisect_right(alike, own) : bisect_left(alike, own + "\U0010ffff")]
         self[own] = tuple(found)
         return self[own]
+
+
+class _Quotes:
+    """Which queries hold a text whole, and which stand whole inside it.
+
+    A query can be as long as whatever somebody pasted, so it is not read again
+    for each item: a text is first looked up among all the pieces of the queries.
+    """
+
+    def __init__(self, texts: Sequence[str]):
+        self._texts = texts
+        self._shortest_first = sorted(range(len(texts)), key=lambda place: len(texts[place]))
+        self._lengths = [len(texts[place]) for place in self._shortest_first]
+        self._pieces = sorted({text[start : start + _PIECE] for text in texts for start in range(len(text))})
+
+    def _somewhere(self, start_of: str) -> bool:
+        """Whether ``start_of``, of ``_PIECE`` characters at most, stands in any query."""
+        at = bisect_left(self._pieces, start_of)
+        return at < len(self._pieces) and self._pieces[at].startswith(start_of)
+
+    def holding(self, body: str) -> Sequence[int]:
+        """The places of the queries that ``body`` stands in."""
+        if not self._somewhere(body[:_PIECE]) or not self._somewhere(body[-_PIECE:]):
+            return ()
+        long_enough = self._shortest_first[bisect_left(self._lengths, len(body)) :]
+        return [place for place in long_enough if body in self._texts[place]]
+
+    def held_by(self, body: str) -> Sequence[int]:
+        """The places of the queries that stand in ``body``."""
+        short_enough = self._shortest_first[: bisect_right(self._lengths, len(body))]
+        return [place for place in short_enough if self._texts[place] in body]
 
 
 def _rank_each(
@@ -394,11 +436,12 @@ def _rank_each(
     without_common: bool,
     limit: int | None,
     also: Callable[[RankItem], Iterable[str]] | None,
-) -> list[list[tuple[float, RankItem]]]:
+) -> Iterator[list[tuple[float, RankItem]]]:
     """``rank_items`` for several queries at once, reading ``slices`` a single time.
 
-    The items are looked through once. Each query then adds up the weights of its
-    words over the items that hold them, so a query costs its words, not the items.
+    The items are looked through once. After that each list is worked out when it
+    is asked for: the query adds up the weights of its words over the items that
+    hold them, and every item that was kept is then given its score for it.
     """
     wanted: set[str] = set().union(*(query.words for query in queries))
     matches = _Matches(wanted, without_common=without_common)
@@ -412,7 +455,7 @@ def _rank_each(
     #: For each query, the places of the items that hold it whole, or stand whole in it.
     quoted: list[list[int]] = [[] for _ in queries]
     current = cutter()
-    joined = "\0".join(query.text for query in queries)
+    quotes = _Quotes([query.text for query in queries])
     count = 0
     for part in slices:
         for item in part:
@@ -423,15 +466,11 @@ def _rank_each(
                 continue
             inside: set[int] = set()
             for body in bodies:
-                # Looked for once in all queries together; most bodies are in none of them.
-                may_be_quoted = body[:16] in joined
-                for place, query in enumerate(queries):
-                    if query.text in body:
-                        inside.add(place)
-                    elif may_be_quoted and body in query.text:
-                        # A whole item inside the query, unless it is made of common words.
-                        if not without_common or not all(map(is_common_word, _cut_folded(body))):
-                            inside.add(place)
+                inside.update(quotes.held_by(body))
+                around = quotes.holding(body)
+                # A whole item inside a query, unless it is made of common words.
+                if around and (not without_common or not all(map(is_common_word, _cut_folded(body)))):
+                    inside.update(around)
             stored = item.words if item.cutter == current else None
             words = (stored or " ".join(_cut_folded(bodies[0]))).split(" ")
             for body in bodies[1:]:
@@ -455,7 +494,6 @@ def _rank_each(
     # Between equal scores: confidence, then key. The sort by score below keeps this order.
     order = [(-_confidence_value(item.confidence), item.key, place) for place, item in enumerate(kept)]
     order = [place for *_, place in sorted(order)]
-    ranked = []
     for query, found in zip(queries, quoted):
         sums = [0.0] * len(kept)
         for place in found:
@@ -474,8 +512,7 @@ def _rank_each(
             scores[place] = math.sqrt(sums[place] / total_quoted)
         matching = filter(scores.__getitem__, order)
         best = sorted(matching, key=scores.__getitem__, reverse=True) if limit is None else heapq.nlargest(limit, matching, key=scores.__getitem__)
-        ranked.append([(scores[place], kept[place]) for place in best])
-    return ranked
+        yield [(scores[place], kept[place]) for place in best]
 
 
 def rank_items(
@@ -497,8 +534,7 @@ def rank_items(
     prepared = _prepare_query(query, without_common=without_common)
     if prepared is None:
         return []
-    [ranked] = _rank_each(slices, [prepared], without_common=without_common, limit=limit, also=None)
-    return ranked
+    return next(_rank_each(slices, [prepared], without_common=without_common, limit=limit, also=None))
 
 
 def nearest_items(
@@ -518,7 +554,15 @@ def nearest_items(
     queries = [query for message in reversed(messages) if (query := _prepare_query(message, without_common=True))]
     if not queries:
         return []
-    ranked = _rank_each(slices, queries, without_common=True, limit=limit, also=also)
+    ranked: list[list[tuple[float, RankItem]]] = []
+    firsts: dict[Any, RankItem] = {}
+    for one in _rank_each(slices, queries, without_common=True, limit=limit, also=also):
+        ranked.append(one)
+        if one:
+            firsts.setdefault(one[0][1].key, one[0][1])
+            # The first turn alone fills the places: older messages cannot change it.
+            if len(firsts) == limit:
+                return list(firsts.values())
     nearest: dict[Any, RankItem] = {}
     for place in range(max(map(len, ranked))):
         for one in ranked:

@@ -562,7 +562,8 @@ causes a retry. Token and character bounds, MMR, IDF scope and query extraction:
 `rank_items` and `nearest_items` in the same module rank many items, handed over in
 slices, over whole texts with accents folded; nothing calls them yet. `rank_items`
 keeps the scores and order of `rank_matching_facts`. The words of
-`deermem/core/common_words.py` are left out only on request (never in a search).
+`deermem/core/common_words.py` are always left out by `nearest_items`, and by
+`rank_items` only on request (never in a search).
 A stored `words` value counts only with the `cutter` that made it.
 `deermem/core/choose.py` chooses a run's items from a memory too large for the prompt, and
 says when a conversation's copy of them is out of date. Nothing calls it yet. It stays pure
