@@ -43,6 +43,15 @@ synth, and a deleted account's name is left out; removing an account takes it ou
 is stored (`take_out_person`). `count_use` changes no revision and takes no memory's lock; hand it
 to `memory_uses.NOTES`, which writes behind the reader and may lose a note.
 
+`agents/memory/database_storage.py` puts people's memories in those rows behind
+DeerMem's storage port. `kept_in_database` answers "files" until `PEOPLE_MOVED` is set,
+so nothing builds it yet. Its code runs on threads: `database_pool.py` has engines and
+threads of its own, refuses a call on an event loop and limits each (its docstring says
+to what). It raises `MemoryUnavailable`, never with a database's words: those can quote
+a row. Store only through `PeoplesMemories.write`, which refuses a deleted account and
+holds any other; `empty` holds it and only takes away. A use is noted without. A clearing or import sets its time in its own transaction, so
+`clear_recorded` and `import_recorded` record nothing for it (`records_clearings`).
+
 A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps one
 in JSON but then refuses each query that reads a field of it. Either left a run
 unended and its conversation busy. Use `SpokenText` for a new text column that is

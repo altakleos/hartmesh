@@ -958,14 +958,15 @@ def _get_memory_context(
 {memory_content}
 </memory>
 """
-    except MemoryReadError:
-        logger.exception("Required memory context could not be loaded")
-        raise
     except Exception as exc:
+        if isinstance(exc, MemoryReadError) and not exc.run_goes_on:
+            logger.exception("Required memory context could not be loaded")
+            raise
         from deerflow.agents.memory import reach
 
         # A backend that cannot be built is said by class alone: the message is the service's.
-        if not reach.unbuilt(exc):
+        # So is a database that does not answer, which its pool has noted.
+        if not reach.unbuilt(exc) and not isinstance(exc, MemoryReadError):
             logger.exception("Failed to load memory context")
         backend_config = getattr(config, "backend_config", {}) if config is not None else {}
         failure_policy = backend_config.get("failure_policy", {}) if isinstance(backend_config, dict) else {}
