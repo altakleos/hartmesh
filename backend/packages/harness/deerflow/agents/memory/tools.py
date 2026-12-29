@@ -80,7 +80,7 @@ def memory_search_tool(
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        results = reach.for_run_sync(runtime).search(
+        results = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name).search(
             query,
             top_k=limit,
             user_id=user_id,
@@ -109,7 +109,7 @@ def memory_get_tool(runtime: Runtime, fact_id: str) -> str:
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = reach.for_run_sync(runtime)
+        manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name)
         if agent_name is not None and not reach.manages_one_agent(manager):
             return json.dumps({"error": f"memory backend {type(manager).__name__} does not support agent-scoped memory reads"})
         try:
@@ -159,7 +159,7 @@ def memory_add_tool(
         if not normalized_content:
             return json.dumps({"error": "empty content"})
         content_key = _memory_content_key(normalized_content)
-        manager = reach.for_run_sync(runtime, write=True)
+        manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name, write=True)
         existing_facts = manager.get_memory(agent_name=agent_name, user_id=user_id).get("facts", [])
         # Fast-path duplicate rejection to spare a write attempt in the common
         # case. The authoritative check lives in the backend's create critical
@@ -229,7 +229,7 @@ def memory_update_tool(
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = reach.for_run_sync(runtime, write=True)
+        manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name, write=True)
         try:
             manager.update_fact(
                 fact_id,
@@ -267,7 +267,7 @@ def memory_delete_tool(runtime: Runtime, fact_id: str) -> str:
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = reach.for_run_sync(runtime, write=True)
+        manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name, write=True)
         try:
             manager.delete_fact(fact_id, agent_name=agent_name, user_id=user_id)
         except NotImplementedError:

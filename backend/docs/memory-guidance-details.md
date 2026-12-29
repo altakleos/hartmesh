@@ -230,3 +230,34 @@ off must load rather than fail the reload and leave the previous judge running.
 - Signal classification is not admission control and not a write path: it never
   participates in queue admission, never alters `ConversationContext.signals` or
   the union merge, and neither hook touches the journal or the Gateway API.
+
+## Memories by name
+
+mem0 is the one bundled backend with `bind` and `remove`. Without a database, as in the
+embedded client, it is called unbound: it keys every agent by the account, never sets
+`agent_id` and raises for a single agent's clearing.
+
+With one, `persistence/memory_clearings.py` keeps a number for each memory of a person and
+`names.py::memory_text` turns name and number into one text. The first name of the main
+chat is the plain account id, so what was stored before stays there. The main chat writes
+to its own memory and reads those of all custom agents too, as it always did.
+
+Clearing, in order: the number goes up in the transaction that records the clearing; the
+default backend's copy of that memory is emptied (`removals.empty_default_copy`), because
+a change back would show it; everything under earlier names is removed. The last two run
+side by side and both are tried. A crash after the first step leaves an empty memory, and
+the next clearing asks for all earlier names again. A save that was on its way ends under
+the earlier name, where nobody reads it. Whatever backend is configured, a clearing it carries out
+raises the number, and so does deleting a custom agent, so that a change to mem0 later does
+not bring anything back.
+
+Deleting an agent does the same with its own names once the deletion is recorded; whatever
+is left is in the log. Deleting an account asks for every name, those in use too, and asks
+again as long as one is left. `remove` is a blocking call of unknown length: it has its own
+four threads, so a service that hangs takes none from file work.
+
+`tests/_named_memory_backend.py` is a backend with both calls, which can store late;
+`tests/_mem0_standin.py` stands in for the mem0 service and records in `rejected` what its
+documentation does not describe. Tests: `tests/test_memory_names.py`,
+`tests/test_mem0_memories_by_name.py`, `tests/test_person_memory_names.py`,
+`tests/test_memory_removals.py`.

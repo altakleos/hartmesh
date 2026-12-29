@@ -332,7 +332,7 @@ PERSONS = {
     "download of all data": ["backend @ default pool", "person.get_memory(alice, None) @ default pool", 0],
     "download, an agent's part": ["backend @ default pool", "person.get_memory(alice, printer) @ default pool", 0],
     "search of several": ["backend @ search pool", "person.search_memories(None, None) @ search pool", 0],
-    "route clear": ["backend @ default pool", "person.clear_memory(alice, None) @ default pool", 1],
+    "route clear": ["backend @ default pool", "person.clear_memory(alice, None) @ default pool", 2],
     "removal of the account": ["backend @ file pool", "person.clear_memory(alice, None) @ file pool", 0],
 }
 BACKEND = {

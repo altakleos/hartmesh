@@ -194,7 +194,7 @@ def test_a_deletion_left_unanswered_is_confirmed_by_the_first_reader(url, clock,
         if reader == "the main chat":
             assert found.read == (name(), name("helper", 1))
         else:
-            assert found.cleared_at == clock.value
+            assert found.cleared_at == T1, "from when it began: what was said since is still learned"
         await ask(made)
         assert await rows(made) == {"": (0, False), "helper": (1, True)}
 
@@ -218,7 +218,7 @@ def test_a_read_in_the_callers_session_confirms_it_there(url, clock):
         clock.value = T3
         with pytest.raises(LookupError):
             async with made.sf.begin() as session:
-                assert await memory_clearings.read_in(session, "ann", "helper") == (T3, False)
+                assert await memory_clearings.read_in(session, "ann", "helper") == (T1, False)
                 raise LookupError
         assert await made.count("memory_clearings_pending") == 1, "the caller's transaction was not committed"
         async with made.sf.begin() as session:
@@ -272,11 +272,11 @@ def test_a_first_name_shows_a_clearing_that_came_in_between(url, clock, moment, 
     async def work(made):
         read, reads = MemoryClearings._rows, []
 
-        async def between(self, *args):
+        async def between(self, *args, **kwargs):
             reads.append(args)
             if moment == "after the row is made" and len(reads) == 2:
                 await made.clearings.renew("ann")
-            found = await read(self, *args)
+            found = await read(self, *args, **kwargs)
             if moment == "before the row is made" and len(reads) == 1:
                 await made.clearings.renew("ann")
             return found
@@ -381,3 +381,63 @@ def test_an_accounts_deletion_keeps_the_names_of_its_private_instances_until_its
             assert await left() == []
 
     asyncio.run(body())
+
+
+# --- who only reads, and who comes too late ---------------------------------------------
+
+
+def test_whoever_only_reads_leaves_no_row_and_the_first_write_makes_it(url, clock):
+    async def work(made):
+        assert (await made.clearings.names("ann", "helper", write=False)).read == (name("helper"),)
+        assert await rows(made) == {}
+        # Nothing was ever written under that name, so clearing everything has nothing to renew.
+        await made.clearings.renew("ann")
+        assert (await made.clearings.names("ann", "helper")).write == name("helper")
+        assert await rows(made) == {"": (1, True), "helper": (0, False)}
+        await made.clearings.renew("ann")
+        assert (await made.clearings.names("ann", "helper", write=False)).write == name("helper", 1)
+
+    run(url, work)
+
+
+@pytest.mark.parametrize("agent", [None, "helper"])
+def test_a_deleted_account_has_no_names_and_gets_no_row(url, agent):
+    async def work(made):
+        async with made.sf() as session, session.begin():
+            session.add(UserRow(id="ann", email="ann@example.com", released_at=T1))
+        assert await made.clearings.names("ann", agent, of_account=True) is None
+        assert await made.clearings.names("ben", agent, of_account=True) is not None
+        assert await rows(made) == {}
+
+    run(url, work)
+
+
+def test_an_account_deleted_between_the_read_and_the_first_name_gets_no_row(url, monkeypatch):
+    async def work(made):
+        hold = memory_clearings._hold_main_chat
+
+        async def deleted_first(session, user_id):
+            async with made.sf() as other, other.begin():
+                other.add(UserRow(id="ann", email="ann@example.com", released_at=T1))
+            await hold(session, user_id)
+
+        monkeypatch.setattr(memory_clearings, "_hold_main_chat", deleted_first)
+        assert await made.clearings.names("ann", "helper", of_account=True) is None
+        assert await rows(made) == {}
+
+    run(url, work)
+
+
+def test_all_names_so_far_are_those_before_the_current_one(url, clock):
+    async def work(made):
+        assert await made.clearings.names_so_far("ann") == ()
+        assert await made.clearings.names_so_far("ann", current=True) == (name(),)
+        await made.clearings.names("ann", "helper")
+        await made.clearings.renew("ann")
+        await made.clearings.renew("ann", "Helper")
+        assert await made.clearings.names_so_far("ann") == (name(), name("helper"), name("helper", 1))
+        assert await made.clearings.names_so_far("ann", "HELPER") == (name("helper"), name("helper", 1))
+        assert await made.clearings.names_so_far("ann", current=True) == (name(), name(number=1), name("helper"), name("helper", 1), name("helper", 2))
+        assert await made.clearings.names_so_far("ann", "clerk") == ()
+
+    run(url, work)

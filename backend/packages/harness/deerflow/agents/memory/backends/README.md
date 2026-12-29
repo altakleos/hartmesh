@@ -125,7 +125,7 @@ DeerMem reads each memory as `get_memory` does and uses `lexical_relevance` alon
 
 ### 7. Memories by name (optional)
 
-Two calls let a caller say which memory it means. Override them together: a backend with just one of them is not built. `takes_names()` answers from the class alone. Nothing in DeerFlow calls `bind` or `remove` yet. Of the bundled backends mem0 has them.
+Two calls let a caller say which memory it means. Override them together: a backend with just one of them is not built. `takes_names()` answers from the class alone. DeerFlow calls them for a person's memories when it runs with a database: it binds anew for each use and clears by `remove`. The Python client calls your backend without them. Of the bundled backends mem0 has them.
 
 A name's `number` counts the clearings of that memory. `None` is its first name; for an instance's memory the number is its epoch, which starts at 1. Keep memories of different numbers apart.
 
@@ -137,11 +137,11 @@ On a bound manager:
 
 - `add`, `aadd` and `add_nowait` go to `write`, as do those of `import_memory`, `create_fact`, `update_fact` and `delete_fact` that you have. If it is `None`, each one you have raises `MemoryManagerError`, also where you are set to log and drop a write that fails (mem0's `failure_policy.write` is such a setting).
 - `get_context`, `search`, `get_memory` and, where you have it, `export_memory` answer from all of `read` together, as do `aget_context` and `asearch`.
-- `user_id` and `agent_name` choose nothing. If you also take `conversation` in `add_nowait`, keep how far you learned it under `write`.
+- `user_id` and `agent_name` choose nothing. If you also take `conversation` in `add_nowait`, keep how far you learned it under the `write` name.
 - `clear_memory`, `delete_memory` and `reload_memory` raise `NotImplementedError`; clearing is `remove`. Do not leave your own form of one in reach, where it would act by `user_id`.
 - `close`, `shutdown_flush`, `forget_thread`, `cancel_by_agent` and `warm` raise `MemoryManagerError`; they are asked of the backend itself.
 
-`remove(names)` deletes everything under each name. Try all of them, then raise `MemoryNotRemoved` once with those that are left, also where failed writes are dropped. A name that holds nothing is a success.
+`remove(names)` deletes everything under each name. Try all of them, then raise `MemoryNotRemoved` once with those that are left, also where failed writes are dropped. A name that holds nothing is a success. The host waits 30 seconds and then counts every name as left; let the call go on, and expect the same names again.
 
 If your service keeps a memory under one id, take the id from `memory_text(name)` in `agents/memory/names.py`. It is part of the contract, so importing it is allowed beside the line in 4. No two memories get the same text:
 

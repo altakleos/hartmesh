@@ -36,8 +36,8 @@ apply the read policy to the whole result, with value-free diagnostics.
 
 - `manager.py` defines the backend-neutral `MemoryManager` contract.
 - `reach.py` is where every host caller gets a memory: `for_run_sync` (prompt, tools),
-  `to_learn`/`to_learn_sync` (both hand-overs), `of_person` (routes, export, account
-  removal), `of_instance` (a synth's owner). Say `write=True` if you change it. Only
+  `to_learn`/`to_learn_sync` (both hand-overs), `of_person` (routes, export),
+  `backend_of_people` (clearing, account removal), `of_instance` (a synth's owner). Say `write=True` if you change it. Only
   what concerns the backend itself (start, stop, cancelling) and the embedded client call
   `get_memory_manager`. A test replaces it as `deerflow.agents.memory.get_memory_manager`.
   `tests/test_one_way_to_a_memory.py` pins threads and statements of each way and fails
@@ -341,14 +341,18 @@ Tests: `tests/test_search_several_memories.py`.
 
 #### Memories by name
 
-`bind` and `remove` are optional and belong together (`takes_names`); names carry an
-optional `number`, and `names.py::memory_text` turns one into a single text. The rules
-are in `backends/README.md`. mem0 is the one bundled backend with the calls; the host
-calls neither. Unbound, it keys every agent by the account, never sets `agent_id`
-and raises for a single agent's clearing. `tests/_named_memory_backend.py` is a
-backend with both calls, which can store late; `tests/_mem0_standin.py` stands in for
-the mem0 service and records in `rejected` what its documentation does not describe.
-Tests: `tests/test_memory_names.py`, `tests/test_mem0_memories_by_name.py`.
+`bind` and `remove` are optional and belong together (`takes_names`); the rules are in
+`backends/README.md`. With a database the host calls such a backend for a person only by
+name, through `reach.py`:
+
+- Bind for one use and keep neither the name nor what is bound: another process may clear.
+- Whose name cannot be read has no memory now. Never fall back to the first name.
+- One read says what may be learned and under which name; use both from the same read.
+- Clear by `clear_recorded`: it gives the new name first, then removes every earlier one.
+  Call `remove` only through `removals.py` or `reach.remove_names`, which wait 30 seconds.
+- For a deleted account nothing is handed over.
+
+Details: [memory guidance](../../../../../docs/memory-guidance-details.md#memories-by-name).
 
 #### Capacity and review
 

@@ -2,8 +2,9 @@
 
 A caller says whose memory it wants and gets a manager for it: a run (``for_run_sync``), a
 hand-over of a conversation (``to_learn``), whoever acts for a person (``of_person``) and the
-owner of a persistent instance (``of_instance``). A search of several memories, which decides
-itself who may ask, takes its parts from here (``agent_instances/memory_search.py``).
+owner of a persistent instance (``of_instance``). ``remove_names`` is for deletions. A
+search of several memories, which decides itself who may ask, takes its parts from here
+(``agent_instances/memory_search.py``).
 
 Only what concerns the backend itself, not one memory in it, asks ``get_memory_manager``
 directly: starting and stopping it and cancelling what waits in it. So does the embedded
@@ -13,6 +14,7 @@ client, which has no host around it. ``tests/test_one_way_to_a_memory.py`` names
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -23,10 +25,13 @@ from deerflow.agent_instances import owner_gate
 from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
-from deerflow.agents.memory.clearings import messages_to_learn, read_clearing, read_clearing_sync, unreadable
-from deerflow.agents.memory.manager import MemoryManager
-from deerflow.persistence.memory_clearings import Clearing
+from deerflow.agents.memory.clearings import messages_to_learn, read_clearing, read_clearing_sync, take_out_earlier, unreadable
+from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryName, MemoryReadError
+from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
+from deerflow.persistence.memory_clearings import Clearing, MemoryState
 from deerflow.utils.file_io import await_drained, run_file_io
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from deerflow.agent_instances.memory import SqlMemoryStorage
@@ -42,24 +47,58 @@ def installation() -> MemoryManager:
 
 def manages_one_agent(manager: MemoryManager) -> bool:
     """Whether one custom agent's memory can be read and changed by itself in this backend."""
-    return getattr(manager, "supports_agent_scoped_management", False) is True
+    return getattr(manager, "supports_agent_scoped_management", False) is True or takes_names(manager)
+
+
+# ── By name ───────────────────────────────────────────────────────────────
+# A backend that takes names is bound for each use, and nobody keeps what is bound: every read
+# finds the number the memory has now. Without a database of the host there are no numbers, and
+# the backend is called as the embedded client calls it.
+
+
+def _named(manager: MemoryManager, state: Clearing | MemoryState | None, *, write: bool) -> MemoryManager:
+    """*manager* for one memory by what the record says, or raise: never the first name for want of the present one."""
+    if state is None:
+        return manager
+    if isinstance(state, MemoryState):
+        try:
+            return manager.bind(write=state.write if write else None, read=state.read)
+        except ValueError:
+            pass
+    raise MemoryReadError("The memory could not be read.")
 
 
 # ── In a run ──────────────────────────────────────────────────────────────
 
 
-def for_run_sync(runtime: Any = None, *, write: bool = False) -> MemoryManager:
-    """The memory of a run, for its prompt and its tools. Called off the loop.
-
-    Without *runtime*, or with one that names no instance, the run is the one this is called in.
-    *write* says that the caller may change the memory; no backend asks for that yet.
-    """
+def _of_run(runtime: Any) -> MemoryManager:
+    """The memory of an instance's run, and for a person's the backend itself."""
     execution = execution_of(runtime)
     if execution is not None:
         from deerflow.agent_instances.memory import get_instance_memory_manager
 
         return get_instance_memory_manager(execution, installation)
     return memory.get_memory_manager()
+
+
+def for_run_sync(runtime: Any = None, *, user_id: str, agent_name: str | None = None, write: bool = False) -> MemoryManager:
+    """The memory of a run, for its prompt and its tools. Called off the loop.
+
+    Without *runtime*, or with one that names no instance, the run is the one this is called in.
+    *user_id* and *agent_name* say whose memory a person's run has. *write* says that the caller
+    may change it. If its name cannot be found out, a backend whose failed reads end a run
+    raises ``MemoryReadError``, any other ``MemoryManagerError``.
+    """
+    manager = _of_run(runtime)
+    if not takes_names(manager):
+        return manager
+    state = read_clearing_sync(user_id, agent_name, named=True, write=write)
+    try:
+        return _named(manager, state, write=write)
+    except MemoryReadError as error:
+        if manager.read_failures_are_fatal:
+            raise
+        raise MemoryManagerError(str(error)) from None
 
 
 class Learning(NamedTuple):
@@ -80,7 +119,7 @@ def _memory_of_run(runtime: Any) -> tuple[MemoryManager | None, Clearing | None]
     from deerflow.agent_instances.memory import synth_clearing
 
     try:
-        manager = for_run_sync(runtime, write=True)
+        manager = _of_run(runtime)
     except (SQLAlchemyError, OSError) as error:
         if execution_of(runtime) is None:
             raise
@@ -89,14 +128,24 @@ def _memory_of_run(runtime: Any) -> tuple[MemoryManager | None, Clearing | None]
     return manager, synth_clearing(manager)
 
 
+def _learning(manager: MemoryManager, clearing: Clearing | MemoryState | None, messages: Sequence[BaseMessage], conversation: Sequence[BaseMessage] = ()) -> Learning | None:
+    if takes_names(manager):
+        try:
+            manager = _named(manager, clearing, write=True)
+        except MemoryReadError:
+            return None
+    going = messages_to_learn(messages, clearing, conversation=conversation)
+    return Learning(manager, going, messages_to_learn(conversation, clearing) if going else [])
+
+
 async def to_learn(runtime: Any, messages: Sequence[BaseMessage], *, user_id: str, agent_name: str | None) -> Learning | None:
     """What a run hands over at its end, and to which memory; ``None``: to none."""
     manager, clearing = await asyncio.to_thread(_memory_of_run, runtime)
     if manager is None:
         return None
     if clearing is None:
-        clearing = await read_clearing(user_id, agent_name)
-    return Learning(manager, messages_to_learn(messages, clearing), [])
+        clearing = await read_clearing(user_id, agent_name, named=takes_names(manager))
+    return _learning(manager, clearing, messages)
 
 
 def to_learn_sync(
@@ -116,25 +165,63 @@ def to_learn_sync(
     if manager is None:
         return None
     if clearing is None:
-        clearing = clearing_read() if clearing_read is not None else read_clearing_sync(user_id, agent_name)
-    going = messages_to_learn(messages, clearing, conversation=conversation)
-    return Learning(manager, going, messages_to_learn(conversation, clearing) if going else [])
+        clearing = clearing_read() if clearing_read is not None else read_clearing_sync(user_id, agent_name, named=takes_names(manager))
+    return _learning(manager, clearing, messages, conversation)
 
 
 # ── A person's memory ─────────────────────────────────────────────────────
 
 
-def of_person_sync(user_id: str, agent_name: str | None = None, *, write: bool = False) -> MemoryManager:
-    """The memory of a person's main chat, or of their custom agent. Called off the loop.
+def backend_of_people() -> MemoryManager:
+    """The backend that keeps people's memories, for whoever clears one or removes an account. Called off the loop.
 
-    The caller has checked that it acts for this person, and passes both names to each call as
-    well: the backends of today keep all memories behind one manager and choose by those.
+    To read or to write a memory ask ``of_person``.
     """
     return memory.get_memory_manager()
 
 
 async def of_person(user_id: str, agent_name: str | None = None, *, write: bool = False) -> MemoryManager:
-    return await asyncio.to_thread(of_person_sync, user_id, agent_name, write=write)
+    """The memory of a person's main chat, or of their custom agent; to be read, and with *write* changed.
+
+    The caller has checked that it acts for this person and that *agent_name* can be one, and
+    passes both to each call as well: a backend without names keeps all memories behind one
+    manager and chooses by those. Raises ``MemoryReadError`` if the name cannot be found out.
+    """
+    manager = await asyncio.to_thread(backend_of_people)
+    if not takes_names(manager):
+        return manager
+    return _named(manager, await read_clearing(user_id, agent_name, named=True, write=write), write=write)
+
+
+async def agent_deleted(user_id: str, agent_name: str) -> None:
+    """Take out what is kept of a deleted custom agent's memory, once it has a new name. Never raises: the agent is gone."""
+    try:
+        manager = await asyncio.to_thread(installation)
+        if takes_names(manager):
+            await take_out_earlier(manager, user_id, agent_name)
+    except Exception as error:  # noqa: BLE001 -- nobody reads it any more
+        logger.warning("Something is left of the memory of a deleted custom agent (%s)", type(error).__name__)
+
+
+async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_SECONDS) -> tuple[MemoryName, ...]:
+    """Remove the memories of something that was deleted; return those of which something may be left.
+
+    Called after the deletion was committed, on the loop. Never raises, and nobody waits longer
+    than *seconds*: the removal then goes on by itself. The log says before the first call what
+    is to go, for a process that ends too early, and afterwards what is left. A backend without
+    names is asked nothing.
+    """
+    names = tuple(names)
+    if not names:
+        return ()
+    try:
+        manager = await asyncio.to_thread(installation)
+    except Exception as error:  # noqa: BLE001 -- the deletion stands
+        logger.warning("The memory service could not be asked to remove %s (%s)", texts(names), type(error).__name__)
+        return names
+    if not takes_names(manager):
+        return ()
+    return await remove_from(manager, names, seconds=seconds)
 
 
 # ── A persistent instance's memory, for its owner ─────────────────────────
