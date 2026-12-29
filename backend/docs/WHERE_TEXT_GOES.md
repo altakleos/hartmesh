@@ -262,7 +262,8 @@ When changing anything here:
   one, so search the strings first.
 - `others` lists web search or page opening, active services (also those added by
   URL, shared and personal), chat apps from `apps_in_use` plus a personal Telegram
-  bot, speech, and external run records (`TracingConfig.leaves_the_server`). If the
+  bot, speech, a memory service (with the names of those who write to synths, if it keeps
+  their memory), and external run records (`TracingConfig.leaves_the_server`). If the
   only candidate is browser dictation and the browser lacks it, the client drops
   the part.
 - `_other_parts` is an allowlist check. Whatever tool, extension, sandbox,

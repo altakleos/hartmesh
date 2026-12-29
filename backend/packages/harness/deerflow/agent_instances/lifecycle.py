@@ -8,6 +8,7 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.brief import settings_of
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, Refusal
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentLifecycleRow
+from deerflow.persistence.memory_clearings import instance_names_so_far
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.attachments import AttachmentPending
@@ -157,6 +158,7 @@ class InstanceLifecycle:
         if (action == "adopt") != (definition is not None):
             raise ValueError("Lifecycle action fields do not match")
         request = {"action": action}
+        names = ()
         if definition is not None:
             if not isinstance(definition, DefinitionSnapshot):
                 raise ValueError("Adoption requires a host-authorized captured definition")
@@ -260,6 +262,7 @@ class InstanceLifecycle:
                 return {"instance": await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True), "complete": False, "operation_id": operation_id}
 
             async def finalize():
+                nonlocal names
                 async with self.agents.files.registry.admitted(actor=host, requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
                     row, current = await self._parent(session, actor, instance_id)
                     if host_admission is not None:
@@ -283,6 +286,7 @@ class InstanceLifecycle:
                         from deerflow.agent_instances.ownership import forget
 
                         # Its memory and the record of its library go in the transaction that deletes it.
+                        names = await instance_names_so_far(session, instance_id)
                         await forget(session, [instance_id])
                     intent.home_generation = homes[current.home_id][0].generation
                     if action == "restore":
@@ -300,8 +304,14 @@ class InstanceLifecycle:
                     return {"instance": self.agents._view(row, agent_access.OWNER), "complete": True, "operation_id": operation_id}
 
             try:
-                return await finalize()
+                result = await finalize()
             except SpaceConflict:
                 return {"instance": await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True), "complete": False, "operation_id": operation_id}
+            if names:
+                from deerflow.agents.memory.reach import remove_names
+
+                # Deleted is deleted, whatever a memory service answers; the log says what is left.
+                await remove_names(names)
+            return result
 
         return await await_drained(perform())

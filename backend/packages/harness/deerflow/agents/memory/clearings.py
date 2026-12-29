@@ -5,6 +5,10 @@ memory keeps the time in its own row. Every hand-over of a conversation to a mem
 that record and passes it to ``messages_to_learn``, which leaves out what is older. A save
 that was on its way is checked once more as it stores (``still_to_learn``).
 
+A backend that keeps each memory under a name gets a new one with every clearing. The read
+that says what may be learned says that name too, so what is late lies under an earlier one,
+where nobody reads it, and is removed by the next clearing (``removals.py``).
+
 Importing into a memory and deleting a custom agent clear it too, once that was done. Both go
 through ``change_recorded``, so that no save finds the one without the other.
 """
@@ -21,10 +25,12 @@ from typing import Any
 from langchain_core.messages import BaseMessage, HumanMessage
 
 from deerflow.agent_instances.conversations import execution_of
-from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManager
+from deerflow.agents.memory import manager as host
+from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManager, MemoryManagerError, MemoryNotRemoved
+from deerflow.agents.memory.removals import REMOVAL_SECONDS, class_takes_names, empty_default_copy, remove_from, takes_names
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.engine import ask_engine_loop, open_session_factory, run_on_engine_loop
-from deerflow.persistence.memory_clearings import Clearing, MemoryClearings, read_in
+from deerflow.persistence.memory_clearings import Clearing, MemoryClearings, MemoryState, read_in
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.messages import ACCEPTED_AT_KEY, accepted_time
@@ -91,9 +97,21 @@ def messages_to_learn(messages: Sequence[BaseMessage], clearing: Clearing | None
     return [_with_time(message, time) for message, time in zip(messages, times, strict=True) if not _is_older(time, clearing)]
 
 
-def _ask(user_id: str, agent_name: str | None) -> Callable[[], Awaitable[Clearing]] | None:
+def _ask(user_id: str, agent_name: str | None, named: bool, write: bool) -> Callable[[], Awaitable[Clearing | MemoryState]] | None:
     sf = open_session_factory()
-    return None if sf is None else lambda: MemoryClearings(sf).read(user_id, agent_name)
+    if sf is None:
+        return None
+
+    async def ask() -> Clearing | MemoryState:
+        clearings = MemoryClearings(sf)
+        if named:
+            found = await clearings.names(user_id, agent_name, write=write, of_account=True)
+        else:
+            found = await clearings.read(user_id, agent_name, of_account=True)
+        # Nothing is learned for a deleted account, whatever the backend.
+        return _NOT_KNOWN if found is None else found
+
+    return ask
 
 
 def unreadable(error: Exception) -> Clearing:
@@ -101,10 +119,13 @@ def unreadable(error: Exception) -> Clearing:
     return _NOT_KNOWN
 
 
-async def read_clearing(user_id: str, agent_name: str | None) -> Clearing | None:
-    """What holds for one memory of a person, for a hand-over. Never raises: what is not known hands over nothing."""
+async def read_clearing(user_id: str, agent_name: str | None, *, named: bool = False, write: bool = True) -> Clearing | MemoryState | None:
+    """What holds for one memory of a person, for a hand-over; for a backend that takes names (*named*), its names too.
+
+    Without *write* somebody only reads there. Never raises: what is not known hands over nothing.
+    """
     try:
-        ask = _ask(user_id, agent_name)
+        ask = _ask(user_id, agent_name, named, write)
         if ask is None:
             return None
         return await ask_engine_loop(ask, timeout=_READ_SECONDS)
@@ -112,20 +133,32 @@ async def read_clearing(user_id: str, agent_name: str | None) -> Clearing | None
         return unreadable(error)
 
 
-async def clearing_for_flush(runtime: Any, agent_name: str | None) -> Clearing | None:
+def installation_takes_names() -> bool:
+    """Whether the installation's backend takes names. Asked of the class, so that none is built for it; called off the loop."""
+    return class_takes_names(host.built_manager_class() or host._resolve_manager_class(get_memory_config().manager_class))
+
+
+async def names_are_taken() -> bool:
+    """``installation_takes_names`` on the loop."""
+    built = host.built_manager_class()
+    # To find a class can mean to import it.
+    return class_takes_names(built) if built is not None else await asyncio.to_thread(installation_takes_names)
+
+
+async def clearing_for_flush(runtime: Any, agent_name: str | None) -> Clearing | MemoryState | None:
     """When the memory of this run was cleared, for ``SummarizationEvent.clearing``.
 
     ``None`` for a synth's run too: its memory says so itself.
     """
     if not get_memory_config().enabled or execution_of(runtime) is not None:
         return None
-    return await read_clearing(resolve_runtime_user_id(runtime), agent_name)
+    return await read_clearing(resolve_runtime_user_id(runtime), agent_name, named=await names_are_taken())
 
 
-def read_clearing_sync(user_id: str, agent_name: str | None) -> Clearing | None:
+def read_clearing_sync(user_id: str, agent_name: str | None, *, named: bool = False, write: bool = True) -> Clearing | MemoryState | None:
     """``read_clearing`` for a graph that is run synchronously, on a thread of its own."""
     try:
-        ask = _ask(user_id, agent_name)
+        ask = _ask(user_id, agent_name, named, write)
         if ask is None:
             return None
         return run_on_engine_loop(ask, timeout=_READ_SECONDS)
@@ -161,52 +194,96 @@ def _must_override(manager: MemoryManager, operation: str) -> None:
         raise NotImplementedError(f"{operation} not supported by {type(manager).__name__}")
 
 
-async def clear_recorded[T](manager: MemoryManager, user_id: str, agent_name: str | None, ask_backend: Callable[[], Awaitable[T]]) -> T:
+async def clear_recorded(manager: MemoryManager, user_id: str, agent_name: str | None, ask_backend: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
     """Record that a person's memory is cleared, the whole of it without *agent_name*, then ask the backend.
 
-    The record stays if the backend then fails. A backend that cannot clear keeps the memory, so
-    it leaves none. Somebody who stops waiting stops neither step.
-    """
-    _must_override(manager, "clear_memory")
+    *manager* is the backend itself, not a memory in it. The record stays if the backend then
+    fails. A backend that cannot clear keeps the memory, so it leaves none. Somebody who stops
+    waiting stops neither step.
 
-    async def both() -> T:
-        sf = open_session_factory()
+    The memory gets a new name in the same step. Where the backend takes names, it is empty
+    from then on; if something could not be removed ``MemoryManagerError`` says so, and the
+    next clearing asks for every earlier name again.
+    """
+    sf = open_session_factory()
+    named = sf is not None and takes_names(manager)
+    if not named:
+        _must_override(manager, "clear_memory")
+
+    async def both() -> dict[str, Any]:
         if sf is not None:
-            await MemoryClearings(sf).record(user_id, agent_name)
-        return await ask_backend()
+            await MemoryClearings(sf).renew(user_id, agent_name)
+        if not named:
+            return await ask_backend()
+        await take_out_earlier(manager, user_id, agent_name)
+        return {"facts": []}
 
     return await await_drained(both())
 
 
-async def change_recorded[T](user_id: str, agent_name: str | None, change: Callable[[], Awaitable[T]], was_made: Callable[[T | Exception], Awaitable[bool]]) -> T:
+async def take_out_earlier(manager: MemoryManager, user_id: str, agent_name: str | None) -> None:
+    """Remove what is kept of a person's memory from before its present name, also in the default backend's files.
+
+    Both are tried. Raises ``MemoryManagerError`` if something may be left.
+    """
+
+    async def from_service() -> None:
+        names = await MemoryClearings(open_session_factory()).names_so_far(user_id, agent_name)
+        if left := await remove_from(manager, names, seconds=REMOVAL_SECONDS):
+            raise MemoryNotRemoved(left)
+
+    async def from_files() -> None:
+        if not await empty_default_copy(user_id, agent_name):
+            raise MemoryManagerError("The default backend's copy of a memory was not emptied")
+
+    failed = [outcome for outcome in await asyncio.gather(from_service(), from_files(), return_exceptions=True) if outcome is not None]
+    if failed:
+        raise failed[0]
+
+
+async def change_recorded[T](
+    user_id: str,
+    agent_name: str | None,
+    change: Callable[[], Awaitable[T]],
+    was_made: Callable[[T | Exception], Awaitable[bool]],
+    *,
+    renews: bool = False,
+    afterwards: Callable[[], Awaitable[None]] | None = None,
+) -> T:
     """Make a change that may clear a person's memory, the whole of it without *agent_name*, as one step with its record.
 
     From before the change until it is known whether it was made, no save stores into that
     memory and nothing is handed to it. *was_made* is asked with the answer of *change* or its
     error; if it cannot tell, the change counts. So does one whose process died or whose end
     could not be recorded, ten minutes after it began. Somebody who stops waiting stops no step.
+
+    With *renews* the memory gets a new name when the change counts. *afterwards* is called
+    once that is recorded, if it is known that the change was made; it takes no part in the answer.
     """
 
-    async def counts(outcome: T | Exception) -> bool:
+    async def counts(outcome: T | Exception) -> bool | None:
         try:
             return await was_made(outcome)
         except Exception as error:  # noqa: BLE001 -- learning too little can be repaired, learning what was to go cannot
             logger.warning("Whether a memory was changed is not known (%s); it counts as cleared", type(error).__name__)
-            return True
+            return None
 
     async def finish(clearings: MemoryClearings, token: str, outcome: T | Exception) -> None:
         made = await counts(outcome)
         try:
-            await (clearings.confirm if made else clearings.withdraw)(token)
+            await (clearings.withdraw if made is False else clearings.confirm)(token)
         except Exception as error:  # noqa: BLE001 -- the change is made or refused, and that is the answer
             logger.warning("The end of a change of a memory could not be recorded (%s). It learns nothing for ten minutes, and then counts as cleared", type(error).__name__)
+            return
+        if made and afterwards is not None:
+            await afterwards()
 
     async def whole() -> T:
         sf = open_session_factory()
         if sf is None:
             return await change()
         clearings = MemoryClearings(sf)
-        token = await clearings.begin(user_id, agent_name)
+        token = await clearings.begin(user_id, agent_name, renews=renews)
         try:
             result = await change()
         except Exception as error:

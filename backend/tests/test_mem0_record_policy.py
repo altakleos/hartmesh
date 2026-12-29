@@ -122,7 +122,7 @@ def test_valid_records_and_optional_defaults_keep_scope(monkeypatch: pytest.Monk
         assert [fact["confidence"] for fact in facts] == [0.75, 0.0, 0.0, 0.0]
         assert [fact["category"] for fact in facts] == ["preference", "context", "context", "context"]
         assert [fact["source"] for fact in facts] == ["chat", "", "", ""]
-        assert json.loads(requests[0].content)["filters"] == {"AND": [{"user_id": "synthetic-user"}, {"agent_id": "Research-Agent"}]}
+        assert json.loads(requests[0].content)["filters"] == {"user_id": "synthetic-user"}
 
 
 @pytest.mark.parametrize("operation", ["get_memory", "export_memory"])
@@ -169,7 +169,7 @@ def test_record_policy_through_memory_routes(monkeypatch: pytest.MonkeyPatch, ca
             assert [fact["id"] for fact in facts] == ["m1"]
             assert facts[0]["confidence"] == 0.75
         assert len(requests) == 1
-        assert json.loads(requests[0].content)["filters"] == {"AND": [{"user_id": str(user.id)}, {"agent_id": "Research-Agent"}]}
+        assert json.loads(requests[0].content)["filters"] == {"user_id": str(user.id)}
     assert "private-" not in response.text
     assert "private-" not in caplog.text
     assert PRIVATE_CONTENT not in caplog.text
@@ -197,7 +197,7 @@ def test_record_policy_through_memory_tool_handlers(monkeypatch: pytest.MonkeyPa
         else:
             assert result["fact"]["id"] == "m1"
         assert len(requests) == 1
-        assert json.loads(requests[0].content)["filters"] == {"AND": [{"user_id": "runtime-user"}, {"agent_id": "Research-Agent"}]}
+        assert json.loads(requests[0].content)["filters"] == {"user_id": "runtime-user"}
     assert "private-" not in raw
     assert "private-" not in caplog.text
     assert PRIVATE_CONTENT not in caplog.text

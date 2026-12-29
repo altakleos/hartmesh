@@ -43,7 +43,7 @@ def test_context_id_failure_obeys_read_policy(monkeypatch, caplog, asynchronous,
     def handle(request):
         requests.append(request)
         assert request.url.path == "/v3/memories/"
-        assert json.loads(request.content) == {"filters": {"AND": [{"user_id": "user-1"}, {"agent_id": "Research-Agent"}, {"run_id": "thread-1"}]}}
+        assert json.loads(request.content) == {"filters": {"AND": [{"user_id": "user-1"}, {"run_id": "thread-1"}]}}
         assert request.url.params["page_size"] == "8"
         if later_page and request.url.params["page"] == "1":
             return httpx.Response(200, json={"results": [good], "next": "page-2"})

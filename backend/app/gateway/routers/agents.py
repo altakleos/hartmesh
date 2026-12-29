@@ -15,6 +15,7 @@ from app.gateway.persistent_writes import run_drained_write
 from app.gateway.storable_text import storable_text
 from deerflow.agents.memory.clearings import change_recorded
 from deerflow.agents.memory.manager import get_memory_manager
+from deerflow.agents.memory.reach import agent_deleted
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.agents_config import (
     AgentConfig,
@@ -815,8 +816,8 @@ async def delete_agent(name: str, request: Request) -> None:
         return outcome == "deleted"
 
     try:
-        # A new agent of that name learns nothing from the conversations of this one.
-        outcome = await change_recorded(user_id, name, delete, is_gone)
+        # A new agent of that name learns nothing from the conversations of this one, and its memory has another name.
+        outcome = await change_recorded(user_id, name, delete, is_gone, renews=True, afterwards=lambda: agent_deleted(user_id, name))
     except Exception as e:
         logger.error(f"Failed to delete agent '{name}': {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to delete agent")

@@ -15,7 +15,7 @@ import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -55,6 +55,7 @@ from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import engine
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.base import Base
+from deerflow.persistence.memory_clearings import MemoryState
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.utils.file_io import run_file_io
@@ -334,7 +335,7 @@ PERSONS = {
     "download of all data": ["backend @ default pool", "person.get_memory(alice, None) @ default pool", 0],
     "download, an agent's part": ["backend @ default pool", "person.get_memory(alice, printer) @ default pool", 0],
     "search of several": ["backend @ search pool", "person.search_memories(None, None) @ search pool", 0],
-    "route clear": ["backend @ default pool", "person.clear_memory(alice, None) @ default pool", 1],
+    "route clear": ["backend @ default pool", "person.clear_memory(alice, None) @ default pool", 2],
     "removal of the account": ["backend @ file pool", "person.clear_memory(alice, None) @ file pool", 0],
 }
 BACKEND = {
@@ -451,13 +452,15 @@ async def in_a_run(shop, use):
 
 
 CHANGES = {"end of a run", "end of an agent's run", "end of a run off the loop", "compaction", "compaction off the loop", "tool add", "tool update", "tool delete"}
-CHANGES |= {"route create", "route change", "route delete", "route import", "route clear", "removal of the account"}
+CHANGES |= {"route create", "route change", "route delete", "route import"}
+# A memory is not cleared through what was given out for one use, but by the backend itself.
+BY_THE_BACKEND = {"route clear", "removal of the account"}
 
 
 @pytest.mark.asyncio
 @sqlite
 async def test_whoever_changes_a_memory_says_so(shop):
-    """No backend looks at it yet, so nothing else would show that a caller forgot. What an owner says is in ``OWNERS``."""
+    """The default backend does not look at it, so its tests would not show that a caller forgot. What an owner says is in ``OWNERS``."""
     said = set()
 
     def noted(original):
@@ -467,14 +470,40 @@ async def test_whoever_changes_a_memory_says_so(shop):
 
         return ask
 
-    for module, name in ((reach, "for_run_sync"), (reach, "of_person_sync"), (removal, "of_person_sync")):
-        shop.monkeypatch.setattr(module, name, noted(getattr(module, name)))
+    def itself(original):
+        def ask():
+            said.add("the backend")
+            return original()
+
+        return ask
+
+    async def of_person(*args, write=False, **kwargs):
+        manager = await ask_for_person(*args, write=write, **kwargs)
+        said.remove("the backend")  # Looked up for this caller, who does not get it.
+        said.add(write)
+        return manager
+
+    def learns(*args):
+        # The same step with a backend that is told what for.
+        asked = MagicMock()
+        own = PersonMemoryName("alice")
+        with patch.object(reach, "takes_names", return_value=True):
+            learning(asked, MemoryState(None, False, own, (own,)), [])
+        said.add(asked.bind.call_args.kwargs["write"] == own)
+        return learning(*args)
+
+    ask_for_person, learning = reach.of_person, reach._learning
+    shop.monkeypatch.setattr(reach, "of_person", of_person)
+    shop.monkeypatch.setattr(reach, "_learning", learns)
+    shop.monkeypatch.setattr(reach, "for_run_sync", noted(reach.for_run_sync))
+    for module in (reach, removal):
+        shop.monkeypatch.setattr(module, "backend_of_people", itself(module.backend_of_people))
     for uses in (for_persons(shop), {name: lambda use=use: in_a_run(shop, use) for name, use in for_runs(shop).items()}):
         for name, use in uses.items():
             said.clear()
             await use()
             # The search of several memories takes the backend from the one place and changes nothing.
-            assert said == ({name in CHANGES} if name != "search of several" else set()), name
+            assert said == (set() if name == "search of several" else {"the backend"} if name in BY_THE_BACKEND else {name in CHANGES}), name
 
 
 @pytest.mark.asyncio
