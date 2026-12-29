@@ -202,8 +202,10 @@ class _Save:
         """What no message states is from now, when it is this change's turn."""
         return Origin(**{**said._asdict(), "at": self.at.isoformat() if said.kind == UNKNOWN else said.at})
 
-    def may_store(self, origin: Origin | None) -> bool:
-        """``None``: no message says it."""
+    def may_store(self, origin: Origin | None, *, new_text: str | None = None) -> bool:
+        """For a new text, also check its hash against pending deletions. A missing origin means no message says it."""
+        if new_text in self.leaving and (origin is None or origin.kind != PERSON):
+            return False
         if self.one_cleared is not None and (origin is None or origin.kind != PERSON) and not (self.launched and origin is not None and origin.kind != UNKNOWN and _when(origin.at) > self.one_cleared):
             return False
         return self.since is None or (origin is not None and origin.kind == PERSON and _when(origin.at) > self.since)
@@ -320,7 +322,7 @@ class _Save:
                     targets.append(self.placed(new.restates))
                 self.join(targets, to, origin)
             return
-        if not self.may_store(origin) or (key in self.leaving and origin.kind != PERSON):
+        if not self.may_store(origin, new_text=key):
             self.note(REFUSED)
             return
 
@@ -406,10 +408,10 @@ class _Save:
         """
         session, memory, row = self.session, self.held.memory, MemoryItemRow
         said = None if merged.said is None else self.origin(merged.said)
-        if not self.may_store(said):
+        key = same_text(merged.content)
+        if not self.may_store(said, new_text=key):
             self.note(REFUSED)
             return
-        key = same_text(merged.content)
         twin = _saying(session, self.held, key, not_(and_(where(memory), row.id.in_(merged.ids))))
         if twin is not None or self.once_said(key) is not None:
             return

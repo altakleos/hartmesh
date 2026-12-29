@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import pytest
 import sqlalchemy as sa
 from langchain_core.messages import AIMessage, HumanMessage
-from test_learning_keeps_what_was_said import CASES, LONG_BEFORE, REMOVAL, new, pier
+from test_learning_keeps_what_was_said import CASES, LONG_BEFORE, REMOVAL, merge, new, pier
 from test_learning_step_sees_numbers import NEW_PIER, NOW, OLD_PIER, Step, minute, reply, said
 from test_memory_item_rows import statements
 from test_people_memory_in_rows import ANN, BEN, WAIT, clearing
@@ -344,6 +344,23 @@ def test_a_reply_that_repeats_an_item_of_an_agent_that_is_being_deleted_is_not_s
     number = 1 if own_words else 2
     talk(filled, db, messages, lambda _shown: {"newFacts": [new(RYE, number), new(STEAM, number)]}, began=began, began_as=began_as)
     assert (RYE in there(db, of_person(ANN))) is learned and STEAM in there(db, of_person(ANN))
+
+
+@pytest.mark.parametrize("source", [None, 2, 1], ids=["no message", "a reply", "their own words"])
+def test_only_a_person_can_merge_items_into_the_text_of_an_agent_being_deleted(filled, db, model, source):
+    filled._config.consolidation_enabled, filled._config.consolidation_min_facts = True, 2
+    main = of_person(ANN)
+    put(db, main, STEAM)
+    before = whole(db, main)
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=NOW, renews=True))
+    messages = [person(RYE if source == 1 else "What was it?"), reply(RYE)]
+    answer = merge(RYE, TRAM, STEAM, **({"from": [source]} if source else {}))
+    talk(filled, db, messages, answer, began=NOW + timedelta(seconds=1))
+    if source == 1:
+        assert there(db, main) == [RYE]
+    else:
+        assert whole(db, main) == before
 
 
 def test_only_the_items_of_the_agent_that_is_being_deleted_hold_a_reply_back(filled, db, model):
