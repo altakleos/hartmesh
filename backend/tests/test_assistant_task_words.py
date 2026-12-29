@@ -19,6 +19,7 @@ from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRo
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.spaces.model import SpaceRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 pytestmark = pytest.mark.asyncio
 TASKS = "/api/scheduled-tasks"
@@ -174,6 +175,8 @@ async def in_chat(page, monkeypatch, *tasks):
 
     monkeypatch.setattr(access._SchedulerCapability, "_require", AsyncMock())
     monkeypatch.setattr(access, "get_config", lambda: SimpleNamespace(scheduler=SimpleNamespace(min_once_delay_seconds=60)))
+    async with page.stores.sf.kw["bind"].begin() as connection:
+        await connection.run_sync(ThreadMetaRow.__table__.create, checkfirst=True)
     async with page.stores.sf() as session, session.begin():
         for task in tasks:
             (await session.get(ScheduledTaskRow, task["id"])).origin_thread_id = CHAT
@@ -189,7 +192,7 @@ async def in_chat(page, monkeypatch, *tasks):
         _original_user_text="",
         _task_repo=page.stores.tasks,
         _task_run_repo=page.stores.times,
-        _thread_store=None,
+        _thread_store=SimpleNamespace(take_beginning=AsyncMock()),
         _service=None,
     )
 

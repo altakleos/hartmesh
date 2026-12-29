@@ -43,6 +43,15 @@ synth, and a deleted account's name is left out; removing an account takes it ou
 is stored (`take_out_person`). `count_use` changes no revision and takes no memory's lock; hand it
 to `memory_uses.NOTES`, which writes behind the reader and may lose a note.
 
+`agents/memory/database_storage.py` puts people's memories in those rows behind
+DeerMem's storage port. `kept_in_database` answers "files" until `PEOPLE_MOVED` is set,
+so nothing builds it yet. Its code runs on threads: `database_pool.py` has engines and
+threads of its own, refuses a call on an event loop and limits each (its docstring says
+to what). It raises `MemoryUnavailable`, never with a database's words: those can quote
+a row. Store only through `PeoplesMemories.write`, which refuses a deleted account and
+holds any other; `empty` holds it and only takes away. A use is noted without. A clearing or import sets its time in its own transaction, so
+`clear_recorded` and `import_recorded` record nothing for it (`records_clearings`).
+
 A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps one
 in JSON but then refuses each query that reads a field of it. Either left a run
 unended and its conversation busy. Use `SpokenText` for a new text column that is
@@ -141,9 +150,19 @@ into a conversation records it in the same transaction, or before the text is gi
   conversation copied into a chat, a synth Home or an assignment: the same, without a
   row 1970, before the copy;
 - a scheduled launch: the oldest of the texts it carries (prompt, goal, stop rule,
-  "done when", standing notes), each since its `scheduled_tasks` moment (empty: the
-  task's `created_at`; unchanged saves keep it; no caller sets one). A new
-  conversation is a `launch` there; an existing chat moves back to it;
+  "done when", standing notes), each since its `scheduled_tasks` moment: from when it
+  counts, not a time of change, and no answer shows it. A text written in a
+  conversation (`written_in=`) takes that conversation's beginning (notes: the
+  oldest), one written in a task's form the time of writing; unchanged saves keep it.
+  Empty or the task's `created_at`: it came with the task, so it is no newer than the
+  task or the conversation in `origin_thread_id`. A new conversation is a `launch`
+  there; an existing chat moves back to it;
+- words that reach somewhere else keep their age: a chat that is shown a task's texts
+  takes it; a new task or assignment naming its source (`words_from`: a copy, a
+  synth's suggestion) keeps it for texts that are the source's, compared by the
+  host, trimmed (named `unaltered` and not shown to be: 1970); unaltered words
+  that a web chat proposed take that chat's (`thread_id`, if the person reads it),
+  as does an assignment confirmed in a chat app (`words_began`);
 - a synth's assignment: when it was made; a timed one, its prompt and "done when"
   as above; one handed on (`derive`): `branch`, where the source conversation
   began, kept in `agent_work.began_at` in that transaction;

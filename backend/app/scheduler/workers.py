@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.scheduled_tasks.model import RUN_CONTEXT_MODES
+from deerflow.persistence.scheduled_tasks.sql import texts_since
 from deerflow.runtime import ConflictError
 from deerflow.scheduler.host_notes import RUN_ERROR_LEASE_LOST, RUN_ERROR_RESTARTED
 from deerflow.scheduler.runtime import ScheduledLaunchClaim
@@ -219,26 +220,9 @@ class RunWorker:
             metadata=metadata,
             origin=origin,
             title=title,
-            **({"texts_since": since} if (since := self._texts_since(task, done_when)) else {}),
+            **({"texts_since": since.isoformat()} if (since := await texts_since(self._task_repo, task, done_when)) else {}),
             **({"scheduled_launch_claim": claim} if claim is not None else {}),
         )
-
-    @staticmethod
-    def _texts_since(task: dict[str, Any], done_when: str | None) -> str | None:
-        """The oldest of the texts that the run is given, from the row they were read from.
-
-        A text without a moment of its own counts from when the task was made.
-        """
-        carried = (
-            ("prompt_changed_at", True),
-            ("goal_changed_at", task.get("goal_objective")),
-            ("stop_condition_changed_at", task.get("stop_condition")),
-            ("done_when_changed_at", done_when),
-            ("standing_notes_since", task.get("standing_notes")),
-        )
-        moments = (task.get(moment) or task.get("created_at") for moment, text in carried if text)
-        oldest = min((datetime.fromisoformat(moment) for moment in moments if moment), default=None)
-        return None if oldest is None else oldest.isoformat()
 
     async def _done_when(self, task: dict[str, Any]) -> str | None:
         """Read beside the task. It fails the start rather than leave out what the person asked for."""

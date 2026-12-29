@@ -51,7 +51,7 @@ def test_the_classes_and_sentences_are_the_products_own_words():
     assert UNANSWERED == "No AI model can answer right now. Your message is kept here. Ask an administrator."
     # Unused for now: it waits until DeerFlow reports an over-long conversation as its own reason.
     assert TOO_LONG.format(model="Large") == "This conversation is too long for Large to go on. Start a new chat."
-    assert sentence("rejected_request", "Large") == "Large did not accept this message. Change it and send it again."
+    assert sentence("rejected_request", "Large") == "Large did not accept this message. Change it, choose another model, or start a new chat."
     for cls in ("did_not_answer", "limit_reached", "key_refused", "no_longer_offered"):
         assert sentence(cls, "Large") == UNANSWERED
 

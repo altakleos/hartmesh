@@ -98,7 +98,8 @@ async def test_protected_colleague_show_edits_actual_teaser_without_starting_wor
     async with e.db.sessions.begin() as writer:
         writer.add(TelegramInstancePolicyRow(instance_id=e.link.agent_ref, policy="protected", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
     _plans, identity = await prepare(e)
-    clock.advance(2)
+    async with e.db.sessions() as reader:
+        clock.advance_past((await reader.get(TelegramOutboxRow, identity)).created_at, seconds=2)
     message(e.channel.bot.request, identity=2101)
     assert await e.sender.tick() == 1
     await e.sender.drain()
@@ -182,8 +183,9 @@ async def test_multipart_news_show_retains_cleanup_and_consumed_proof(work_deliv
     e.live.config.model_extra["telegram_bots"] = {"public_base_url": "https://app.example.test"}
     async with e.db.sessions.begin() as writer:
         writer.add(TelegramInstancePolicyRow(instance_id=e.link.agent_ref, policy="protected", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
-    _plans, identity = await prepare(e, item=await long_review_news(e))
-    clock.advance(2)
+    item = await long_review_news(e)
+    _plans, identity = await prepare(e, item=item)
+    clock.advance_past(item.created_at, seconds=2)
     sdk = e.channel.bot.request
     message(sdk, identity=2201)
     assert await e.sender.tick() == 1

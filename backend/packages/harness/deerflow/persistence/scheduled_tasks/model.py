@@ -68,9 +68,10 @@ class ScheduledTaskRow(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
-    # Since when each text that a launch carries is what it is: the conversation
-    # that gets them is as old as the oldest. Empty: since the task was made.
-    # Only the validators below, ``create`` and a change of "done when" set them.
+    # From when each text that a launch carries counts: the conversation that
+    # gets them is as old as the oldest. Not a time of change, and no view shows
+    # it: a text written in a conversation counts from where that one began. Empty:
+    # it came with the task. Only the repository and the validators below set them.
     prompt_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     goal_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     stop_condition_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

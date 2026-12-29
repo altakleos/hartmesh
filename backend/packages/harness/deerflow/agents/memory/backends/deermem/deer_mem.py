@@ -132,6 +132,11 @@ class DeerMem(MemoryManager):
     supports_search: ClassVar[bool] = True
     supports_agent_scoped_management: ClassVar[bool] = True
 
+    @property
+    def records_clearings(self) -> bool:
+        """Whether the storage records a clearing in the step that makes it, so that the host need not."""
+        return getattr(self._storage, "records_clearings", False)
+
     def with_storage(self, storage, *, synth: bool = False, brief: str | None = None):
         """Bind an isolated portable port without initializing file storage.
 
@@ -168,7 +173,7 @@ class DeerMem(MemoryManager):
         empty/None) and wires storage / patterns / llm / updater / queue (DI).
         """
         self._config = DeerMemConfig.from_backend_config(self.backend_config)
-        self._storage = create_storage(self._config)
+        self._storage = (self._config.make_storage or create_storage)(self._config)
         # Load signal patterns at construction so a misconfigured patterns_dir
         # surfaces at startup, not on the first update. Compiled patterns are
         # cached by load_patterns.
@@ -224,7 +229,7 @@ class DeerMem(MemoryManager):
         ``model_post_init`` (shared with direct construction).
         """
         config_dict = dict(backend_config or {})
-        for key in ("should_keep_hidden_message", "trace_context_manager", "extraction_callback", "judge", "project_memory", "merge_queue_messages", "may_write", "still_to_learn"):
+        for key in ("should_keep_hidden_message", "trace_context_manager", "extraction_callback", "judge", "project_memory", "merge_queue_messages", "may_write", "still_to_learn", "make_storage"):
             if key not in config_dict and key in host_hooks:
                 config_dict[key] = host_hooks[key]
         if "host_llm" not in config_dict:
@@ -666,6 +671,8 @@ class DeerMem(MemoryManager):
             return _compat_document(_call_backend(lambda: self._storage.clear_all(user_id=user_id)))
         if agent_name is None:
             memory_data = _call_backend(lambda: self._updater.clear_all_memory_data(user_id=user_id))
+        elif user_id is not None and callable(clear_one := getattr(self._storage, "clear_one", None)):
+            memory_data = _call_backend(lambda: clear_one(agent_name=_resolve_agent_name(agent_name), user_id=user_id))
         else:
             memory_data = _call_backend(lambda: self._updater.clear_memory_data(agent_name=_resolve_agent_name(agent_name), user_id=user_id))
         self.cancel_by_agent(agent_name, user_id=user_id)
@@ -678,7 +685,7 @@ class DeerMem(MemoryManager):
         user_id: str | None = None,
         agent_name: str | None = None,
     ) -> dict[str, Any]:
-        if getattr(self._storage, "isolated_summaries", False):
+        if getattr(self._storage, "isolated_summaries", False) or user_id is not None and callable(getattr(self._storage, "replace_from_import", None)):
             document = _call_backend(lambda: self._storage.replace_from_import(memory_data, agent_name=_resolve_agent_name(agent_name), user_id=user_id, updater=self._updater))
             return document if self._storage.keeps_items else _compat_document(document)
         imported = _call_backend(

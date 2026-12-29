@@ -162,7 +162,13 @@ class MemoryDuplicateFactIdError(ValueError):
 
 
 class MemoryReadError(MemoryManagerError):
-    """A required memory read failed, so callers must not continue without it."""
+    """A required memory read failed, so callers must not continue without it.
+
+    A subclass with ``run_goes_on`` allows a run to start without its memory; for
+    every other reader the read has failed all the same.
+    """
+
+    run_goes_on = False
 
 
 class MemoryConflictError(MemoryManagerError):
@@ -1587,7 +1593,9 @@ def _get_host_memory_manager() -> MemoryManager:
         # backend-agnostic -- it no longer knows which hooks a backend needs).
         # An explicit value in backend_config still wins (from_config's merge
         # skips keys already present).
-        host_hooks = _collect_host_hooks()
+        from deerflow.agents.memory.database_storage import storage_hook
+
+        host_hooks = _collect_host_hooks() | storage_hook(cfg)
         # ``mode`` mirrors host MemoryConfig.mode so the invariant validator
         # (mode=="tool" requires search) can fire on the factory path too.
         try:

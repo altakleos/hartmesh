@@ -320,6 +320,8 @@ class DeerMemConfig(BaseModel):
         ),
     )
 
+    make_storage: Any = Field(default=None, exclude=True, description="Optional host hook ``(config) -> MemoryStorage``: the storage to use in place of what ``storage_class`` names.")
+
     extraction_callback: Any = Field(
         default=None,
         description=(

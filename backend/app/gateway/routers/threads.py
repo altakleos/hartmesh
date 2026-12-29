@@ -66,10 +66,10 @@ from app.gateway.services import (
 )
 from app.gateway.storable_text import holds_unstorable, is_unstorable, refuse_unstorable, storable_text
 from app.gateway.utils import sanitize_log_param
+from app.gateway.written_back import keep_stored_marks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import extract_unanswered_human_input_request
-from deerflow.agents.memory.lookups import with_lookups_kept
 from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig
 from deerflow.config.paths import Paths, get_paths
@@ -118,7 +118,7 @@ from deerflow.runtime.secret_context import redact_metadata_secrets
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.uploads.companions import register_companion, resolve_companion
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.thinking import with_removals_kept, without_shown_thinking
+from deerflow.utils.thinking import without_shown_thinking
 from deerflow.utils.thread_id import ThreadId, resolve_thread_id, validate_thread_id
 from deerflow.utils.time import coerce_iso, now_iso
 
@@ -2410,10 +2410,10 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
                     raise HTTPException(409, "The conversation changed before it could be renamed")
             if isinstance(values.get("messages"), list):
                 # One read for what stays with a stored message, its sender and
-                # removed thinking, and for the metadata the write keeps.
+                # what its reader was not given, and for the metadata the write keeps.
                 before = await accessor.aget(read_config)
                 stored = (before.values or {}).get("messages") or []
-                given = with_lookups_kept(with_removals_kept(values["messages"], stored), stored)
+                given = keep_stored_marks(values["messages"], stored)
                 if getattr(request.state, "agent_conversation_thread_id", None) == thread_id:
                     given = keep_stored_answers(given, stored)
                 kept = keep_stored_sender_kinds(given, stored)

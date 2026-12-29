@@ -8,8 +8,9 @@ import inspect
 import logging
 import socket
 import sqlite3
+import sys
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -435,6 +436,11 @@ class _ReservationScope:
     change_seq: int
 
 
+# A request that was cancelled or ran out of time still waits this long for its
+# reservation to be released. Then it leaves the release running and goes on.
+_CANCELLED_RELEASE_SECONDS = 5.0
+
+
 class _CheckpointReservationRelease:
     """One exact release continuation; never admits a new data-plane call."""
 
@@ -513,6 +519,11 @@ class RunManager:
         # their captured owner without retaining the completed request task.
         # A later same-thread admission retries release under its existing gate.
         self._pending_operation_releases: dict[str, dict[str, str | None]] = {}
+        # Reservations being admitted, with their owners: one that fails is in the
+        # ledger above before the next admission to its thread can look.
+        self._admitting_reservations: dict[str, str | None] = {}
+        # Releases under way, also ones no caller waits for; shutdown ends them.
+        self._releases: set[asyncio.Task] = set()
         self._store = store
         self._persistence_retry_policy = persistence_retry_policy or PersistenceRetryPolicy()
         self._terminal_recovery_policy = terminal_recovery_policy or TerminalRecoveryPolicy()
@@ -709,7 +720,14 @@ class RunManager:
         threads[thread_id] = threads.get(thread_id, 0) + 1
         try:
             async with self._admission_locks.hold(thread_id):
-                yield
+                try:
+                    yield
+                except ConflictError:
+                    raise
+                except BaseException:
+                    if run_id in self._admitting_reservations:
+                        self._pending_operation_releases.setdefault(thread_id, {})[run_id] = self._admitting_reservations[run_id]
+                    raise
         finally:
             threads[thread_id] -= 1
             if not threads[thread_id]:
@@ -3744,8 +3762,85 @@ class RunManager:
                 if removed is not None:
                     self._unindex_run_locked(run_id, removed.thread_id)
                 pending.pop(run_id, None)
-        if not pending:
-            self._pending_operation_releases.pop(thread_id, None)
+        # A release that was left running may finish after the ledger moved on.
+        if not pending and self._pending_operation_releases.get(thread_id) is pending:
+            self._pending_operation_releases.pop(thread_id)
+
+    def _keep_release(self, release: Coroutine[Any, Any, None]) -> asyncio.Task:
+        """Start a release that stays referenced until it ends, awaited or not."""
+
+        def ended(task: asyncio.Task) -> None:
+            self._releases.discard(task)
+            # Also takes the error, so that none is reported as never retrieved.
+            if not task.cancelled() and (error := task.exception()) is not None and not self._shutting_down.is_set():
+                logger.warning("A thread operation release ended with %s", type(error).__name__)
+
+        task = asyncio.ensure_future(release)
+        self._releases.add(task)
+        task.add_done_callback(ended)
+        return task
+
+    async def _finish_release(self, thread_id: str, run_id: str, user_id: str | None, *, ending: bool) -> None:
+        """Release a reservation, also through a cancellation, delivered afterwards.
+
+        A caller that is ``ending`` or cancelled waits ``_CANCELLED_RELEASE_SECONDS``
+        at most. The release then goes on alone, without the thread's admission
+        gate, and its row stays in the ledger for a later admission to retry.
+        """
+        loop = asyncio.get_running_loop()
+        leave = loop.create_future()
+        release = self._keep_release(self._end_thread_operation(thread_id, run_id, user_id, leave))
+        cancelled: asyncio.CancelledError | None = None
+        if not ending and not asyncio.current_task().cancelling():
+            try:
+                await asyncio.shield(release)
+                return
+            except asyncio.CancelledError as error:
+                cancelled = error
+        deadline = loop.time() + _CANCELLED_RELEASE_SECONDS
+        while not release.done() and (left := deadline - loop.time()) > 0:
+            try:
+                await asyncio.wait({release}, timeout=left)
+            except asyncio.CancelledError as error:
+                cancelled = error
+        if not release.done():
+            leave.set_result(None)
+            logger.warning("Thread operation %s is still being released; not waiting for it", run_id)
+        if cancelled is not None:
+            raise cancelled
+
+    async def _end_thread_operation(self, thread_id: str, run_id: str, user_id: str | None, leave: asyncio.Future) -> None:
+        """Release a reservation's row and forget its record.
+
+        Await through ``_finish_release``: a release that a cancellation cuts short
+        leaves the conversation reserved until something else is admitted to it.
+        """
+        try:
+            if self._store is not None:
+                # A release that fails stays here, for a later admission to retry.
+                # The manager's event loop owns the ledger, and each ledger
+                # update is synchronous. The lock in the release path protects
+                # the run registry and its index.
+                self._pending_operation_releases.setdefault(thread_id, {})[run_id] = user_id
+                try:
+                    async with self._admission_locks.hold(thread_id):
+                        delete = self._keep_release(self._release_completed_thread_operations(thread_id))
+                        await asyncio.wait({delete, leave}, return_when=asyncio.FIRST_COMPLETED)
+                        if delete.done():
+                            delete.result()
+                except CaptureIOClosed:
+                    raise
+                except Exception:
+                    logger.warning(
+                        "Failed to release persisted thread operation %s; leaving it for orphan reconciliation or same-thread admission retry",
+                        run_id,
+                        exc_info=True,
+                    )
+        finally:
+            async with self._run_registry_lock(run_id):
+                removed = self._runs.pop(run_id, None)
+                if removed is not None:
+                    self._unindex_run_locked(run_id, removed.thread_id)
 
     @asynccontextmanager
     async def reserve_thread_operation(
@@ -3780,6 +3875,8 @@ class RunManager:
             run_id = str(uuid.uuid4())
             async with self.starting(run_id):
                 try:
+                    if release is None and self._store is not None:
+                        self._admitting_reservations[run_id] = _resolve_record_user_id(user_id)
                     record = await self._admit_thread_operation(
                         thread_id,
                         operation_kind=kind,
@@ -3804,11 +3901,16 @@ class RunManager:
                 except ConflictError:
                     # The atomic admission refused without constructing a row.
                     raise
-                except BaseException:
+                except BaseException as error:
                     if release is not None:
                         release.uncertain = True
+                    else:
+                        # The row may be written although no record came back.
+                        ending = isinstance(error, asyncio.CancelledError | TimeoutError)
+                        await self._finish_release(thread_id, run_id, _resolve_record_user_id(user_id), ending=ending)
                     raise
                 finally:
+                    self._admitting_reservations.pop(run_id, None)
                     if release is not None:
                         release.ready.set()
                 reservation_task = asyncio.current_task()
@@ -3827,15 +3929,12 @@ class RunManager:
                 raise ConflictError(f"Thread {thread_id} reservation lease was lost") from None
             raise
         finally:
-            if record is not None and self._store is not None and release is None:
-                # Register before the first cleanup await so cancellation also
-                # leaves a retryable release owned by this manager.
-                # The manager's event loop owns the ledger, and each ledger
-                # update is synchronous. The lock in the release path protects
-                # the run registry and its index.
-                self._pending_operation_releases.setdefault(thread_id, {})[record.run_id] = record.user_id
-            try:
-                if release is not None:
+            if release is None:
+                if record is not None:
+                    ending = isinstance(sys.exception(), asyncio.CancelledError | TimeoutError)
+                    await self._finish_release(thread_id, record.run_id, record.user_id, ending=ending)
+            else:
+                try:
                     try:
                         # No retry or new ticket after retirement: only the
                         # already-confirmed exact release capability remains.
@@ -3846,24 +3945,12 @@ class RunManager:
                         raise
                     else:
                         owner.unregister_resource(release)
-                elif record is not None and self._store is not None:
-                    try:
-                        async with self._admission_locks.hold(thread_id):
-                            await self._release_completed_thread_operations(thread_id)
-                    except CaptureIOClosed:
-                        raise
-                    except Exception:
-                        logger.warning(
-                            "Failed to release persisted thread operation %s; leaving it for orphan reconciliation or same-thread admission retry",
-                            record.run_id,
-                            exc_info=True,
-                        )
-            finally:
-                if record is not None:
-                    async with self._run_registry_lock(record.run_id):
-                        removed = self._runs.pop(record.run_id, None)
-                        if removed is not None:
-                            self._unindex_run_locked(record.run_id, removed.thread_id)
+                finally:
+                    if record is not None:
+                        async with self._run_registry_lock(record.run_id):
+                            removed = self._runs.pop(record.run_id, None)
+                            if removed is not None:
+                                self._unindex_run_locked(record.run_id, removed.thread_id)
 
     async def reconcile_orphaned_inflight_runs(
         self,
@@ -4870,11 +4957,21 @@ class RunManager:
         # Pending graph/control continuations are not arbitrary atomic units.
         # The gate is now closed; only admitted delegate/close work must drain.
         results = await asyncio.gather(legacy, *(self._finish_capture_lifetime(lifetime) for lifetime in lifetimes), return_exceptions=True)
+        await self._end_releases(deadline)
         for result in results:
             if isinstance(result, BaseException):
                 if lifetimes:
                     raise CaptureIOCleanupError() from None
                 raise result
+
+    async def _end_releases(self, deadline: float) -> None:
+        """Give releases under way the rest of the shutdown budget.
+
+        One still under way is left running, not cancelled: closing a locked SQLite
+        connection that is cancelled here and again by the closing loop never ends.
+        """
+        if self._releases:
+            await asyncio.wait(set(self._releases), timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
 
     async def resolve_shutdown_interrupt(self, record: RunRecord, *, bound_batch: bool = False) -> None:
         """Close the read-to-signal gap only once a worker starts cancellation.
