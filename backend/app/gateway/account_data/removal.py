@@ -74,8 +74,8 @@ class Removal:
         # Said to be gone in this process: not asked again unless the last look finds something.
         self._gone: dict[str, set[str]] = {}
         self._forgotten: set[str] = set()
-        # The same, for a memory service that keeps each memory under a name: which of the names.
-        self._removed: dict[str, set[MemoryName]] = {}
+        # For a memory service that keeps each memory under a name: every name asked for so far.
+        self._names: dict[str, set[MemoryName]] = {}
         # Without a row of their own and not finished at this look: what names them has to stay.
         self._unfinished: dict[str, set[str]] = {}
 
@@ -109,7 +109,7 @@ class Removal:
             self._gone.pop(account_id, None)
         if not found:
             self._forgotten.discard(account_id)
-            self._removed.pop(account_id, None)
+            self._names.pop(account_id, None)
             self._unfinished.pop(account_id, None)
         return found
 
@@ -267,30 +267,20 @@ class Removal:
     async def _memory_by_names(self, account_id: str, manager: MemoryManager) -> dict[str, int]:
         """Ask for every name the memories of the person and of their private synths ever had, those in use too; what is still left.
 
-        Each look reads the names anew: a run that was going may have given an agent its first one.
+        Every look reads the names anew, as a run that was going may have given an agent its
+        first one, and asks for all of them, as the service may have stored something since.
+        The last look comes after the rows went, so the names are kept here.
         """
-        removed = self._removed.setdefault(account_id, set())
-        every = await MemoryClearings(self._sf).names_so_far(account_id, current=True)
+        names = self._names.setdefault(account_id, set())
+        now = [*await MemoryClearings(self._sf).names_so_far(account_id, current=True)]
         async with self._sf() as session:
             for synth in await instance_names_left(session, account_id):
-                every += instance_names(synth.instance_id, synth.number)
-        names, unusable = [], set()
-        for name in every:
-            if name in removed:
-                continue
-            try:
-                memory_text(name)
-            except ValueError:
-                # The service never got it, and it would hold up all the others for ever.
-                unusable.add(name.instance_id if isinstance(name, InstanceMemoryName) else name.agent_name)
-                removed.add(name)
-            else:
-                names.append(name)
-        if unusable:
+                now += instance_names(synth.instance_id, synth.number)
+        # The service never got these, and they would hold up all the others for ever.
+        if unusable := {_whose(name) for name in now if name not in names and not _is_a_name(name)}:
             logger.warning("Nothing is asked of the memory service for what is noted of account %s under %s: that names no memory", account_id, ", ".join(sorted(map(repr, unusable))))
-        left = await remove_from(manager, names)
-        removed.update(set(names) - set(left))
-        if not left:
+        names.update(now)
+        if not await remove_from(manager, [name for name in dict.fromkeys((*now, *names)) if _is_a_name(name)]):
             return {}
         return {"memory": 1, f"memory{BECAUSE}{_REFUSED}": 1}
 
@@ -437,6 +427,18 @@ def _messages_that_wait(account_id: str) -> list[tuple[str, dict]]:
         if account_id in text and (manifest := json.loads(text))["user_id"] == account_id:
             found.append((marker.stem, manifest))
     return found
+
+
+def _whose(name: MemoryName) -> str | None:
+    return name.instance_id if isinstance(name, InstanceMemoryName) else name.agent_name
+
+
+def _is_a_name(name: MemoryName) -> bool:
+    try:
+        memory_text(name)
+    except ValueError:
+        return False
+    return True
 
 
 def _memory_with_names() -> MemoryManager | None:

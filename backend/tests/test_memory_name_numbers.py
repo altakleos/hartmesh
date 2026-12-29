@@ -20,6 +20,8 @@ from test_memory_clearing_records import T1, T3, _until_one_waits, run
 from test_memory_clearing_records import clock as clock
 from test_memory_clearing_records import url as url
 
+from app.gateway.account_data import selection
+from app.gateway.account_data.register import Gone
 from deerflow.agents.memory import clearings
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 from deerflow.persistence import memory_clearings
@@ -275,6 +277,51 @@ def test_two_readers_of_two_deletions_left_unanswered_do_not_deadlock(url, clock
         await asyncio.wait_for(others[0], 20)
         assert first.read == (name(), name("clerk", 1), name("helper", 1))
         assert await made.count("memory_clearings_pending") == 0
+
+    run(url, work)
+
+
+@pytest.mark.parametrize("other", ["a reader of two deletions left unanswered", "a clearing of everything"])
+def test_the_removal_of_an_account_does_not_deadlock_with(url, clock, other):
+    """The other one holds the first of its rows when the removal comes, for which the later one is stored first."""
+    if url[1] != "postgresql":
+        pytest.skip("SQLite lets one connection write at a time")
+    tables = {"memory_clearings_pending", "memory_clearings"}
+
+    async def work(made):
+        async def remove():
+            async with made.sf.begin() as session:
+                # Rows are then found in the order in which they are stored.
+                await session.execute(sa.text("SET LOCAL enable_indexscan = off"))
+                await session.execute(sa.text("SET LOCAL enable_bitmapscan = off"))
+                for table, statement in selection.statements(Gone("ann"), "postgresql"):
+                    if table in tables:
+                        await session.execute(statement)
+
+        await made.clearings.names("ann", "helper")
+        await made.clearings.record("ann")  # An update stores the row anew, after the agent's.
+        removals = []
+        async with made.sf.begin() as session:
+            for token in ("b", "a"):
+                session.add(memory_clearings.MemoryClearingPendingRow(token=token, user_id="ann", agent_name="helper", started_at=T1, renews=True))
+                await session.flush()
+        async with made.sf.begin() as session:
+            execute = session.execute
+
+            async def then_the_removal(*args, **kwargs):
+                found = await execute(*args, **kwargs)
+                if not removals:
+                    removals.append(asyncio.create_task(remove()))
+                    await _until_one_waits(made)
+                return found
+
+            session.execute = then_the_removal
+            if other == "a clearing of everything":
+                await memory_clearings.renew_in(session, "ann")
+            else:
+                await memory_clearings._confirm_abandoned(session, ["b", "a"])
+        await asyncio.wait_for(removals[0], 20)
+        assert [await made.count(table) for table in sorted(tables)] == [0, 0]
 
     run(url, work)
 

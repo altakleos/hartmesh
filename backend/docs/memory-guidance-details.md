@@ -252,9 +252,11 @@ raises the number, and so does deleting a custom agent, so that a change to mem0
 not bring anything back.
 
 Deleting an agent does the same with its own names once the deletion is recorded; whatever
-is left is in the log. Deleting an account asks for every name, those in use too, and asks
-again as long as one is left. `remove` is a blocking call of unknown length: it has its own
-four threads, so a service that hangs takes none from file work.
+is left is in the log. If nobody can say whether the agent is gone, it counts as deleted
+but nothing is removed. Deleting an account asks for every name, those in use too, at each
+look, also at the last one, for which the process keeps the names: their rows are gone by
+then. `remove` is a blocking call of unknown length: it has its own four threads, so a
+service that hangs takes none from file work, and emptying the default copy is file work.
 
 A persistent instance's memory has its epoch as the number. `reach.clear_instance` raises it
 and then removes every earlier name; what the owner is told is the same as for a person. A

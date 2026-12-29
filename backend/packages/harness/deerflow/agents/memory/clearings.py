@@ -257,21 +257,21 @@ async def change_recorded[T](
     error; if it cannot tell, the change counts. So does one whose process died or whose end
     could not be recorded, ten minutes after it began. Somebody who stops waiting stops no step.
 
-    With *renews* the memory gets a new name when the change counts; *afterwards* is called
-    once that is recorded and takes no part in the answer.
+    With *renews* the memory gets a new name when the change counts. *afterwards* is called
+    once that is recorded, if it is known that the change was made; it takes no part in the answer.
     """
 
-    async def counts(outcome: T | Exception) -> bool:
+    async def counts(outcome: T | Exception) -> bool | None:
         try:
             return await was_made(outcome)
         except Exception as error:  # noqa: BLE001 -- learning too little can be repaired, learning what was to go cannot
             logger.warning("Whether a memory was changed is not known (%s); it counts as cleared", type(error).__name__)
-            return True
+            return None
 
     async def finish(clearings: MemoryClearings, token: str, outcome: T | Exception) -> None:
         made = await counts(outcome)
         try:
-            await (clearings.confirm if made else clearings.withdraw)(token)
+            await (clearings.withdraw if made is False else clearings.confirm)(token)
         except Exception as error:  # noqa: BLE001 -- the change is made or refused, and that is the answer
             logger.warning("The end of a change of a memory could not be recorded (%s). It learns nothing for ten minutes, and then counts as cleared", type(error).__name__)
             return

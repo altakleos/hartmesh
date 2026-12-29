@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -18,6 +18,7 @@ from pathlib import Path
 from deerflow.agents.memory.manager import MemoryManager, MemoryName, MemoryNotRemoved, resolve_deermem_storage_path
 from deerflow.agents.memory.names import memory_text
 from deerflow.config.memory_config import get_memory_config
+from deerflow.utils.file_io import run_file_io
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +43,8 @@ def texts(names: Sequence[MemoryName]) -> str:
     return ", ".join(memory_text(name) for name in names)
 
 
-async def _within(seconds: float, work: Callable[[], None]) -> bool:
-    """Whether *work* was done in time, on a thread of the removals. Nobody who stops waiting stops it."""
-    asked = asyncio.get_running_loop().run_in_executor(_REMOVALS, work)
+async def _within(seconds: float, asked: asyncio.Future[None]) -> bool:
+    """Whether what was *asked* of a thread was done in time. Nobody who stops waiting stops it."""
     done, _ = await asyncio.wait({asked}, timeout=seconds)
     if not done:
         # Its error, if one comes, has nobody left to go to.
@@ -66,7 +66,7 @@ async def remove_from(manager: MemoryManager, names: Sequence[MemoryName], *, se
     logger.log(announced, "To be removed from the memory service: %s", texts(names))
     try:
         left, why = (), "it did not answer in time"
-        if not await _within(seconds, lambda: manager.remove(names)):
+        if not await _within(seconds, asyncio.get_running_loop().run_in_executor(_REMOVALS, manager.remove, names)):
             left = names
     except MemoryNotRemoved as error:
         left, why = error.names, "it refused"
@@ -115,7 +115,8 @@ async def empty_default_copy(user_id: str, agent_name: str | None = None, *, sec
     """
     agent = agent_name.lower() if agent_name else None
     try:
-        return await _within(seconds, lambda: _empty_default_copy(user_id, agent))
+        # File work, so it waits for no removal that hangs.
+        return await _within(seconds, asyncio.ensure_future(run_file_io(_empty_default_copy, user_id, agent)))
     except Exception as error:  # noqa: BLE001 -- the caller says that the clearing failed
         logger.warning("The default memory backend's copy of a cleared memory could not be emptied (%s)", type(error).__name__)
         return False

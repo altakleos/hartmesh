@@ -440,6 +440,20 @@ def test_a_deletion_that_is_refused_changes_nothing(office, kind):
 
 
 @both
+def test_if_nobody_can_say_whether_an_agent_is_gone_its_content_is_not_removed(office, kind):
+    async def body(made):
+        await made.new_agent("helper")
+        await made.say(TEA, "helper")
+        fails = OSError("disk")
+        with patch.object(made.agents, "delete", side_effect=fails), patch.object(made.agents, "owns", side_effect=fails), pytest.raises(HTTPException) as failed:
+            await made.delete_agent("helper")
+        assert failed.value.status_code == 500 and TEA in made.service.everything()
+        assert await made.seen("helper") == set(), "it counts as deleted"
+
+    office(body, kind)
+
+
+@both
 def test_a_memory_that_is_only_read_refuses_a_write(office, kind):
     from deerflow.agents.memory import reach
     from deerflow.agents.memory.manager import MemoryManagerError
