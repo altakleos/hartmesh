@@ -176,7 +176,17 @@ At each start of a run `agents/memory/copies.py` compares the note with the memo
   A synth's conversation has no copy then.
 - While the copy holds, no state is written and the prompt stays byte for byte the same,
   so the model's prompt cache goes on. What was learned since is never a reason.
-- A new copy is read through `InstanceMemory.admit`, in parts of 500 rows; ranking and
+- `to_choose` gives all items as one JSON value. SQLite's driver lets go of the interpreter
+  at every row it hands over, so beside a thread that computes each row waits milliseconds,
+  and twenty starts that each read thousands of rows wait seconds for each other. Keep a
+  read of a whole memory at the start of a run to one row (`_AllAsJson`).
+- A synth's memory of more than `LARGE` items is read before its admission, not in it
+  (`InstanceMemory.read_then_admit`): whoever starts beside it would wait at the locks for
+  the read. Up to there the read takes a few milliseconds, and a second transaction gains
+  nothing. The admission after the read refuses whoever was excluded meanwhile, and if the
+  epoch or the revision moved, it reads once more under the locks. Return nothing before
+  it, and let every change of an item move `revision` (`_changed`).
+- A new copy of a smaller one is read through `InstanceMemory.admit`; ranking and
   counting stay on the caller's thread. Items, epoch and note are of one transaction.
 - If the new choice has the same texts, the old message stays and only the note changes.
   Otherwise the text replaces the old one under its message ID, and

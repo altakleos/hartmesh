@@ -34,11 +34,13 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, false, func, insert, or_, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, exists, false, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Mapped, Session, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.sql.functions import FunctionElement
 
 from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
@@ -86,6 +88,8 @@ _NAMING_AT_ONCE = 200
 
 # How many characters one change cuts into words itself, some milliseconds of an event loop.
 CUT_AT_ONCE = 4000
+# With more items a memory is read for a conversation without the locks of a synth.
+LARGE = 1000
 # How many items get words in one transaction when they are made later.
 WORDS_AT_ONCE = 100
 
@@ -170,6 +174,8 @@ class Held(NamedTuple):
     among_all: bool = False
     # How many characters a change of many steps may still cut into words, in all of them together; ``None``: each step ``CUT_AT_ONCE``.
     cuts: list[int] | None = None
+    # What ``is_large`` says; only the binding of a synth's memory asks.
+    large: bool = False
 
     def for_many_steps(self) -> Held:
         return self._replace(cuts=[CUT_AT_ONCE])
@@ -450,19 +456,68 @@ def _avoid() -> ColumnElement[str]:
     return case((row.category == "correction", func.coalesce(row.data["sourceError"].as_string(), "")), else_="").label("avoid")
 
 
-def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False) -> Select:
-    """The items a run's choice is made from, in one statement: what the choice looks at and nothing else.
+def is_large(memory: Memory) -> ColumnElement[bool]:
+    """Whether it takes long to read all of this memory. For a statement that is asked anyway: a small memory costs none more."""
+    row = MemoryItemRow
+    return exists(select(row.n).where(where(memory)).offset(LARGE).limit(1).correlate(None))
 
-    Without those that have run out. ``avoid`` is what a correction says was wrong. With
-    *earlier* the old texts too, as JSON text. *among_all*: of all memories of this person
-    (``all_of``), each row with the agent's name at its end. For a caller on an event loop,
-    who streams it in parts.
+
+class _AllAsJson(FunctionElement):
+    """All rows as one JSON text, a list for each. ``None`` or ``[]`` without any.
+
+    SQLite's driver lets other threads run at every row it hands over. Beside one that
+    computes, each row then waits some milliseconds, and thousands of rows wait for seconds.
+    """
+
+    inherit_cache = True
+    type = Text()
+
+
+@compiles(_AllAsJson, "sqlite")
+def _all_as_json_sqlite(element: _AllAsJson, compiler: Any, **options: Any) -> str:
+    return f"json_group_array(json_array({compiler.process(element.clauses, **options)}))"
+
+
+@compiles(_AllAsJson, "postgresql")
+def _all_as_json_postgresql(element: _AllAsJson, compiler: Any, **options: Any) -> str:
+    return f"CAST(json_agg(json_build_array({compiler.process(element.clauses, **options)})) AS TEXT)"
+
+
+class ToChoose(NamedTuple):
+    """What the choice looks at of an item. The times are as the database writes them: ``clock.from_text``."""
+
+    id: str
+    text: str
+    category: str
+    confidence: float
+    used_at: str
+    by_hand: bool
+    made_at: str
+    words: str
+    cutter: str
+    # What a correction says was wrong.
+    avoid: str
+    agent_name: str
+    # The old texts, as JSON text; only where they were asked for.
+    earlier: str | None = None
+
+
+def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False) -> Select:
+    """The items a run's choice is made from, in one statement and one value, which ``listed`` reads.
+
+    Without those that have run out. With *earlier* the old texts too. *among_all*: of all
+    memories of this person (``all_of``).
     """
     row = MemoryItemRow
-    old = [cast(row.earlier, Text).label("earlier")] if earlier else []
+    old = [cast(row.earlier, Text)] if earlier else []
     this = all_of(memory) if among_all else where(memory)
-    fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), *old, row.agent_name)
-    return select(*fields).where(this, or_(row.expires_at.is_(None), row.expires_at > _now()))
+    fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), row.agent_name, *old)
+    return select(_AllAsJson(*fields)).where(this)
+
+
+def listed(found: str | None) -> list[ToChoose]:
+    """The items in the value of ``to_choose``. Not for an event loop: it takes some milliseconds."""
+    return [ToChoose(*fields) for fields in json.loads(found or "[]")]
 
 
 def _still_there(ids: Collection[str], now: datetime) -> ColumnElement[bool]:

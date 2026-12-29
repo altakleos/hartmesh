@@ -27,7 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Stored
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
@@ -615,9 +615,9 @@ class DatabaseMemoryStorage(ItemStorage):
     def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False) -> Stored:
         """The items a run's choice is made from: of all memories it reads, by one statement."""
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
-        cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.to_choose(memory, earlier=earlier, among_all=among_all)).all()))
-        others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {memory.agent_name})) if among_all else ()
-        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=lambda row: (row.agent_name, self._known_by(row)), others=others)
+        cleared, found = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all))))
+        key = (lambda row: (row.agent_name, self._known_by(row))) if among_all else None
+        return self._stored(memory.agent_name, found, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=key)
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
         """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.

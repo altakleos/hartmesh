@@ -17,13 +17,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Key, Stored, digest
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Item, Key, Stored, digest
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, stored_words
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
 from deerflow.agents.memory.manager import PersonMemoryName
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items, memory_learned
+from deerflow.persistence.clock import from_text
 from deerflow.persistence.memory_item_fields import EXPIRES_AT, HAND, IMPORT, REPLY, Origin, end_of_file_item, for_run, known_origin
 from deerflow.persistence.memory_items import Held, Memory, MemoryItemRow
 from deerflow.persistence.thread_meta.beginning import OLD, beginning_of
@@ -263,26 +264,28 @@ class ItemStorage(MemoryStorage):
     def _stored(
         self,
         name: str,
-        rows: Sequence[Any],
+        found: str | None,
         cleared: str,
         *,
         earlier: bool,
         agent_name: str | None = None,
         user_id: str | None = None,
         key: Callable[[Any], Key] | None = None,
-        others: tuple[str, ...] = (),
     ) -> Stored:
-        """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing.
+        """What ``memory_items.to_choose`` found as the choice takes it. *cleared* changes with every clearing.
 
-        *key* says in which memory a row is, and its id for this reader, where there are *others*.
+        *key* says in which memory a row is, and its id for this reader, where the run reads others too.
         """
+        rows = memory_items.listed(found)
         self._want_words(rows, agent_name, user_id)
-        by, items, key = cutter(), [], key or (lambda row: (name, row.id))
+        by, items = cutter(), []
         for row in rows:
-            _id, text, category, confidence, used_at, by_hand, made_at, words, cut_by, avoid, *_more = row
+            id_, text, category, confidence, used_at, by_hand, made_at, words, cut_by, avoid, *_more = row
+            memory, known_by = key(row) if key else (name, id_)
             # What has no words is cut here, once for all that compare them.
-            items.append(Item(*key(row), text, category, confidence, used_at, by_hand, made_at.date(), None, words if cut_by == by else stored_words(text), by, avoid))
-        old = {key(row): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
+            items.append(Item(memory, known_by, text, category, confidence, from_text(used_at), bool(by_hand), from_text(made_at).date(), None, words if cut_by == by else stored_words(text), by, avoid))
+        old = {key(row) if key else (name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
+        others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {name})) if key else ()
         return Stored(name, tuple(items), cleared, old, others)
 
     def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None) -> Sequence[Any]:
