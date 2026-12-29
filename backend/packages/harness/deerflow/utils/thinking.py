@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -187,6 +187,36 @@ def _without_item_id(block: Any) -> Any:
     if isinstance(extras := block.get("extras"), dict) and "item_id" in extras:
         block = {**block, "extras": {key: item for key, item in extras.items() if key != "item_id"}}
     return block
+
+
+def without_thinking_after(messages: Sequence[BaseMessage], place: int, *, shown: bool) -> list[AIMessage]:
+    """The answers behind *place* that change when the message there does, each without its thinking.
+
+    Every later answer of the same turn is marked too, also one that had no thinking of its
+    own: the ids of its calls and texts belong with the thinking that is gone. A tool loop
+    that is still open at the end keeps its thinking, since the services ask for it there.
+    """
+    persons = {index for index, message in enumerate(messages) if isinstance(message, HumanMessage) and not message.additional_kwargs.get("hide_from_ui")}
+    last = messages[-1] if messages else None
+    is_open = isinstance(last, ToolMessage) or isinstance(last, AIMessage) and bool(last.tool_calls)
+    end = max(persons, default=0) if is_open else len(messages)
+    changed: list[AIMessage] = []
+    gone = False
+    for index in range(place + 1, end):
+        message = messages[index]
+        if index in persons:
+            gone = False
+        if not isinstance(message, AIMessage):
+            continue
+        new = without_thinking(message, shown=shown)
+        if new is message and gone and not message.additional_kwargs.get(THINKING_GONE_KEY):
+            kwargs = {key: item for key, item in message.additional_kwargs.items() if key != _OPENAI_CALL_IDS}
+            content = [_without_item_id(block) for block in message.content] if isinstance(message.content, list) else message.content
+            new = message.model_copy(update={"content": content, "additional_kwargs": {**kwargs, THINKING_GONE_KEY: True}})
+        gone = gone or bool(new.additional_kwargs.get(THINKING_GONE_KEY))
+        if new is not message:
+            changed.append(new)
+    return changed
 
 
 # ── Showing ──────────────────────────────────────────────────────────────

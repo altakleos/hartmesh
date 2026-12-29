@@ -39,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 # How long a hand-over or a save waits for the record. Without an answer nothing is learned.
 _READ_SECONDS = 5.0
+# The same for the look at a conversation's copy: less than a run's start has for all it is given.
+_LOOK_SECONDS = 2.0
 # A record that could not be read is like one that is still being made: it is not known what counts.
 _NOT_KNOWN = Clearing(None, under_way=True)
 # With one of these a backend says that it stored nothing of an import, unless its ``nothing_stored`` is false.
@@ -131,6 +133,17 @@ async def read_clearing(user_id: str, agent_name: str | None, *, named: bool = F
         return await ask_engine_loop(ask, timeout=_READ_SECONDS)
     except Exception as error:  # noqa: BLE001 -- the run goes on; the next one hands over what is still there
         return unreadable(error)
+
+
+def clearing_for_copy(user_id: str, agent_name: str | None, *, named: bool) -> Clearing | MemoryState:
+    """What holds for the copy of a person's memory in a conversation. Raises if it cannot be found out. Called off the loop."""
+    ask = _ask(user_id, agent_name, named, False)
+    if ask is None:
+        raise RuntimeError("There is no record of clearings without a database")
+    state = run_on_engine_loop(ask, timeout=_LOOK_SECONDS)
+    if state is _NOT_KNOWN:
+        raise RuntimeError("The account was deleted")
+    return state
 
 
 def installation_takes_names() -> bool:

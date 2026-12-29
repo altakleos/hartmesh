@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import Said
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
@@ -46,7 +47,7 @@ from deerflow.agents.memory.item_storage import ItemStorage, accounts_of, import
 from deerflow.agents.memory.manager import MemoryManagerError, MemoryReader
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
-from deerflow.persistence import memory_items, memory_uses
+from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, read_now
 from deerflow.persistence.memory_item_fields import for_person, for_run
@@ -145,6 +146,14 @@ def require_account(session: Session, user_id: str, *, hold: bool = False) -> No
     asked = select(UserRow.released_at).where(UserRow.id == user_id)
     if session.scalar(asked.with_for_update(read=True) if hold else asked) is not None:
         raise MemoryOwnerGone("Nothing more is remembered of this person")
+
+
+def _cleared_mark(session: Session, user_id: str, agent_name: str | None) -> str:
+    """What changes when this memory is cleared. Read it before the items: one that comes between is then found by the next look."""
+    clearing = read_now(session, user_id, agent_name)
+    if clearing is None:
+        raise MemoryOwnerGone("Nothing more is remembered of this person")
+    return clearing.cleared_at.isoformat() if clearing.cleared_at else ""
 
 
 def _still_to_learn(session: Session, user_id: str, agent_name: str | None, messages: list[Any]) -> list[Any]:
@@ -341,7 +350,11 @@ class DatabaseMemoryStorage(ItemStorage):
                 "deletedFactIds": [str(key) for key in change_set.get("deletes") or []],
             }
 
-        return self._admitted(store, agent_name, user_id, write=True, accounts=accounts_of(imported, learned))
+        applied = self._admitted(store, agent_name, user_id, write=True, accounts=accounts_of(imported, learned))
+        if imported and change_set.get("upserts"):
+            # Too many texts to cut them all in the change.
+            self._store_words(agent_name, user_id)
+        return applied
 
     @_of_somebody
     def save(self, memory_data: dict[str, Any], agent_name: str | None = None, *, user_id: str, expected_revision: int | None = None) -> bool:
@@ -436,6 +449,29 @@ class DatabaseMemoryStorage(ItemStorage):
                 session.execute(delete(mark).where(*of_memory, mark.thread_id.in_(oldest)).execution_options(synchronize_session=False))
 
         self._people.write(user_id, store)
+
+    # --- a conversation's copy --------------------------------------------------------------
+
+    def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False) -> Stored:
+        """The items a run's choice is made from."""
+        memory = _memory(user_id, agent_name)
+        cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.to_choose(memory, earlier=earlier)).all()))
+        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id)
+
+    def _store_words(self, agent_name: str | None, user_id: str) -> None:
+        pool = self._people.pool
+        memory_words.store_behind(pool, _memory(user_id, agent_name), lambda work, *, write: pool.write(work) if write else pool.read(work))
+
+    def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[Any]]:
+        """The mark of the last clearing, and those of *ids* that are still there and have not run out."""
+        memory, now = _memory(user_id, agent_name), datetime.now(UTC)
+        return self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.still_there(memory, ids, now=now)).all() if ids else []))
+
+    def note_given(self, used: Mapping[str, datetime], *, agent_name: str | None = None, user_id: str) -> None:
+        """Count that a run was given items, each with the time of its last use. Within a day that says nothing new."""
+        memory, now, pool = _memory(user_id, agent_name), datetime.now(UTC), self._people.pool
+        if ids := frozenset(id_ for id_, used_at in used.items() if used_at < now - memory_items.USED_AGAIN_AFTER):
+            memory_uses.NOTES.put(lambda: pool.write(lambda session: memory_items.count_use(session, memory, ids, at=now), seconds=_USE_SECONDS))
 
     # --- use -----------------------------------------------------------------------------
 

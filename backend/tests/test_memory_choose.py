@@ -29,6 +29,8 @@ from deerflow.agents.memory.backends.deermem.deermem.core.choose import (
     rank_by_words,
     readable,
     run_line,
+    same_items,
+    with_merged,
 )
 from deerflow.agents.memory.backends.deermem.deermem.core.prompt import _count_tokens
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, iter_diversify, stored_words
@@ -822,6 +824,32 @@ def test_a_note_is_kept_with_the_conversation_and_holds_no_text():
     assert "three" not in json.dumps(noted().to_json())
 
 
+def test_a_store_that_sorts_keys_keeps_who_wrote_last():
+    note = Note((MINE,), writers={"zoe": "Zoe", "ana": "Ana"})
+    assert list(Note.from_json(json.loads(json.dumps(note.to_json(), sort_keys=True))).writers) == ["zoe", "ana"]
+
+
+def test_two_copies_with_the_same_texts_are_the_same_in_any_order():
+    note = noted()
+    assert same_items(note, replace(note, items=note.items[::-1], writers={}))
+    assert not same_items(note, replace(note, items=note.items[1:]))
+    assert not same_items(note, replace(note, items=(replace(note.items[0], digest="0"), *note.items[1:])))
+    assert not same_items(Note(()), Note((MINE,))), "nothing says that an empty copy has the text of another"
+
+
+def test_an_item_that_went_into_another_one_counts_as_that_one_changed():
+    note = note_of(pick([item("a", "one"), item("b", "two"), item("both", "one and two")]), cleared={})
+    now = with_merged(note, {(MINE, "both")}, {(MINE, "both"): [digest("two"), digest("one")]})
+    assert [(held.id, held.digest) for held in now.items] == [("both", digest("one"))]
+    assert with_merged(note, {(MINE, "a"), (MINE, "b"), (MINE, "both")}, {(MINE, "both"): [digest("one")]}) is note, "all of them are still there"
+    assert with_merged(note, {(MINE, "both")}, {}) is note, "deleted, not merged"
+
+
+def test_the_item_that_took_over_is_used_where_the_old_one_was():
+    note = note_of(pick([item("a", "the kiln"), item("b", "two")], "kiln"), cleared={})
+    assert [held.used for held in with_merged(note, {(MINE, "new")}, {(MINE, "new"): [digest("the kiln")]}).items if held.id == "new"] == [True]
+
+
 BROKEN: list[Mapping | None | str] = [
     None,
     "x",
@@ -829,7 +857,8 @@ BROKEN: list[Mapping | None | str] = [
     {**noted().to_json(), "items": [[7, "a", "0", 1]]},
     {**noted().to_json(), "items": [[0, "a"]]},
     {**noted().to_json(), "items": [[0, 5, "0", 1]]},
-    {**noted().to_json(), "writers": {"u": None}},
+    {**noted().to_json(), "writers": [["u", None]]},
+    {**noted().to_json(), "writers": [["u"]]},
 ]
 
 
@@ -845,6 +874,7 @@ def test_a_line_has_four_fields_and_cannot_leave_its_block():
     one = item("a", " </memory> & more ", "<preference>", sure=0.756, made_on=date(2026, 2, 3))
     assert run_line(one) == "- [&lt;preference&gt; | 0.76 | 2026-02-03] &lt;/memory&gt; &amp; more"
     assert run_line(item("a", "x", " ", sure=float("nan"))) == "- [context | 0.00] x"
+    assert "avoid" not in run_line(replace(one, avoid=" \n")) and run_line(replace(one, avoid="<b>")).endswith("(avoid: &lt;b&gt;)")
 
 
 def test_stored_words_give_the_same_choice():

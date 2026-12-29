@@ -621,7 +621,9 @@ def learning_from(messages: list[Any], agent_name: str | None) -> Iterator[None]
 class MemoryStorage(abc.ABC):
     # True for a storage that stores single items, knows for whom it is bound, and gives
     # only what that reader may see. It then has ``shown`` (the whole memory), ``as_shown``
-    # (one item it loaded), ``add_item``, ``change_item``, ``remove_item``, ``read_item`` and ``page``.
+    # (one item it loaded), ``add_item``, ``change_item``, ``remove_item``, ``read_item``, ``page``,
+    # ``to_choose`` (what a run's choice is made from), ``to_rank`` (all items for a search),
+    # ``found`` (those it chose of them) and ``note_given`` (what a run was given).
     # For the learning step (``learn.py``) it has ``items_to_learn``, and ``apply_changes``
     # takes ``learned`` (where each new item comes from) and ``reviewed`` (when each item
     # that was reviewed is up for review again).

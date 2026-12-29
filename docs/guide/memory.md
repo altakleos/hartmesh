@@ -48,6 +48,12 @@ learned; the log says "Nothing of this conversation is handed to memory", and a 
 run of it learns what is still there, not what a compaction removed meanwhile. All
 Gateway processes should share the same clock.
 
+A chat is given the memory once and keeps that text. After a clearing, the next message in
+an open chat replaces it, and what the model thought until then is no longer sent to it.
+You can still read that thinking in your own chats. If the record of clearings cannot be
+read, the chat goes on without the memory until it can. What the assistant already wrote
+in its answers stays in the chat. Without a database an open chat keeps the text it has.
+
 An import counts as clearing for the memory it replaces, and so does deleting a custom
 agent: a new agent of that name learns nothing from the old one's chats. An import
 without an agent also replaces the summaries all agents share, so no earlier message
@@ -213,6 +219,14 @@ A full synth's memory makes room for a fact that is added by its owner or a tool
 never by dropping one that the owner typed. When only such facts are left, nothing is
 added: the page's answer has `fact_id: null`, and the tool returns an error.
 
+An open conversation with a synth follows its memory. When a fact it was given is
+corrected, deleted or has run out, or the memory is cleared or imported, the next message
+there brings the present text, whoever sends it. Facts learned since do not change an open
+conversation; a new one gets them. When a memory is too large for the prompt, a conversation
+is given the guaranteed categories, what fits the message, facts that name the people who
+write there, and then what was used last. A fact of a guaranteed category, such as a
+correction, and one that fits the message count as used when they are given, once a day.
+
 Automatic extraction skips exact duplicates at apply time.
 Legacy memory files are normalized when read or imported, including recoverable fact metadata, so older local data remains usable as the schema evolves. Frontend and backend normalization use confidence `0.5` when missing or invalid, default blank sources to `unknown`, and trim fact content. A stored confidence that cannot become a finite float, such as an unbounded JSON integer in a hand-edited file, also falls back to `0.5` instead of failing a memory read, import, prompt build or relevance ranking.
 
@@ -233,6 +247,8 @@ A failed replacement in the derived FTS5 index leaves the previous entry in plac
 FTS5 search selects the highest combined BM25, time-decay, and confidence scores across all matching facts before applying the requested result count. Requesting fewer results preserves the same ranking.
 
 Set `memory.backend_config.retrieval_relevance_enabled: true` to opt into deterministic relevance/confidence ranking and query-aware injection. This **bypasses `retrieval_adapter` for search**, including the default FTS5/BM25 and custom adapters; indexing remains configured. `retrieval_relevance_weight` controls the blend and `retrieval_diversity_weight` enables near-duplicate penalties (default 0). Scoring uses at most the first 4096 characters and 128 tokens per query/fact. Search diversifies only up to `top_k`; injection diversifies guaranteed and regular facts independently until their token budgets are reached. Leave the feature disabled to retain the existing retrieval and injection behavior.
+
+A synth's memory is in the database and has no index. A search there always compares words, with or without this setting and without a limit of characters or tokens: the facts that hold most of what was asked come first, then the more certain ones, and accents make no difference. The setting adds the blend and the penalty.
 
 Lexical relevance measures IDF-weighted coverage of distinct query terms, so
 repeated partial matches cannot tie a complete match merely by saturating the

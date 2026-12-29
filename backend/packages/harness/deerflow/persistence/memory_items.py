@@ -32,10 +32,11 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, cast, delete, false, func, insert, or_, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, false, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.orm.attributes import flag_modified
 
 from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
@@ -62,6 +63,11 @@ _BY_ID = 500
 # How many items ``take_out_person`` looks at in one transaction.
 _NAMING_AT_ONCE = 200
 
+# How many characters one change cuts into words itself, some milliseconds of an event loop.
+CUT_AT_ONCE = 4000
+# How many items get words in one transaction when they are made later.
+WORDS_AT_ONCE = 100
+
 # What became of one item: stored; its text was there already; it went into another with the
 # same text; removed; held against whoever wanted to change it; no room for it.
 STORED, THERE, MERGED, REMOVED, REFUSED, FULL = "stored", "there", "merged", "removed", "refused", "full"
@@ -83,7 +89,8 @@ class MemoryItemRow(Base):
     agent_name: Mapped[str] = mapped_column(String(255))
     id: Mapped[str] = mapped_column(String(MAX_ID_CHARS))
     text: Mapped[str] = mapped_column(Text)
-    # The different words of the text, and what cut them; '' as long as nothing has.
+    # The different words of the text, as private as it is, and what cut them (``relevance.cutter``); '' as long as nothing has.
+    # Whoever changes a text writes both or empties them (``_with_words``).
     words: Mapped[str] = mapped_column(Text, default="", server_default="")
     cutter: Mapped[str] = mapped_column(String(16), default="", server_default="")
     # ``same_text``: equal for texts that count as one.
@@ -322,6 +329,44 @@ def items_of(rows: Sequence[Any], *, whole: bool = False) -> list[dict[str, Any]
     return [_item(row, json.loads(row.data)) for row in rows]
 
 
+def _avoid() -> ColumnElement[str]:
+    """What a correction says was wrong, or an empty text."""
+    row = MemoryItemRow
+    return case((row.category == "correction", func.coalesce(row.data["sourceError"].as_string(), "")), else_="").label("avoid")
+
+
+def to_choose(memory: Memory, *, earlier: bool = False) -> Select:
+    """The items a run's choice is made from, in one statement: what the choice looks at and nothing else.
+
+    Without those that have run out. ``avoid`` is what a correction says was wrong. With
+    *earlier* the old texts too, as JSON text. For a caller on an event loop, who streams
+    it in parts.
+    """
+    row = MemoryItemRow
+    old = [cast(row.earlier, Text).label("earlier")] if earlier else []
+    return select(row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), *old).where(where(memory), or_(row.expires_at.is_(None), row.expires_at > _now()))
+
+
+def _still_there(memory: Memory, ids: Collection[str], now: datetime) -> ColumnElement[bool]:
+    row = MemoryItemRow
+    return and_(where(memory), row.id.in_(ids), or_(row.expires_at.is_(None), row.expires_at > now))
+
+
+def still_there(memory: Memory, ids: Collection[str], *, now: datetime) -> Select:
+    """Those of *ids* that this memory still has and that have not run out."""
+    row = MemoryItemRow
+    return select(row.id, row.text, row.used_at, _avoid()).where(_still_there(memory, ids, now))
+
+
+def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Select:
+    """The epoch of a synth's memory and those of *ids* that it still has and that have not run out, in one statement.
+
+    A row without an ``id`` says that none of them is left; no row at all, that the memory is gone.
+    """
+    row, there = MemoryItemRow, _still_there(of_bot(instance_id), ids, now)
+    return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at, _avoid()).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
+
+
 def count_items(session: Session, memory: Memory) -> int:
     return session.scalar(select(func.count()).select_from(MemoryItemRow).where(where(memory)))
 
@@ -381,8 +426,6 @@ def _columns(item: dict[str, Any], at: datetime, host: Mapping[str, Any]) -> dic
     return {
         "id": item["id"],
         "text": item["content"],
-        "words": "",
-        "cutter": "",
         "same": same_text(item["content"]),
         "category": item["category"],
         "confidence": item["confidence"],
@@ -394,6 +437,43 @@ def _columns(item: dict[str, Any], at: datetime, host: Mapping[str, Any]) -> dic
         "earlier": earlier,
         "data": {**{key: value for key, value in item.items() if key not in ("id", "content", "category", "confidence", "revision", BY_HAND)}, **{key: host[key] for key in ("origin", "origins") if host.get(key)}},
     }
+
+
+def _with_words(rows: Iterable[dict[str, Any]]) -> None:
+    """Put the words of its text into each of these rows, all of which get a new text. Every write of a text calls this.
+
+    It may run on an event loop, so one call cuts ``CUT_AT_ONCE`` characters and loads no
+    dictionary. The rows beyond that are stored without words, never with those of the
+    text before; ``memory_words.py`` makes them later.
+    """
+    from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cuts_at_once, cutter, stored_words
+
+    left, by = CUT_AT_ONCE if cuts_at_once() else -1, cutter()
+    for row in rows:
+        now = len(row["text"]) <= left
+        left -= len(row["text"]) if now else 0
+        row["words"], row["cutter"] = (stored_words(row["text"]), by) if now else ("", "")
+
+
+def without_words(memory: Memory, cutter: str, *, after: int = 0) -> Select:
+    """The next items of this memory behind the row *after* that have no words of this cutter: ``n`` and the text."""
+    row = MemoryItemRow
+    return select(row.n, row.text).where(where(memory), row.cutter != cutter, row.n > after).order_by(row.n).limit(WORDS_AT_ONCE)
+
+
+def store_words(session: Session, made: Mapping[int, tuple[str, str]], cutter: str) -> int:
+    """Store words that were made later, in a transaction of its own: ``n`` to the text they are of and the words. How many it stored.
+
+    Only where the row still has that text. Like ``count_use`` it passes over a row that
+    somebody is writing, and changes no revision.
+    """
+    _hold_writer(session)
+    row = MemoryItemRow
+    there = session.execute(select(row.n, row.text).where(row.n.in_(made)).order_by(row.n).with_for_update(skip_locked=True)).all()
+    changed = [{"n": n, "words": made[n][1], "cutter": cutter} for n, content in there if content == made[n][0]]
+    if changed:
+        session.execute(update(row), changed)
+    return len(changed)
 
 
 def _split(whole: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -484,7 +564,7 @@ def apply_changes(
             raise MemoryFactRevisionConflict("A fact to delete has changed")
     revisions, at = changes.get("upsertRevisions") or {}, _now()
     as_imported = {} if imported is None else {"origin": _told(imported, held), "heldSince": imported.at}
-    stored, new, other = [], [], []
+    stored, new, other, new_text = [], [], [], []
     for key, item in incoming.items():
         n, whole = there.get(key, (None, None))
         existing, host = _split(whole) if whole else (None, {})
@@ -510,8 +590,12 @@ def apply_changes(
             host = _from_there(origin, held, learned=True)
         if existing is None:
             new.append({**held.memory._asdict(), **_columns(item, at, host)})
+            new_text.append(new[-1])
         elif item != existing or not as_before:
             other.append({"n": n, **_columns(item, at, host)})
+            if item["content"] != existing["content"]:
+                new_text.append(other[-1])
+    _with_words(new_text)
 
     if going:
         session.execute(delete(MemoryItemRow).where(MemoryItemRow.n.in_([there[key][0] for key in going])).execution_options(synchronize_session=False))
@@ -626,11 +710,16 @@ def _store_one(session: Session, held: Held, row: MemoryItemRow | None, item: di
     if anew:
         item["createdAt"] = item["updatedAt"]
     columns = _columns(item, at, host)
+    if row is None or row.text != columns["text"]:
+        _with_words([columns])
     if row is None:
         session.add(MemoryItemRow(**held.memory._asdict(), **columns))
     else:
         for name, value in columns.items():
             setattr(row, name, value)
+        for name in ("words", "cutter") if "words" in columns else ():
+            # Also when they are what this session read: ``store_words`` may have stored those of the old text since.
+            flag_modified(row, name)
         if anew:
             row.review_at = None
     session.flush()

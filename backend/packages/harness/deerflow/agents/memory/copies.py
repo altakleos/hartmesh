@@ -1,0 +1,192 @@
+"""A conversation's copy of the memory, and whether it still says what the memory says.
+
+A conversation is given the memory once, as a message that stays in it. Beside it the
+host keeps a note of what is in that message, by hashes. At each start of a run
+``ConversationCopy.holds`` compares the note with the memory, by one small statement:
+
+- a synth's memory in rows: each item in the copy by its text, the memory's epoch, and
+  whether somebody new writes here. The same for one in a service, by its epoch alone;
+- a person's memory in rows: each item in the copy, and whether the memory was cleared;
+- a person's memory anywhere else: only whether it was cleared.
+
+If it no longer holds, ``read`` gives the text for a new copy. What was learned since is
+no reason to make one. The message itself is the middleware's
+(``middlewares/dynamic_context_middleware.py``), and which items are given is said by
+``backends/deermem/deermem/core/choose.py``.
+
+Everything here is called off the event loop.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from langchain_core.messages import BaseMessage, HumanMessage
+
+from deerflow.agent_instances.conversations import AgentExecution
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import Note, out_of_date, same_items
+from deerflow.agents.memory.clearings import clearing_for_copy, installation_takes_names
+from deerflow.agents.memory.manager import MemoryManager, current_memory_execution
+from deerflow.config.memory_config import MemoryConfig
+from deerflow.persistence.engine import open_session_factory
+from deerflow.persistence.memory_clearings import MemoryState, memory_name
+from deerflow.utils.messages import SENDER_ID_KEY, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_NAME_KEY
+
+# A clearing is recorded before the memory is emptied. A copy read so soon after it is
+# looked at again with the next run, because it can still hold what goes.
+_SETTLED_AFTER = timedelta(minutes=2)
+# Before the name of a memory whose items are not in rows. Once they are, it has another name, and the copy is made anew.
+_WHOLE = "~"
+
+
+def _writers(messages: Iterable[BaseMessage]) -> dict[str, str]:
+    """Id and name of everybody who has written, who wrote last at the end."""
+    found: dict[str, str] = {}
+    for message in messages:
+        if not isinstance(message, HumanMessage) or message.additional_kwargs.get(SENDER_KIND_KEY, SENDER_KIND_PERSON) != SENDER_KIND_PERSON:
+            continue
+        sender, name = message.additional_kwargs.get(SENDER_ID_KEY), message.additional_kwargs.get(SENDER_NAME_KEY)
+        if isinstance(sender, str) and sender and isinstance(name, str) and name.strip():
+            found.pop(sender, None)
+            found[sender] = name
+    return found
+
+
+@dataclass
+class ConversationCopy:
+    """One conversation's copy at one start of a run. *noted* is the note it has, *held* whether it has a text.
+
+    *in_rows*: a person's memory whose items are in the database.
+    """
+
+    execution: AgentExecution | None
+    user_id: str
+    agent_name: str | None
+    tool_mode: bool
+    noted: Any
+    held: bool
+    writers: Mapping[str, str] = field(default_factory=dict)
+    in_rows: bool = False
+    #: The note for the conversation, once there is a new one.
+    note: dict[str, Any] | None = None
+    #: The text in the conversation can stay as it is, although it was read again.
+    same: bool = False
+    #: A read was begun and did not end.
+    unread: bool = False
+    _marks: dict[str, str] = field(default_factory=dict)
+
+    # ── A synth's memory ─────────────────────────────────────────────────
+
+    def _look_at_synth(self, old: Note | None) -> tuple[str, ...]:
+        from deerflow.agent_instances.memory import instance_memory_service
+
+        named = installation_takes_names()
+        if self.tool_mode and not named:
+            # The run looks for the items itself, so its copy is made from no memory.
+            return out_of_date(old, {}, memories=(), writers=(), cleared={})
+        service, memory = instance_memory_service(self.execution.authority.instances), self.execution.instance.id
+        name = _WHOLE + memory if named else memory
+        ids = [held.id for held in old.items if held.memory == name] if old and not named else []
+        epoch, rows = service.look_at_copy(self.execution, ids)
+        reasons = out_of_date(
+            old,
+            {(name, row.id): row.text for row in rows},
+            memories=(name,),
+            writers=() if named else self.writers,
+            cleared={name: str(epoch)},
+            avoid={(name, row.id): row.avoid for row in rows if row.avoid},
+        )
+        if not reasons and rows:
+            used = {held.id for held in old.items if held.used}
+            service.note_given(self.execution, {row.id: row.used_at for row in rows if row.id in used})
+        return reasons
+
+    # ── A person's memory ────────────────────────────────────────────────
+
+    def _look_at_persons_rows(self, old: Note | None) -> tuple[str, ...]:
+        if self.tool_mode:
+            return out_of_date(old, {}, memories=(), writers=(), cleared={})
+        from deerflow.agents.memory import reach
+
+        name, scope = memory_name(self.agent_name), {"agent_name": self.agent_name, "user_id": self.user_id}
+        manager = reach.for_run_sync(**scope)
+        cleared, rows = manager.look_at_copy([held.id for held in old.items if held.memory == name] if old else [], **scope)
+        reasons = out_of_date(old, {(name, row.id): row.text for row in rows}, memories=(name,), writers=(), cleared={name: cleared}, avoid={(name, row.id): row.avoid for row in rows if row.avoid})
+        if not reasons:
+            used = {held.id for held in old.items if held.used}
+            manager.note_given({row.id: row.used_at for row in rows if row.id in used}, **scope)
+        return reasons
+
+    def _look_at_person(self) -> bool:
+        """Read into ``_marks`` what a clearing changes; whether there has been one."""
+        state = clearing_for_copy(self.user_id, self.agent_name, named=installation_takes_names())
+        numbers = [f"{name.agent_name or ''}={name.number}" for name in state.read if name.number] if isinstance(state, MemoryState) else []
+        cleared_at = state.cleared_at
+        name = _WHOLE + memory_name(self.agent_name)
+        mark = " ".join([cleared_at.isoformat() if cleared_at else "", *numbers])
+        unsettled = state.under_way or cleared_at is not None and cleared_at > datetime.now(UTC) - _SETTLED_AFTER
+        # No note says "unsettled", so a copy with that mark never holds.
+        self._marks = {name: "unsettled" if unsettled else mark}
+        return unsettled or bool(mark)
+
+    def _note_of_whole(self) -> Note:
+        return Note(tuple(self._marks), cleared={name: mark for name, mark in self._marks.items() if mark != "unsettled"})
+
+    # ── For the conversation ─────────────────────────────────────────────
+
+    def holds(self) -> bool:
+        """Whether the copy still says what the memory says. Raises if that cannot be found out."""
+        old = Note.from_json(self.noted)
+        if self.execution is not None:
+            reasons = self._look_at_synth(old)
+        elif self.in_rows:
+            reasons = self._look_at_persons_rows(old)
+        else:
+            was_cleared = self._look_at_person()
+            if old is None and not was_cleared:
+                # From before there were notes, and nothing has gone since.
+                self.note = self._note_of_whole().to_json()
+                return True
+            reasons = out_of_date(old, {}, memories=tuple(self._marks), writers=(), cleared=self._marks)
+        return not reasons and (self.held or not old.items)
+
+    def before_reading(self) -> None:
+        """Read first when a person's memory was cleared: a clearing while the text is read is then found by the next look.
+
+        One in rows is read together with that.
+        """
+        self.unread = True
+        if self.execution is None and not self.in_rows:
+            self._look_at_person()
+
+    def read(self, manager: MemoryManager, query: str | None) -> str:
+        """The text for the conversation. Sets ``note``, and ``same`` if it holds what the present copy holds."""
+        old = Note.from_json(self.noted)
+        text, note = manager.context_with_note(self.user_id, agent_name=self.agent_name, query=query, writers=self.writers, note=self.noted if old else None)
+        if note is None:
+            if self.execution is not None:
+                # The epoch it was bound with, which is never later than the one the text was read with.
+                self._marks = {_WHOLE + self.execution.instance.id: str(manager.scope.epoch)}
+            # Some of these backends answer a failed read with nothing. Where there was a text, the next
+            # run asks again, until there is one.
+            nothing = not text and (self.held or old is not None and old.missing)
+            note = replace(self._note_of_whole(), missing=nothing).to_json()
+        self.note, self.unread = note, False
+        self.same = self.held and old is not None and not old.missing and same_items(old, Note.from_json(note))
+        return text
+
+
+def copy_of_run(messages: Iterable[BaseMessage], config: MemoryConfig, *, user_id: str, agent_name: str | None, noted: Any, held: bool) -> ConversationCopy | None:
+    """The copy to look at when a run starts, or ``None`` without a database, where nothing says what has changed."""
+    execution = current_memory_execution()
+    if execution is None:
+        if open_session_factory() is None:
+            return None
+        from deerflow.agents.memory.database_storage import storage_hook
+
+        return ConversationCopy(None, user_id, agent_name, config.mode == "tool", noted, held, in_rows=bool(storage_hook(config)))
+    agent_name = execution.definition.config["name"].lower()
+    return ConversationCopy(execution, execution.requester.subject_id, agent_name, config.mode == "tool", noted, held, _writers(messages))

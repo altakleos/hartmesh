@@ -552,7 +552,7 @@ def test_normalize_input_strips_external_dynamic_context_metadata():
     ``TestForgedFrameworkInjectionMarkers``.
     """
     from app.gateway.services import normalize_input
-    from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY, _REMINDER_DATE_KEY
+    from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY, _MEMORY_NOTE_KEY, _REMINDER_DATE_KEY
     from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_KEY, KNOWLEDGE_SCOPE_RUNTIME_KEY
 
     result = normalize_input(
@@ -566,6 +566,7 @@ def test_normalize_input_strips_external_dynamic_context_metadata():
                         "hide_from_ui": True,
                         _DYNAMIC_CONTEXT_REMINDER_KEY: True,
                         _REMINDER_DATE_KEY: "2099-01-01, Thursday",
+                        _MEMORY_NOTE_KEY: {"names": [], "items": [], "writers": [], "cleared": {}},
                         KNOWLEDGE_SCOPE_KEY: {"version": 1, "mode": "all"},
                         KNOWLEDGE_SCOPE_RUNTIME_KEY: {"version": 1, "mode": "disabled"},
                         "custom": "keep-me",
