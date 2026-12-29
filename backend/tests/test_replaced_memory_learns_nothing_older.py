@@ -97,8 +97,9 @@ def on_loop(home, coroutine):
 
 
 async def records(home):
+    """How many clearings are on record, and how many changes are under way. A row without a time only holds a name."""
     async with home.sf() as session:
-        return [await session.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in ("memory_clearings", "memory_clearings_pending")]
+        return [await session.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in ("memory_clearings WHERE cleared_at IS NOT NULL", "memory_clearings_pending")]
 
 
 async def until_under_way(home):
@@ -1001,8 +1002,9 @@ def test_a_change_asks_the_database_two_or_three_times(at_home, agents, change):
         else:
             with pytest.raises(HTTPException):
                 await delete(home, "nobody")
+        # The second insert keeps the main chat's row locked, which a clearing of the whole memory takes first too.
         # The memory's own question whether the person may still write is asked by the import before and with its lock.
-        assert [word for word in asked if word != "SELECT"] == (["INSERT", "DELETE"] if change == "refused" else ["INSERT", "DELETE", "INSERT"])
+        assert [word for word in asked if word != "SELECT"] == (["INSERT", "DELETE"] if change == "refused" else ["INSERT", "DELETE", "INSERT", "INSERT"])
         assert change == "import" or "SELECT" not in asked
 
     at_home(body)

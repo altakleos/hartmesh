@@ -19,10 +19,10 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 from deerflow.agent_instances.contract import AgentDenied, NotOwner, Ownerless
-from deerflow.agent_instances.memory import instance_memory_backend, instance_memory_service
+from deerflow.agent_instances.memory import instance_memory_service
 from deerflow.agent_instances.owner_gate import require_owner
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.agents.memory import manager as host_memory
+from deerflow.agents.memory import reach
 from deerflow.agents.memory.backends.deermem.deer_mem import _resolve_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import validate_agent_name
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
@@ -77,7 +77,7 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
 
         def ask():
             # Never the backend of a run this may be called in.
-            backend = host_memory._get_host_memory_manager() if base is None else base
+            backend = reach.installation() if base is None else base
             return backend.search_memories(query, names, top_k, category=category, instance_readers=readers)
 
         # From here on a cancelled caller leaves at once. A search still waiting for its
@@ -123,7 +123,7 @@ async def _admitted(agents, actor, names):
     if not refusals:
         for instance_id in owned:
             storage = await look(instance_memory_service(agents).bind(actor=actor, instance_id=instance_id))
-            readers[instance_id] = partial(_read, base, storage, actor)
+            readers[instance_id] = partial(_read, base, storage)
     if refusals:
         raise refusals[0]
     if failures:
@@ -143,7 +143,7 @@ def _is_own(name, actor) -> bool:
 
 
 def _instance_backend():
-    base = instance_memory_backend(host_memory._get_host_memory_manager) if get_agents_api_config().enabled else None
+    base = reach.instance_backend() if get_agents_api_config().enabled else None
     if base is None:
         raise AgentDenied("Instances have no memory under these settings")
     return base
@@ -156,5 +156,6 @@ async def _owns(agents, actor, instance_id) -> bool:
     return True
 
 
-def _read(base, storage, actor):
-    return base.with_storage(storage).get_memory(agent_name=storage.scope.agent_name, user_id=actor.subject_id)
+def _read(base, storage):
+    manager, scope = reach.bound(base, storage)
+    return manager.get_memory(**scope)

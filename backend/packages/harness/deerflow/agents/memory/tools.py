@@ -9,7 +9,7 @@ sets ``requires_passive_writes_in_tool_mode`` retains conversation writes while
 the tools provide query-aware recall.
 
 Backend-agnostic: every tool goes through the ``MemoryManager`` ABC
-(:func:`get_memory_manager`) -- ``search``/``get_memory`` are tier-2 methods;
+(:func:`~deerflow.agents.memory.reach.for_run_sync`) -- ``search``/``get_memory`` are tier-2 methods;
 ``create_fact``/``update_fact``/``delete_fact`` are tier-3 hooks with a default
 ``raise NotImplementedError`` (unsupported -> the tool catches it and returns a
 JSON ``error`` instead of crashing). So tool mode works for any backend that
@@ -21,7 +21,8 @@ import logging
 
 from langchain.tools import tool
 
-from deerflow.agents.memory.manager import MemoryReadError, get_memory_manager
+from deerflow.agents.memory import reach
+from deerflow.agents.memory.manager import MemoryReadError
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
 
@@ -48,12 +49,6 @@ def _resolve_scope(runtime: Runtime | None = None) -> tuple[str | None, str]:
     if isinstance(context, dict) and context.get("agent_name"):
         agent_name = str(context["agent_name"])
     return agent_name, resolve_runtime_user_id(runtime)
-
-
-def _manager(runtime):
-    from deerflow.agent_instances.memory import runtime_memory_manager
-
-    return runtime_memory_manager(runtime, get_memory_manager)
 
 
 def _memory_content_key(content: str) -> str:
@@ -85,7 +80,7 @@ def memory_search_tool(
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        results = _manager(runtime).search(
+        results = reach.for_run_sync(runtime).search(
             query,
             top_k=limit,
             user_id=user_id,
@@ -114,8 +109,8 @@ def memory_get_tool(runtime: Runtime, fact_id: str) -> str:
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = get_memory_manager()
-        if agent_name is not None and getattr(manager, "supports_agent_scoped_management", False) is not True:
+        manager = reach.for_run_sync(runtime)
+        if agent_name is not None and not reach.manages_one_agent(manager):
             return json.dumps({"error": f"memory backend {type(manager).__name__} does not support agent-scoped memory reads"})
         try:
             memory = manager.get_memory(user_id=user_id, agent_name=agent_name)
@@ -164,7 +159,7 @@ def memory_add_tool(
         if not normalized_content:
             return json.dumps({"error": "empty content"})
         content_key = _memory_content_key(normalized_content)
-        manager = _manager(runtime)
+        manager = reach.for_run_sync(runtime, write=True)
         existing_facts = manager.get_memory(agent_name=agent_name, user_id=user_id).get("facts", [])
         # Fast-path duplicate rejection to spare a write attempt in the common
         # case. The authoritative check lives in the backend's create critical
@@ -234,7 +229,7 @@ def memory_update_tool(
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = _manager(runtime)
+        manager = reach.for_run_sync(runtime, write=True)
         try:
             manager.update_fact(
                 fact_id,
@@ -272,7 +267,7 @@ def memory_delete_tool(runtime: Runtime, fact_id: str) -> str:
     """
     agent_name, user_id = _resolve_scope(runtime)
     try:
-        manager = _manager(runtime)
+        manager = reach.for_run_sync(runtime, write=True)
         try:
             manager.delete_fact(fact_id, agent_name=agent_name, user_id=user_id)
         except NotImplementedError:

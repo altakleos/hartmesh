@@ -1,8 +1,7 @@
 """Middleware for memory mechanism."""
 
-import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, override
 
 from langchain.agents import AgentState
@@ -11,9 +10,8 @@ from langgraph.config import get_config
 from langgraph.runtime import Runtime
 
 from deerflow.agents.human_input import HUMAN_INPUT_RESPONSE_KEY
-from deerflow.agents.memory import get_memory_manager
-from deerflow.agents.memory.clearings import memory_of_run, messages_to_learn, read_clearing, read_clearing_sync
 from deerflow.agents.memory.locale import with_memory_locale
+from deerflow.agents.memory.reach import to_learn, to_learn_sync
 from deerflow.agents.middlewares.pii_redaction_middleware import _make_redactor, _redact_content, _Redactor
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
@@ -23,7 +21,6 @@ from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, imported_history_
 
 if TYPE_CHECKING:
     from deerflow.config.memory_config import MemoryConfig
-    from deerflow.persistence.memory_clearings import Clearing
 
 logger = logging.getLogger(__name__)
 
@@ -224,10 +221,10 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
         # propagated, so we must store user_id explicitly in ConversationContext.
         return thread_id, resolve_runtime_user_id(runtime)
 
-    def _resolve_messages(self, state: MemoryMiddlewareState, runtime: Runtime, clearing: "Clearing | None") -> tuple[list, str]:
-        """What is handed over of the conversation, and the trace it belongs to."""
+    def _resolve_messages(self, state: MemoryMiddlewareState, runtime: Runtime, learned: Sequence) -> tuple[list, str]:
+        """What is handed over of the messages the memory may learn, and the trace they belong to."""
         # Asked of the whole state: a copied message that is left out still says that this is a copy.
-        messages = own_messages_for_memory(messages_to_learn(state["messages"], clearing), imported_history_source(state))
+        messages = own_messages_for_memory(list(learned), imported_history_source(state))
         # The memory update fires on a threading.Timer thread that inherits no
         # ContextVars, so the id is captured here, while the request context is
         # still alive, and carried as data. The runtime context is authoritative
@@ -249,18 +246,16 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
         if target is None:
             return None
         thread_id, user_id = target
-        manager, clearing = memory_of_run(runtime, get_memory_manager)
-        if manager is None:
+        learning = to_learn_sync(runtime, state["messages"], user_id=user_id, agent_name=self._agent_name)
+        if learning is None:
             return None
-        if clearing is None:
-            clearing = read_clearing_sync(user_id, self._agent_name)
-        messages, trace_id = self._resolve_messages(state, runtime, clearing)
+        messages, trace_id = self._resolve_messages(state, runtime, learning.messages)
         if not messages:
             return None
 
         # Hand raw messages to the manager; the backend filters to user + final-AI
         # turns, validates, detects correction/reinforcement, and enqueues.
-        manager.add(
+        learning.manager.add(
             thread_id,
             messages,
             agent_name=self._agent_name,
@@ -277,15 +272,13 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
         if target is None:
             return None
         thread_id, user_id = target
-        manager, clearing = await asyncio.to_thread(memory_of_run, runtime, get_memory_manager)
-        if manager is None:
+        learning = await to_learn(runtime, state["messages"], user_id=user_id, agent_name=self._agent_name)
+        if learning is None:
             return None
-        if clearing is None:
-            clearing = await read_clearing(user_id, self._agent_name)
-        messages, trace_id = self._resolve_messages(state, runtime, clearing)
+        messages, trace_id = self._resolve_messages(state, runtime, learning.messages)
         if not messages:
             return None
-        await manager.aadd(
+        await learning.manager.aadd(
             thread_id,
             messages,
             agent_name=self._agent_name,

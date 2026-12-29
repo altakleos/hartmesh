@@ -33,6 +33,7 @@ from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.channel_connections.sql import forget_unused_codes
 from deerflow.persistence.mcp_oauth_tokens.model import McpOAuthTokenRow
+from deerflow.persistence.memory_clearings import keep_instance_names
 from deerflow.persistence.personal_access_tokens.model import PersonalAccessTokenRow
 from deerflow.persistence.projects.model import ProjectRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
@@ -333,6 +334,8 @@ def _mark_deleted(session, space, account_id) -> None:
 
 
 async def _delete_synths(session, deleted, spaces, account_id, now, *, others) -> None:
+    # Whatever backend is in use: the one in use when the removal runs is asked.
+    await keep_instance_names(session, account_id, [row.id for row in deleted])
     await ownership.forget(session, [row.id for row in deleted], person=account_id, others=others)
     for synth in deleted:
         if synth.home_id is None:

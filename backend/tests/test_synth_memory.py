@@ -62,13 +62,12 @@ def system_texts(model):
 
 def person(agents, authority, threads, monkeypatch, actor, tmp_path):
     """One person's requests to the memory routes: the signed-in person is global to a test, so it is set for each request."""
-    from app.gateway.routers import agent_instances as routes
     from deerflow.agent_instances.contract import Refusal
 
     def app():
         from app.gateway.refusals import refusal_handler
 
-        monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: backend(tmp_path), raising=False)
+        monkeypatch.setattr("deerflow.agents.memory.manager._get_host_memory_manager", lambda: backend(tmp_path))
         built = app_for(agents, authority, threads, monkeypatch, actor=actor, permissions=PERMISSIONS)
         built.add_exception_handler(Refusal, refusal_handler)
         return built

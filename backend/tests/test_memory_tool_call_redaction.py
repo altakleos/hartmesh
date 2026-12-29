@@ -11,7 +11,6 @@ from langchain_openai.chat_models.base import _convert_dict_to_message
 from langgraph.runtime import Runtime
 
 from deerflow.agents.memory import summarization_hook
-from deerflow.agents.middlewares import memory_middleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_text
 from deerflow.agents.middlewares.summarization_middleware import SummarizationEvent
@@ -45,8 +44,7 @@ def _capture(monkeypatch: pytest.MonkeyPatch, entry: str, messages: list, pii_co
     manager.add.side_effect = record
     manager.aadd = AsyncMock(side_effect=record)
     manager.add_nowait.side_effect = record
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
-    monkeypatch.setattr(summarization_hook, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(summarization_hook, "get_memory_config", lambda: MemoryConfig(enabled=True))
     runtime = Runtime(context={"thread_id": "thread-1", "user_id": "alice"})
     middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True), pii_redaction_config=pii_config)

@@ -414,7 +414,7 @@ async def test_memory_json_is_what_the_memory_export_route_answers(tmp_path, mon
             asked.append((user_id, agent_name))
             return documents[agent_name]
 
-    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: _Manager())
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: _Manager())
     monkeypatch.setattr(account_export, "memory_export_document", _REAL_MEMORY_EXPORT_DOCUMENT)
     deployment.agents[A_ID] = [{"name": "analyst"}]
     app = make_authed_test_app(signed_in=True, user_factory=lambda: PERSON_A)
@@ -437,7 +437,7 @@ async def test_a_memory_backend_that_keeps_no_document_gives_none(monkeypatch) -
         def get_memory(self, *, user_id, agent_name=None):
             raise NotImplementedError
 
-    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: _Minimal())
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: _Minimal())
 
     assert await account_export.memory_export_document(A_ID) is None
 
@@ -1271,7 +1271,7 @@ async def test_the_readme_says_a_damaged_memory_file_could_not_be_read(tmp_path,
         document = next((tmp_path / "memory").rglob("memory.json"))
         document.write_bytes(b'{"version": "1.0", "user": ')
         monkeypatch.setattr(account_export, "memory_export_document", _REAL_MEMORY_EXPORT_DOCUMENT)
-        monkeypatch.setattr(memory_router, "get_memory_manager", lambda: manager)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
         job = await deployment.export(PERSON_A)
     finally:
@@ -1292,7 +1292,7 @@ async def test_the_readme_says_a_memory_service_without_a_document_keeps_none(tm
     deployment = _Deployment(tmp_path, monkeypatch)
     await deployment.conversation(PERSON_A, "a-thread-1", "One", [("human", "hi")])
     monkeypatch.setattr(account_export, "memory_export_document", _REAL_MEMORY_EXPORT_DOCUMENT)
-    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: _Minimal())
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: _Minimal())
 
     job = await deployment.export(PERSON_A)
 

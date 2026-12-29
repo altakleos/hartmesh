@@ -202,6 +202,32 @@ class InstanceMemory:
         except SpaceDenied:
             raise AgentDenied("Instance memory Home audience is unavailable") from None
 
+    def admit(self, scope, *, write, operation=None, in_session=None, check_epoch=True):
+        """Every check before one use of a bound memory, whoever keeps it, and all of them. Called off-loop.
+
+        In the admitted transaction, run ``operation`` on the memory's row or await ``in_session``.
+        A write needs the epoch it was bound to; only ``clear_all`` may pass a false ``check_epoch``.
+        """
+        if scope.execution is not None:
+            from deerflow.config.memory_config import get_memory_config
+
+            if not execution_memory_enabled(scope.execution, get_memory_config()):
+                raise AgentDenied("Instance memory is disabled")
+
+        async def run():
+            async with self._admitted(scope, write=write, check_epoch=check_epoch) as (session, row):
+                if in_session is not None:
+                    return await in_session(session)
+                result = operation(row)
+                if write:
+                    _document(row.document, scope.instance.id)
+                return copy.deepcopy(result)
+
+        async def owned():
+            return await await_drained(run())
+
+        return _bridge(scope.owner_loop, owned())
+
     def manager(self, execution, base):
         """Called off-loop. Keep a bounded set of independent run-bound queues."""
         from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
@@ -311,26 +337,7 @@ class SqlMemoryStorage(MemoryStorage):
             raise AgentDenied("Memory arguments cannot change the admitted instance scope")
 
     def _call(self, *, write, operation=None, in_session=None, check_epoch=True):
-        """Run ``operation`` on the memory's row, or await ``in_session``, in one admitted transaction."""
-        if self.scope.execution is not None:
-            from deerflow.config.memory_config import get_memory_config
-
-            if not execution_memory_enabled(self.scope.execution, get_memory_config()):
-                raise AgentDenied("Instance memory is disabled")
-
-        async def run():
-            async with self.service._admitted(self.scope, write=write, check_epoch=check_epoch) as (session, row):
-                if in_session is not None:
-                    return await in_session(session)
-                result = operation(row)
-                if write:
-                    _document(row.document, self.scope.instance.id)
-                return copy.deepcopy(result)
-
-        async def owned():
-            return await await_drained(run())
-
-        return _bridge(self.scope.owner_loop, owned())
+        return self.service.admit(self.scope, write=write, operation=operation, in_session=in_session, check_epoch=check_epoch)
 
     def before_extraction(self, user_id=None):
         self._call(write=True, operation=lambda _row: None)
@@ -642,18 +649,6 @@ def synth_clearing(manager) -> Clearing | None:
     """
     storage = getattr(manager, "_storage", None)
     return Clearing(storage.scope.cleared_at, under_way=False) if isinstance(storage, SqlMemoryStorage) else None
-
-
-def runtime_memory_manager(runtime, legacy_factory):
-    """An explicit host runtime binding also covers compaction and children."""
-    from deerflow.agent_instances.conversations import execution_of
-
-    execution = execution_of(runtime)
-    if execution is not None:
-        from deerflow.agents.memory.manager import _get_host_memory_manager
-
-        return get_instance_memory_manager(execution, _get_host_memory_manager)
-    return legacy_factory()
 
 
 async def validate_memory_audience(execution):

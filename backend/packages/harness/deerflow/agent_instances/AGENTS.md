@@ -381,7 +381,8 @@ pool (a host name, for a new database connection; not under uvloop). The owner's
 therefore call through `memory.run_memory_call`, whose threads do no other work. `_bridge`,
 `validate_sync`, `owner_now_sync`, `_observed_metadata` and the connection tool's `invoke`
 refuse file-pool threads (`file_io.refuse_file_worker`); do not catch that error as a
-refusal. `_admitted` passes its session to every lookup of a person
+refusal. `InstanceMemory.admit` holds the checks before each use of a bound memory; do not
+write a second copy. `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
 
 `memory_search.search_memories` searches a person's own memories and those of synths

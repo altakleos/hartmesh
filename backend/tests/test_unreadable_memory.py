@@ -95,7 +95,7 @@ def _app():
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_the_memory_routes_answer_503_without_the_service_s_words(monkeypatch, caplog, backend, policy, failure):
     manager, requests = _manager(monkeypatch, backend, policy, FAILURES[failure])
-    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
     with TestClient(_app(), raise_server_exceptions=False) as client:
         answers = [client.request(method, path) for method, path in ROUTES]
@@ -110,7 +110,7 @@ def test_the_memory_routes_answer_503_without_the_service_s_words(monkeypatch, c
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_a_memory_that_is_read_and_empty_is_an_empty_document(monkeypatch, backend, policy):
     manager, requests = _manager(monkeypatch, backend, policy, _empty)
-    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
     with TestClient(_app()) as client:
         answers = [client.request(method, path) for method, path in ROUTES]
@@ -126,7 +126,7 @@ async def _download(tmp_path, monkeypatch, backend: str, policy: str, handler) -
     deployment.agents[A_ID] = [{"name": "analyst"}]
     manager, _ = _manager(monkeypatch, backend, policy, handler)
     monkeypatch.setattr(account_export, "memory_export_document", _REAL_MEMORY_EXPORT_DOCUMENT)
-    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     job = await deployment.export(PERSON_A)
     return _archive(job), _skipped(job), job.state
 
@@ -173,7 +173,7 @@ def test_a_run_still_follows_the_policy_while_the_service_fails(monkeypatch, bac
 
 
 def _call(monkeypatch, manager, tool: str) -> dict:
-    monkeypatch.setattr(tools, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     runtime = SimpleNamespace(context={"user_id": "runtime-user"})
     arguments = "m1" if tool == "memory_get" else "The stockroom is counted on Fridays"
     return json.loads(getattr(tools, f"{tool}_tool").func(runtime, arguments))

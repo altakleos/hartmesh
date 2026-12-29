@@ -102,7 +102,7 @@ def test_a_run_goes_on_without_memory_or_fails_when_reads_must_succeed(memory, m
 
 
 def test_routes_saving_and_clearing_fail_and_the_summary_stays(memory, monkeypatch) -> None:
-    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: memory.manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory.manager)
     monkeypatch.setattr(memory_router, "_resolve_memory_user_id", lambda request: A_ID)
     app = make_authed_test_app()
     app.include_router(memory_router.router)
@@ -137,7 +137,7 @@ def test_routes_saving_and_clearing_fail_and_the_summary_stays(memory, monkeypat
 @pytest.mark.anyio
 async def test_the_memory_step_of_deleting_the_account_reports_a_refusal(memory, monkeypatch) -> None:
     memory.break_summary()
-    monkeypatch.setattr(removal, "get_memory_manager", lambda: memory.manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory.manager)
     monkeypatch.setattr(removal, "get_memory_config", lambda: SimpleNamespace(backend_config=memory.config))
 
     found = await removal.Removal(None, None)._memory(SimpleNamespace(account_id=A_ID))
@@ -150,7 +150,7 @@ async def test_the_memory_step_of_deleting_the_account_reports_a_refusal(memory,
 async def test_the_export_completes_and_lists_the_memory_as_left_out(memory, tmp_path, monkeypatch) -> None:
     deployment = _Deployment(tmp_path / "gateway", monkeypatch)
     monkeypatch.setattr(account_export, "memory_export_document", _REAL_MEMORY_EXPORT_DOCUMENT)
-    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: memory.manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory.manager)
     deployment.agents[A_ID] = [{"name": "analyst"}]
     await deployment.conversation(PERSON_A, "a-thread-1", "One", [("human", "hi")])
     await asyncio.to_thread(memory.break_summary)

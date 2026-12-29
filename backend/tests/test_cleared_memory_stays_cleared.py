@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -29,16 +29,17 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_compaction_learns_once import AUTUMN, FACTS, NEOVIM, QUEUE_MODULE, RUST, TEA, Remembering
 from test_memory_clearing_records import url as url
+from test_message_times import gateway as gateway
 
 from app.gateway.message_times import keep_accepted, stamp_accepted
 from app.gateway.routers import memory as memory_routes
-from deerflow.agents.memory import clearings
+from app.gateway.services import launch_scheduled_thread_run
+from deerflow.agents.memory import clearings, reach
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.clearings import messages_to_learn
 from deerflow.agents.memory.manager import MemoryManager
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
-from deerflow.agents.middlewares import memory_middleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware, SummarizationEvent
 from deerflow.client import DeerFlowClient
@@ -103,8 +104,7 @@ class Home:
         self.memory: Any = self.open() if kind == "deermem" else (RemoteMemory if kind == "remote" else ReadOnlyMemory)(kept={})
         monkeypatch.setattr(engine, "_session_factory", sf)
         monkeypatch.setattr(engine, "_engine_loop", self.loop)
-        for module in (memory_middleware, sys.modules[HOOK_MODULE], memory_routes):
-            monkeypatch.setattr(module, "get_memory_manager", lambda: self.memory)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: self.memory)
         for module in (sys.modules[HOOK_MODULE], clearings):
             monkeypatch.setattr(module, "get_memory_config", lambda: MemoryConfig(enabled=True))
 
@@ -469,6 +469,29 @@ def test_a_backend_that_asks_for_the_whole_conversation_gets_none_of_the_cleared
 
     at_home(body, "remote")
     assert given == [["q2", "a2", "q3", "a3"]]
+
+
+def test_the_prompt_of_a_scheduled_run_is_learned_after_a_clearing(at_home, gateway):
+    async def body(home):
+        chat = Chat(home)
+        await chat.run(TEA)
+        await home.clear()
+        launched, running = [], asyncio.Event()
+
+        async def run_agent(*_args, graph_input, **_options):
+            launched.extend(graph_input["messages"])
+            running.set()
+
+        accounts = patch("app.gateway.services._refuse_launch_for_refused_owner", AsyncMock())  # Not the subject here.
+        with accounts, patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", side_effect=run_agent):
+            await launch_scheduled_thread_run(app=gateway.app, thread_id="desk", assistant_id=None, prompt=TEA, owner_user_id=ANN)
+            await asyncio.wait_for(running.wait(), WAIT)
+        chat.messages += launched
+        chat.reply()
+        await chat.run()
+        assert await chat.remembered() == {TEA}
+
+    at_home(body)
 
 
 # --- the one place that leaves out -----------------------------------------------------------
@@ -880,7 +903,7 @@ def test_after_the_database_was_closed_nothing_is_learned(url, tmp_path, monkeyp
     """At its end a process can still hold saves when its database is gone already."""
     home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
     memory = Home.open(home)
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: memory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
 
     async def body():
         chat = Chat(home)
@@ -908,7 +931,7 @@ def test_after_the_database_was_closed_nothing_is_learned(url, tmp_path, monkeyp
 def test_a_database_that_is_opened_again_is_asked_again(tmp_path, monkeypatch):
     home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
     memory = Home.open(home)
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: memory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
 
     async def body():
         opened = {"url": f"sqlite+aiosqlite:///{tmp_path}/again.db", "sqlite_dir": str(tmp_path)}
@@ -944,18 +967,19 @@ def test_a_memory_that_is_turned_off_gets_nothing_at_a_compaction_and_asks_nothi
     at_home(body, "remote")
 
 
-def test_a_persons_memory_that_cannot_be_opened_is_still_an_error():
+def test_a_persons_memory_that_cannot_be_opened_is_still_an_error(monkeypatch):
     def broken():
         raise OSError("disk")
 
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", broken)
     with pytest.raises(OSError, match="disk"):
-        clearings.memory_of_run(SimpleNamespace(context={"user_id": ANN}), broken)
+        reach.to_learn_sync(SimpleNamespace(context={"user_id": ANN}), [], user_id=ANN, agent_name=None)
 
 
 def test_without_a_database_of_the_host_a_conversation_is_learned_as_before(tmp_path, monkeypatch):
     home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
     memory = Home.open(home)
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: memory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
 
     async def body():
         # Another installation of this process had one, this one says that it has none.
@@ -980,7 +1004,7 @@ def test_the_terminal_learns_what_is_said_after_a_clearing(tmp_path, monkeypatch
         monkeypatch.setattr(module + ".get_app_config", lambda: config)
     home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
     memory, saver = Home.open(home), InMemorySaver()
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: memory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
     answers = GenericFakeChatModel(messages=iter([AIMessage("Noted.") for _ in range(4)]))
     agent = create_agent(answers, middleware=[MemoryMiddleware(memory_config=MemoryConfig(enabled=True))], checkpointer=saver, context_schema=dict)
     client = DeerFlowClient(checkpointer=saver)

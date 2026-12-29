@@ -137,7 +137,7 @@ On a bound manager:
 
 - `add`, `aadd` and `add_nowait` go to `write`, as do those of `import_memory`, `create_fact`, `update_fact` and `delete_fact` that you have. If it is `None`, each one you have raises `MemoryManagerError`, also where you are set to log and drop a write that fails (mem0's `failure_policy.write` is such a setting).
 - `get_context`, `search`, `get_memory` and, where you have it, `export_memory` answer from all of `read` together, as do `aget_context` and `asearch`.
-- `user_id` and `agent_name` choose nothing.
+- `user_id` and `agent_name` choose nothing. If you also take `conversation` in `add_nowait`, keep how far you learned it under `write`.
 - `clear_memory`, `delete_memory` and `reload_memory` raise `NotImplementedError`; clearing is `remove`. Do not leave your own form of one in reach, where it would act by `user_id`.
 - `close`, `shutdown_flush`, `forget_thread`, `cancel_by_agent` and `warm` raise `MemoryManagerError`; they are asked of the backend itself.
 

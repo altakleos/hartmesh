@@ -14,7 +14,6 @@ from deerflow.agents.memory import manager as memory_manager
 from deerflow.agents.memory.backends.honcho import honcho_manager
 from deerflow.agents.memory.backends.honcho.client import HonchoClient
 from deerflow.agents.memory.manager import _host_default_should_keep_hidden_message
-from deerflow.agents.middlewares import memory_middleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.todo_middleware import TodoMiddleware
 from deerflow.config.memory_config import MemoryConfig
@@ -136,7 +135,7 @@ def test_host_hook_controls_hidden_human_admission(capture):
 def test_after_agent_does_not_write_persisted_todo_reminder(capture, monkeypatch, asynchronous):
     create, requests = capture
     manager = create()
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True))
     runtime = Runtime(context={"thread_id": "thread-1", "user_id": "alice"})
     state = {"messages": [HumanMessage("hello"), _reminder(), _answer("text"), AIMessage("hi")]}

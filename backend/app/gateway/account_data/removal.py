@@ -30,11 +30,12 @@ from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import retrieval_index_directory
 from deerflow.agents.memory.backends.deermem.deermem.core.retrieval import forget_user
-from deerflow.agents.memory.manager import get_memory_manager, resolve_deermem_storage_path
+from deerflow.agents.memory.manager import resolve_deermem_storage_path
+from deerflow.agents.memory.reach import of_person_sync
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
-from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
+from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -317,7 +318,7 @@ class Removal:
         held = (leads_to_chats() if "chats" in waiting else set()) | (leads_to_rowless_chats() if rowless else set()) | (with_what_hangs_on([TelegramBotLinkRow.__tablename__]) if "chat_apps" in waiting else set())
         held |= with_what_hangs_on([ServiceConnectionRow.__tablename__]) if "connections" in waiting else set()
         # While the memory is there, so is what says that its earlier content was forgotten.
-        held |= {MemoryClearingRow.__tablename__, MemoryClearingPendingRow.__tablename__} if "memory" in waiting else set()
+        held |= {MemoryClearingRow.__tablename__, MemoryClearingPendingRow.__tablename__, InstanceMemoryNameLeftRow.__tablename__} if "memory" in waiting else set()
         theirs = list(named) if "chats" not in waiting else []
         found: set[str] = set()
         async with self._sf() as session:
@@ -403,7 +404,7 @@ def _messages_that_wait(account_id: str) -> list[tuple[str, dict]]:
 def _forget_memory(account_id: str) -> str | None:
     """Ask the memory in use, which may keep things outside the person's folder; why it did not, or None."""
     try:
-        get_memory_manager().clear_memory(user_id=account_id)
+        of_person_sync(account_id, write=True).clear_memory(user_id=account_id)
     except NotImplementedError:
         logger.warning("The memory service keeps what it holds of account %s: it can't delete it", account_id)
         return "the memory service can't delete"
