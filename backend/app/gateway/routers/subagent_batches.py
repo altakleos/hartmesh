@@ -18,6 +18,7 @@ from app.gateway.deps import (
 )
 from app.gateway.hidden_context import administrator_session
 from deerflow.models.call_failures import person_view_of_subagent_error
+from deerflow.utils.thinking import without_inline_thinking
 from deerflow.utils.thread_id import ThreadId
 
 router = APIRouter(prefix="/api/threads/{thread_id}/subagent-batches", tags=["subagent-batches"])
@@ -33,6 +34,20 @@ def _as_read(request: Request, item: dict) -> dict:
     if not isinstance(item, dict) or item.get("error") is None or administrator_session(request):
         return item
     return {**item, "error": person_view_of_subagent_error(item["error"], item.get("status"))}
+
+
+def _synths(request: Request, thread_id: str) -> bool:
+    """Whether the read rule found this a synth's conversation, where nobody is shown thinking."""
+    return getattr(getattr(request, "state", None), "agent_conversation_thread_id", None) == thread_id
+
+
+def _without_thinking(item: dict) -> dict:
+    """*item* of a synth's batch with its report as people read it, also one stored with thinking."""
+    words = {key: without_inline_thinking(item[key]) or None for key in ("report", "result", "result_preview") if isinstance(item.get(key), str)}
+    if "result_preview" in words and "result" in words:
+        # Cut from the whole report: the start of a stored one can be thinking only.
+        words["result_preview"] = (words["result"] or "")[: len(item["result_preview"])] or None
+    return {**item, **words}
 
 
 async def _user_id(request: Request) -> str:
@@ -97,7 +112,11 @@ async def list_batch_items(
     if status is not None and status not in _ITEM_STATUSES:
         raise HTTPException(status_code=422, detail="Unknown batch item status")
     repo, user_id, _batch = await _owned_batch(request, thread_id, batch_id)
-    return [_as_read(request, item) for item in await repo.list_items(batch_id, user_id=user_id, offset=offset, limit=limit, status=status, include_retry_token=True) or []]
+    synth = _synths(request, thread_id)
+    items = await repo.list_items(batch_id, user_id=user_id, offset=offset, limit=limit, status=status, include_result=synth, include_retry_token=True) or []
+    if synth:  # The whole report was read for the preview only; the list stays without it.
+        items = [{key: value for key, value in _without_thinking(item).items() if key not in ("result", "result_artifact")} for item in items]
+    return [_as_read(request, item) for item in items]
 
 
 @router.get("/{batch_id}/items/{position}")
@@ -117,7 +136,7 @@ async def get_batch_item(
     )
     if item is None:
         raise HTTPException(status_code=404, detail="Subagent batch item not found")
-    return _as_read(request, item)
+    return _as_read(request, _without_thinking(item) if _synths(request, thread_id) else item)
 
 
 @router.post("/{batch_id}/pause")
@@ -185,7 +204,8 @@ async def export_batch_results(thread_id: ThreadId, batch_id: str, request: Requ
             if not page:
                 break
             for item in page:
-                yield (json.dumps(_as_read(request, item), ensure_ascii=False, default=str) + "\n").encode()
+                shown = _without_thinking(item) if _synths(request, thread_id) else item
+                yield (json.dumps(_as_read(request, shown), ensure_ascii=False, default=str) + "\n").encode()
             offset += len(page)
 
     return StreamingResponse(
