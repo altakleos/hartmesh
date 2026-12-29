@@ -302,15 +302,15 @@ async def test_memory_command_shows_the_current_users_saved_summary(tmp_path, mo
 @pytest.mark.parametrize(
     ("document", "expected"),
     [
-        pytest.param(None, "0 facts · top of mind: —", id="missing-document"),
-        pytest.param({"facts": [], "user": []}, "0 facts · top of mind: —", id="invalid-user"),
-        pytest.param({"facts": [], "user": {"topOfMind": "legacy"}}, "0 facts · top of mind: —", id="invalid-focus"),
+        pytest.param(None, "0 facts", id="missing-document"),
+        pytest.param({"facts": [], "user": []}, "0 facts", id="invalid-user"),
+        pytest.param({"facts": [], "user": {"topOfMind": "legacy"}}, "0 facts", id="invalid-focus"),
         pytest.param({"topOfMind": "Draft ready"}, "0 facts · top of mind: Draft ready", id="legacy-summary"),
-        pytest.param({"topOfMind": "Old draft", "user": {"topOfMind": {"summary": " "}}}, "0 facts · top of mind: —", id="empty-current-summary"),
-        pytest.param({"facts": [{}], "user": {"topOfMind": {"summary": {"text": "Draft"}}}}, "1 fact · top of mind: —", id="invalid-summary"),
+        pytest.param({"topOfMind": "Old draft", "user": {"topOfMind": {"summary": " "}}}, "0 facts", id="empty-current-summary"),
+        pytest.param({"facts": [{}], "user": {"topOfMind": {"summary": {"text": "Draft"}}}}, "1 fact", id="invalid-summary"),
         pytest.param({"facts": None, "user": {"topOfMind": {"summary": "Draft ready"}}}, "0 facts · top of mind: Draft ready", id="invalid-facts"),
-        pytest.param({"facts": "not facts"}, "0 facts · top of mind: —", id="string-facts"),
-        pytest.param({"user": {"topOfMind": {"summary": " \x07\n "}}}, "0 facts · top of mind: —", id="blank-summary"),
+        pytest.param({"facts": "not facts"}, "0 facts", id="string-facts"),
+        pytest.param({"user": {"topOfMind": {"summary": " \x07\n "}}}, "0 facts", id="blank-summary"),
         pytest.param({"user": {"topOfMind": {"summary": "Review [Q4]\x1b[31m \x9b0m\x07\nready"}}}, "0 facts · top of mind: Review [Q4] [31m 0m ready", id="terminal-controls"),
     ],
 )
@@ -339,7 +339,7 @@ async def test_memory_command_can_retry_after_a_read_failure(monkeypatch, transp
         error = next(segment for segment in transcript.render_line(0) if "Could not read memory." in segment.text)
         assert error.style.color == Color.parse(THEME.error)
         await pilot.press(*"/memory", "enter")
-        assert app.state.rows[-1].text == "Memory: 0 facts · top of mind: —"
+        assert app.state.rows[-1].text == "Memory: 0 facts"
         result = next(segment for segment in transcript.render_line(2) if "Memory: 0 facts" in segment.text)
         assert result.style.color == Color.parse(THEME.dim)
         assert app.focused.id == "composer"
@@ -357,7 +357,7 @@ async def test_memory_command_reads_off_the_event_loop(monkeypatch):
     app = DeerFlowTUI(session, LaunchPlan(mode="tui"))
     async with app.run_test() as pilot:
         await pilot.press(*"/memory", "enter")
-        assert app.state.rows[-1].text == "Memory: 0 facts · top of mind: —"
+        assert app.state.rows[-1].text == "Memory: 0 facts"
 
 
 @pytest.mark.asyncio

@@ -137,7 +137,7 @@ test("a human reply starts no run; Attention keeps the exact assignment for expl
       return route.fulfill({ json: { files: [], truncated: false } });
     if (path.endsWith("/files/recovery"))
       return route.fulfill({ json: { operations: [] } });
-    if (path.endsWith("/memory"))
+    if (path.includes("/memory"))
       return route.fulfill({
         status: 501,
         json: { detail: "Memory disabled in this fixture" },

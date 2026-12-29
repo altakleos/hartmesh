@@ -127,6 +127,8 @@ If yours does:
 
 DeerMem reads a memory in the database with `to_rank` of its reader or storage and any other one as `get_memory` does, and uses `rank_items` alone (no index, no `retrieval_*` setting): facts that match, the more relevant first, then the more confident, then by memory and id.
 
+A backend that overrides `search_memories` also gives runs in the middleware mode `memory_search`. That tool calls `look_up(query, top_k, *, user_id, agent_name)`, by default your `search`. The model is told whether nothing was found or nothing could be read, so override `look_up` if your `search` answers a failed read with an empty list, and raise `MemoryReadError` there.
+
 ### 7. Memories by name (optional)
 
 Two calls let a caller say which memory it means. Override them together: a backend with just one of them is not built. `takes_names()` answers from the class alone. DeerFlow calls them for a person's memories when it runs with a database: it binds anew for each use and clears by `remove`. Persistent instances have a memory under such a backend, bound anew for each call after the host's own checks, with who wrote before each person's text. The Python client calls your backend without them. Of the bundled backends mem0 has them.

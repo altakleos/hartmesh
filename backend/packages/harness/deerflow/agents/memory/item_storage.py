@@ -286,12 +286,17 @@ class ItemStorage(MemoryStorage):
         return Stored(name, tuple(items), cleared, old, others)
 
     def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None) -> Sequence[Any]:
-        """All items as ``relevance.rank_items`` takes them. ``found`` makes items of the few that are wanted."""
-        row, among_all = MemoryItemRow, self._finds_all
-        also = (row.n.label("key"), row.words, row.cutter, row.instance_id, row.user_id, row.agent_name)
-        rows = self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also, among_all=among_all), agent_name, user_id, write=False)
+        """All items that have not run out, as ``relevance.rank_items`` takes them. ``found`` makes items of the few that are wanted."""
+        row = MemoryItemRow
+        also = (row.n.label("key"), row.words, row.cutter, row.expires_at, row.instance_id, row.user_id, row.agent_name)
+        rows = self._rows_to_rank(agent_name, user_id, also)
+        now = datetime.now(UTC)
+        rows = [row for row in rows if not (row.expires_at and row.expires_at <= now)]
         self._want_words(rows, agent_name, user_id)
         return rows
+
+    def _rows_to_rank(self, agent_name: str | None, user_id: str | None, also: Sequence[Any]) -> Sequence[Any]:
+        return self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also, among_all=self._finds_all), agent_name, user_id, write=False)
 
     def found(self, rows: Sequence[Any]) -> list[dict[str, Any]]:
         """What this reader may see of the items in these rows of ``to_rank``, in their order. It reads nothing."""

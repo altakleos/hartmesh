@@ -60,7 +60,7 @@ from deerflow.utils.messages import ACCEPTED_AT_KEY, IMPORTED_HISTORY_KEY
 HOOK_MODULE = "deerflow.agents.memory.summarization_hook"
 ANN = "ann"
 WAIT = 20
-TABLES = [Base.metadata.tables[name] for name in ("users", "threads_meta", "memory_clearings", "memory_clearings_pending", "memory_items", "person_memory_marks")]
+TABLES = [Base.metadata.tables[name] for name in ("users", "threads_meta", "memory_clearings", "memory_clearings_pending", "memory_items", "person_memory_marks", "runs")]
 
 
 class RemoteMemory(MemoryManager):

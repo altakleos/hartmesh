@@ -156,7 +156,7 @@ class Place:
         await self._saver.__aexit__(None, None, None)
         await close_engine()
 
-    async def run(self, model: Scripted, text: Any = "How is the pepper?", *, tools=(jot,), shown=False, modes=("values", "messages-tuple", "custom"), thread=THREAD):
+    async def run(self, model: Scripted, text: Any = "How is the pepper?", *, tools=(jot,), shown=False, modes=("values", "messages-tuple", "custom"), thread=THREAD, **chosen):
         from deerflow.agents.lead_agent import agent as lead_agent_module
         from deerflow.config.app_config import get_app_config
 
@@ -174,7 +174,7 @@ class Place:
                 ctx=worker.RunContext(checkpointer=self.saver, event_store=self.events, app_config=get_app_config()),
                 agent_factory=lambda config: lead_agent_module._make_lead_agent(config, app_config=get_app_config()),
                 graph_input={"messages": [HumanMessage(text)]} if isinstance(text, str) else text,
-                config={"configurable": {"thread_id": thread, "model_name": "scripted"}},
+                config={"configurable": {"thread_id": thread, "model_name": "scripted", **chosen}},
                 stream_modes=list(modes),
                 stream_subgraphs=False,
             ),
@@ -381,7 +381,7 @@ async def test_an_error_that_quotes_the_request_is_told_without_it(place, kind, 
 
 @pytest.mark.asyncio
 async def test_without_lookups_an_error_is_logged_as_before(place):
-    place.configure(memory={"enabled": True, "mode": "middleware"})
+    place.configure(memory={"enabled": True, "mode": "middleware", "injection_enabled": False})
 
     def fail(kind):
         def at(number, now):

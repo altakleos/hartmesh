@@ -57,7 +57,7 @@ from deerflow.persistence.engine import open_session_factory
 from deerflow.persistence.memory_clearings import Clearing, MemoryState, SynthClearing, instance_names, numbers_with
 from deerflow.runtime.run_origin import sender_of_run
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.messages import SENDER_KIND_STRANGER
+from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_STRANGER, accepted_time
 
 logger = logging.getLogger(__name__)
 
@@ -146,10 +146,17 @@ def _of_run(runtime: Any, user_id: str, agent_name: str | None) -> MemoryManager
 
         return get_instance_memory_manager(execution, installation)
     context = getattr(runtime, "context", None)
-    thread = context.get("thread_id") if isinstance(context, dict) else None
+    thread, run = (context.get(name) if isinstance(context, dict) else None for name in ("thread_id", "run_id"))
     # Without an account it is nobody's memory, which stands alone.
     reads = readable(runtime, user_id=user_id, agent_name=agent_name) if user_id is not None else ()
-    return bound_for(memory.get_memory_manager(), MemoryReader(thread=thread if isinstance(thread, str) else None, reads=reads, changes=_changes(runtime)))
+    reader = MemoryReader(thread=thread if isinstance(thread, str) else None, reads=reads, changes=_changes(runtime), run=run if isinstance(run, str) else None, asked_at=_asked_at(runtime))
+    return bound_for(memory.get_memory_manager(), reader)
+
+
+def _asked_at(runtime: Any) -> datetime | None:
+    state = getattr(runtime, "state", None)
+    messages = (state.get("messages") if isinstance(state, dict) else None) or ()
+    return next((time for message in reversed(messages) if getattr(message, "type", None) == "human" and (time := accepted_time(message.additional_kwargs.get(ACCEPTED_AT_KEY)))), None)
 
 
 def _changes(runtime: Any) -> bool:

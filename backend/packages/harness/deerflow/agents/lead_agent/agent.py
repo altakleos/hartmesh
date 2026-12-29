@@ -36,6 +36,8 @@ from langchain_core.runnables import RunnableConfig
 
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.lead_agent.prompt import apply_prompt_template, has_bash_tool
+from deerflow.agents.memory.lookups import RUN_LOOKUPS_CONTEXT_KEY
+from deerflow.agents.memory.tools import offers_look_up, usual_mode_tools
 from deerflow.agents.middlewares.clarification_middleware import ClarificationMiddleware
 from deerflow.agents.middlewares.configured_extensions import load_configured_extension_middlewares
 from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
@@ -64,7 +66,7 @@ from deerflow.authz.runtime import resolve_authorization_provider
 from deerflow.authz.tool_filter import apply_tool_authorization
 from deerflow.config.agents_config import load_agent_config, validate_agent_name
 from deerflow.config.app_config import AppConfig, get_app_config
-from deerflow.config.memory_config import should_use_memory_tools
+from deerflow.config.memory_config import MemoryConfig, should_use_memory_tools
 from deerflow.config.subagents_config import (
     effective_subagent_concurrency,
     effective_total_subagents_per_run,
@@ -202,6 +204,12 @@ def _append_memory_tools_without_name_conflicts(tools: list) -> None:
     from deerflow.agents.memory.tools import get_memory_tools
 
     _append_named_tools_without_conflicts(tools, get_memory_tools(), kind="Memory")
+
+
+def _append_look_up(tools: list, memory_config: MemoryConfig, cfg: dict) -> None:
+    """In the usual mode a run that is given memory can search it too, if the host keeps what it looks up in the run."""
+    if RUN_LOOKUPS_CONTEXT_KEY in cfg and not cfg.get("is_subagent"):
+        _append_named_tools_without_conflicts(tools, usual_mode_tools(memory_config), kind="Memory")
 
 
 def _append_project_document_tools_if_pinned(tools: list, cfg: dict) -> None:
@@ -1639,6 +1647,8 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             authorization_candidates.append(skill_setup.describe_skill_tool)
         if memory_enabled and should_use_memory_tools(resolved_app_config.memory):
             _append_memory_tools_without_name_conflicts(authorization_candidates)
+        elif memory_enabled:
+            _append_look_up(authorization_candidates, resolved_app_config.memory, cfg)
         _append_project_document_tools_if_pinned(authorization_candidates, cfg)
         append_task_continuity_tools(authorization_candidates, resolved_app_config)
         configured_tool_ids = {id(tool) for tool in configured_tools}
@@ -1715,6 +1725,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             runtime_scope=build_runtime_scope(tools=authorized_tools, memory_enabled=memory_enabled and resolved_app_config.memory.enabled),
             bash_available=has_bash_tool(authorized_tools),
             batch_tool_names=native_batch_tool_names(authorized_tools),
+            looks_in_memory=offers_look_up(authorized_tools),
         )
         graph_middlewares = normalize_middleware_state_schemas(middlewares, mode)
         verify_declared_tool_view(graph_middlewares, authorized_names=declared_authorized)
@@ -1861,6 +1872,8 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         authorization_candidates.append(skill_setup.describe_skill_tool)
     if memory_enabled and should_use_memory_tools(resolved_app_config.memory):
         _append_memory_tools_without_name_conflicts(authorization_candidates)
+    elif memory_enabled:
+        _append_look_up(authorization_candidates, resolved_app_config.memory, cfg)
     _append_project_document_tools_if_pinned(authorization_candidates, cfg)
     append_task_continuity_tools(authorization_candidates, resolved_app_config)
     connection_status = None
@@ -1960,6 +1973,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         memory_enabled=memory_enabled,
         bash_available=has_bash_tool(authorized_tools),
         batch_tool_names=native_batch_tool_names(authorized_tools),
+        looks_in_memory=offers_look_up(authorized_tools),
         adopted_soul=instance_execution.definition.soul if instance_execution else None,
         runtime_scope=build_runtime_scope(execution=instance_execution, tools=authorized_tools, memory_enabled=memory_enabled and resolved_app_config.memory.enabled),
     )

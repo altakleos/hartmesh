@@ -40,6 +40,7 @@ from langgraph.graph.state import CompiledStateGraph
 from deerflow.agents.lead_agent.agent import _authorize_model_name, _resolve_model_name, build_middlewares
 from deerflow.agents.lead_agent.prompt import apply_prompt_template, get_enabled_skills_for_config, has_bash_tool
 from deerflow.agents.memory.lookups import RUN_LOOKUPS_CONTEXT_KEY, RunLookups
+from deerflow.agents.memory.tools import offers_look_up, usual_mode_tools
 from deerflow.agents.middlewares.tool_declarations import layer_one_outcome, narrow_declared_tools, verify_declared_tool_view
 from deerflow.agents.thread_state import get_thread_state_schema, normalize_middleware_state_schemas
 from deerflow.authz.principal import build_principal_from_context
@@ -664,6 +665,9 @@ class DeerFlowClient:
 
         late_tools = []
         append_task_continuity_tools(late_tools, self._app_config, existing_names={tool.name for tool in tools})
+        if memory_enabled and not any(tool.name == "memory_search" for tool in tools):
+            # ``stream`` keeps what a run looks up in the run.
+            late_tools.extend(usual_mode_tools(self._app_config.memory))
         if skill_setup.describe_skill_tool:
             late_tools.append(skill_setup.describe_skill_tool)
 
@@ -736,6 +740,7 @@ class DeerFlowClient:
                 memory_enabled=memory_enabled,
                 bash_available=has_bash_tool(authorized_tools),
                 batch_tool_names=native_batch_tool_names(authorized_tools),
+                looks_in_memory=offers_look_up(authorized_tools),
             ),
             "state_schema": get_thread_state_schema(self._checkpoint_channel_mode, self._checkpoint_snapshot_frequency),
         }

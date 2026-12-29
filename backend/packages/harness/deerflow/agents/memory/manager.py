@@ -29,6 +29,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any, ClassVar, Literal, NamedTuple
@@ -282,13 +283,16 @@ class MemoryReader:
     """Who uses a person's memory: the *person* on a page, who types what is added, or a run, in its *thread*.
 
     *reads* is what the run may read; without it, one memory as each call names it. A run that
-    *changes* nothing was started by somebody the memory is not about.
+    *changes* nothing was started by somebody the memory is not about. *run* is its id, and
+    *asked_at* when the message it answers was sent, for a run that the host keeps no record of.
     """
 
     person: bool = False
     thread: str | None = None
     reads: tuple[Readable, ...] = ()
     changes: bool = True
+    run: str | None = None
+    asked_at: datetime | None = None
 
 
 def bound_for(manager: MemoryManager, reader: MemoryReader) -> MemoryManager:
@@ -565,6 +569,13 @@ class MemoryManager(BaseModel):
         with retrieval override AND set ``supports_search = True`` (required for
         ``mode='tool'``)."""
         raise NotImplementedError(f"search not supported by {type(self).__name__}")
+
+    def look_up(self, query: str, top_k: int = 10, *, user_id: str | None = None, agent_name: str | None = None) -> list[dict[str, Any]]:
+        """:meth:`search` for a model that is told whether nothing was found or nothing could be read.
+
+        So a read that fails raises :class:`MemoryManagerError`, whatever the backend is set to
+        do with failed reads. Override it if :meth:`search` answers those with an empty list."""
+        return self.search(query, top_k, user_id=user_id, agent_name=agent_name)
 
     def search_memories(
         self,
@@ -1152,6 +1163,18 @@ def backend_requires_passive_writes_in_tool_mode(manager_class: str) -> bool:
     backend startup checks or perform network I/O.
     """
     return _resolve_manager_class(manager_class).requires_passive_writes_in_tool_mode
+
+
+def backend_can_look_up(manager_class: str) -> bool:
+    """Whether a run in the usual mode can search what this backend keeps: it searches several memories. Builds nothing.
+
+    A backend that cannot be found is said by whoever uses it.
+    """
+    try:
+        found = _resolve_manager_class(manager_class)
+    except Exception:  # noqa: BLE001
+        return False
+    return found.supports_search and found.search_memories is not MemoryManager.search_memories
 
 
 # ── Host-default hook providers (passed to from_config by the factory) ────
