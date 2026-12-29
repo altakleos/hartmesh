@@ -47,6 +47,9 @@ _CHECKPOINT_WAIT_MS, _CHECKPOINT_TRIES = 300, 3
 class MemoryUnavailable(MemoryReadError, OSError):
     """The database did not answer, or not in time. *nothing_stored* is false when a change may have been stored all the same."""
 
+    # As when a file cannot be read.
+    run_goes_on = True
+
     def __init__(self, message: str, *, nothing_stored: bool = True) -> None:
         super().__init__(message)
         self.nothing_stored = nothing_stored

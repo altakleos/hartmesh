@@ -24,13 +24,14 @@ from langchain_core.messages import HumanMessage
 from sqlalchemy.pool import NullPool
 from test_memory_item_rows import MANY, _open, fact, statements
 
+from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import database_pool, database_storage
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryCleared, MemoryOwnerGone, MemoryRevisionConflict, handed_over_at, learning_from
 from deerflow.agents.memory.database_pool import MemoryPool, MemoryUnavailable, close_pool, pool_of
 from deerflow.agents.memory.database_storage import DatabaseMemoryStorage, kept_in_database, storage_hook
-from deerflow.agents.memory.manager import MemoryConflictError, MemoryManagerError, MemoryReadError
+from deerflow.agents.memory.manager import MemoryConflictError, MemoryReadError
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence.memory_clearings import MemoryClearingRow
@@ -544,7 +545,7 @@ def test_a_save_that_cannot_be_let_in_ends_in_time_and_stores_nothing_later(shor
     assert texts(memory) == ["Before", "After"]
 
 
-def test_with_every_thread_taken_a_call_ends_in_time_and_never_as_an_empty_memory(short, process):
+def test_with_every_thread_taken_a_call_ends_in_time_and_never_as_an_empty_memory(short, process, monkeypatch):
     memory, go = process(), threading.Event()
     add(memory)
     pool = memory._storage._people.pool
@@ -554,9 +555,12 @@ def test_with_every_thread_taken_a_call_ends_in_time_and_never_as_an_empty_memor
                 threads.submit(go.wait, WAIT)
         _refused(lambda: memory.get_memory(user_id=ANN))
         _refused(lambda: add(memory, "Other"))
-        with pytest.raises(MemoryManagerError) as failed:
-            memory.get_context(ANN)
-        assert not isinstance(failed.value, MemoryReadError)  # Which would end the run.
+        # The run goes on; under a backend whose memory a run must have, it ends.
+        monkeypatch.setattr("deerflow.agents.memory.reach.for_run_sync", lambda **_who: memory)
+        monkeypatch.setattr("deerflow.config.memory_config.get_memory_config", lambda: MemoryConfig(enabled=True))
+        assert _get_memory_context(user_id=ANN) == ""
+        with patch.object(DeerMem, "get_context", side_effect=MemoryReadError("required")), pytest.raises(MemoryReadError):
+            _get_memory_context(user_id=ANN)
     finally:
         go.set()
     until(lambda: pool._readers._work_queue.empty() and pool._writers._work_queue.empty())

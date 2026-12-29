@@ -161,7 +161,6 @@ class TestMem0Client:
         result = client.add_memories(
             messages=[{"role": "user", "content": "hi"}],
             user_id="u1",
-            agent_id="lead_agent",
             run_id="t-1",
         )
         assert result["event_id"] == "evt-1"
@@ -170,7 +169,6 @@ class TestMem0Client:
         assert seen["body"] == {
             "messages": [{"role": "user", "content": "hi"}],
             "user_id": "u1",
-            "agent_id": "lead_agent",
             "run_id": "t-1",
         }
 
@@ -214,11 +212,11 @@ class TestMem0Client:
             seen["params"] = dict(request.url.params)
             return httpx.Response(200, json={"message": "deleted"})
 
-        _client(handler).delete_all_memories(user_id="u1", agent_id="lead_agent", run_id=None)
+        _client(handler).delete_all_memories(user_id="u1")
         assert seen == {
             "method": "DELETE",
             "path": "/v1/memories/",
-            "params": {"user_id": "u1", "agent_id": "lead_agent"},
+            "params": {"user_id": "u1"},
         }
 
     def test_401_raises_auth_error(self) -> None:
@@ -440,7 +438,7 @@ class TestMem0ManagerAdd:
         assert len(fake.added) == 1
         call = fake.added[0]
         assert call["user_id"] == "u1"
-        assert call["agent_id"] == "lead_agent"
+        assert "agent_id" not in call
         assert call["run_id"] == "thread-1"
         assert call["messages"] == [
             {"role": "user", "content": "I prefer dark mode"},
@@ -452,7 +450,7 @@ class TestMem0ManagerAdd:
         mgr.add("thread-9", [HumanMessage(content="hello")])
         call = fake.added[0]
         assert call["user_id"] is None
-        assert call["agent_id"] is None
+        assert "agent_id" not in call
         assert call["run_id"] == "thread-9"
 
     def test_add_empty_after_filter_is_noop(self) -> None:
@@ -519,7 +517,7 @@ class TestMem0ManagerGetContext:
         ctx = mgr.get_context("u1", agent_name="lead_agent", thread_id="t-1")
         assert ctx == "- likes cricket\n- lives in Austin"
         call = fake.list_calls[0]
-        assert call["filters"] == {"AND": [{"user_id": "u1"}, {"agent_id": "lead_agent"}, {"run_id": "t-1"}]}
+        assert call["filters"] == {"AND": [{"user_id": "u1"}, {"run_id": "t-1"}]}
         assert call["max_items"] == 8  # default top_k
 
     def test_no_identity_returns_empty(self) -> None:
@@ -632,7 +630,7 @@ class TestMem0ManagerSearch:
     def test_category_filter_anded_in(self) -> None:
         mgr, fake = _manager()
         mgr.search("q", user_id="u1", agent_name="lead_agent", category="preference")
-        assert fake.search_calls[0]["filters"] == {"AND": [{"user_id": "u1"}, {"agent_id": "lead_agent"}, {"categories": {"contains": "preference"}}]}
+        assert fake.search_calls[0]["filters"] == {"AND": [{"user_id": "u1"}, {"categories": {"contains": "preference"}}]}
 
     def test_no_identity_returns_empty(self) -> None:
         mgr, _fake = _manager()
@@ -667,8 +665,8 @@ class TestMem0ManagerManage:
         mgr, _fake = _manager()
         assert mgr.get_memory() == {"facts": []}
 
-    def test_mixed_case_agent_identity_matches_write_read_and_clear(self) -> None:
-        """Management must keep the exact agent_id used by existing writes."""
+    def test_an_agents_calls_use_the_accounts_id(self) -> None:
+        """Without a binding an agent's name, in any spelling, chooses nothing."""
         mgr, fake = _manager()
         agent_name = "Research-Agent"
         mgr.add(
@@ -680,21 +678,20 @@ class TestMem0ManagerManage:
         fake.list_results = [{"id": "m1", "memory": "prefers concise reports"}]
 
         assert mgr.get_memory(user_id="u1", agent_name=agent_name)["facts"][0]["id"] == "m1"
-        assert mgr.clear_memory(user_id="u1", agent_name=agent_name) == {"facts": []}
 
-        assert fake.added[0]["agent_id"] == agent_name
-        assert fake.list_calls[0]["filters"] == {"AND": [{"user_id": "u1"}, {"agent_id": agent_name}]}
-        assert fake.deleted == [{"user_id": "u1", "agent_id": agent_name, "run_id": None}]
+        assert fake.added[0]["user_id"] == "u1" and "agent_id" not in fake.added[0]
+        assert fake.list_calls[0]["filters"] == {"user_id": "u1"}
 
-    def test_clear_memory_deletes_bucket_and_returns_empty(self) -> None:
+    def test_clearing_one_agent_alone_is_not_supported(self) -> None:
         mgr, fake = _manager()
-        assert mgr.clear_memory(user_id="u1", agent_name="lead_agent") == {"facts": []}
-        assert fake.deleted == [{"user_id": "u1", "agent_id": "lead_agent", "run_id": None}]
+        with pytest.raises(NotImplementedError):
+            mgr.clear_memory(user_id="u1", agent_name="lead_agent")
+        assert fake.deleted == []
 
     def test_clear_memory_user_wide_when_agent_none(self) -> None:
         mgr, fake = _manager()
         mgr.clear_memory(user_id="u1")
-        assert fake.deleted[0]["agent_id"] is None
+        assert fake.deleted == [{"user_id": "u1"}]
 
     def test_delete_memory_returns_none(self) -> None:
         mgr, fake = _manager()

@@ -26,7 +26,7 @@ from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.json_compat import dumps_json_safe
 from deerflow.persistence.memory_clearings import MemoryClearingRow
-from deerflow.persistence.memory_items import MemoryItemRow, PersonMemoryMarkRow, Room, apply_changes, clear, clear_person, count_use, lock, make_room, of_bot, of_person, of_person_with, read_document, read_items, same_text
+from deerflow.persistence.memory_items import MemoryItemRow, PersonMemoryMarkRow, Room, apply_changes, clear, clear_person, count_use, forget_synths, lock, make_room, of_bot, of_person, of_person_with, read_document, read_items, same_text
 
 T1 = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
 DAY = timedelta(days=1)
@@ -289,8 +289,20 @@ def test_texts_that_the_default_backend_tells_apart_are_not_the_same(left, right
 
 @pytest.mark.parametrize(
     "wrong",
-    [fact(1, content="x" * (64 * 1024 + 1)), fact(1, content="é" * (32 * 1024 + 1)), fact("i" * 251), fact(1, note=float("nan")), fact(1, note="\ud800"), fact(1, content=" "), fact(1, content="\x00")],
-    ids=["too long", "too long in bytes", "a long id", "no number", "half a sign", "no text", "only a NUL"],
+    [
+        fact(1, content="x" * (64 * 1024 + 1)),
+        fact(1, content="é" * (32 * 1024 + 1)),
+        fact("i" * 251),
+        fact(1, note=float("nan")),
+        fact(1, note="\ud800"),
+        fact(1, content=" "),
+        fact(1, content="\x00"),
+        fact(1, category="x" * 3_000_000),
+        fact(1, note="x" * 5_000_000),
+        fact(1, note="é" * (32 * 1024)),
+        fact(1, notes=["x" * 60 * 1024] * 2),
+    ],
+    ids=["too long", "too long in bytes", "a long id", "no number", "half a sign", "no text", "only a NUL", "a long category", "a long field", "a field too long in bytes", "long fields"],
 )
 def test_what_cannot_be_kept_is_refused_and_nothing_is_written(db, wrong):
     with db.sf() as session:
@@ -302,7 +314,7 @@ def test_what_cannot_be_kept_is_refused_and_nothing_is_written(db, wrong):
 
 def test_the_longest_item_is_kept_and_a_nul_is_left_out(db):
     with db.sf.begin() as session:
-        longest = store(session, PERSON, fact("i" * 250, content="x" * 64 * 1024), fact(1, content="Likes\x00 tea", category="con\x00text", note="a\x00b"))
+        longest = store(session, PERSON, fact("i" * 250, content="x" * 64 * 1024, note="x" * 63 * 1024), fact(1, content="Likes\x00 tea", category="con\x00text", note="a\x00b"))
         assert read_items(session, PERSON) == longest
     assert (longest[1]["content"], longest[1]["category"], longest[1]["note"]) == ("Likes tea", "context", "a\x00b")
 
@@ -442,15 +454,56 @@ def test_the_memories_of_one_person_take_turns_and_others_do_not(db, memory, wai
     assert len(db.rows()) == 1
 
 
+@pytest.mark.parametrize("known", [False, True], ids=["a new person", "a known one"])
 @pytest.mark.parametrize("memory", [AGENT, WITH], ids=["agent", "person with a synth"])
-def test_nobody_adds_a_memory_while_everything_of_the_person_is_cleared(db, memory):
+def test_nobody_adds_a_memory_while_everything_of_the_person_is_cleared(db, memory, known):
+    if known:
+        with db.sf.begin() as session:
+            lock(session, PERSON)
     with db.sf() as first:
         with first.begin():
-            assert [row.agent_name for row in clear_person(first, "ann")] == [""]
+            # Where the row is there already, holding it has to be enough: nothing is written to it yet.
+            clear_person(first, "ann") if not known else lock(first, PERSON)
             second = Second(db, lambda session: store(session, memory, fact(1)))
             second.waits()
+            assert [row.agent_name for row in clear_person(first, "ann")] == [""]
     assert second.ends() is None
     assert len(db.rows()) == 1
+
+
+def _forget(database, *synths):
+    async def body():
+        engine = create_async_engine(database.async_url, poolclass=NullPool)
+        async with async_sessionmaker(engine)() as session, session.begin():
+            await ownership.forget(session, synths)
+        await engine.dispose()
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("many", [lambda session: clear_person(session, "ann"), lambda session: forget_synths(session, ["s1"])], ids=["everything of a person", "a synth"])
+@pytest.mark.parametrize("holds_the_memory", [False, True])
+def test_a_deletion_of_many_and_another_writer_both_finish(db, many, holds_the_memory):
+    """Who holds no memory takes the items by their number; who holds one, as it likes."""
+    if db.dialect == "sqlite":
+        pytest.skip("SQLite lets one connection write at a time")
+    with db.sf.begin() as session:
+        store(session, WITH, fact(1), fact(2))
+    with db.sf.begin() as session:
+        # From now on the first is stored after the second.
+        session.execute(sa.text("UPDATE memory_items SET words = 'doors' WHERE id = 'fact_1'"))
+    item = sa.text("SELECT n FROM memory_items WHERE id = :id FOR UPDATE")
+    with db.sf() as first:
+        with first.begin():
+            if holds_the_memory:
+                lock(first, WITH)
+            for step, key in enumerate(("fact_2", "fact_1") if holds_the_memory else ("fact_1", "fact_2")):
+                first.execute(item, {"id": key})
+                if step == 0:
+                    second = Second(db, many)
+                    second.waits()
+    assert second.ends() is None
+    assert db.rows() == {}
 
 
 def test_two_that_add_the_same_memory_both_get_it(db):
@@ -603,13 +656,8 @@ def test_forgetting_everything_of_a_person_takes_every_memory_of_theirs_and_no_o
 
 
 def test_deleting_a_synth_takes_its_items_and_what_people_had_with_it(everybodys):
-    async def body():
-        engine = create_async_engine(everybodys.async_url, poolclass=NullPool)
-        async with async_sessionmaker(engine)() as session, session.begin():
-            await ownership.forget(session, ["s1"])
-        await engine.dispose()
-
-    asyncio.run(body())
+    _forget(everybodys, "s1")
+    assert list(everybodys.rows(AgentMemoryRow)) == [("s2",)]
     with everybodys.sf() as session:
         assert [index for index, found in _left(session).items() if found] == [1, 2, 3, 5, 7]
 

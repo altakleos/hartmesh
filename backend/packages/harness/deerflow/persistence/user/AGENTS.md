@@ -69,7 +69,10 @@ connect codes, person keys, Spaces by id, conversations (`threads_meta`),
 `users` by id, synths by id, a person's own connections and their grants,
 `scheduled_tasks` by id, then their `scheduled_task_details`, times and
 `scheduled_task_pieces`, `channel_connections` by id, hold records, access
-tokens, `password_links`, `administrator_sources`. A synth has tasks of its own, so whoever changes its
+tokens, `password_links`, `administrator_sources`. Whoever holds rows of a person's cleared
+memories (`memory_clearings_pending` by token, then the main chat's row of
+`memory_clearings`, then its others) takes nothing after them but `agent_instance_memory`
+and `memory_items`, in that order; only the removal of an account does. A synth has tasks of its own, so whoever changes its
 owner or deletes it locks all their rows in one pass after it, before anything
 beside them (`timed_tasks._lock_tasks`; forced in `test_synth_task_locks_forced.py`).
 Schedules come before the connections because a schedule's notice holds its schedule and

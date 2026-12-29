@@ -54,6 +54,7 @@ from app.gateway.hidden_context import hide_context
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.left_sessions import end_sessions_of
+from app.gateway.sender_kinds import keep_stored_sender_kinds
 from app.gateway.services import (
     abuild_checkpoint_state_accessor,
     build_checkpoint_state_mutation_accessor,
@@ -114,6 +115,7 @@ from deerflow.runtime.secret_context import redact_metadata_secrets
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.uploads.companions import register_companion, resolve_companion
 from deerflow.utils.file_io import await_drained, run_file_io
+from deerflow.utils.thinking import with_removals_kept, without_shown_thinking
 from deerflow.utils.thread_id import ThreadId, resolve_thread_id, validate_thread_id
 from deerflow.utils.time import coerce_iso, now_iso
 
@@ -1395,7 +1397,9 @@ async def _branch_thread_with_reservation(
         "new_thread_id": new_thread_id,
     }
     owner = synth.actor.subject_id if synth is not None else get_trusted_internal_owner_user_id(request) or get_effective_user_id()
-    async with reserve_checkpoint_write(request, new_thread_id, user_id=owner) as reservation:
+    from deerflow.persistence.run.model import BRANCH_BEING_MADE
+
+    async with reserve_checkpoint_write(request, new_thread_id, user_id=owner, metadata={BRANCH_BEING_MADE: True}) as reservation:
         writes = BranchWrites(get_run_manager(request), reservation)
         async with native_branch_scope(request, thread_id, new_thread_id, latest=branch_from_latest_turn, ordinary=synth is None, writes=writes) as native_mode:
             return await _materialize_branch(thread_id, body, request, synth=synth, native_mode=native_mode, writes=writes, **options)
@@ -1556,6 +1560,8 @@ async def _materialize_branch_rows(
         for key, value in source_values.items():
             if key in _BRANCH_EXCLUDED_CHANNELS:
                 continue
+            if key == "messages" and isinstance(value, list):
+                value = without_shown_thinking(value)
             if rewrite is not None:
                 value = rewrite(value)
             if key in branch_reducer_fields:
@@ -1665,7 +1671,7 @@ async def _materialize_branch_rows(
     # visible only through the checkpoint overlay until it is re-branched.
     try:
         async with reserve_history_seed(request, new_thread_id, existing=writes.reservation) as reservation:
-            seeded = _checkpoint_messages(snapshot)
+            seeded = without_shown_thinking(_checkpoint_messages(snapshot))
             seed_events = build_branch_history_seed_events(
                 rewrite(seeded) if rewrite is not None else seeded,
                 thread_id=new_thread_id,
@@ -2374,7 +2380,16 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
                 current = await thread_store.get(thread_id)
                 if current is None or current.get("incarnation") != incarnation:
                     raise HTTPException(409, "The conversation changed before it could be renamed")
-            source_metadata = await accessor.aget_metadata(read_config)
+            if isinstance(values.get("messages"), list):
+                # One read for what stays with a stored message, its sender and
+                # removed thinking, and for the metadata the write keeps.
+                before = await accessor.aget(read_config)
+                stored = (before.values or {}).get("messages") or []
+                kept = keep_stored_sender_kinds(with_removals_kept(values["messages"], stored), stored)
+                updates["messages"] = Overwrite(kept) if "messages" in reducer_fields else kept
+                source_metadata = before.metadata
+            else:
+                source_metadata = await accessor.aget_metadata(read_config)
             update_config = {
                 **read_config,
                 "configurable": dict(read_config.get("configurable", {})),

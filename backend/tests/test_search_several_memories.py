@@ -89,11 +89,11 @@ def files(tmp_path):
 # ── The contract and the default backend, without a host ──────────────────
 
 
-def test_every_backend_but_deermem_keeps_the_default_that_raises():
+def test_every_backend_but_deermem_and_mem0_keeps_the_default_that_raises():
     with pytest.raises(NotImplementedError, match="search_memories not supported by _MinimalBackend"):
         _MinimalBackend().search_memories("q", [MAIN])
-    others = {name: backend for name, backend in manager_module._scan_backends().items() if name != "deermem"}
-    assert {"noop", "mem0", "honcho", "openviking"} <= set(others)
+    others = {name: backend for name, backend in manager_module._scan_backends().items() if name not in ("deermem", "mem0")}
+    assert {"noop", "honcho", "openviking"} <= set(others)
     assert all(backend.search_memories is MemoryManager.search_memories for backend in others.values())
 
 

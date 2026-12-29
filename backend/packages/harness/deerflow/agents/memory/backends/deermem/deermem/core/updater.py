@@ -27,7 +27,7 @@ from .eviction import (
     FactEvictionDecision,
     select_facts_for_capacity,
 )
-from .message_processing import detect_signals, extract_message_text
+from .message_processing import detect_signals, extract_message_text, what_teaches
 from .prompt import (
     format_conversation_for_update,
     load_prompt,
@@ -2163,6 +2163,13 @@ class MemoryUpdater:
             if not feed_messages:
                 logger.debug("Memory update skipped: no new messages since watermark or clearing (thread=%s)", thread_id)
                 return True
+            # A skip leaves the mark where it was, so that a reply that comes later is
+            # learned with what it follows. What is left out beside usable messages is
+            # passed by the mark and does not come back.
+            feed_messages = what_teaches(feed_messages)
+            if not feed_messages:
+                logger.debug("Memory update skipped: nothing new that a person said or was answered (thread=%s)", thread_id)
+                return True
             # Re-detect signals on the post-watermark feed so extraction hints
             # reference only turns the LLM will actually see. The admission-time
             # ``signals`` (detected on the full conversation in DeerMem) already
@@ -3043,7 +3050,7 @@ class MemoryUpdater:
         # target can be evicted the same way. Counting either would report an
         # accepted mutation even though the persistent facts are unchanged, and the
         # pre-screen evaluation reads any positive mutations_accepted on a skip as a
-        # lost memory (memory/AGENTS.md, "worth remembering"). Scoring against the
+        # lost memory (memory-guidance-details.md, "worth remembering"). Scoring against the
         # final fact set also excludes a fact a later consolidation consumed as a
         # source, whose merge is counted separately.
         final_fact_ids = {fact.get("id") for fact in current_memory.get("facts", []) if isinstance(fact, dict)}

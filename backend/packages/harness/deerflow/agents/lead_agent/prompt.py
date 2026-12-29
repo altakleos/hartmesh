@@ -934,15 +934,16 @@ def _get_memory_context(
         if not config.enabled or not config.injection_enabled:
             return ""
 
-        manager = reach.for_run_sync()
         from deerflow.agents.memory.manager import current_memory_execution
 
         execution = current_memory_execution()
         if execution is not None:
             user_id = execution.requester.subject_id
             agent_name = execution.definition.config["name"].lower()
+        user_id = user_id or resolve_runtime_user_id(None)
+        manager = reach.for_run_sync(user_id=user_id, agent_name=agent_name)
         memory_content = manager.get_context(
-            user_id=user_id or resolve_runtime_user_id(None),
+            user_id=user_id,
             agent_name=agent_name,
             **context_query_kwargs(manager.get_context, query),
         )
@@ -957,10 +958,10 @@ def _get_memory_context(
 {memory_content}
 </memory>
 """
-    except MemoryReadError:
-        logger.exception("Required memory context could not be loaded")
-        raise
     except Exception as exc:
+        if isinstance(exc, MemoryReadError) and not exc.run_goes_on:
+            logger.exception("Required memory context could not be loaded")
+            raise
         logger.exception("Failed to load memory context")
         backend_config = getattr(config, "backend_config", {}) if config is not None else {}
         failure_policy = backend_config.get("failure_policy", {}) if isinstance(backend_config, dict) else {}

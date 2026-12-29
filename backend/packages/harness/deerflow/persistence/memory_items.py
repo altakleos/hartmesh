@@ -12,8 +12,10 @@ A change writes the rows of the items that differ and the memory's, no other.
 
 Order of all locks: the synth's home, the conversation, the synth, the account,
 ``memory_clearings`` with the main chat's row first, ``agent_instance_memory``, the
-items by ``n``. The items go with their synth (``ownership.forget``) and their
-account (``app/gateway/account_data/register.py``).
+items by ``n``. Whoever holds a memory's row may write its items in any order; who
+deletes those of several memories holds their rows and takes the items ``in_order``.
+The items go with their synth (``forget_synths``) and their account
+(``app/gateway/account_data/register.py``).
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, String, Text, and_, delete, false, func, insert, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, delete, false, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -34,10 +36,12 @@ from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
-from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, memory_name
+from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingRow, memory_name
 from deerflow.utils.storable_text import without_nul
 
 MAX_TEXT_BYTES = 64 * 1024
+# Of everything in an item but its text, as JSON.
+MAX_REST_BYTES = 64 * 1024
 MAX_ID_CHARS = 255
 # In one memory's row: the latest notes of what was dropped to make room.
 NOTES_OF_DROPPED = 200
@@ -45,8 +49,6 @@ NOTES_OF_DROPPED = 200
 DROPPED_BEYOND_ADDED = 10
 # A use is noted again only when the last one is older than this.
 USED_AGAIN_AFTER = timedelta(days=1)
-# How the row of a person's memory with a synth is named; no agent's name has a dot.
-_WITH = "with."
 # The field that says so in an item as the contract gives it; absent when nobody typed the item.
 BY_HAND = "byHand"
 # More ids than this are looked for by reading the whole memory.
@@ -168,7 +170,7 @@ def _now() -> datetime:
 
 def _named(memory: Memory) -> str:
     """What ``memory_clearings`` calls a memory of a person's."""
-    return _WITH + memory.instance_id if memory.instance_id else memory.agent_name
+    return WITH_SYNTH + memory.instance_id if memory.instance_id else memory.agent_name
 
 
 def _hold_writer(session: Session) -> None:
@@ -283,6 +285,8 @@ def _columns(item: dict[str, Any], at: datetime) -> dict[str, Any]:
         raise ValueError("A fact holds something that cannot be stored") from error
     if len(item["content"].encode("utf-8")) > MAX_TEXT_BYTES or len(item["id"]) > MAX_ID_CHARS:
         raise ValueError("A fact or its id is too long")
+    if len(json.dumps({**item, "content": ""}, ensure_ascii=False).encode("utf-8")) > MAX_REST_BYTES:
+        raise ValueError("A fact holds too much beside its text")
     return {
         "id": item["id"],
         "text": item["content"],
@@ -366,6 +370,26 @@ def apply_changes(session: Session, held: Held, changes: dict[str, Any], *, scop
     return stored
 
 
+def in_order(only: ColumnElement[bool]) -> Select:
+    """Take these items by ``n``; a delete alone takes them as they happen to be stored, and two could wait for each other."""
+    return select(func.count()).select_from(select(MemoryItemRow.n).where(only).order_by(MemoryItemRow.n).with_for_update().subquery())
+
+
+def _delete_all(session: Session, only: ColumnElement[bool]) -> None:
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(in_order(only))
+    session.execute(delete(MemoryItemRow).where(only).execution_options(synchronize_session=False))
+
+
+def forget_synths(session: Session, instance_ids: Collection[str]) -> None:
+    """Delete the memories of these synths and the items of what people had with them; those people's rows stay."""
+    if session.get_bind().dialect.name == "postgresql":
+        row = MemoryClearingRow
+        session.execute(select(row.user_id).where(row.agent_name.in_([WITH_SYNTH + instance_id for instance_id in instance_ids])).order_by(row.user_id, row.agent_name).with_for_update())
+    session.execute(delete(AgentMemoryRow).where(AgentMemoryRow.instance_id.in_(instance_ids)))
+    _delete_all(session, MemoryItemRow.instance_id.in_(instance_ids))
+
+
 def clear(session: Session, held: Held) -> int:
     """Delete the items of this memory, and the notes of what was dropped. When it was cleared, its number or epoch is for the caller to set."""
     gone = session.execute(delete(MemoryItemRow).where(where(held.memory)).execution_options(synchronize_session=False)).rowcount
@@ -380,7 +404,7 @@ def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:
     main = lock(session, of_person(user_id)).row
     # Nobody adds a row while the main chat's is held.
     rows = [main, *_rows_of(session, user_id, MemoryClearingRow.agent_name != WHOLE)]
-    session.execute(delete(MemoryItemRow).where(MemoryItemRow.user_id == user_id).execution_options(synchronize_session=False))
+    _delete_all(session, MemoryItemRow.user_id == user_id)
     at = _now()
     for row in rows:
         row.dropped = None

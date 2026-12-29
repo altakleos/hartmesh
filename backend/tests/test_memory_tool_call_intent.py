@@ -84,14 +84,11 @@ def test_deermem_queue_contains_only_user_and_final_response(tmp_path: Path, mon
     try:
         getattr(manager, method)("thread-1", messages, user_id="alice", agent_name="deployment-agent")
         contexts = manager._queue._items
-        if include_final:
-            assert len(contexts) == 1
-            context = contexts[0]
-            assert context.messages == [messages[0], messages[-1]]
-            assert (context.thread_id, context.user_id, context.agent_name) == ("thread-1", "alice", "deployment-agent")
-        else:
-            # An attempted call is not the assistant reply required for extraction.
-            assert contexts == []
+        assert len(contexts) == 1
+        context = contexts[0]
+        # An attempted call is no reply: without one, only what the person said is queued.
+        assert context.messages == ([messages[0], messages[-1]] if include_final else [messages[0]])
+        assert (context.thread_id, context.user_id, context.agent_name) == ("thread-1", "alice", "deployment-agent")
         assert messages_to_dict(messages) == original
     finally:
         manager.cancel_by_agent("deployment-agent", user_id="alice")
@@ -123,7 +120,7 @@ def test_mem0_http_payload_excludes_invalid_attempt(monkeypatch: pytest.MonkeyPa
         expected = [{"role": "user", "content": _USER_TEXT}]
         if include_final:
             expected.append({"role": "assistant", "content": _FINAL_TEXT})
-        assert payloads == [{"messages": expected, "user_id": "alice", "agent_id": "deployment-agent", "run_id": "thread-1"}]
+        assert payloads == [{"messages": expected, "user_id": "alice", "run_id": "thread-1"}]
         assert messages_to_dict(messages) == original
     finally:
         manager.close()

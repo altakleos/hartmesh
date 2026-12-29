@@ -7,7 +7,7 @@ drives deletion, and never participates in the reinforcement evidence gate.
 The memory-layer coordinator in this package owns request combination and the
 combined cache; each adapter keeps its own cache when the sides are not combined.
 
-See ``backend/docs/MEMORY_IMPROVEMENTS.md`` and ``agents/memory/AGENTS.md``.
+See ``backend/docs/MEMORY_IMPROVEMENTS.md`` and ``backend/docs/memory-guidance-details.md``.
 """
 
 from deerflow.agents.memory.signals.contract import (

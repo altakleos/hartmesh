@@ -185,6 +185,7 @@ that nobody else was ever a participant and that every run is that person's.
 Anyone in a conversation stops a reply in it. Only a message's sender changes or
 repeats it, at run admission too. See [conversations](../../../../docs/SYNTH_CONVERSATIONS.md).
 Worker bookkeeping locks thread then instance, matching repository mutations.
+A branch being made takes nobody and no file (`areas.being_made`, `branching`).
 
 `AgentExecution` is host-only and carries human requester separately from resident,
 adopted revision, Home and thread incarnation. Reject client copies and never persist
@@ -388,11 +389,16 @@ therefore call through `memory.run_memory_call`, whose threads do no other work.
 `validate_sync`, `owner_now_sync`, `_observed_metadata` and the connection tool's `invoke`
 refuse file-pool threads (`file_io.refuse_file_worker`); do not catch that error as a
 refusal. `InstanceMemory.admit` holds the checks before each use of a bound memory; do not
-write a second copy. `_admitted` passes its session to every lookup of a person
+write a second copy. Under a backend that takes names, `admitted_memory.py` admits each call,
+ends that transaction and only then calls the service, bound to the present epoch; the
+owner's routes make that second step on the default pool (`reach.ask_instance`), so a slow
+service holds none of those threads. A deletion reads every name before the memory's row goes
+and has them removed after the commit, for at most 30 seconds
+(`tests/test_synth_memory_names.py`). `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
 
 `memory_search.search_memories` searches a person's own memories and those of synths
-they own in one call. Nothing calls it yet. A caller must itself ask for what
+they own in one call, under DeerMem and mem0. Nothing calls it yet. A caller must itself ask for what
 the owner's memory route asks for (`agents:read`, `memory:read`, no personal access
 token), pass the signed-in person as `actor`, and call on the host's event loop (from a
 run's or subagent's loop through `on_owner_loop`). Every refusal is one

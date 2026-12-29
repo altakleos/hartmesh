@@ -30,7 +30,7 @@ from typing import Any, ClassVar, Literal
 
 from pydantic import PrivateAttr
 
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryManagerError, MemoryName, MemoryReadError, PersonMemoryName
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
 from .deermem.core.eviction import EVICTION_POLICY_HYBRID_V1
@@ -40,6 +40,7 @@ from .deermem.core.message_processing import (
     detect_signals,
     filter_messages_for_memory,
     load_patterns,
+    what_teaches,
 )
 from .deermem.core.paths import DEFAULT_AGENT_BUCKET
 from .deermem.core.prompt import format_memory_for_injection, load_prompt, load_prompt_messages, warm_tiktoken_cache
@@ -349,19 +350,18 @@ class DeerMem(MemoryManager):
         self,
         messages: list[Any],
     ) -> tuple[list[Any], frozenset[str]] | None:
-        """Filter to user+final-AI messages, require both, detect signals.
+        """Filter to user+final-AI messages, require a user turn, detect signals.
 
         Returns ``(filtered, signals)`` where ``signals`` is the set of signal
-        classes detected in the recent turns, or ``None`` when there is no
-        conversation containing both a user and an assistant turn.
+        classes detected in the recent turns, or ``None`` when there is no user
+        turn, or neither a reply nor anything a person said.
         """
         filtered = filter_messages_for_memory(
             messages,
             should_keep_hidden_message=self._config.should_keep_hidden_message,
         )
         user_messages = [m for m in filtered if getattr(m, "type", None) == "human"]
-        assistant_messages = [m for m in filtered if getattr(m, "type", None) == "ai"]
-        if not user_messages or not assistant_messages:
+        if not user_messages or not what_teaches(filtered):
             return None
         signals = detect_signals(filtered, patterns_dir=self._config.patterns_dir)
         return filtered, frozenset(signals)
@@ -393,11 +393,7 @@ class DeerMem(MemoryManager):
         call site (``_get_memory_context``); this returns only the body.
         """
         injection_agent = None if self.mode == "tool" else _resolve_agent_name(agent_name)
-        try:
-            memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=injection_agent, user_id=user_id))
-        except MemoryReadError:
-            # A run goes on without this backend's memory, as it does when a file can't be read.
-            raise MemoryManagerError("No memory for this run: its storage did not answer") from None
+        memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=injection_agent, user_id=user_id))
         if self._synth:
             # An earlier profile of one person, kept for its owner to read and remove, is in front of no run.
             memory_data = {**memory_data, "user": {}, "history": {}}

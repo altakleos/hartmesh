@@ -160,7 +160,10 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
   // A synth whose owner changed, or that lost its owner, refuses in words of its own.
   const refusal = (failure: unknown) =>
     synthRefusal(t, readRefusal(failure)?.reason, reader);
-  async function run(work: (signal: AbortSignal) => Promise<unknown>) {
+  async function run(
+    work: (signal: AbortSignal) => Promise<unknown>,
+    clearing = false,
+  ) {
     if (!writable || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -173,7 +176,11 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
       setFact("");
       await client.invalidateQueries({ queryKey: key });
     } catch (failure) {
-      if (!signal.aborted) setError(refusal(failure) ?? copy.operationError);
+      if (!signal.aborted) {
+        setError(refusal(failure) ?? copy.operationError);
+        // Often it is empty all the same: what failed is the removal of what nobody reads any more.
+        if (clearing) void client.invalidateQueries({ queryKey: key });
+      }
     } finally {
       if (!signal.aborted) {
         busyRef.current = false;
@@ -397,7 +404,10 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
               disabled={busy}
               onClick={() => {
                 if (confirmation)
-                  void run((signal) => confirmed(confirmation, signal));
+                  void run(
+                    (signal) => confirmed(confirmation, signal),
+                    confirmation.action === "clear",
+                  );
               }}
             >
               {confirmLabel}

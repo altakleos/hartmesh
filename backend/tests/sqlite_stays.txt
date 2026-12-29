@@ -5,6 +5,8 @@
 tests/test_checkpoint_retention_service.py::test_admission_retention_checks_only_a_proven_metadata_leaf
 # Its PostgreSQL case reads another setting, which CI does not give.
 tests/test_json_integer_matching.py::test_integer_filter_ignores_unrepresentable_stored_numbers
+# SQLite has one writer; PostgreSQL locks rows.
+tests/test_memory_item_rows.py::test_the_lock_is_the_right_to_write_on_sqlite
 # "Nothing here depends on the database": the PostgreSQL case skips itself.
 tests/test_message_senders.py::test_a_message_without_a_sender_is_edited_and_answered_again_by_nobody
 tests/test_message_senders.py::test_a_reply_is_stopped_by_anyone_in_it_and_taken_back_only_by_the_person_it_answers
@@ -21,6 +23,7 @@ tests/test_message_senders.py::test_the_one_person_ever_in_a_conversation_still_
 tests/test_message_senders.py::test_the_sender_replays_their_last_message_and_its_run_says_who_sent_it
 tests/test_message_senders.py::test_what_the_host_put_beside_a_message_is_replaced_by_nobody
 tests/test_message_senders.py::test_without_a_stamp_the_requester_of_its_run_sent_it_and_a_copied_message_nobody_did
+tests/test_sender_kind.py::test_a_synths_conversation_keeps_who_sent_a_message_too
 # Migration cases that only SQLite can be in: it rebuilds tables, keeps broken references and malformed values.
 tests/test_migration_0059_synths.py::test_a_process_that_dies_midway_leaves_the_old_schema_and_the_next_start_migrates_once
 tests/test_migration_0059_synths.py::test_a_rebuild_keeps_or_refuses_what_is_attached_to_a_table
