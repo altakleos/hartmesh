@@ -14,7 +14,7 @@ from deerflow.agent_instances import agent_access, task_access, upgrade_move
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity, Refusal, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.run.model import BRANCH_BEING_MADE, RunRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
@@ -134,11 +134,6 @@ def not_yours(path):
 
 def not_in_folder(name, path):
     return Refusal(f"Only files in this conversation's folder or in {name}'s library can be used here.", reason="not-in-folder", path=path)
-
-
-#: Marks the reservation a branch holds on the conversation it is making. That one is a
-#: checkpoint write, as others are, so only the mark tells it apart.
-BRANCH_BEING_MADE = "branch_being_made"
 
 
 async def _holding(session, thread_id):

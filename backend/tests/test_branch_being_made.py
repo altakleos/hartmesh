@@ -16,7 +16,6 @@ from test_agent_instances import instances as instances
 from test_synth_branch import bound_threads, branch, conversation_with_files, leave_while_the_branch_is_made
 from test_synth_branch import surface as surface
 
-from deerflow.agent_instances.areas import BRANCH_BEING_MADE
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
