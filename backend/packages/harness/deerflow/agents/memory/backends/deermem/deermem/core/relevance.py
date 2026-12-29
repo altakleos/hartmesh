@@ -300,10 +300,11 @@ def order_facts_for_query(
 
 # Whole texts, many items. Nothing below cuts a text short.
 
-#: The combining accents of Latin and Greek letters. A mark on a Cyrillic letter
-#: makes another letter (й, ё), and the marks of other scripts (vowel signs,
-#: voicing marks) are part of the word: both stay.
-_ACCENTS = re.compile("(?<![\u0400-\u052f])[\u0300-\u036f]+")
+#: The combining accents of Latin, Greek and Cyrillic letters, a stress mark among
+#: them. Not the breve and the two dots on a Cyrillic letter, nor the acute on г
+#: and к: they make other letters (й, ё, ѓ, ќ). The marks of other scripts (vowel
+#: signs, voicing marks) are part of the word and stay too.
+_ACCENTS = re.compile("(?!(?<=[\u0400-\u052f])[\u0306\u0308])(?!(?<=[гк])\u0301)[\u0300-\u036f]")
 #: How much of a text is looked up to tell whether it stands inside a query.
 _PIECE = 16
 _HEAD = itemgetter(slice(_PREFIX_MATCH_MIN_CHARS))
@@ -325,7 +326,7 @@ class RankItem(Protocol):
 
 
 def fold(text: str) -> str:
-    """Lower case, without the accents of Latin and Greek letters, stripped."""
+    """Lower case, without the accents of Latin, Greek and Cyrillic letters, stripped."""
     lowered = text.lower()
     if not lowered.isascii():
         lowered = unicodedata.normalize("NFC", _ACCENTS.sub("", unicodedata.normalize("NFKD", lowered))).lower()

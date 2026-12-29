@@ -194,9 +194,15 @@ def test_folding_takes_accents_and_leaves_other_marks():
     assert fold("ＡＢＣ１２") == "abc12"
     # Signs that decompose into capitals.
     assert fold("ℌ ™") == "h tm"
-    # On a Cyrillic letter the mark makes another letter; a stress mark beside it goes with no other.
-    for unchanged in ("が", "한글", "मुझे", "花园", "йод", "ёлка", "ўсё", "мої"):
+    # These Cyrillic letters are letters of their own, not accented forms of others.
+    for unchanged in ("が", "한글", "मुझे", "花园", "йод", "ёлка", "ўсё", "мої", "ѓ", "ќ"):
         assert fold(unchanged) == unchanged
+
+
+def test_stress_marks_of_cyrillic_words_make_no_difference():
+    stressed = "ста\u0301рый за\u0301мок"
+    assert fold(stressed + " \u045d") == "старый замок \u0438"
+    assert _keys(rank_items([[_stored("a", stressed)]], "замок")) == ["a"]
 
 
 def test_whole_texts_are_cut_and_stored_once_each(segmenter):
