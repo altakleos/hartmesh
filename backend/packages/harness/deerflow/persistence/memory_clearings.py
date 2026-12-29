@@ -32,7 +32,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import Boolean, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, literal, or_, select, type_coerce, union_all, update
+from sqlalchemy import JSON, Boolean, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, literal, or_, select, type_coerce, union_all, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Row
@@ -63,6 +63,19 @@ class MemoryClearingRow(Base):
     agent_name: Mapped[str] = mapped_column(String(255))
     cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     number: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # The rest is the state of the items in the database (``memory_items``).
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # The last deletion, and when the message was sent that asked for it.
+    deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    deleted_said_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # Notes of the items dropped to make room: ids, never a text.
+    dropped: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # In the main chat's row: the last clearing of one agent's memory alone, and of the main chat's alone.
+    one_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    main_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # What became of this memory's files: '', 'moved' or 'kept'.
+    files: Mapped[str] = mapped_column(String(16), default="", server_default="")
 
 
 class MemoryClearingPendingRow(Base):

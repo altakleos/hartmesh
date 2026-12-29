@@ -1,5 +1,8 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0104_memory_items`: memories' items and a person's marks as rows, and a revision for each memory; all start empty.
+A stored item or mark, or a note of what was deleted, dropped or moved, blocks downgrade.
+
 `0102_conversations_begun_alone`: how a conversation with a synth began, empty for earlier ones.
 Downgrade drops it; empty never counts as alone.
 

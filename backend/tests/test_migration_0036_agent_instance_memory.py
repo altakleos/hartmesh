@@ -20,7 +20,7 @@ from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.bootstrap import _get_alembic_config
 
 # What later revisions add to the memory table.
-_ADDED_LATER = {"cleared_at"}
+_ADDED_LATER = {"cleared_at", "revision", "changed_at", "deleted_at", "deleted_said_at", "dropped"}
 
 
 @pytest.mark.asyncio
