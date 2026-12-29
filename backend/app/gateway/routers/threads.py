@@ -76,6 +76,7 @@ from deerflow.config.summarization_config import ContextSize
 from deerflow.models import offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.persistence.thread_meta import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError
+from deerflow.persistence.thread_meta.beginning import EARLIER, Beginning
 from deerflow.persistence.thread_model_choices import BRANCH
 from deerflow.runtime import ThreadOperationKind, serialize_channel_values_for_api
 from deerflow.runtime.checkpoint_state import graph_reducer_channels, graph_state_schema, graph_writable_channels, validate_state_mutation_node
@@ -786,15 +787,24 @@ async def _ensure_thread_for_goal(thread_id: str, request: Request) -> None:
             if unscoped_record.get("user_id") != thread_owner_user_id:
                 await thread_store.update_owner(thread_id, thread_owner_user_id, user_id=None)
             record = await thread_store.get(thread_id, **thread_owner_kwargs)
+    root = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+    saved = None
+    looked = record is None
     if record is None:
         try:
-            await thread_store.create(thread_id, metadata={}, **thread_owner_kwargs)
+            saved = await checkpointer.aget_tuple(root)
+            older = {} if saved is None else {"beginning": EARLIER}
+            await thread_store.create(thread_id, metadata={}, **thread_owner_kwargs, **older)
         except Exception:
             logger.exception("Failed to create thread_meta for goal thread %s", sanitize_log_param(thread_id))
             raise HTTPException(status_code=500, detail="Failed to create thread") from None
 
     try:
-        await ensure_thread_checkpoint(checkpointer, thread_id)
+        # Where it was just looked for, it isn't read again.
+        if not looked:
+            await ensure_thread_checkpoint(checkpointer, thread_id)
+        elif saved is None:
+            await write_initial_thread_checkpoint(checkpointer, root)
     except Exception:
         logger.exception("Failed to create goal checkpoint for thread %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread checkpoint") from None
@@ -1165,7 +1175,7 @@ async def create_thread(body: ThreadCreateRequest, request: Request) -> ThreadRe
         return _existing_thread_response(thread_id, record)
 
 
-async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thread_id: str, *, exact_owner: str | None = None, reservation=None) -> dict:
+async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thread_id: str, *, exact_owner: str | None = None, reservation=None, beginning: Beginning | None = None) -> dict:
     """Keep the idempotency read and initial writes in one lifecycle lock."""
     from app.gateway.deps import get_thread_store
 
@@ -1184,11 +1194,17 @@ async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thr
         persons = [exact_owner] if exact_owner is not None else persons_of(request, request.state.auth.user)
         if not await may_use(request, thread_store, thread_id, persons, require_existing=False):
             raise HTTPException(404, "Thread not found")
-    record = await _get_or_create_thread_record(body, request, thread_store, thread_id, thread_owner_kwargs, exact_owner=exact_owner)
     config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+    # Read before the row is made: saved state without a row is of an earlier conversation.
+    try:
+        saved = await checkpointer.aget_tuple(config)
+    except Exception:
+        logger.exception("Failed to initialize checkpoint for thread %s", sanitize_log_param(thread_id))
+        raise HTTPException(status_code=500, detail="Failed to create thread") from None
+    record = await _get_or_create_thread_record(body, request, thread_store, thread_id, thread_owner_kwargs, exact_owner=exact_owner, beginning=beginning if saved is None else EARLIER)
     try:
         # A retry of a complete thread is read-only, even during a run.
-        if await checkpointer.aget_tuple(config) is not None:
+        if saved is not None:
             return record
 
         # The caller holds the process-local lifecycle lock. Reserve the writer
@@ -1241,6 +1257,7 @@ async def _get_or_create_thread_record(
     thread_owner_kwargs: dict[str, str],
     *,
     exact_owner: str | None = None,
+    beginning: Beginning | None = None,
 ) -> dict:
     thread_owner_user_id = thread_owner_kwargs.get("user_id")
     # ``body.metadata`` is already stripped of server-reserved keys by
@@ -1265,6 +1282,13 @@ async def _get_or_create_thread_record(
     # Write thread_meta so the thread appears in /threads/search immediately
     from deerflow.persistence.projects import ProjectNotAssignableError
 
+    # A side chat holds what its source held. The store finds out, in the same
+    # transaction, whether this person may use the one the client names.
+    older = {} if beginning is None else {"beginning": beginning}
+    if beginning is not EARLIER and metadata.get(_SIDECAR_METADATA_KEY) is True:
+        parent = metadata.get("parent_thread_id")
+        older["beginning"] = Beginning("side_chat", source=parent if isinstance(parent, str) else None)
+
     try:
         return await thread_store.create(
             thread_id,
@@ -1272,6 +1296,7 @@ async def _get_or_create_thread_record(
             **thread_owner_kwargs,
             metadata=metadata,
             project_id=body.project_id,
+            **older,
         )
     except ProjectNotAssignableError:
         # Fail closed: missing, foreign, or archived projects are
@@ -1608,6 +1633,7 @@ async def _materialize_branch_rows(
                 display_name=display_name,
                 metadata=branch_metadata,
                 project_id=project_id,
+                beginning=Beginning("branch", source=thread_id),
                 **thread_owner_kwargs,
             )
         except ProjectNotAssignableError:

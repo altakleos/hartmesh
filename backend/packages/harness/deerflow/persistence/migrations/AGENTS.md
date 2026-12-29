@@ -1,5 +1,8 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0103_where_conversations_begin`: when conversations and task texts began; only
+`prompt_changed_at` is filled. Downgrade drops it all.
+
 `0102_conversations_begun_alone`: how a conversation with a synth began, empty for earlier ones.
 Downgrade drops it; empty never counts as alone.
 

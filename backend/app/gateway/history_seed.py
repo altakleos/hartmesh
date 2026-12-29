@@ -9,6 +9,7 @@ from fastapi import Request
 from app.gateway.deps import get_run_manager, get_thread_store
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from deerflow.persistence.run.sql import RunRepository
+from deerflow.persistence.thread_meta.beginning import EARLIER
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 from deerflow.runtime.events.producer import RunEventProducerRejected, history_seed_authority, producer_scope
 from deerflow.runtime.events.store.db import DbRunEventStore
@@ -75,7 +76,7 @@ async def write_history_seed(
         threads = get_thread_store(request)
         thread = reservation.thread
         if thread is None:
-            thread = await threads.create(reservation.record.thread_id, assistant_id=assistant_id, user_id=reservation.record.user_id)
+            thread = await threads.create(reservation.record.thread_id, assistant_id=assistant_id, user_id=reservation.record.user_id, beginning=EARLIER)
     authority = history_seed_authority(reservation.record, thread, seed_kind=seed_kind)
     with producer_scope(authority):
         await store.put_batch(events)

@@ -317,9 +317,12 @@ async def test_database_rejects_invalid_review_pairs_and_unresolved_attempts(wor
 async def test_work_migration_rebuild_and_used_downgrade_guard(work):
     import importlib
 
+    import sqlalchemy as sa
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
     from sqlalchemy import inspect
+
+    from deerflow.persistence.migrations._helpers import safe_add_column
 
     service, instance, sf = work
     module = importlib.import_module("deerflow.persistence.migrations.versions.0038_agent_work")
@@ -345,7 +348,8 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
         who_reads_it = importlib.import_module("deerflow.persistence.migrations.versions.0089_tasks_of_synths")
         from test_migration_work_that_makes_news import MIGRATION as makes_news
 
-        with Operations.context(MigrationContext.configure(connection)):
+        with Operations.context(MigrationContext.configure(connection)) as operations:
+            operations.drop_column("agent_work", "began_at")
             makes_news.downgrade()
             who_reads_it.downgrade()
             operation_indexes.downgrade()
@@ -364,6 +368,7 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
             operation_indexes.upgrade()
             who_reads_it.upgrade()
             makes_news.upgrade()
+            safe_add_column("agent_work", sa.Column("began_at", sa.DateTime(timezone=True), nullable=True))
         assert columns() == before
         assert indexes() == before_indexes
 

@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator, Coroutine, Mapping
 from contextlib import aclosing, asynccontextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -81,6 +82,7 @@ from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
     is_valid_thread_incarnation,
 )
+from deerflow.persistence.thread_meta.beginning import EARLIER, Beginning, beginning_of
 from deerflow.projects.context import PROJECT_CONTEXT_MESSAGE_MARKER, resolve_project_context
 from deerflow.runtime import (
     END_SENTINEL,
@@ -347,10 +349,11 @@ async def _ensure_thread_metadata(
     *,
     owner_user_id: str | None,
     require_existing_thread: bool = False,
+    holds_older: bool = False,
 ) -> dict[str, Any]:
     """Ensure an admitted run's thread exists without delaying task attachment."""
     async with goal_thread_lock(record.thread_id):
-        return await _ensure_thread_metadata_locked(run_ctx, record, owner_user_id=owner_user_id, require_existing_thread=require_existing_thread)
+        return await _ensure_thread_metadata_locked(run_ctx, record, owner_user_id=owner_user_id, require_existing_thread=require_existing_thread, holds_older=holds_older)
 
 
 async def _ensure_thread_metadata_locked(
@@ -359,6 +362,7 @@ async def _ensure_thread_metadata_locked(
     *,
     owner_user_id: str | None,
     require_existing_thread: bool,
+    holds_older: bool = False,
 ) -> dict[str, Any]:
     """Share create admission with HTTP while retaining detached task ownership."""
     thread_store = run_ctx.thread_store
@@ -369,6 +373,7 @@ async def _ensure_thread_metadata_locked(
             if unscoped.get("user_id") != owner_user_id:
                 await run_capture_io(lambda: thread_store.update_owner(record.thread_id, owner_user_id, user_id=None))
             existing = await run_capture_io(lambda: thread_store.get(record.thread_id))
+    changed = (getattr(run_ctx, "scheduled_task_runtime", None) or {}).get("texts_since")
     if existing is None:
         if require_existing_thread:
             raise LookupError(f"Thread {record.thread_id} was deleted during run admission")
@@ -390,8 +395,10 @@ async def _ensure_thread_metadata_locked(
         run_input = (record.kwargs or {}).get("input")
         title = run_input.get("title") if isinstance(run_input, dict) else None
         display_name = title if isinstance(title, str) and title.strip() else None
+        beginning = EARLIER if holds_older else _side_chat_beginning(metadata) or (Beginning("launch", at=changed) if changed else None)
+        older = {} if beginning is None else {"beginning": beginning}
         try:
-            existing = await run_capture_io(lambda: thread_store.create(record.thread_id, assistant_id=record.assistant_id, display_name=display_name, metadata=metadata))
+            return await run_capture_io(lambda: thread_store.create(record.thread_id, assistant_id=record.assistant_id, display_name=display_name, metadata=metadata, **older))
         except Exception:
             # Another request of the same person can have written it meanwhile.
             existing = await run_capture_io(lambda: thread_store.get(record.thread_id))
@@ -401,7 +408,38 @@ async def _ensure_thread_metadata_locked(
                 existing = unowned if unowned is not None and unowned.get("user_id") is None else None
             if existing is None:
                 raise
+    await _take_what_it_now_holds(thread_store, existing, changed)
     return existing
+
+
+def _side_chat_beginning(metadata: Mapping[str, Any]) -> Beginning | None:
+    """The beginning a side chat takes from the conversation it is beside."""
+    if metadata.get("deerflow_sidecar") is not True:
+        return None
+    parent = metadata.get("parent_thread_id")
+    return Beginning("side_chat", source=parent if isinstance(parent, str) else None)
+
+
+async def _take_what_it_now_holds(thread_store, found: Mapping[str, Any], changed: str | None) -> None:
+    """Before a run in an existing conversation: record what older words it is about to hold.
+
+    A side chat is sent its parent's messages with every question, and the parent
+    can have read something older since. A task that runs in a chat that exists
+    brings its own words. An ordinary chat writes nothing.
+    """
+    beginning = _side_chat_beginning(found.get("metadata") or {})
+    if beginning is None and changed and _older_than(changed, found.get("created_at")):
+        beginning = Beginning(None, at=changed)
+    if beginning is None:
+        return
+    await run_capture_io(lambda: thread_store.take_beginning(found["thread_id"], beginning, user_id=found.get("user_id")))
+
+
+def _older_than(moment: str, created_at: object) -> bool:
+    """Whether the moment is before the conversation was made; true where that can't be told."""
+    if not isinstance(created_at, str) or not created_at:
+        return True
+    return beginning_of(None, datetime.fromisoformat(moment)) < beginning_of(None, datetime.fromisoformat(created_at))
 
 
 async def _stream_producer_lease_state(
@@ -2348,7 +2386,7 @@ async def ensure_checkpoint_history_seeded(
     *,
     thread_id: str,
     assistant_id: str | None,
-) -> None:
+) -> bool:
     """Backfill an empty run-event feed from an existing checkpoint head.
 
     No-op unless the feed is empty AND a checkpoint head with messages
@@ -2357,6 +2395,8 @@ async def ensure_checkpoint_history_seeded(
     longer a supported upgrade source. The info log on a successful seed is
     the observability hook for that decision — when it stops appearing, the
     shim is dead.
+
+    Returns whether something of the conversation was saved already.
     """
     event_store = request.app.state.run_event_store
     # The emptiness check is deliberately thread-scoped, never user-scoped:
@@ -2367,11 +2407,11 @@ async def ensure_checkpoint_history_seeded(
     # would raise when no user contextvar is set (e.g. the scheduler launch
     # path for ownerless internal tasks).
     if await event_store.list_messages(thread_id, limit=1, user_id=None):
-        return
+        return True
 
     checkpoint_config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
     if await get_checkpointer(request).aget_tuple(checkpoint_config) is None:
-        return
+        return False
 
     async def checkpoint_messages() -> list:
         accessor, config = await abuild_checkpoint_state_accessor(request, thread_id=thread_id, assistant_id=assistant_id)
@@ -2383,17 +2423,17 @@ async def ensure_checkpoint_history_seeded(
     # Eligibility is advisory; an empty head needs no migration reservation.
     # Discard this preview and reread under admission before any publication.
     if not await checkpoint_messages():
-        return
+        return True
 
     async with reserve_history_seed(request, thread_id) as reservation:
         if reservation is not None and await event_store.list_messages(thread_id, limit=1, user_id=None):
-            return
+            return True
         if await get_checkpointer(request).aget_tuple(checkpoint_config) is None:
-            return
+            return True
 
         messages = await checkpoint_messages()
         if not messages:
-            return
+            return True
 
         events = build_checkpoint_history_seed_events(
             messages,
@@ -2401,9 +2441,10 @@ async def ensure_checkpoint_history_seeded(
             run_id_prefix=f"checkpoint-seed-{thread_id}",
         )
         if not events:
-            return
+            return True
         await write_history_seed(request, events, reservation=reservation, seed_kind="checkpoint", assistant_id=assistant_id)
         logger.info("Seeded %d checkpoint-history events for thread %s", len(events), thread_id)
+    return True
 
 
 def _message_identifier(message: Any) -> str | None:
@@ -3721,6 +3762,7 @@ async def _start_run(
                 run_context=run_ctx,
                 run_manager=run_mgr,
                 app_config=app_config,
+                reading_thread_id=thread_id,
             )
             reader, source_ids = prepared
             run_ctx = replace(run_ctx, conversation_reader=reader)
@@ -3753,7 +3795,9 @@ async def _start_run(
 
             owner = internal_owner_user
             if owner is not None and "runs:read" in await resolve_route_permissions(owner, is_internal=False):
-                prepared = prepare_scheduled_conversation_reader([run_metadata["scheduled_previous_thread_id"]], owner_user_id=str(owner.id), run_context=run_ctx, run_manager=run_mgr, app_config=run_ctx.app_config or get_app_config())
+                prepared = prepare_scheduled_conversation_reader(
+                    [run_metadata["scheduled_previous_thread_id"]], owner_user_id=str(owner.id), run_context=run_ctx, run_manager=run_mgr, app_config=run_ctx.app_config or get_app_config(), reading_thread_id=thread_id
+                )
                 if prepared is not None:
                     reader, source_ids = prepared
 
@@ -3827,6 +3871,8 @@ async def _start_run(
             )
             config["context"][PROJECT_CONTEXT_KEY] = project_context
 
+        holds_older = False
+
         async def _run_after_metadata(record: RunRecord) -> None:
             metadata_task = asyncio.create_task(
                 _ensure_thread_metadata(
@@ -3834,6 +3880,7 @@ async def _start_run(
                     record,
                     owner_user_id=owner_user_id,
                     require_existing_thread=require_existing_thread,
+                    holds_older=holds_older,
                 )
             )
             abort_task = asyncio.create_task(record.abort_event.wait())
@@ -4104,7 +4151,7 @@ async def _start_run(
                                 if record is None:
                                     raise
                 if record is None:
-                    await ensure_checkpoint_history_seeded(
+                    holds_older = await ensure_checkpoint_history_seeded(
                         request,
                         thread_id=thread_id,
                         assistant_id=body.assistant_id,
@@ -4341,6 +4388,7 @@ async def launch_scheduled_thread_run(
     origin: dict[str, Any] | None = None,
     title: str | None = None,
     scheduled_launch_claim: ScheduledLaunchClaim | None = None,
+    texts_since: str | None = None,
 ) -> dict[str, Any]:
     """Start one scheduled occurrence as an internal run.
 
@@ -4407,6 +4455,9 @@ async def launch_scheduled_thread_run(
         scheduled_task_runtime = {"task_id": task_id, "occurrence_id": scheduled_task_run_id, "user_id": owner_user_id}
         if (metadata or {}).get("scheduled_context_mode") == "fresh_thread_per_run" and isinstance((metadata or {}).get("scheduled_goal_objective"), str):
             scheduled_task_runtime["goal_objective"] = metadata["scheduled_goal_objective"]
+        if texts_since is not None:
+            # A conversation this launch makes begins there, not now.
+            scheduled_task_runtime["texts_since"] = texts_since
     idempotency_key = f"scheduled-task:{scheduled_task_run_id}" if isinstance(scheduled_task_run_id, str) else None
     # Non-HTTP entry point: the lifespan scheduler calls this with a synthetic
     # request, so TraceMiddleware never runs. The scope is opened per launch,

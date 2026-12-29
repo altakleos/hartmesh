@@ -20,6 +20,7 @@ from deerflow.agent_instances.work_execution_contract import ActivateWork, Repor
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.thread_meta.beginning import conversation_began
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime.runs.capture_io import run_capture_io
 from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
@@ -666,6 +667,8 @@ class WorkExecution:
             giver_id=held.giver_id or held.holder_id,
             open_to_everyone=self.work.opened(parent, held.open),
             news_from=datetime.now(UTC),
+            # Its words come out of this conversation: it is as old as that is.
+            began_at=await conversation_began(session, execution.thread_id),
             objective=request.statement,
             success_criteria=request.success_criteria,
             responsibility=request.responsibility,
