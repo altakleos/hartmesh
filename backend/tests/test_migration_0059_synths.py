@@ -78,12 +78,25 @@ class Database:
         found = self.run(read)
         return {row[key]: row for row in found} if key else found
 
-    def contents(self):
-        """Every row of every table, comparable before and after."""
+    def contents(self, columns=None):
+        """Every row of every table, comparable before and after.
+
+        ``columns`` limits it to the columns a release had, so one added later is no change.
+        """
 
         def read(connection):
             inspector = sa.inspect(connection)
-            return {name: sorted(repr(tuple(row)) for row in connection.execute(sa.text(f'SELECT * FROM "{name}"'))) for name in inspector.get_table_names()}
+            picked = {name: ", ".join(f'"{name}"."{column}"' for column in (columns or {}).get(name, ())) or "*" for name in inspector.get_table_names()}
+            return {name: sorted(repr(tuple(row)) for row in connection.execute(sa.text(f'SELECT {picked[name]} FROM "{name}"'))) for name in picked}
+
+        return self.run(read)
+
+    def columns(self):
+        """The columns of every table, by table."""
+
+        def read(connection):
+            inspector = sa.inspect(connection)
+            return {name: [column["name"] for column in inspector.get_columns(name)] for name in inspector.get_table_names()}
 
         return self.run(read)
 
