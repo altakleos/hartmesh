@@ -248,8 +248,9 @@ class _Save:
         self.done[outcome] += 1
         return outcome in (STORED, MERGED)
 
-    def change(self, place: _Place, origin: Origin, **changes: Any) -> bool:
-        held, scope = self._hold(place.memory), self.scope_of(self.there(place))
+    def change(self, item: MemoryItemRow, origin: Origin, **changes: Any) -> bool:
+        place = _place(item)
+        held, scope = self.holder(item), self.scope_of(item)
         done = change_item(self.session, held, place.id, origin=origin, scope=scope, learned=True, **changes)
         # It can have gone into an item of another memory.
         row = self.there(_Place(getattr(done, "memory", place.memory), done.id))
@@ -261,7 +262,7 @@ class _Save:
         content = self.there(to).text
         for place in targets:
             if place != to:
-                self.change(place, origin, content=content)
+                self.change(self.there(place), origin, content=content)
 
     def take(self, place: int, new: Any) -> None:
         """One new text, and the items it is to replace."""
@@ -292,9 +293,11 @@ class _Save:
                 targets.append(self.placed(new.repeats))
         if there is not None:
             to = _place(there)
+            if there.expires_at is not None:
+                self.ends.setdefault(to, there.expires_at)
             if to in targets and origin.kind == PERSON and self.may_store(origin) and new.content != there.text:
                 # A person corrects how it is written, and says how long it holds.
-                if self.change(to, origin, content=new.content, lasting=not ends, **words) and ends:
+                if self.change(there, origin, content=new.content, lasting=not ends, **words) and ends:
                     row = self.there(to)
                     if row.expires_at is not None:
                         row.expires_at = max(row.expires_at, datetime.fromisoformat(ends[EXPIRES_AT]))
@@ -314,12 +317,14 @@ class _Save:
         if corrected is not None:
             to = _place(corrected)
             # Only of the text it was shown can the model say that it covers this one.
-            if not (new.covered and self.as_shown(corrected)) and self.change(to, origin, content=new.content, restates=True, **as_it_lasts(corrected), **words):
+            if not (new.covered and self.as_shown(corrected)) and self.change(corrected, origin, content=new.content, restates=True, **as_it_lasts(corrected), **words):
                 self.join(targets, to, origin)
             return
         if targets:
-            for target in targets:
-                self.change(target, origin, content=new.content, **as_it_lasts(self.there(target)), **words)
+            for index, target in enumerate(targets):
+                # A preceding change can merge items. Only the first target is still known.
+                item = next(row for row in about.values() if row is not None and _place(row) == target) if not index else self.there(target)
+                self.change(item, origin, content=new.content, **as_it_lasts(item), **words)
             return
         if about and (origin.kind != PERSON or any(row is not None or self.cleared_since(self.placed(item_id), origin) for item_id, row in about.items())):
             # An answer to another text, held against this one, or about what was cleared.

@@ -90,9 +90,9 @@ def test_a_synth_keeps_no_item_for_a_time_and_is_not_asked_for_one():
     assert "temporary" not in learn.instruction(shown) and "temporary" in learn.instruction(shown, short_lived=True)
     conversation = learn.number_messages([person("busy")], thread_id="chat", label_senders=True)
     answer = learn.read_answer(json.dumps({"newFacts": [temporary()]}), shown, conversation)
-    lesson = learn.lesson_of(answer, shown, conversation, [], config(), order=lambda *_: [], metrics={}, now=NOW)
+    lesson = learn.lesson_of(answer, shown, conversation, [], config(), metrics={}, now=NOW)
     assert lesson.new == []
-    assert learn.lesson_of(answer, shown, conversation, [], config(), order=lambda *_: [], metrics={}, now=NOW, short_lived=True).new[0].short
+    assert learn.lesson_of(answer, shown, conversation, [], config(), metrics={}, now=NOW, short_lived=True).new[0].short
 
 
 def test_the_step_sees_which_items_end_and_never_reviews_or_merges_them():
@@ -105,24 +105,31 @@ def test_the_step_sees_which_items_end_and_never_reviews_or_merges_them():
     assert lasting.review and lasting.groups
 
 
-def test_an_item_that_ends_takes_no_part_in_the_limit_of_the_others_or_in_their_duplicates():
-    lasting = [stored(number) for number in range(1, 11)]
+def test_an_item_that_ends_takes_no_part_in_the_limit_of_the_others_or_in_their_duplicates(process, db, monkeypatch):
+    base = process(max_facts=10)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: base)
+    base._updater._llm = Step()
+    lasting = {f"Shelf number {number}" for number in range(9)}
+    learned(base, db, temporary())
+    learned(base, db, *(new(text, 1) for text in sorted(lasting)), at=6, thread="shelves")
+    learned(base, db, new("One more shelf", 1), at=7, thread="tenth")
+    assert set(rows(db)) == lasting | {BUSY, "One more shelf"}
+    learned(base, db, new("The last shelf", 1), at=8, thread="eleventh")
+    saved = rows(db)
+    assert len(saved) == 11 and saved[BUSY].expires_at is not None and "The last shelf" in saved
+    assert sum(row.expires_at is None for row in saved.values()) == 10
+
+
+def test_short_and_lasting_items_are_not_near_duplicates():
     ending = stored(11, "The warehouse by the harbour closes at six", expiresAt=NOW.isoformat())
-    asked = []
 
     def made(*entries, items, **settings):
         settings = config(max_facts=10, staleness_review_enabled=False, **settings)
         shown = shown_of(items, max_facts=10, staleness_review_enabled=False)
         conversation = learn.number_messages([person("busy")], thread_id="chat", label_senders=True)
         answer = learn.read_answer(json.dumps({"newFacts": list(entries)}), shown, conversation)
-        order = lambda facts, _room: asked.append([fact["id"] for fact in facts]) or []  # noqa: E731
-        return learn.lesson_of(answer, shown, conversation, items, settings, order=order, metrics={}, now=NOW, short_lived=True)
+        return learn.lesson_of(answer, shown, conversation, items, settings, metrics={}, now=NOW, short_lived=True)
 
-    made(temporary("The fair is on"), items=lasting)
-    made(new("One more shelf", 1), items=[*lasting[:9], ending])
-    assert asked == []
-    made(new("One more shelf", 1), items=[*lasting, ending])
-    assert len(asked) == 1 and "f11" not in asked[0]
     two = made(temporary("The kiosk on the square sells lemon ice cream"), new("The kiosk on the square sells lemon ice cream now", 1), items=[], fact_dedup_enabled=True).new
     assert [entry.near for entry in two] == [None, None]
     # What lasts is not taken for what ends, however near the texts are.

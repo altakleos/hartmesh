@@ -184,10 +184,12 @@ async def add(memory, way, text):
     return text in await memory.items()
 
 
-def noted():
-    """Wait until the uses are written."""
-    while memory_uses.NOTES._writing:
-        pass
+async def noted():
+    """Wait for earlier notes without blocking the loop that handles their writes."""
+    done = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    memory_uses.NOTES.put(lambda: loop.call_soon_threadsafe(done.set))
+    await asyncio.wait_for(done.wait(), timeout=10)
 
 
 def file_of(count, **more):
@@ -346,7 +348,7 @@ class Rules:
         await memory.begin(max_facts=10, fact_eviction_policy=policy)
         await memory.fill(jars(10))
         assert (await memory.tool(tools.memory_search_tool, "0"))["count"] == 1
-        noted()
+        await noted()
         assert await memory.tool(tools.memory_add_tool, "Jar 1") == {"error": "Duplicate fact"}
         assert await add(memory, "page", NEW)
         assert set(await memory.items()) == {"Jar 0", "Jar 1", *jars(10)[3:], NEW}
