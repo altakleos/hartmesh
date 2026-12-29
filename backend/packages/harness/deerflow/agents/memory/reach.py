@@ -6,8 +6,9 @@ owner of a persistent instance (``of_instance``). A search of several memories, 
 itself who may ask, takes its parts from here (``agent_instances/memory_search.py``).
 
 Only what concerns the backend itself, not one memory in it, asks ``get_memory_manager``
-directly: starting and stopping it and cancelling what waits in it. So does the embedded
-client, which has no host around it. ``tests/test_one_way_to_a_memory.py`` names them all.
+directly: starting and stopping it and cancelling what waits in it. So do the embedded
+client and ``scripts/load_memory_sample.py``, which have no host around them.
+``tests/test_one_way_to_a_memory.py`` fails for anybody else in the Gateway and the harness.
 """
 
 from __future__ import annotations

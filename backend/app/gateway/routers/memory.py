@@ -353,11 +353,12 @@ async def get_memory(request: Request, agent_name: str | None = None) -> MemoryR
         }
         ```
     """
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
+    user_id = _resolve_memory_user_id(request)
+    manager = await reach.of_person(user_id, agent_name)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     memory_data = await _get_memory_or_501(
         manager,
-        _resolve_memory_user_id(request),
+        user_id,
         "get memory",
         agent_name=selected_agent,
     )
@@ -418,9 +419,9 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
 @require_permission("memory", "write")
 async def clear_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Clear one agent bucket, or all user memory when no scope is selected."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
-    selected_agent = _management_agent_name_or_501(manager, agent_name)
     user_id = _resolve_memory_user_id(request)
+    manager = await reach.of_person(user_id, agent_name, write=True)
+    selected_agent = _management_agent_name_or_501(manager, agent_name)
 
     async def ask_backend():
         return await run_drained_write(
@@ -453,7 +454,8 @@ async def clear_memory(request: Request, agent_name: str | None = None) -> Memor
 @require_permission("memory", "write")
 async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Create a single fact manually."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
+    user_id = _resolve_memory_user_id(request)
+    manager = await reach.of_person(user_id, agent_name, write=True)
     selected_agent = _management_agent_name_or_501(manager, agent_name, for_creation=True)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
@@ -464,7 +466,7 @@ async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request,
             content=body.content,
             category=body.category,
             confidence=body.confidence,
-            user_id=_resolve_memory_user_id(request),
+            user_id=user_id,
             **scope_kwargs,
         )
     except NotImplementedError:
@@ -492,7 +494,8 @@ async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request,
 @require_permission("memory", "write")
 async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Delete a single fact from memory by fact id."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
+    user_id = _resolve_memory_user_id(request)
+    manager = await reach.of_person(user_id, agent_name, write=True)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
@@ -501,7 +504,7 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
             manager.delete_fact,
             (NotImplementedError, KeyError, MemoryConflictError, MemoryCorruptionError, OSError),
             fact_id,
-            user_id=_resolve_memory_user_id(request),
+            user_id=user_id,
             **scope_kwargs,
         )
     except NotImplementedError:
@@ -526,7 +529,8 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
 @require_permission("memory", "write")
 async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Partially update a single fact manually."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
+    user_id = _resolve_memory_user_id(request)
+    manager = await reach.of_person(user_id, agent_name, write=True)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
@@ -538,7 +542,7 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
             content=body.content,
             category=body.category,
             confidence=body.confidence,
-            user_id=_resolve_memory_user_id(request),
+            user_id=user_id,
             **scope_kwargs,
         )
     except NotImplementedError:
@@ -565,11 +569,12 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
 @require_permission("memory", "read")
 async def export_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Export the current memory data."""
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
+    user_id = _resolve_memory_user_id(request)
+    manager = await reach.of_person(user_id, agent_name)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     memory_data = await _get_memory_or_501(
         manager,
-        _resolve_memory_user_id(request),
+        user_id,
         "export memory",
         agent_name=selected_agent,
     )
@@ -684,11 +689,12 @@ async def get_memory_status(request: Request, agent_name: str | None = None) -> 
         Combined memory configuration and current data.
     """
     config = await asyncio.to_thread(get_memory_config)
-    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
+    user_id = _resolve_memory_user_id(request)
+    manager = await reach.of_person(user_id, agent_name)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     memory_data = await _get_memory_or_501(
         manager,
-        _resolve_memory_user_id(request),
+        user_id,
         "get memory status",
         agent_name=selected_agent,
     )
