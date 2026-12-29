@@ -6,6 +6,7 @@ allocates another home after a recorded binding or repairs a ready synth's
 revoked grant. An instance cannot execute while provisioning is incomplete.
 """
 
+import logging
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -324,7 +325,8 @@ class AgentInstances:
 
         async def perform():
             home_id, names = await host_delete(self, instance_id, host_id=host_id, dry_run=dry_run)
-            if (left := await remove_names(names)) and memory_left is not None:
+            # The names are gone with the memory's row, and a command that is stopped now is not told again.
+            if (left := await remove_names(names, announced=logging.WARNING)) and memory_left is not None:
                 memory_left(left)
             return home_id
 

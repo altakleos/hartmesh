@@ -264,6 +264,9 @@ class OperatorActions:
         await self._require_daemon()
         memory_left = []
 
+        def left_texts():
+            return [memory_text(name) for name in memory_left]
+
         async def remove(*, dry_run):
             try:
                 return await self.agents.host_delete(instance_id, host_id=self.adapter.host_id, dry_run=dry_run, memory_left=memory_left.extend)
@@ -347,7 +350,7 @@ class OperatorActions:
             else:
                 note += f"; slot {slot} emptied and free for the next synth" if slot else "; its Space holds no slot"
             if memory_left:
-                closure["memory_left"] = [memory_text(name) for name in memory_left]
+                closure["memory_left"] = left_texts()
                 note += f"; the memory service may still hold what it remembered; remove there: {', '.join(closure['memory_left'])}"
             return self._answer(
                 "delete",
@@ -362,7 +365,17 @@ class OperatorActions:
                 **closure,
             )
 
-        return await await_drained(_run_action(perform, effects))
+        async def deletion():
+            try:
+                return await _run_action(perform, effects)
+            except Exception as exc:
+                if not memory_left:
+                    raise
+                # Another run finds the synth deleted and can't tell these names any more.
+                told = str(exc) if isinstance(exc, CommandRefused) else f"{type(exc).__name__}: {exc}"
+                raise CommandFailed(told, **{**getattr(exc, "fields", {}), "memory_left": left_texts()}) from exc
+
+        return await await_drained(deletion())
 
     async def _export(self, *, instance_id, end_running_work=False, wait_seconds=120):
         from app.gateway.agent_operator_services import inspect_operator_volume

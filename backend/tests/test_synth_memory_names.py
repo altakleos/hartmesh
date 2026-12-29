@@ -345,8 +345,11 @@ async def test_a_refusal_is_no_failed_read_also_where_a_failed_read_ends_the_run
     await pottery.tell(GLAZE)
     runtime = await pottery.run(BOB)
     assert GLAZE in await pottery.prompt(runtime)
+    given = await asyncio.to_thread(reach.for_run_sync, runtime, user_id="bob", agent_name="analyst")
     await _paused(pottery, runtime)
     assert await pottery.prompt(runtime) == ""
+    with pytest.raises(AgentDenied):  # Also for who has the memory in hand already.
+        await asyncio.to_thread(given.get_context, "bob", agent_name="analyst")
 
 
 async def test_a_synth_whose_memory_is_switched_off_has_none(pottery):

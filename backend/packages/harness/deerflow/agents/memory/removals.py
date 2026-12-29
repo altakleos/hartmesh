@@ -54,13 +54,16 @@ async def _within(seconds: float, work: Callable[[], None]) -> bool:
     return True
 
 
-async def remove_from(manager: MemoryManager, names: Sequence[MemoryName], *, seconds: float = REMOVAL_SECONDS) -> tuple[MemoryName, ...]:
-    """Remove everything under these names; return those of which something may be left, and log them. Never raises."""
+async def remove_from(manager: MemoryManager, names: Sequence[MemoryName], *, seconds: float = REMOVAL_SECONDS, announced: int = logging.INFO) -> tuple[MemoryName, ...]:
+    """Remove everything under these names; return those of which something may be left, and log them. Never raises.
+
+    *announced* is the level at which the log says before the first call what is to go.
+    """
     names = tuple(names)
     if not names:
         return ()
     # Said first, for a process that ends before it can say what is left.
-    logger.info("To be removed from the memory service: %s", texts(names))
+    logger.log(announced, "To be removed from the memory service: %s", texts(names))
     try:
         left, why = (), "it did not answer in time"
         if not await _within(seconds, lambda: manager.remove(names)):
