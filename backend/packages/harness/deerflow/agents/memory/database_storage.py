@@ -262,7 +262,7 @@ class DatabaseMemoryStorage(ItemStorage):
         return _scope_dict(user_id, agent_name)
 
     def _admitted(self, work: Callable[[Session, Held], Any], agent_name: str | None, user_id: str, *, write: bool, accounts: Collection[str] = ()) -> Any:
-        memory, among_all, other = self._allowed(user_id, agent_name, write=write), self._reads_others, self._item_of is not None
+        memory, among_all, other = self._allowed(user_id, agent_name, write=write), self._reads_others or self._typed, self._item_of is not None
         if not write:
             return self._people.read(lambda session: work(session, Held(memory, None)))
 

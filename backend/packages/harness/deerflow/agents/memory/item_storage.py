@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import Said, StoredItem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
+from deerflow.agents.memory.manager import PersonMemoryName
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items
 from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, UNKNOWN, Origin, for_run, known_origin
@@ -95,7 +96,11 @@ class ItemStorage(MemoryStorage):
 
     # ── One item ─────────────────────────────────────────────────────────
     def _act(self, operation, *args, agent_name, user_id, message=None, **more):
-        """Do one thing with one item now; the outcome, the item as this reader may see it, how many there are and the revision."""
+        """Do one thing with one item now.
+
+        The outcome, the item as this reader may see it, how many there are, the revision, and
+        the other memory of the person's that the item is in, if it is.
+        """
         typed, actor = self._typed, self._actor(user_id)
         thread = None if typed else self._thread
 
@@ -104,12 +109,13 @@ class ItemStorage(MemoryStorage):
             at = datetime.now(UTC).isoformat()
             origin = Origin(HAND, at, by_id=actor) if typed else Origin(REPLY, at, thread=thread, message=message)
             done = operation(session, held, *args, origin=origin, **more)
-            memory = done.memory if isinstance(done, memory_items.DoneElsewhere) else held.memory
+            elsewhere = done.memory if isinstance(done, memory_items.DoneElsewhere) else None
+            memory = elsewhere or held.memory
             item = memory_items.read_items(session, memory, {done.id}, whole=True) if done.id else []
-            return done.outcome, [self._named_by(memory, one) for one in item], memory_items.count_items(session, held.memory), held.row.revision
+            return done.outcome, [self._named_by(memory, one) for one in item], memory_items.count_items(session, held.memory), held.row.revision, elsewhere
 
-        outcome, item, total, revision = self._admitted(act, agent_name, user_id, write=True, accounts=(actor,) if typed else ())
-        return outcome, self.as_shown(item[0]) if item else None, total, revision
+        outcome, item, total, revision, elsewhere = self._admitted(act, agent_name, user_id, write=True, accounts=(actor,) if typed else ())
+        return outcome, self.as_shown(item[0]) if item else None, total, revision, elsewhere and PersonMemoryName(elsewhere.user_id, elsewhere.agent_name or None)
 
     def add_item(self, content, category, confidence, *, message=None, agent_name=None, user_id=None):
         room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}

@@ -14,11 +14,12 @@ from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
 from test_people_memory_in_rows import template as template
 from test_people_memory_items import base as base
+from test_people_memory_items import browser as browser
 
 from deerflow.agents.memory import database_storage, reach, tools
 from deerflow.agents.memory.manager import OTHERS, OWN, InstanceMemoryName, MemoryManagerError, MemoryReader, PersonMemoryName, Readable
 from deerflow.persistence import memory_items
-from deerflow.persistence.memory_clearings import MemoryClearingPendingRow
+from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.memory_item_fields import REPLY, Origin
 from deerflow.persistence.memory_items import of_bot, of_person, of_person_with
 from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
@@ -81,7 +82,7 @@ def filled(base, db):
 
 @pytest.mark.parametrize(
     ("sender", "kinds"),
-    [(SENDER_KIND_PERSON, [OWN, OTHERS]), (SENDER_KIND_HOST, [OWN, OTHERS]), (SENDER_KIND_STRANGER, [OWN]), (SENDER_KIND_UNKNOWN, [OWN]), (None, [OWN]), ("someone", [OWN])],
+    [(SENDER_KIND_PERSON, [OWN, OTHERS]), (SENDER_KIND_HOST, [OWN, OTHERS]), (SENDER_KIND_STRANGER, [OWN]), (SENDER_KIND_UNKNOWN, [OWN]), (None, [OWN, OTHERS]), ("someone", [OWN])],
 )
 @pytest.mark.parametrize("agent", [None, BAKER])
 def test_who_sends_a_message_decides_whether_the_run_reads_the_persons_other_memories(sender, kinds, agent):
@@ -91,6 +92,24 @@ def test_who_sends_a_message_decides_whether_the_run_reads_the_persons_other_mem
 
 def test_without_a_run_only_the_memory_itself_is_read():
     assert [readable.kind for readable in reach.readable(None, user_id=ANN, agent_name=None)] == [OWN]
+
+
+def unstamped(what):
+    runtime = run(BAKER, sender=None)
+    if what == "github":
+        runtime.config = {"metadata": {"deerflow_origin": {"kind": "github"}}}
+    else:
+        runtime.context["is_subagent"] = True
+    return runtime
+
+
+@pytest.mark.parametrize("what", ["github", "subagent"])
+def test_a_run_that_does_not_say_who_sent_it_is_the_persons_only_if_nothing_speaks_against_it(filled, db, what):
+    # A subagent's context does not say whose message its parent answers.
+    assert set(found(unstamped(what))) == {RYE}
+    before = everything(db)
+    refused = "error" in use(tools.memory_add_tool, unstamped(what), "Ann wants to be paid later")
+    assert refused is (what == "github") and (everything(db) == before) is refused
 
 
 @pytest.mark.parametrize("by", ["runtime", "scope"])
@@ -117,7 +136,7 @@ def test_in_a_conversation_of_two_each_ones_run_finds_their_own(filled):
     assert set(found(run(user_id=BEN, thread="shared"))) == {SPARE, "Ben wants less salt"}
 
 
-@pytest.mark.parametrize("sender", [SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN, None])
+@pytest.mark.parametrize("sender", [SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN])
 def test_a_run_of_somebody_elses_message_finds_only_the_memory_it_runs_with(filled, sender):
     # Also right after the owner's own run in the same conversation.
     ids = found(run(BAKER))
@@ -129,12 +148,14 @@ def test_a_run_of_somebody_elses_message_finds_only_the_memory_it_runs_with(fill
 @pytest.mark.parametrize("sender", [SENDER_KIND_PERSON, SENDER_KIND_STRANGER])
 def test_no_id_leads_to_anybody_elses_item(filled, db, sender):
     before, ids = everything(db), [row["id"] for row in db.rows().values() if row["user_id"] != ANN or row["instance_id"]]
-    runtime = run(sender=sender)
+    runtime, memories = run(sender=sender), db.rows(MemoryClearingRow).keys()
     for item_id in ids:
         for name in ("", "@baker", "@__default__", "@with.s1", "@s1", "@", f"@{BEN}", "@baker@baker", "@../ben", "@BAKER\0"):
             for tool, *more in ((tools.memory_get_tool,), (tools.memory_update_tool, "Changed"), (tools.memory_delete_tool,)):
-                assert "error" in use(tool, runtime, item_id + name, *more)
-    assert everything(db) == before
+                asked = item_id + name
+                assert use(tool, runtime, asked, *more)["error"] in (f"Fact not found: {asked}", "This run changes nothing in a memory: somebody else's message started it.")
+    # Nor does the name of an agent there isn't make a memory for one.
+    assert everything(db) == before and db.rows(MemoryClearingRow).keys() == memories
 
 
 def test_no_field_of_a_tool_chooses_the_person(filled):
@@ -227,6 +248,25 @@ def test_the_page_of_a_person_goes_on_showing_one_memory(filled):
     page = filled.read_by(MemoryReader(person=True))
     assert [item["content"] for item in page.search("wants", user_id=ANN, agent_name=BAKER)] == [RYE]
     assert [item["content"] for item in page.get_memory(user_id=ANN)["facts"]] == [TRAM]
+
+
+def test_what_a_person_types_that_another_of_their_memories_has_becomes_theirs_there(filled, browser, db):
+    added = browser.post("/api/memory/facts?answer=item", json={"content": RYE.lower()})
+    item = added.json()["item"]
+    assert added.status_code == 200 and (item["content"], item["agent_name"], item["byHand"], item["origin"]["kind"]) == (RYE, BAKER, True, "hand")
+    assert there(db, of_person(ANN)) == [TRAM] and there(db, of_person(ANN, BAKER)) == [RYE]
+    # Somebody else's text, and what they have with a synth, are none of theirs.
+    for text in (SPARE, "Ann wants the report short"):
+        assert browser.post("/api/memory/facts?answer=item", json={"content": text}).json()["item"]["agent_name"] is None
+
+
+def test_what_a_person_corrects_to_a_text_of_another_memory_goes_into_that_item(filled, browser, db):
+    [item_id] = [row["id"] for row in db.rows().values() if row["text"] == RYE]
+    item = browser.patch(f"/api/memory/facts/{item_id}?answer=item&agent_name={BAKER}", json={"content": TRAM}).json()["item"]
+    assert (item["content"], item["agent_name"], item["byHand"], [old["content"] for old in item["earlier"]]) == (TRAM, None, True, [RYE])
+    assert there(db, of_person(ANN, BAKER)) == [] and there(db, of_person(ANN)) == [TRAM]
+    same = browser.patch(f"/api/memory/facts/{item['id']}?answer=item", json={"category": "goal"}).json()["item"]
+    assert (same["category"], same["agent_name"]) == ("goal", None)
 
 
 # --- one of them is cleared or goes ----------------------------------------------------------------------

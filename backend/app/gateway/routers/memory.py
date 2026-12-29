@@ -678,8 +678,11 @@ def _as_person(manager: MemoryManager, items: list[dict[str, Any]]) -> list[dict
 
 
 async def _item_answer(manager: MemoryManager, agent_name: str | None, done: Any) -> Response:
+    # The person may have had the text already, in another of their memories.
+    found_in = done.elsewhere.agent_name if done.elsewhere else agent_name
+
     def write() -> Response:
-        item = None if done.item is None else {**_as_person(manager, [done.item])[0], "agent_name": agent_name}
+        item = None if done.item is None else {**_as_person(manager, [done.item])[0], "agent_name": found_in}
         return written_json({"item": item, "total": done.total, "revision": done.revision})
 
     return await asyncio.to_thread(write)

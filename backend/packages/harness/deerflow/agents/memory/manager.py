@@ -229,11 +229,13 @@ class MemoryItemAnswer:
     """What a change of one item gives back, with how many items the memory has now and its revision.
 
     ``item``: as whoever asks may see it; ``None`` if it was removed, or there was no room for it.
+    ``elsewhere``: it is in this other memory of the person's, which had the same text already.
     """
 
     item: dict[str, Any] | None
     total: int
     revision: int
+    elsewhere: PersonMemoryName | None = None
 
 
 #: What a memory is to the run that may read it (``reach.readable``).

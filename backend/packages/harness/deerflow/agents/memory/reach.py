@@ -32,8 +32,9 @@ from deerflow.agents.memory.manager import OTHERS, OWN, InstanceMemoryName, Memo
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.memory_clearings import Clearing, MemoryState, instance_names
+from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER
+from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
 
 logger = logging.getLogger(__name__)
 
@@ -97,9 +98,21 @@ def _named(manager: MemoryManager, state: Clearing | MemoryState | None, *, writ
 
 
 def _sender_kind(runtime: Any) -> Any:
-    """Who sent what this run answers, as the host has written it down; ``None`` if it has not."""
+    """Who sent what this run answers, as the host has written it down.
+
+    The Gateway always has. A run that does not say is the person's own, in the embedded
+    client, unless something speaks against it: a stranger's comment on GitHub, or a
+    subagent, whose context does not say whose message its parent answers.
+    """
     context = getattr(runtime, "context", None)
-    return context.get(SENDER_KIND_KEY) if isinstance(context, dict) else None
+    if not isinstance(context, dict):
+        return SENDER_KIND_UNKNOWN
+    if SENDER_KIND_KEY in context:
+        return context[SENDER_KIND_KEY]
+    config = getattr(runtime, "config", None)
+    if isinstance(config, dict) and origin_kind_of(config.get("metadata")) == "github":
+        return SENDER_KIND_STRANGER
+    return SENDER_KIND_UNKNOWN if context.get("is_subagent") else SENDER_KIND_PERSON
 
 
 def readable(runtime: Any, *, user_id: str, agent_name: str | None) -> tuple[Readable, ...]:
