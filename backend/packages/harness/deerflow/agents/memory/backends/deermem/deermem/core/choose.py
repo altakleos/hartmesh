@@ -71,6 +71,8 @@ class Item:
     expires_at: datetime | None = None
     words: str | None = None
     cutter: str | None = None
+    #: What a correction says was wrong; the model reads it behind the text.
+    avoid: str = ""
 
     @property
     def key(self) -> Key:
@@ -96,7 +98,8 @@ def run_line(item: Item) -> str:
     """What the model reads of an item: one line, so that a text cannot pass for another item or a heading, or close the block."""
     made = f" | {item.made_on.isoformat()}" if item.made_on else ""
     label = f"{item.category.strip() or 'context'} | {_coerce_confidence(item.confidence):.2f}{made}"
-    return html.escape(" ".join(f"- [{label}] {item.text}".split()), quote=False)
+    wrong = f" (avoid: {item.avoid})" if item.avoid.strip() else ""
+    return html.escape(" ".join(f"- [{label}] {item.text}{wrong}".split()), quote=False)
 
 
 @dataclass(frozen=True)
@@ -136,8 +139,6 @@ class Stored:
     items: tuple[Item, ...]
     #: A mark that changes when the memory is cleared.
     cleared: str
-    #: What a correction says was wrong.
-    avoid: Mapping[Key, str]
     #: The digests of an item's old texts; asked for only with a note of an earlier copy.
     earlier: Mapping[Key, tuple[str, ...]]
 
@@ -200,15 +201,16 @@ class Note:
         return cls(memories, items, writers, cleared, value.get("missing") is True)
 
 
-def digest(text: str) -> str:
-    """Twelve digits that stand for an item's text in a note."""
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+def digest(text: str, avoid: str = "") -> str:
+    """Twelve digits that stand for an item's text in a note, and twelve more for what it says was wrong."""
+    short = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+    return f"{short}+{digest(avoid)}" if avoid else short
 
 
 def note_of(choice: Choice, *, cleared: Mapping[str, str]) -> Note:
     return Note(
         memories=choice.memories,
-        items=tuple(Held(item.memory, item.id, digest(item.text), item.key in choice.used) for item in choice.items),
+        items=tuple(Held(item.memory, item.id, digest(item.text, item.avoid), item.key in choice.used) for item in choice.items),
         writers=dict(choice.writers),
         cleared=dict(cleared),
     )
@@ -221,6 +223,7 @@ def out_of_date(
     memories: Iterable[str],
     writers: Iterable[str],
     cleared: Mapping[str, str],
+    avoid: Mapping[Key, str] | None = None,
 ) -> tuple[str, ...]:
     """Why a copy has to be replaced; empty if it still holds.
 
@@ -229,16 +232,18 @@ def out_of_date(
     lasting item does not. Only
     texts are compared: another category, certainty or origin is no reason, and
     neither is an item that was learned since, which nobody has to look for.
-    ``writers`` are the ids of those who are known to have written now.
+    ``avoid`` has what corrections among them say was wrong, which the model reads
+    too. ``writers`` are the ids of those who are known to have written now.
     """
     if note is None:
         return ("no note",)
+    avoid = avoid or {}
     found = {
         "missing": note.missing,
         "memories": set(note.memories) != set(memories),
         "cleared": dict(note.cleared) != dict(cleared),
         "gone": any(held.key not in texts for held in note.items),
-        "changed": any(held.key in texts and digest(texts[held.key]) != held.digest for held in note.items),
+        "changed": any(held.key in texts and digest(texts[held.key], avoid.get(held.key, "")) != held.digest for held in note.items),
         "writer": not note.writers.keys() >= set(writers),
     }
     return tuple(reason for reason, holds in found.items() if holds)
@@ -257,7 +262,8 @@ def with_merged(note: Note, present: Collection[Key], earlier: Mapping[Key, Iter
     where the old one was.
     """
     now_in = {old: key for key, texts in earlier.items() for old in texts}
-    moved = {held.key: now_in[held.digest] for held in note.items if held.key not in present and held.digest in now_in}
+    gone = {held.key: held.digest.partition("+")[0] for held in note.items if held.key not in present}
+    moved = {key: now_in[text] for key, text in gone.items() if text in now_in}
     if not moved:
         return note
     used = {moved.get(held.key, held.key) for held in note.items if held.used}
@@ -568,7 +574,7 @@ def choose(
         copy = _Copy(room, shares)
         by_key = {item.key: item for item in present} if old else {}
         kept = [by_key[key] for key in held if key in by_key]
-        copy.fill((item for item in kept if digest(item.text) != held[item.key].digest), copy.left)
+        copy.fill((item for item in kept if digest(item.text, item.avoid) != held[item.key].digest), copy.left)
 
         _fill_guaranteed(copy, guaranteed, min(room.guaranteed_tokens, room.max_tokens))
 

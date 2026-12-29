@@ -201,14 +201,12 @@ class ItemStorage(MemoryStorage):
     def _stored(self, name: str, rows: Sequence[Any], cleared: str, *, earlier: bool, agent_name: str | None = None, user_id: str | None = None) -> Stored:
         """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing."""
         self._want_words(rows, agent_name, user_id)
-        by, items, avoid = cutter(), [], {}
-        for id_, text, category, confidence, used_at, by_hand, made_at, words, cut_by, wrong, *_earlier in rows:
+        by, items = cutter(), []
+        for id_, text, category, confidence, used_at, by_hand, made_at, words, cut_by, avoid, *_earlier in rows:
             # What has no words is cut here, once for all that compare them.
-            items.append(Item(name, id_, text, category, confidence, used_at, by_hand, made_at.date(), None, words if cut_by == by else stored_words(text), by))
-            if wrong and wrong.strip():
-                avoid[name, id_] = wrong
+            items.append(Item(name, id_, text, category, confidence, used_at, by_hand, made_at.date(), None, words if cut_by == by else stored_words(text), by, avoid))
         old = {(name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
-        return Stored(name, tuple(items), cleared, avoid, old)
+        return Stored(name, tuple(items), cleared, old)
 
     def pick(self, choose: Callable[[Sequence[Any]], Sequence[Any]], *, agent_name: str | None = None, user_id: str | None = None) -> list[dict[str, Any]]:
         """The items that *choose* returns, in its order. It is given all as ``relevance.rank_items`` takes them, on the caller's thread."""

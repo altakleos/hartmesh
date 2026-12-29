@@ -97,6 +97,7 @@ class ConversationCopy:
             memories=(name,),
             writers=() if named else self.writers,
             cleared={name: str(epoch)},
+            avoid={(name, row.id): row.avoid for row in rows if row.avoid},
         )
         if not reasons and rows:
             used = {held.id for held in old.items if held.used}
@@ -113,7 +114,7 @@ class ConversationCopy:
         name, scope = memory_name(self.agent_name), {"agent_name": self.agent_name, "user_id": self.user_id}
         manager = reach.for_run_sync(**scope)
         cleared, rows = manager.look_at_copy([held.id for held in old.items if held.memory == name] if old else [], **scope)
-        reasons = out_of_date(old, {(name, row.id): row.text for row in rows}, memories=(name,), writers=(), cleared={name: cleared})
+        reasons = out_of_date(old, {(name, row.id): row.text for row in rows}, memories=(name,), writers=(), cleared={name: cleared}, avoid={(name, row.id): row.avoid for row in rows if row.avoid})
         if not reasons:
             used = {held.id for held in old.items if held.used}
             manager.note_given({row.id: row.used_at for row in rows if row.id in used}, **scope)

@@ -328,6 +328,12 @@ def items_of(rows: Sequence[Any], *, whole: bool = False) -> list[dict[str, Any]
     return [_item(row, json.loads(row.data)) for row in rows]
 
 
+def _avoid() -> ColumnElement[str]:
+    """What a correction says was wrong, or an empty text."""
+    row = MemoryItemRow
+    return case((row.category == "correction", func.coalesce(row.data["sourceError"].as_string(), "")), else_="").label("avoid")
+
+
 def to_choose(memory: Memory, *, earlier: bool = False) -> Select:
     """The items a run's choice is made from, in one statement: what the choice looks at and nothing else.
 
@@ -336,9 +342,8 @@ def to_choose(memory: Memory, *, earlier: bool = False) -> Select:
     it in parts.
     """
     row = MemoryItemRow
-    avoid = case((row.category == "correction", row.data["sourceError"].as_string()), else_=None).label("avoid")
     old = [cast(row.earlier, Text).label("earlier")] if earlier else []
-    return select(row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, avoid, *old).where(where(memory), or_(row.expires_at.is_(None), row.expires_at > _now()))
+    return select(row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), *old).where(where(memory), or_(row.expires_at.is_(None), row.expires_at > _now()))
 
 
 def _still_there(memory: Memory, ids: Collection[str], now: datetime) -> ColumnElement[bool]:
@@ -349,7 +354,7 @@ def _still_there(memory: Memory, ids: Collection[str], now: datetime) -> ColumnE
 def still_there(memory: Memory, ids: Collection[str], *, now: datetime) -> Select:
     """Those of *ids* that this memory still has and that have not run out."""
     row = MemoryItemRow
-    return select(row.id, row.text, row.used_at).where(_still_there(memory, ids, now))
+    return select(row.id, row.text, row.used_at, _avoid()).where(_still_there(memory, ids, now))
 
 
 def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Select:
@@ -358,7 +363,7 @@ def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Se
     A row without an ``id`` says that none of them is left; no row at all, that the memory is gone.
     """
     row, there = MemoryItemRow, _still_there(of_bot(instance_id), ids, now)
-    return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
+    return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at, _avoid()).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
 
 
 def count_items(session: Session, memory: Memory) -> int:

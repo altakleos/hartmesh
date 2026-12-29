@@ -26,7 +26,6 @@ import copy
 import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any, ClassVar, Literal
@@ -36,7 +35,7 @@ from pydantic import PrivateAttr
 from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
-from .deermem.core.choose import Item, Note, Room, choose, note_of, own_first, rank_by_words, readable, run_line, search_items, with_merged
+from .deermem.core.choose import Note, Room, choose, note_of, own_first, rank_by_words, readable, search_items, with_merged
 from .deermem.core.eviction import EVICTION_POLICY_HYBRID_V1
 from .deermem.core.llm import build_llm
 from .deermem.core.message_processing import (
@@ -448,7 +447,7 @@ class DeerMem(MemoryManager):
         shares = own_first(stored.memory, (), self._config.max_injection_tokens)
         present = readable(stored.items, shares=shares, now=now)
         fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
-        choice = choose(present, fitting, shares=shares, room=self._room(stored.avoid, query), now=now, writers=writers, old=old)
+        choice = choose(present, fitting, shares=shares, room=self._room(query), now=now, writers=writers, old=old)
         self.note_given({item.id: item.used_at for item in choice.items if item.key in choice.used}, agent_name=agent_name, user_id=user_id)
         return choice.text, note_of(choice, cleared={stored.memory: stored.cleared}).to_json()
 
@@ -459,19 +458,15 @@ class DeerMem(MemoryManager):
     def note_given(self, used: Mapping[str, datetime], *, agent_name: str | None = None, user_id: str | None = None) -> None:
         self._items("note_given", used, agent_name=agent_name, user_id=user_id)
 
-    def _room(self, avoid: Mapping[tuple[str, str], str], query: str | None) -> Room:
+    def _room(self, query: str | None) -> Room:
         config = self._config
         relevance = config.retrieval_relevance_enabled and bool(query and query.strip())
-
-        def line(item: Item) -> str:
-            return run_line(replace(item, text=f"{item.text} (avoid: {avoid[item.key]})") if item.key in avoid else item)
 
         return Room(
             max_tokens=config.max_injection_tokens,
             guaranteed=tuple(config.guaranteed_categories),
             guaranteed_tokens=config.guaranteed_token_budget,
             count=partial(_count_tokens, use_tiktoken=config.token_counting == "tiktoken"),
-            line=line,
             relevance_weight=config.retrieval_relevance_weight if relevance else None,
             diversity_weight=config.retrieval_diversity_weight if relevance else 0.0,
         )

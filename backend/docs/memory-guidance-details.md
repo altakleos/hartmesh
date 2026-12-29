@@ -149,8 +149,9 @@ for a memory in files `get_context` still formats through `core/prompt.py`.
 - `Choice.used` has the items that count as used: those that fit the message or are
   of a guaranteed category. One given only because there was room does not count, or
   it would look needed for ever.
-- A `Note` holds memory, id and a short hash of each text, never a text.
-  `out_of_date` compares texts, so a category, certainty or newly learned item never
+- A `Note` holds memory, id and a short hash of each text, never a text. What a correction
+  says was wrong (`Item.avoid`) has a hash of its own beside it, as the model reads it too.
+  `out_of_date` compares these, so a category alone, certainty or newly learned item never
   replaces a copy. Leave items that have run out by now out of its `texts`. After a failed read keep the old note with `missing=True`, so that
   the next copy still knows what to keep.
 
