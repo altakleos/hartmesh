@@ -15,6 +15,7 @@ from test_learning_keeps_what_was_said import new
 from test_learning_over_all_memories import model as model
 from test_learning_over_all_memories import person, talk
 from test_learning_step_sees_numbers import NOW, Step, config, reply, shown_of, stored
+from test_memory_item_rows import statements
 from test_people_memory_in_rows import ANN
 from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
@@ -296,6 +297,19 @@ def test_one_that_ran_out_during_the_round_takes_no_place_from_a_live_one(base, 
 
     talk(base, db, [person("I am busy", 6)], answer, thread="t20")
     assert "Errand 0" in rows(db) and "Errand 20" in rows(db)
+
+
+def test_a_save_does_not_read_each_temporary_item_separately(base, db, model):
+    def reads(thread, at):
+        with statements(base._storage._people.pool.engine) as seen:
+            learned(base, db, new(thread, 1), thread=thread, at=at)
+        return sum(sql.startswith("SELECT") and "memory_items" in sql for sql, _ in seen)
+
+    learned(base, db, temporary())
+    first = reads("The desk is oak", 6)
+    learned(base, db, *(temporary(f"Errand {i}") for i in range(8)), at=7, thread="errands")
+    assert len(rows(db)) == 10
+    assert 0 < reads("The lamp is green", 8) <= first
 
 
 def test_items_that_end_do_not_count_toward_the_limit(process, db, monkeypatch):

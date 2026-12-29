@@ -7,7 +7,7 @@ import re
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, WithJsonSchema, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.authz import require_permission
@@ -157,7 +157,7 @@ class ImportedFact(Fact):
 class MemoryImportRequest(MemoryResponse):
     """Replacement imports must explicitly supply the facts to restore."""
 
-    facts: list[ImportedFact] = Field(description="Facts to restore. An empty list explicitly clears the selected fact bucket.")
+    facts: list[Annotated[ImportedFact, WithJsonSchema(ImportedFact.model_json_schema())]] = Field(description="Facts to restore. An empty list explicitly clears the selected fact bucket.")
 
 
 def imported_document(manager: MemoryManager, body: MemoryImportRequest) -> dict[str, Any]:

@@ -1155,7 +1155,10 @@ def _if_there_is_room(session: Session, held: Held, change: Callable[[], Done], 
         if room.without:
             kept.rollback()
             return Done(FULL, None)
-    return done._replace(dropped=room.dropped)
+    result = done._replace(dropped=room.dropped)
+    if isinstance(done, DoneElsewhere):
+        result.memory = done.memory
+    return result
 
 
 def change_item(
@@ -1187,9 +1190,6 @@ def change_item(
     ``add_item``, for one that is lasting after this and was not.
     """
     row, at = _named_one(session, held.memory, item_id, revision), _now()
-    if limit is not None and row.expires_at is not None:
-        again = partial(change_item, session, held, item_id, origin=origin, scope=scope, content=content, category=category, confidence=confidence, learned=learned, restates=restates, more=more, lasting=lasting)
-        return _if_there_is_room(session, held, again, limit, notes)
     whole = _whole(row, row.data, row.earlier)
     if learned and _held_against(whole, origin, restates=restates):
         return Done(REFUSED, item_id)
@@ -1203,7 +1203,12 @@ def change_item(
         anew = key != row.same
         twin = _saying(session, held, key, MemoryItemRow.n != row.n) if anew else None
         if twin is not None:
-            return _merge(session, held, row, twin, origin=origin, scope=scope, at=at, category=category, confidence=confidence, learned=learned)
+            merge = partial(_merge, session, held, row, twin, origin=origin, scope=scope, at=at, category=category, confidence=confidence, learned=learned)
+            # A lasting source frees a place only in its own memory.
+            if limit is not None and twin.expires_at is not None and (row.expires_at is not None or _of(twin) != held.memory):
+                destination, _ = _where_it_is(session, held, twin, scope)
+                return _if_there_is_room(session, destination, merge, limit, notes)
+            return merge()
         after = _take_origin(after, origin, held, learned=learned)
         after["content"] = content
         after.pop("title", None)
@@ -1217,9 +1222,15 @@ def change_item(
         after.pop(EXPIRES_AT, None)
     if after == before:
         return Done(THERE, item_id)
-    _store_one(session, held, row, *_split(after), scope=scope, at=at, anew=anew)
-    _changed(session, held.row, at)
-    return Done(STORED, item_id)
+
+    def store() -> Done:
+        _store_one(session, held, row, *_split(after), scope=scope, at=at, anew=anew)
+        _changed(session, held.row, at)
+        return Done(STORED, item_id)
+
+    if limit is not None and row.expires_at is not None:
+        return _if_there_is_room(session, held, store, limit, notes)
+    return store()
 
 
 def _merge(session, held, row, twin, *, origin, scope, at, category, confidence, learned) -> Done:

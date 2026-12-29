@@ -447,6 +447,37 @@ async def keep(memory, way):
     return status if detail is None else (status, detail)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("short_source", [True, False])
+@pytest.mark.parametrize("protected", [True, False])
+async def test_merging_into_another_memory_needs_room_there(db, process, monkeypatch, short_source, protected):
+    memory = await Person(db, process, monkeypatch).begin(max_facts=10)
+    await memory.fill(jars(11), by_hand=protected)
+    await memory.change("f10", expires_at=SOON, by_hand=False)
+    with db.sf.begin() as session:
+        session.execute(insert(MemoryItemRow), rows_of(of_person(ANN, "baker"), ["Cake"], expires_at=SOON if short_source else None))
+    before = db.rows()
+    answer = await memory._ask("PATCH", "/facts/f0?answer=item&agent_name=baker", json={"content": "Jar 10"})
+    if protected:
+        assert answer.status_code == 409 and answer.json()["detail"]["code"] == "memory_full"
+        assert db.rows() == before
+    else:
+        assert answer.status_code == 200
+        kept = await memory.items()
+        assert set(kept) == set(jars(11)[1:])
+        assert kept["Jar 10"].expires_at is None
+
+
+@pytest.mark.asyncio
+async def test_merging_into_a_lasting_item_under_a_lowered_limit_drops_no_other_item(db, process, monkeypatch):
+    memory = await Person(db, process, monkeypatch).begin(max_facts=10)
+    await memory.fill(jars(12))
+    await memory.change("f11", expires_at=SOON)
+    answer = await memory._ask("PATCH", "/facts/f11?answer=item", json={"content": "Jar 10"})
+    assert answer.status_code == 200
+    assert set(await memory.items()) == set(jars(11))
+
+
 class TestSynth(Rules):
     @pytest.fixture
     def memory(self, pottery):
