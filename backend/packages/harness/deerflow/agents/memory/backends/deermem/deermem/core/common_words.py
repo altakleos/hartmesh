@@ -38,7 +38,7 @@ _CHINESE_WORDS = """
 
 # Words with a subject of their own that happen to be made of two such signs. Not
 # every one; without this they would be dropped as a pair.
-_REAL_PAIRS = frozenset("得到 所得 会所 应对 对应 对比 地位 到位 因果 可可 才能 过时 过问".split())
+_REAL_PAIRS = frozenset("得到 所得 会所 应对 对应 对比 地位 到位 可可 才能 过时 过问".split())
 
 _COMMON = frozenset(_ENGLISH.split()) | frozenset(_CHINESE_WORDS.split()) | frozenset(_CHINESE_SIGNS)
 _SIGNS = frozenset(_CHINESE_SIGNS)
