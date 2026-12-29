@@ -60,6 +60,7 @@ class FakeClaude:
     def __init__(self, *, takes_beta: bool = True) -> None:
         self.takes_beta = takes_beta
         self.thinks = True
+        self.other_changes: list[dict] = []
         self.requests: list[dict] = []
         self.headers: list[httpx.Headers] = []
         self.dropped: list[int] = []
@@ -132,7 +133,7 @@ class FakeClaude:
             "usage": {"input_tokens": 10, "output_tokens": 5},
         }
         if BETA in request.headers.get("anthropic-beta", ""):
-            message["input_transformations"] = self.changes
+            message["input_transformations"] = [*self.changes, *self.other_changes]
         if not body.get("stream"):
             return httpx.Response(200, json=message)
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=_events(message))
@@ -481,6 +482,7 @@ def test_an_answer_of_thinking_alone_leaves_no_empty_message():
         ("claude-gw/claude-opus-5-6", True),
         ("claude-opus-5-5-gw/claude-sonnet-4-6", False),
         ("claude_opus_4_8", False),
+        ("claude_opus_5_5", True),
         ("claude-fable-5-1", True),
         ("claude-mythos-5-2", True),
         ("claude-fable-5", False),
@@ -553,6 +555,25 @@ def test_the_log_says_how_many_blocks_were_left_out(mode, caplog):
         answer = _ask(model, _new_date(chat), mode=mode)
     assert caplog.messages == ["claude-opus-5-5 left out 4 earlier thinking blocks"]
     assert "input_transformations" not in answer.response_metadata
+
+
+def test_the_log_counts_only_blocks_that_were_left_out(caplog):
+    service = FakeClaude()
+    model = _model(FilteredChatAnthropic, service)
+    chat = _new_date(_chat(model, service))
+    service.other_changes = [{"type": "thinking_mismatch_allowed", "path": "messages.1.content.0", "reason": "prefix_binding_mismatch"}, {"type": "added_later"}]
+    with caplog.at_level("DEBUG", logger="deerflow.models.preserved_thinking"):
+        _ask(model, chat)
+    assert caplog.messages == ["claude-opus-5-5 left out 4 earlier thinking blocks"]
+
+
+def test_other_settings_of_the_block_binding_stay():
+    service = FakeClaude()
+    thinking = {"type": "adaptive", "block_binding": {"another_setting": "kept"}}
+    model = _model(FilteredChatAnthropic, service, thinking=thinking, betas=[BETA])
+    _ask(model, _new_date(_chat(model, service)))
+    assert service.requests[-1]["thinking"]["block_binding"] == {"another_setting": "kept", "prefix_mismatch_behavior": "drop_block"}
+    assert model.thinking == {"type": "adaptive", "block_binding": {"another_setting": "kept"}}
 
 
 def test_oauth_betas_stay_first():

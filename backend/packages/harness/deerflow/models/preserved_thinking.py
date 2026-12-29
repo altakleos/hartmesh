@@ -3,11 +3,11 @@
 Newer Claude models tie each thinking block to the system prompt, the tools and
 the messages before it, and refuse a request in which any of those changed.
 The app changes them on purpose: it compacts, adds durable context, moves the
-project note, and renews the date, the language and the tool list. So a request that carries earlier thinking
-asks the API to leave out the blocks that no longer fit. Where that cannot be
-asked, the request carries no earlier thinking.
+project note, and renews the date, the language and the tool list. So a request
+that carries earlier thinking asks the API to leave out the blocks that no
+longer fit. Where that cannot be asked, it carries no earlier thinking.
 
-``config/claude_thinking_checks.json`` holds the facts: the Claude models
+``config/claude_thinking_checks.py`` holds the facts: the Claude models
 documented to check, those that do not, and the hosts documented to take the
 setting's beta. Any other name with ``claude-`` in it, such as a later model or
 a deployment's own name, is taken to check, but nothing is assumed about how
@@ -16,22 +16,19 @@ the model behind it thinks.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
 from collections.abc import Iterable, Mapping
 from fnmatch import fnmatchcase
 from itertools import takewhile
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from deerflow.config.claude_thinking_checks import ADDRESSES, BINDING_BETA, MODELS_WITH_CHECK, MODELS_WITHOUT_CHECK
+
 logger = logging.getLogger(__name__)
 
-_FACTS = json.loads((Path(__file__).parents[1] / "config" / "claude_thinking_checks.json").read_text(encoding="utf-8"))
-BINDING_BETA: str = _FACTS["beta"]
-_ADDRESSES: tuple[str, ...] = tuple(_FACTS["addresses"])
 _THINKING = ("thinking", "redacted_thinking")
 _BETA_HEADER = "anthropic-beta"
 
@@ -54,9 +51,9 @@ def _identity(name: str) -> tuple[str, tuple[int, int] | str] | None:
     return (family, "preview") if "preview" in words else None
 
 
-_FAMILIES = frozenset(name.split("-")[1] for name in _FACTS["models_with_check"])
-_WITH_CHECK = frozenset(map(_identity, _FACTS["models_with_check"]))
-_WITHOUT_CHECK = frozenset(map(_identity, _FACTS["models_without_check"]))
+_FAMILIES = frozenset(name.split("-")[1] for name in MODELS_WITH_CHECK)
+_WITH_CHECK = frozenset(map(_identity, MODELS_WITH_CHECK))
+_WITHOUT_CHECK = frozenset(map(_identity, MODELS_WITHOUT_CHECK))
 
 
 def checks_earlier_thinking(model: Any) -> bool | None:
@@ -99,7 +96,7 @@ def _takes_beta(address: str | None) -> bool:
     if not address:
         return True
     host = (urlsplit(address).hostname or "").lower()
-    return any(fnmatchcase(host, pattern) for pattern in _ADDRESSES)
+    return any(fnmatchcase(host, pattern) for pattern in ADDRESSES)
 
 
 def _without_thinking(messages: list) -> list:

@@ -392,7 +392,7 @@ fences, including unclosed fences, in complete and streamed replies.
    and redacted-thinking history without placing cache breakpoints directly on
    those blocks. Extended-thinking tool follow-ups can keep using prompt caching.
 
-   Claude Opus 5.5 and other newer Claude models refuse earlier thinking when
+   Claude Opus 5.5 and other newer Claude models can refuse earlier thinking when
    something before it changed, such as after a compaction. DeerFlow asks the
    API to leave out the thinking that no longer fits, so the chat goes on. When
    thinking is off, or `base_url` is an address not known to take this setting,
