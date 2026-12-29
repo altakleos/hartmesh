@@ -67,7 +67,7 @@ def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS,
         words_beside=AsyncMock(side_effect=lambda tasks: tasks),
     )
 
-    async def update(task_id, *, user_id, updates, require_mutable=False, expected_schedule=None):
+    async def update(task_id, *, user_id, updates, require_mutable=False, expected_schedule=None, written_in=None):
         return {**(await repo.get(task_id, user_id=user_id)), **updates}
 
     repo.update = AsyncMock(side_effect=update)
@@ -384,7 +384,7 @@ async def test_note_keeps_the_users_exact_text_and_repository_guard(monkeypatch)
     prepare, repo, *_ = _setup(monkeypatch, original_text="For this task:  use develop  ")
     capability = await prepare()
     await capability.manage(action="note", request={"task_id": "task-1", "note": "  use develop  "})
-    repo.append_standing_note.assert_awaited_once_with("task-1", user_id="alice", note="  use develop  ")
+    repo.append_standing_note.assert_awaited_once_with("task-1", user_id="alice", note="  use develop  ", written_in="origin")
     repo.append_standing_note.side_effect = ActiveScheduledTaskMutationConflict("running")
     result = await capability.manage(action="note", request={"task_id": "task-1", "note": "use develop"})
     assert result["status_code"] == 409

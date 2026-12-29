@@ -231,7 +231,7 @@ def assert_marked(message: AIMessage, cls: str, sentence: str) -> None:
 
 
 def not_accepted(model: str) -> str:
-    return f"{model} did not accept this message. Change it and send it again."
+    return f"{model} did not accept this message. Change it, choose another model, or start a new chat."
 
 
 # --- A sign switches at once; no sign does not -----------------------------

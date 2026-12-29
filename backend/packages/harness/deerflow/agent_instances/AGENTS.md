@@ -362,7 +362,8 @@ writes no summary and is told the brief of the revision the run was admitted wit
 the owner's routes bind no brief. A fact's source reaches the owner only as
 `conversation`, `assignment` or `manual`, never a thread id. The host alone sets where a
 fact comes from, its old texts and since when it is held (`persistence/memory_item_fields.py`);
-`apply_changes` drops them from what it is given. `for_run` and `for_owner` there list the
+`apply_changes` drops them from what it is given; the learning step passes them apart
+(`learned`, `reviewed`), read from the stamps on the messages. `for_run` and `for_owner` there list the
 fields each may see: a new field is hidden until it is in a list. Change one fact with
 `add_item`, `change_item` or `remove_item`, which read no other. The stamp
 (`sender_id`, `sender_name`) is the only source of who sent a message; `middleware.py`

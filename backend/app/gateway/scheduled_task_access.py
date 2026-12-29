@@ -379,7 +379,7 @@ class _SchedulerCapability:
             )
         except HTTPException as exc:
             raise _with_now_local(exc, timezone) from None
-        task = await self._task_repo.create(task_id=f"task-{uuid.uuid4().hex}", user_id=self._owner_id, origin_thread_id=self._origin_thread_id, standing_notes=None, **definition)
+        task = await self._task_repo.create(task_id=f"task-{uuid.uuid4().hex}", user_id=self._owner_id, origin_thread_id=self._origin_thread_id, standing_notes=None, written_in=self._origin_thread_id, **definition)
         browser = self._client_timezone if timezone_source == "explicit" and self._client_timezone and self._client_timezone != timezone else None
         view = _task_view(task, used=0, active_run_status=None, timezone_source=timezone_source, browser_timezone=browser)
         return self._result("create", task=view, now_local=_now_local(timezone))
@@ -425,6 +425,7 @@ class _SchedulerCapability:
             updates=updates,
             require_mutable=True,
             expected_schedule=expected_schedule_for_update(task, updates),
+            written_in=self._origin_thread_id,
         )
         if updated is None:
             raise scheduler_error(404, "task_not_found", "Scheduled task not found")
@@ -464,7 +465,7 @@ class _SchedulerCapability:
         if not isinstance(note, str) or not note.strip() or len(note) > 500 or note not in self._original_user_text:
             raise scheduler_error(422, "note_not_verbatim", "A standing note must be the current user's explicit words verbatim, at most 500 characters")
         # _task() already authorized this task for the conversation.
-        updated = await self._task_repo.append_standing_note(task["id"], user_id=self._owner_id, note=note)
+        updated = await self._task_repo.append_standing_note(task["id"], user_id=self._owner_id, note=note, written_in=self._origin_thread_id)
         if updated is None:
             raise scheduler_error(404, "task_not_found", "Scheduled task not found")
         return self._result("note", task=await self._view(updated))

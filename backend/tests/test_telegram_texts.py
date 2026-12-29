@@ -349,7 +349,9 @@ def test_first_keys_are_exact_fixed_notice_subset():
 def test_a_failed_model_call_reads_as_the_products_own_sentence():
     from deerflow.models.call_failures import NOT_ACCEPTED, UNANSWERED
 
-    assert (catalog("en")["error.model_unanswered"], catalog("en")["error.model_rejected"]) == (UNANSWERED, NOT_ACCEPTED)
+    in_chat = NOT_ACCEPTED.replace("start a new chat.", "send /new to start a new one.")
+    assert in_chat != NOT_ACCEPTED
+    assert (catalog("en")["error.model_unanswered"], catalog("en")["error.model_rejected"]) == (UNANSWERED, in_chat)
 
 
 def test_chat_transport_templates_agree():

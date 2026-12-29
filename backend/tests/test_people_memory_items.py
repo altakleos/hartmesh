@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from test_learning_step_sees_numbers import Step, fact, minute, reply, said
 from test_memory_item_rows import statements
 from test_people_memory_in_rows import ANN, BEN, WAIT, clearing, release, until
 from test_people_memory_in_rows import db as db
@@ -285,6 +286,47 @@ def test_a_page_reads_no_more_items_than_it_shows(page):
     with statements(page._storage._people.pool.engine) as said:
         assert len(page.page(limit=3, user_id=ANN).items) == 3
     assert len([text for text, _parameters in said if "memory_items" in text]) == 2 and any("LIMIT" in text for text, _parameters in said)
+
+
+# --- what is learned from a conversation --------------------------------------------------------------------
+
+
+def test_a_persons_memory_learns_by_numbers_and_knows_who_said_it(base, page, db):
+    model = base._updater._llm = Step()
+    base._config.staleness_review_enabled, base._config.staleness_min_candidates = True, 1
+    old = memory_items.Origin("reply", "2020-01-01T00:00:00+00:00")
+    with db.sf.begin() as session:
+        for text in (OPEN, "The shelf is full"):
+            memory_items.add_item(session, memory_items.lock(session, of_person(ANN)), text, category="context", confidence=0.9, origin=old, scope={}, limit=100, notes=10, learned=True, more={"createdAt": old.at})
+    page.add_item("Glaze is green", user_id=ANN)
+
+    def answer(shown):
+        assert set(shown.facts) == {OPEN, "The shelf is full", "[MANUAL] Glaze is green"} and shown.review
+        new = [fact(SHUT, **{"from": [shown.messages["Fridays it is"]]}), fact(LATE, **{"from": [shown.messages["Clay comes late"]]}), fact("It rains", **{"from": [77]})]
+        return {"newFacts": new, "factsToRemove": [{"id": shown.facts[OPEN], "scope": "user", "reason": "corrected", "replacementFactIndex": 0}]}
+
+    model.answer = answer
+    before = datetime.now(UTC)
+    assert base._updater.update_memory([said("Fridays it is", ANN, at=1, id="m1"), reply(LATE, "r1")], thread_id="desk", agent_name=DEFAULT_AGENT_BUCKET, user_id=ANN)
+    items = {item["content"]: item for item in whole(db)}
+    assert set(items) == {SHUT, LATE, "It rains", "The shelf is full", "Glaze is green"}
+    assert items[SHUT]["origin"] == {"kind": "person", "at": minute(1), "by": {"id": ANN, "name": f"{ANN}@example.com"}, "thread": "desk", "message": "m1"}
+    assert items[LATE]["origin"] == {"kind": "reply", "at": minute(1), "thread": "desk", "message": "r1"}
+    assert items["It rains"]["origin"]["kind"] == "unknown" and datetime.fromisoformat(items["It rains"]["origin"]["at"]) >= before
+    with db.sf() as session:
+        assert session.scalar(sa.select(MemoryItemRow.review_at).where(MemoryItemRow.text == "The shelf is full")) > before
+
+
+def test_nobodys_memory_in_the_files_learns_as_it_did(base, db):
+    asked = []
+
+    def invoke(prompt, config=None):
+        asked.append(str(prompt[-1].content))
+        return AIMessage(content=json.dumps({"user": {}, "history": {}, "newFacts": [fact(OPEN)], "factsToRemove": []}))
+
+    base._updater._llm = SimpleNamespace(invoke=invoke)
+    assert base._updater.update_memory([said("Mondays it is", ANN), reply("Fine")], thread_id="desk", agent_name=DEFAULT_AGENT_BUCKET, user_id=None)
+    assert "tag of this conversation" not in asked[0] and [item["content"] for item in base.get_memory()["facts"]] == [OPEN] and db.rows() == {}
 
 
 # --- who is nobody, and uses ---------------------------------------------------------------------------
