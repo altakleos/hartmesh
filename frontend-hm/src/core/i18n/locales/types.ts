@@ -336,6 +336,8 @@ export interface Translations {
     | "fact"
     | "addFact"
     | "removeFact"
+    | "removeFactTitle"
+    | "removeFactDescription"
     | "clearMemory"
     | "exportMemory"
     | "importMemory"
@@ -472,6 +474,8 @@ export interface Translations {
     memory: (name: string) => string;
     memoryNotice: (name: string) => string;
     confirmMemory: (name: string) => string;
+    clearMemoryTitle: (name: string) => string;
+    clearMemoryDescription: (name: string, count: number) => string;
     memoryUnavailable: (name: string) => string;
     memoryTooLarge: string;
     memoryInvalid: string;

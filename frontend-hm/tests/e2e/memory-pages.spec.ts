@@ -110,6 +110,12 @@ test(
     await expect(page.getByText(/^This memory is full\./)).toBeVisible();
     await nothingSideways(page);
     await removes.nth(1).press("Enter");
+    const question = page.getByRole("alertdialog");
+    await expect(
+      question.getByRole("button", { name: "Cancel" }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
     await expect(removes).toHaveCount(99);
     await expect(removes.nth(1)).toBeFocused();
     await expect(removes.nth(1)).toHaveAccessibleDescription(
@@ -122,5 +128,49 @@ test(
       .fill("note 29");
     await expect(removes).toHaveCount(11);
     expect(requests.filter((request) => request === "GET items")).toEqual([]);
+  },
+);
+
+const longName = "Quarterly-stock-requests ".repeat(6).slice(0, 128).trim();
+const longFact = `${LONG}\n`.repeat(3).trim();
+
+test(
+  "a long name and a long fact leave the two dialogs usable at 360px",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await setupAgents(page, { instance: agent({ name: longName }) });
+    const requests = await serve(
+      page,
+      /\/api\/agent-instances\/[0-9a-f]+\/memory\/(items|facts)/,
+      memoryStandIn(inventedItems(3, () => longFact).slice(0, 1)),
+      false,
+    );
+    await page.goto(
+      `/workspace/instances?instance=${AGENT_ID}&tab=settings&section=memory`,
+    );
+    const remove = page.getByRole("button", { name: "Remove fact" });
+    await remove.click();
+    const question = page.getByRole("alertdialog");
+    for (const name of ["Cancel", "Remove fact"])
+      await expect(question.getByRole("button", { name })).toBeInViewport({
+        ratio: 1,
+      });
+    await nothingSideways(page);
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(remove).toBeFocused();
+    await page.getByRole("button", { name: "Clear memory" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(
+      dialog.getByRole("heading", { name: `Clear ${longName}'s memory?` }),
+    ).toBeInViewport({ ratio: 1 });
+    for (const name of ["Cancel", "Clear memory"])
+      await expect(dialog.getByRole("button", { name })).toBeInViewport({
+        ratio: 1,
+      });
+    await nothingSideways(page);
+    expect(requests.filter((request) => !request.startsWith("GET"))).toEqual(
+      [],
+    );
   },
 );
