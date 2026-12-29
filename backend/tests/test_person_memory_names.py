@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import sqlalchemy as sa
+from _named_memory_backend import NamedMemoryBackend
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -31,10 +32,11 @@ from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory import reach, tools
 from deerflow.agents.memory.clearings import clearing_for_flush
-from deerflow.agents.memory.manager import MemoryReadError
+from deerflow.agents.memory.manager import MemoryManager, MemoryReadError
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.summarization_middleware import SummarizationEvent
+from deerflow.client import DeerFlowClient
 from deerflow.config import memory_config
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.config.paths import Paths
@@ -106,6 +108,17 @@ class Mem0:
         return len(self.standin.calls)
 
 
+class TodaysBackend(NamedMemoryBackend):
+    """A backend that knows neither ``bind`` nor ``remove``, as one written before them."""
+
+    bind, remove = MemoryManager.bind, MemoryManager.remove
+
+    def clear_memory(self, *, user_id=None, agent_name=None):
+        for text in [text for text in self.store.kept if text == user_id or text.startswith(f"{user_id}.")]:
+            del self.store.kept[text]
+        return {"facts": []}
+
+
 class Office:
     """One installation, with the callers of a memory that the product has."""
 
@@ -130,6 +143,8 @@ class Office:
         self.monkeypatch.setattr(memory_config, "_memory_config", MemoryConfig(manager_class=kind, backend_config=settings))
         self.monkeypatch.setattr(manager_module, "_memory_manager", None)
         await asyncio.to_thread(self.backend)
+        if kind == INVENTED:  # The service goes on when the installation is started again.
+            self.kept = self.backend()._store = getattr(self, "kept", None) or self.backend().store
         self.service = Mem0(self.standin) if kind == MEM0 else Invented(self) if kind == INVENTED else None
         return self
 
@@ -184,6 +199,11 @@ class Office:
     async def clear(self, agent=None, *, user=ANN):
         return await self.route("clear_memory", user=user, agent_name=agent)
 
+    async def embedded(self, call, *, agent=None):
+        client = DeerFlowClient.__new__(DeerFlowClient)
+        client._agent_name = agent
+        return await self.as_person(lambda: asyncio.to_thread(getattr(client, call)))
+
     async def new_agent(self, name):
         await asyncio.to_thread(self.agents.create, name, {"name": name}, "Be kind.", user_id=ANN)
 
@@ -236,6 +256,9 @@ def test_an_agent_has_a_memory_of_its_own_and_the_main_chat_reads_it_too(office,
         assert await made.seen("helper") == {TEA}
         assert await made.seen() == {TEA, RUST, AUTUMN}
         assert await made.seen("helper", user=BEN) == set() == await made.seen(user=BEN)
+        await made.say("Keeps bees", "helper", user=BEN, thread="yard")
+        assert await made.seen("helper", user=BEN) == {"Keeps bees"} == await made.seen(user=BEN)
+        assert await made.seen("helper") == {TEA} and await made.seen() == {TEA, RUST, AUTUMN}
 
     office(body, kind)
 
@@ -482,15 +505,32 @@ def test_clearing_one_agent_leaves_the_other_agents_and_the_main_chats_memory(of
     office(body, kind)
 
 
+TURN = [HumanMessage(content=RUST), AIMessage(content="Noted.")]
+WRITES = {
+    "add": lambda manager: manager.add("desk", TURN, user_id=ANN),
+    "add_nowait": lambda manager: manager.add_nowait("desk", TURN, user_id=ANN),
+    "aadd": lambda manager: asyncio.run(manager.aadd("desk", TURN, user_id=ANN)),
+    "create_fact": lambda manager: manager.create_fact(RUST, user_id=ANN),
+    "update_fact": lambda manager: manager.update_fact("m1", RUST, user_id=ANN),
+    "delete_fact": lambda manager: manager.delete_fact("m1", user_id=ANN),
+    "import_memory": lambda manager: manager.import_memory({"facts": []}, user_id=ANN),
+    "clear_memory": lambda manager: manager.clear_memory(user_id=ANN),
+    "delete_memory": lambda manager: manager.delete_memory(user_id=ANN),
+}
+
+
 @both
-def test_a_memory_that_is_only_read_refuses_a_write(office, kind):
+@pytest.mark.parametrize("write", WRITES)
+def test_a_memory_that_is_only_read_refuses_a_write(office, kind, write):
     from deerflow.agents.memory.manager import MemoryManagerError
 
     async def body(made):
-        manager = await reach.of_person(ANN)
-        with pytest.raises(MemoryManagerError):
-            await asyncio.to_thread(manager.add, "desk", [HumanMessage(content=TEA), AIMessage(content="Noted.")], user_id=ANN)
-        assert made.service.everything() == set()
+        await made.say(TEA)
+        manager, kept, calls = await reach.of_person(ANN), made.service.everything(), made.service.calls
+        # A backend without this write says so; one with it refuses the manager that only reads.
+        with pytest.raises((MemoryManagerError, NotImplementedError)):
+            await asyncio.to_thread(WRITES[write], manager)
+        assert made.service.everything() == kept and made.service.calls == calls
 
     office(body, kind)
 
@@ -626,8 +666,29 @@ def test_without_a_database_mem0_is_asked_as_by_the_embedded_client(office, monk
         assert refused.value.status_code == 501
         await made.clear()
         assert made.service.everything() == set()
+        for agent in ("helper", None):
+            await made.say(TEA if agent else RUST, agent)
+        for agent in (None, "helper"):
+            assert {TEA, RUST} < {fact["content"] for fact in (await made.embedded("get_memory", agent=agent))["facts"]}
+        await made.embedded("clear_memory")
+        assert made.service.everything() == set()
 
     office(body, MEM0)
+
+
+def test_a_backend_with_only_todays_calls_works_for_a_person_as_ever(office):
+    async def body(made):
+        store = made.backend().store
+        await made.say(TEA)
+        await made.say(RUST, "helper", thread="lab")
+        assert await made.seen() == {TEA} and await made.seen("helper") == {RUST}
+        await made.clear()
+        assert await made.seen() == set() == await made.seen("helper") and store.kept == {}
+        await made.say(AUTUMN)
+        assert await made.seen() == {AUTUMN}
+        assert not any(bound for _operation, bound, _texts in store.calls)
+
+    office(body, f"{__name__}:TodaysBackend")
 
 
 @both
@@ -639,6 +700,10 @@ def test_an_agent_deleted_under_another_backend_has_a_new_name_too(office, kind)
         await made.delete_agent("helper")
         await made.use(kind)
         assert await made.seen("helper") == set() == await made.seen()
+        await made.new_agent("helper")
+        assert await made.seen("helper") == set()
+        await made.say(RUST, "helper")
+        assert await made.seen("helper") == {RUST} == await made.seen()
 
     office(body, kind)
 

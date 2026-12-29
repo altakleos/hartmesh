@@ -29,6 +29,8 @@ from test_agent_instance_memory import setup_memory
 from test_agent_instances import create, definition, owned_by
 from test_agent_instances import instances as instances
 from test_agent_operator_authority import inactive_humans
+from test_honcho_memory_backend import _FakeClient
+from test_openviking_memory_backend import _track_official_integration
 from test_person_memory_names import DEFAULT, INVENTED, MEM0, Invented, Mem0
 from test_storage_spaces_attachments import ContainedProvider
 
@@ -45,7 +47,7 @@ from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory import reach, removals, tools
 from deerflow.agents.memory.backends.deermem.deermem.core.prompt import _sender_label
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManagerError, MemoryReadError, memory_execution_scope
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManagerError, MemoryReadError, PersonMemoryName, memory_execution_scope
 from deerflow.agents.memory.names import memory_text
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
@@ -274,9 +276,35 @@ async def test_in_tool_mode_a_synth_searches_and_reads_its_memory(pottery, kind)
     assert await pottery.epoch() == 1
 
 
-async def test_a_backend_without_names_still_has_no_memory_for_a_synth(pottery):
-    await pottery.use("noop")
+@pytest.mark.parametrize("kind", ["noop", "honcho", "openviking"])
+async def test_a_backend_without_names_still_has_no_memory_for_a_synth(pottery, kind):
+    settings, asked = {}, []
+    if kind == "openviking":
+        config = pottery.folder.parent / "ovcli.conf"
+        config.write_text("{}", encoding="utf-8")
+        pottery.monkeypatch.setenv("OPENVIKING_CLI_CONFIG_FILE", str(config))
+        pottery.monkeypatch.setenv("OPENVIKING_API_KEY", "user-key")
+        recorders, retrievers = _track_official_integration(pottery.monkeypatch)
+        settings = {"base_url": "http://openviking:1933", "owner_user_id": "alice", "startup_policy": "warn"}
+    if kind == "honcho":
+        settings = {"base_url": "http://honcho.test"}
+    await pottery.use(kind, **settings)
+    if kind == "honcho":
+        pottery.backend()._client = honcho = _FakeClient()
+        asked = honcho.calls
     assert (await pottery.ask("GET")).status_code == (await pottery.ask("DELETE")).status_code == 501
+    runtime = await pottery.run(BOB)
+    assert await pottery.prompt(runtime) == ""
+    assert "error" in await pottery.tool(runtime, tools.memory_search_tool, GLAZE)
+    main, synth = PersonMemoryName("alice"), InstanceMemoryName(pottery.synth.id)
+    with pytest.raises(NotImplementedError):
+        await memory_search.search_memories(pottery.agents, GLAZE, [main], actor=ALICE)
+    with pytest.raises(memory_search.MemorySearchRefused):
+        await memory_search.search_memories(pottery.agents, GLAZE, [main, synth], actor=ALICE)
+    if kind == "openviking":
+        assert [recorder.calls for recorder in recorders] == [[]] * len(recorders)
+        assert [retriever.calls for retriever in retrievers] == [[]] * len(retrievers)
+    assert asked == []
 
 
 # ── Who is refused ────────────────────────────────────────────────────────
@@ -374,13 +402,21 @@ async def test_settings_that_name_another_backend_than_the_one_built_give_no_mem
     assert pottery.service.calls == before and await pottery.epoch() == 1
 
 
-async def test_a_synth_whose_memory_is_switched_off_has_none(pottery):
-    await pottery.use(INVENTED)
+@both
+async def test_a_synth_whose_memory_is_switched_off_has_none(pottery, kind):
+    await pottery.use(kind)
     snapshot = type(definition()).capture(owner_id="alice", config={"name": "analyst", "skills": [], "mcp_plugins": [], "memory_enabled": False}, soul="Help.")
     runtime = await pottery.run(ALICE, await create(pottery.agents, name="Quiet", snapshot=snapshot))
     assert not execution_memory_enabled(runtime.context[AGENT_EXECUTION_CONTEXT_KEY], memory_config.get_memory_config())
+    before = pottery.service.calls
     assert "error" in await pottery.tool(runtime, tools.memory_search_tool, GLAZE)
-    assert await pottery.prompt(runtime) == "" and pottery.service.calls == 0
+    assert await pottery.prompt(runtime) == ""
+    for hand_over in (pottery.hand_over, pottery.compact):
+        try:
+            await hand_over(runtime, CLAY)
+        except (AgentDenied, NotImplementedError):
+            pass
+    assert pottery.service.calls == before and pottery.service.everything() == set()
 
 
 @both
@@ -761,6 +797,22 @@ async def test_without_an_answer_of_the_database_the_service_is_asked_nothing(po
     await pottery.hand_over(runtime, CLAY)
     await pottery.compact(runtime, CLAY)
     assert pottery.service.calls == before
+
+
+@pytest.mark.parametrize(("method", "path", "options"), ROUTES, ids=[f"{method} {path}" for method, path, _options in ROUTES])
+async def test_the_owners_routes_ask_the_service_nothing_without_the_database(pottery, monkeypatch, method, path, options):
+    await pottery.use(MEM0)
+    await pottery.tell(GLAZE)
+    before, epoch = pottery.service.calls, await pottery.epoch()
+
+    def away(*_args, **_kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("away"))
+
+    with monkeypatch.context() as broken:
+        broken.setattr(InstanceMemory, "_admitted", away)
+        response = await pottery.ask(method, path, **options)
+    assert response.status_code >= 500 and GLAZE not in response.text
+    assert pottery.service.calls == before and await pottery.epoch() == epoch
 
 
 # ── Threads and transactions ──────────────────────────────────────────────

@@ -10,6 +10,7 @@ import asyncio
 import itertools
 import logging
 import threading
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -26,6 +27,7 @@ from deerflow.agent_instances.memory_search import MemorySearchRefused, search_m
 from deerflow.agents.memory import InstanceMemoryName, MemoryReadError, PersonMemoryName, reach
 from deerflow.agents.memory.backends.deermem.deer_mem import _resolve_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import validate_agent_name
+from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.memory_clearings import MemoryClearings
 
@@ -86,6 +88,22 @@ async def test_spellings_of_one_memory_count_once_under_the_first(pottery):
     assert [result["memory"] for result in answer] == [again, bucket, upper]
     assert all(result["memory"] is name for result, name in zip(answer, (again, bucket, upper)))
     assert len(searches(pottery)[0]["filters"]["user_id"]["in"]) == 3
+
+
+async def test_what_was_written_under_one_spelling_is_read_and_cleared_under_another(pottery):
+    await pottery.use(MEM0)
+    pottery.app.include_router(memory_routes.router)
+    [question, answer] = pottery.turn("The kiln wants a slow glaze", "alice")
+    runtime = SimpleNamespace(context={"thread_id": "desk", "user_id": "alice", "agent_name": "Tides"})
+    await MemoryMiddleware(agent_name="Tides").aafter_agent({"messages": [question, answer]}, runtime)
+    upper = PersonMemoryName("alice", "TIDES")
+    assert ("The kiln wants a slow glaze", upper) in said(await asked(pottery, [upper]))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=pottery.app), base_url="http://test", cookies={"access_token": "fixture"}) as browser:
+        read = await browser.get("/api/memory", params={"agent_name": "tIdEs"})
+        assert "The kiln wants a slow glaze" in [fact["content"] for fact in read.json()["facts"]]
+        assert (await browser.delete("/api/memory", params={"agent_name": "tiDES"})).status_code == 200
+    assert await asked(pottery, [upper]) == [] == await asked(pottery, [TIDES])
+    assert pottery.standin.records == []
 
 
 async def test_after_a_clearing_nothing_from_before_is_found(pottery):

@@ -9,12 +9,15 @@ import shutil
 import sqlite3
 import threading
 from collections import Counter
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import sqlalchemy as sa
+from _mem0_standin import Mem0StandIn
 from _named_memory_backend import NamedMemoryBackend
+from langchain_core.messages import AIMessage, HumanMessage
 from support.account_data import KEPT
 from test_account_goes_completely import _delete, company
 from test_chat_goes_completely import copies as copies
@@ -23,14 +26,18 @@ from test_chat_goes_completely import lived_in_sqlite as lived_in_sqlite
 
 from app.gateway.account_data import removal
 from app.gateway.auth import account_work
+from app.gateway.message_times import stamp_accepted
 from deerflow.agents.memory import manager as host
 from deerflow.agents.memory import reach, removals
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMemoryStorage
+from deerflow.agents.memory.backends.mem0.mem0_manager import Mem0Manager
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 from deerflow.agents.memory.names import memory_text
+from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config import memory_config
 from deerflow.config.memory_config import MemoryConfig
+from deerflow.persistence import engine
 from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearings
 
 OLD, NEW, OTHER = PersonMemoryName("ann", None, 0), PersonMemoryName("ann", None, 1), PersonMemoryName("ann", "helper", 0)
@@ -278,6 +285,63 @@ def test_what_the_service_stores_after_the_first_removal_goes_with_the_last_look
             await made.finish()
             assert late == [0, 0], "the rows with the names were gone"
             assert backend.store.kept == {}
+
+    asyncio.run(body())
+
+
+def test_an_account_with_names_in_mem0_is_removed_under_another_backend(copies, tmp_path, monkeypatch):
+    service = Mem0StandIn().install(monkeypatch)
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            clearings = MemoryClearings(made.sf)
+            await clearings.names("ann", "helper")
+            await clearings.renew("ann")
+            for name in await clearings.names_so_far("ann", current=True):
+                service.seed("Likes tea", user_id=memory_text(name))
+            held = len(service.records)
+            await _delete(made)  # Another backend than mem0 is in use: the company's own.
+            await made.space_is_reclaimed()
+            await made.finish()
+            assert "ann" in made.memory.cleared
+            async with made.sf() as session:
+                assert "ann" not in await account_work.removing(session)
+                for table in ("memory_clearings WHERE user_id", "instance_memory_names_left WHERE account_id"):
+                    assert await session.scalar(sa.text(f"SELECT count(*) FROM {table} = 'ann'")) == 0
+            assert service.calls == [] and len(service.records) == held
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("kind", ["invented", "mem0"])
+def test_what_is_handed_over_after_an_account_was_removed_reaches_no_backend(copies, tmp_path, monkeypatch, kind):
+    service = Mem0StandIn().install(monkeypatch)
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            monkeypatch.setattr(engine, "_session_factory", made.sf)
+            monkeypatch.setattr(engine, "_engine_loop", asyncio.get_running_loop())
+            backend = made.memory = NamedMemoryBackend() if kind == "invented" else Mem0Manager.from_config({"startup_policy": "tolerate"})
+
+            def added():
+                if kind == "invented":
+                    return len([call for call in backend.store.calls if call[0] == "add"])
+                return len(service.requests("POST", "/v3/memories/add/"))
+
+            async def hand_over():
+                for agent in (None, "helper"):
+                    [question] = stamp_accepted({"messages": [HumanMessage(content="Likes tea", id="q")]}, datetime.now(UTC).isoformat())["messages"]
+                    runtime = SimpleNamespace(context={"thread_id": "desk", "user_id": "ann", **({"agent_name": agent} if agent else {})})
+                    await MemoryMiddleware(agent_name=agent).aafter_agent({"messages": [question, AIMessage(content="Noted.", id="a")]}, runtime)
+
+            await MemoryClearings(made.sf).renew("ann")
+            await hand_over()
+            assert added() == 2
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            await hand_over()
+            assert added() == 2
 
     asyncio.run(body())
 
