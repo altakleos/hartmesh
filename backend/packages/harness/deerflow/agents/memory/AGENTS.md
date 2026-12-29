@@ -233,7 +233,7 @@ and the memory in earlier checkpoints can survive deletion.
 #### Which memories a run reads
 
 `reach.readable` sets the upper bound for [personal memories](../../../../../docs/memory-guidance-details.md#several-memories-of-one-person).
-Check `WITH_PERSON` again under conversation admission on every copy and lookup.
+Recheck `WITH_PERSON` under admission on every copy and lookup. Never group these reads.
 Before a reply can use private facts, set `replies_do_not_teach` and keep thinking
 within that run. Preserve the flag through branching and compaction.
 

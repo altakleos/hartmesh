@@ -638,6 +638,7 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
         "remove_item": lambda: storage.remove_item("f", **scope),
         "read_item": lambda: storage.read_item("f", **scope),
         "to_choose": lambda: storage.to_choose(**scope),
+        "look_up_with_person": lambda: storage.look_up_with_person("toner", 1),
         "to_rank": lambda: storage.to_rank(**scope),
         "page": lambda: storage.page(before=None, search=None, limit=1, **scope),
         "page of a search": lambda: storage.page(before=None, search="toner", limit=1, **scope),

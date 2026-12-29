@@ -153,7 +153,7 @@ def may_have_persons(execution: Any) -> bool:
 
 def _of_run(runtime: Any, user_id: str, agent_name: str | None) -> MemoryManager:
     """The memory of an instance's run, and for a person's the backend, bound for this run."""
-    execution = execution_of(runtime)
+    execution = execution_of(runtime) or host.current_memory_execution()
     if execution is not None:
         from deerflow.agent_instances.memory import get_instance_memory_manager
 

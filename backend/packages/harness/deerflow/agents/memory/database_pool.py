@@ -57,6 +57,14 @@ class MemoryUnavailable(MemoryReadError, OSError):
         self.nothing_stored = nothing_stored
 
 
+def require_off_loop() -> None:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    raise RuntimeError("A person's memory is asked for off the event loop")
+
+
 class _Act:
     """One transaction between who works on it and who waits for it: either it may store, or the other has given up."""
 
@@ -108,12 +116,12 @@ class MemoryPool:
         # How many use it; only ``pool_of`` and ``give_back`` count.
         self.storages = 0
 
-    def read[T](self, work: Callable[[Session], T]) -> T:
+    def read[T](self, work: Callable[[Session], T], *, seconds: float | None = None) -> T:
         def job(_act: _Act) -> T:
             with self._reading() as session:
                 return work(session)
 
-        return self._answer(self._readers, job, READ_SECONDS)
+        return self._answer(self._readers, job, READ_SECONDS if seconds is None else min(seconds, READ_SECONDS))
 
     def write[T](self, work: Callable[[Session], T], *, seconds: float = WAIT_SECONDS) -> T:
         """Run *work* in a transaction and commit it, unless nobody waits for it any more."""
@@ -134,12 +142,7 @@ class MemoryPool:
         return self._answer(self._writers, job, seconds)
 
     def _answer[T](self, threads: ThreadPoolExecutor, job: Callable[[_Act], T], seconds: float) -> T:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            pass
-        else:
-            raise RuntimeError("A person's memory is asked for off the event loop")
+        require_off_loop()
         act, failed = _Act(), None
         try:
             future: Future[T] = threads.submit(contextvars.copy_context().run, job, act)

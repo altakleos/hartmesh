@@ -476,16 +476,17 @@ class DeerMem(MemoryManager):
             return "", Note(()).to_json()
         old, now = Note.from_json(note), datetime.now(UTC)
         stored = _call_backend(lambda: self._storage.to_choose(agent_name=_resolve_agent_name(agent_name), user_id=user_id, earlier=old is not None, **storage))
-        if old is not None:
-            old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
-        persons, cleared = stored.persons[0] if stored.persons else None, dict([(stored.memory, stored.cleared), *([stored.persons] if stored.persons else [])])
-        if persons is None:
-            shares = own_first(stored.memory, stored.others, self._config.max_injection_tokens)
-        else:
-            shares = own_and_persons(stored.memory, persons, (writers or {}).get(user_id or ""), self._config.max_injection_tokens)
-        present = readable(stored.items, shares=shares, now=now)
-        fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
-        choice = choose(present, fitting, shares=shares, room=self._room(query), now=now, writers=writers, old=old)
+        with stored.turn():
+            if old is not None:
+                old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
+            persons, cleared = stored.persons[0] if stored.persons else None, dict([(stored.memory, stored.cleared), *([stored.persons] if stored.persons else [])])
+            if persons is None:
+                shares = own_first(stored.memory, stored.others, self._config.max_injection_tokens)
+            else:
+                shares = own_and_persons(stored.memory, persons, (writers or {}).get(user_id or ""), self._config.max_injection_tokens)
+            present = readable(stored.items, shares=shares, now=now)
+            fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
+            choice = choose(stored.by_use or present, fitting, shares=shares, room=self._room(query), now=now, writers=writers, old=old)
         used = [item for item in choice.items if item.key in choice.used]
         self.note_given({item.id: item.used_at for item in used if item.memory != persons}, agent_name=agent_name, user_id=user_id)
         if theirs := {item.id: item.used_at for item in used if item.memory == persons}:
