@@ -2,8 +2,9 @@
 
 import json
 import logging
+import sqlite3
 import threading
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from test_people_memory_in_rows import template as template
 from deerflow.agents.memory import memory_files
 from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, agent_facts_directory, agent_watermark_path, fact_file_path, memory_file_path
+from deerflow.agents.memory.backends.deermem.deermem.core.retrieval import INDEX_FILENAME
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMemoryStorage, MemoryCleared, MemoryLockTimeout, MemoryStorageCorruption, learning_from
 from deerflow.agents.memory.database_pool import MemoryPool, MemoryUnavailable
 from deerflow.persistence.memory_items import MemoryItemRow, PersonMemoryMarkRow
@@ -143,8 +145,76 @@ def test_a_person_whose_id_cannot_name_a_folder_is_known_by_their_items(config, 
     with db.sf.begin() as session:
         session.add(UserRow(id=person, email=person))
     keep(files, TRAM, user=person)
+    index = folder(config).parent.parent / ".retrieval"
+    index.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(index / INDEX_FILENAME)) as connection, connection:
+        connection.execute("CREATE TABLE memory_fts (scope_user TEXT)")
+        connection.executemany("INSERT INTO memory_fts VALUES (?)", [(json.dumps(person),), (json.dumps(BEN),)])
     assert memory_files.move(pool, config) == (1, 0)
     assert texts(process(), user_id=person) == [TRAM]
+    with closing(sqlite3.connect(index / INDEX_FILENAME)) as connection:
+        assert connection.execute("SELECT scope_user FROM memory_fts").fetchall() == [(json.dumps(BEN),)]
+
+
+def test_a_copy_under_another_name_is_left_alone(config, files, pool):
+    keep(files, TRAM)
+    backup = folder(config).rename(folder(config).with_name("ann.backup"))
+    [fact] = backup.glob("agents/*/facts/**/*.md")
+    assert memory_files.move(pool, config) == (0, 0)
+    assert fact.is_file()
+
+
+@pytest.mark.parametrize("part", ["users", "users/ann", "users/ann/agents", "users/ann/agents/baker", "users/ann/agents/baker/facts", "users/ann/agents/lead-agent"])
+@pytest.mark.parametrize("operation", ["move", "clear", "clear-all"])
+def test_a_link_to_another_folder_never_gives_up_its_facts(tmp_path, config, files, pool, part, operation):
+    agent = "lead-agent" if part.endswith("lead-agent") else BAKER
+    keep(files, RYE, agent=agent)
+    link = tmp_path / "files" / part
+    elsewhere = link.rename(tmp_path / "elsewhere")
+    link.symlink_to(elsewhere, target_is_directory=True)
+    [fact] = elsewhere.glob("**/*.md")
+    before = fact.read_bytes()
+    if operation == "move":
+        assert memory_files.move(pool, config) == (0, 0)
+    else:
+        memory_files.remove(config, ANN, agent if operation == "clear" else None)
+    assert fact.read_bytes() == before
+
+
+def test_a_link_does_not_keep_the_persons_own_files_on_clear(config, files):
+    keep(files, TRAM)
+    keep(files, PLUM, agent=BAKER, user=BEN)
+    link = folder(config) / "agents" / BAKER
+    link.symlink_to(folder(config, BEN) / "agents" / BAKER, target_is_directory=True)
+    before = left(config, BEN)
+    memory_files.remove(config, ANN)
+    assert left(config) == [] and left(config, BEN) == before
+
+
+@pytest.mark.parametrize("part", ["agents", "agents/__default__"])
+def test_the_persons_own_manifest_is_cleared_even_with_a_linked_bucket(config, files, part):
+    keep(files, PLUM, user=BEN)
+    link = folder(config) / part
+    link.parent.mkdir(parents=True)
+    link.symlink_to(folder(config, BEN) / part, target_is_directory=True)
+    manifest = memory_file_path(config, user_id=ANN)
+    manifest.write_text("{}", encoding="utf-8")
+    before = left(config, BEN)
+    memory_files.remove(config, ANN)
+    assert not manifest.exists() and left(config, BEN) == before
+
+
+@pytest.mark.parametrize("part", ["manifest", "fact", "shard", "marks"])
+def test_the_move_does_not_read_a_linked_file(tmp_path, config, files, pool, part):
+    fact = keep(files, TRAM)
+    files.set_extraction_watermark("chat-1", ["message", "1"], **MAIN)
+    manifest = memory_file_path(config, user_id=ANN)
+    path = fact_file_path(manifest, fact, agent_name=DEFAULT_AGENT_BUCKET)
+    link = {"manifest": manifest, "fact": path, "shard": path.parent, "marks": agent_watermark_path(manifest, DEFAULT_AGENT_BUCKET)}[part]
+    elsewhere = link.rename(tmp_path / "elsewhere")
+    link.symlink_to(elsewhere, target_is_directory=elsewhere.is_dir())
+    assert memory_files.move(pool, config) == (0, 0)
+    assert link.is_symlink() and elsewhere.exists()
 
 
 def test_nothing_that_is_no_persons_is_touched(config, pool, process):

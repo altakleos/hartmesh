@@ -11,6 +11,7 @@ The memory of an installation without accounts is no person's, and it stays a fi
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -78,14 +79,49 @@ class _Read(NamedTuple):
 # --- which files -----------------------------------------------------------------------------
 
 
+def _linked_person(manifest: Path) -> bool:
+    person = manifest.parent
+    return person.parent.is_symlink() or person.is_symlink()
+
+
+def _linked_source(manifest: Path) -> bool:
+    """Even a read can recover a journal or migrate another bucket. Check the person's memory paths before loading any of them."""
+    person = manifest.parent
+    agents = person / "agents"
+    if _linked_person(manifest) or any(path.is_symlink() for path in (agents, manifest, person / ".memory.lock", person / ".memory.journal.json")):
+        return True
+    trees = [person / ".recovery"]
+    for folder in agents.iterdir() if agents.is_dir() else ():
+        if folder.is_symlink() or (folder / manifest.name).is_symlink():
+            return True
+        trees.extend((folder / "facts", folder / ".metadata"))
+    while trees:
+        path = trees.pop()
+        if path.is_symlink():
+            return True
+        if path.is_dir():
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        return True
+                    if entry.is_dir():
+                        trees.append(Path(entry.path))
+    return False
+
+
 def _files_of(manifest: Path, agent: str) -> list[Path]:
     """What there is of one memory in a person's folder, never an agent's definition. ``agent`` is ``DEFAULT_AGENT_BUCKET`` for the main chat."""
     folder = agent_facts_directory(manifest, agent).parent
-    paths = [folder / "facts", agent_metadata_directory(manifest, agent)]
-    for holder in (folder, *([manifest.parent] if agent == DEFAULT_AGENT_BUCKET else ())):
+    holders = [manifest.parent] if agent == DEFAULT_AGENT_BUCKET else []
+    paths = []
+    if not folder.parent.is_symlink() and not folder.is_symlink():
+        holders.append(folder)
+        paths += [folder / "facts", agent_metadata_directory(manifest, agent)]
+    for holder in holders:
         paths += [holder / manifest.name, holder / f"{manifest.name}.v1.bak", *(holder.glob(f".{manifest.name}.*.tmp") if holder.is_dir() else ())]
     if agent == DEFAULT_AGENT_BUCKET:
-        if not (former := manifest.parent / "agents" / _FORMER_MAIN).joinpath("config.yaml").is_file():
+        former = manifest.parent / "agents" / _FORMER_MAIN
+        if not former.parent.is_symlink() and not former.is_symlink() and not (former / "config.yaml").is_file():
             paths += [former / "facts", former / ".metadata", former / manifest.name]
         # The person's, and nobody else asks for them once the main chat's memory is not in files.
         paths += [manifest.parent / ".memory.journal.json", manifest.parent / ".memory.lock"]
@@ -94,8 +130,12 @@ def _files_of(manifest: Path, agent: str) -> list[Path]:
 
 def _agents_in(manifest: Path) -> list[str]:
     """The agents, the main chat first, of which there are files here."""
+    if _linked_person(manifest):
+        return []
     agents, found = manifest.parent / "agents", [DEFAULT_AGENT_BUCKET]
-    for folder in sorted(agents.iterdir()) if agents.is_dir() else ():
+    for folder in sorted(agents.iterdir()) if not agents.is_symlink() and agents.is_dir() else ():
+        if folder.is_symlink():
+            continue
         try:
             validate_agent_name(folder.name)
         except ValueError:
@@ -107,12 +147,16 @@ def _agents_in(manifest: Path) -> list[str]:
 
 
 def _remove(manifest: Path, agent: str) -> None:
+    folder = agent_facts_directory(manifest, agent).parent
+    if _linked_person(manifest):
+        return
     for path in _files_of(manifest, agent):
-        if path.is_dir() and not path.is_symlink():
+        if not path.is_symlink() and path.is_dir():
             shutil.rmtree(path)
         else:
             path.unlink(missing_ok=True)
-    folder = agent_facts_directory(manifest, agent).parent
+    if folder.parent.is_symlink() or folder.is_symlink():
+        return
     for empty in (folder, folder.parent):
         try:
             empty.rmdir()
@@ -238,12 +282,8 @@ def _states(session: Session, user_id: str) -> tuple[bool, dict[str, str]]:
     return gone, {agent or DEFAULT_AGENT_BUCKET: files for agent, files in session.execute(select(row.agent_name, row.files).where(row.user_id == person))}
 
 
-def _move_person(pool: MemoryPool, files: FileMemoryStorage, manifest: Path) -> tuple[bool, int]:
+def _move_person(pool: MemoryPool, files: FileMemoryStorage, manifest: Path, agents: list[str], user_id: str) -> tuple[bool, int]:
     """Whether anything of this person was moved, and how many of their memories were kept in files."""
-    agents = _agents_in(manifest)
-    if not agents:
-        return False, 0
-    user_id = _id_of(manifest.parent)
     gone, states = pool.read(lambda session: _states(session, user_id))
     read = {} if gone else _read_person(files, manifest, [agent for agent in agents if not states.get(agent)], user_id)
 
@@ -300,19 +340,27 @@ def move(pool: MemoryPool, config: Any) -> Moved:
     config = config.model_copy(update={"retrieval_adapter": ""})
     name = config.manifest_filename
     users = memory_file_path(config, user_id="any").parent.parent
-    if not users.is_dir():
+    if users.is_symlink() or not users.is_dir():
         return Moved(0, 0)
     files, people, kept = FileMemoryStorage(config), 0, 0
     index = retrieval_index_directory(config.storage_path, config.retrieval_index_path)
     with _alone(pool, users.parent):
-        for folder in sorted(folder for folder in users.iterdir() if folder.is_dir()):
-            if not _agents_in(folder / name):
+        for folder in sorted(users.iterdir()):
+            if safe_user_id(folder.name) != folder.name or folder.is_symlink() or not folder.is_dir():
                 continue
-            moved, stay = _move_person(pool, files, folder / name)
+            manifest = folder / name
+            if _linked_source(manifest):
+                logger.warning("Leaving memory files with symbolic links in %s", folder)
+                continue
+            agents = _agents_in(manifest)
+            if not agents:
+                continue
+            user_id = _id_of(folder)
+            moved, stay = _move_person(pool, files, manifest, agents, user_id)
             people, kept = people + moved, kept + stay
             if index is not None:
                 try:
-                    forget_user(index, _id_of(folder))
+                    forget_user(index, user_id)
                 except sqlite3.Error as error:
                     logger.warning("The search index of the files keeps what it holds of %s (%s)", folder.name, type(error).__name__)
     if people or kept:
