@@ -29,7 +29,7 @@ async def test_installed_work_detail_review_requires_a_fresh_complete_preview(wo
     e = work_delivery
     owner = await installed_work_runtime(e)
     e.work, request, _seen = await management_request(e, "review")
-    e.clock.advance(1)
+    e.clock.advance_past(request["created_at"], seconds=1)
     try:
         await open_detail(e, topic=topic)
         button = await selected(e, kind)
@@ -99,8 +99,8 @@ async def test_review_preview_refuses_late_view_or_access_changes(work_delivery,
 
     e = work_delivery
     owner = await installed_work_runtime(e)
-    e.work, _request, _seen = await management_request(e, "review")
-    e.clock.advance(1)
+    e.work, request, _seen = await management_request(e, "review")
+    e.clock.advance_past(request["created_at"], seconds=1)
     try:
         await open_detail(e)
         button = await selected(e, "accept_open")

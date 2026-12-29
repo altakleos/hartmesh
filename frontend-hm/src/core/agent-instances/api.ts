@@ -287,8 +287,18 @@ export interface WorkAssignment {
   due_at?: string | null;
   review_required?: boolean;
   sources?: WorkSource[];
+  /** Where a new assignment's words were taken from. */
+  words_from?: (
+    | { work_id: string; suggestion: true }
+    | { thread_id: string }
+  ) & {
+    unaltered: ("words" | "done")[];
+  };
 }
-export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
+export interface WorkRecord extends Omit<
+  WorkAssignment,
+  "sources" | "words_from"
+> {
   question?: {
     purpose: "information" | "decision" | "review";
     asked_at: string;

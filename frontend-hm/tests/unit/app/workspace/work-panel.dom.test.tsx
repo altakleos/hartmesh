@@ -65,6 +65,7 @@ rs.mock("@/core/agent-instances/api", () => ({
   activateWork: rs.fn(),
 }));
 rs.mock("@/core/file-areas/workspace-folder", { spy: true });
+import { AssignmentPageForm } from "@/components/workspace/instances/assignment-page-form";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import { readAssignmentView } from "@/core/agent-instances/addresses";
 import * as transfers from "@/core/agent-instances/agent-files";
@@ -845,6 +846,61 @@ it("delegates records without claiming execution and retries an uncertain respon
   expect(calls[0]![1]).not.toHaveProperty("priority");
   expect(api.commandWork).not.toHaveBeenCalled();
 });
+it("a task made from a suggestion says whose words it holds", async () => {
+  current(record({ suggestion: { id: "s", statement: "Count the crates" } }));
+  show(shared);
+  await open();
+  await press("New task from this");
+  fireEvent.change(
+    await screen.findByLabelText("How will you know it is done?"),
+    {
+      target: { value: "All counted" },
+    },
+  );
+  await press("Save task");
+  await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(1));
+  expect(rs.mocked(api.delegateWork).mock.calls[0]![1]).toMatchObject({
+    words_from: {
+      work_id: record().id,
+      suggestion: true,
+      unaltered: ["words"],
+    },
+  });
+});
+it.each([
+  ["the person edits the words", "Count them twice", []],
+  ["the synth suggests something else meanwhile", undefined, ["words"]],
+])(
+  "a suggestion's words are compared with those filled in: %s",
+  async (_how, typed, unaltered) => {
+    const submit = rs.fn();
+    const filled = (suggested: string) => (
+      <AssignmentPageForm
+        instance={instance}
+        manager
+        suggested={suggested}
+        suggestedFrom={record().id}
+        saving={false}
+        submit={submit}
+        cancelHref="/workspace"
+        leave={() => undefined}
+      />
+    );
+    const view = renderSynth(filled("Count the crates"));
+    view.show(filled("Count the shelves"));
+    if (typed)
+      fireEvent.change(screen.getByLabelText("What should be done?"), {
+        target: { value: typed },
+      });
+    fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
+      target: { value: "All counted" },
+    });
+    await press("Save task");
+    expect(submit.mock.calls[0]![0]).toMatchObject({
+      words_from: { unaltered },
+    });
+  },
+);
 it.each([
   ["storage-busy", enUS.agentInstances.filesBusy("Nova")],
   [

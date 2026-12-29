@@ -230,6 +230,16 @@
       "minLength": 1,
       "title": "Success Criteria",
       "type": "string"
+     },
+     "words_from": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WordsFrom"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
@@ -517,6 +527,8 @@
     "/api/agent-instances/{instance_id}/memory/facts",
     "/api/agent-instances/{instance_id}/memory/facts/{fact_id}",
     "/api/agent-instances/{instance_id}/memory/import",
+    "/api/agent-instances/{instance_id}/memory/items",
+    "/api/agent-instances/{instance_id}/memory/items/{fact_id}",
     "/api/agent-instances/{instance_id}/my-connections",
     "/api/agent-instances/{instance_id}/my-connections/{service_id}",
     "/api/agent-instances/{instance_id}/owner",
@@ -1200,6 +1212,16 @@
       "minLength": 1,
       "title": "Title",
       "type": "string"
+     },
+     "words_from": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WordsFrom"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
