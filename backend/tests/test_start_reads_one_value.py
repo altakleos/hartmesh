@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -31,6 +32,7 @@ from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.memory_items import MemoryItemRow, of_person, same_text
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import SpaceDenied
+from deerflow.utils.file_io import await_drained
 
 # --- one value ---------------------------------------------------------------------------------
 
@@ -251,17 +253,51 @@ async def test_who_is_excluded_beside_the_read_gets_nothing_of_it(synths, potter
 
 @pytest.mark.asyncio
 async def test_three_large_reads_run_at_a_time(synths, monkeypatch):
-    now, most = [0], [0]
+    gate = synths.service._reading
+    acquire = gate.acquire
+    waiting = reading = most = 0
+    ready = asyncio.Event()
+
+    # On the host loop each caller is counted once, either queued at the real
+    # semaphore or holding its slot after the query. Keep the first reads there
+    # until all eight are accounted for, whatever the database's speed.
+    def check():
+        if waiting + reading == 8:
+            ready.set()
+
+    async def enter():
+        nonlocal waiting
+        if gate.locked():
+            waiting += 1
+            check()
+        return await acquire()
 
     async def stay():
-        now[0] += 1
-        most[0] = max(most[0], now[0])
-        await asyncio.sleep(0.05)
-        now[0] -= 1
+        nonlocal reading, most
+        reading += 1
+        most = max(most, reading)
+        check()
+        try:
+            await asyncio.wait_for(ready.wait(), 20)
+        finally:
+            reading -= 1
 
+    monkeypatch.setattr(gate, "acquire", enter)
     meanwhile(monkeypatch, stay)
-    found = await asyncio.gather(*(choice_of(synths) for _ in range(8)))
-    assert most == [3] and all(len(one.items) == 2 for one in found)
+    # The default executor on a small runner can have fewer than eight workers.
+    read = partial(synths.to_choose, agent_name="analyst", user_id="alice")
+    loop = asyncio.get_running_loop()
+    with ThreadPoolExecutor(max_workers=8) as workers:
+        # Keep the loop running until every worker waiting on it has returned.
+        async def all_reads():
+            return await asyncio.gather(*(loop.run_in_executor(workers, read) for _ in range(8)), return_exceptions=True)
+
+        found = await await_drained(all_reads(), on_cancel=ready.set)
+    for one in found:
+        if isinstance(one, BaseException):
+            raise one
+    assert len(found) == 8 and all(len(one.items) == 2 for one in found)
+    assert most == 3
 
 
 @pytest.mark.asyncio
