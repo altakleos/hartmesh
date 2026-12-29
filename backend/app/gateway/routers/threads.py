@@ -74,6 +74,7 @@ from deerflow.config.paths import Paths, get_paths
 from deerflow.config.summarization_config import ContextSize
 from deerflow.models import offered_or_default
 from deerflow.models.call_failures import log_failed_call
+from deerflow.models.response_view import with_services_kept
 from deerflow.persistence.thread_meta import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError
 from deerflow.persistence.thread_model_choices import BRANCH
 from deerflow.runtime import ThreadOperationKind, serialize_channel_values_for_api
@@ -2384,7 +2385,7 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
                 # removed thinking, and for the metadata the write keeps.
                 before = await accessor.aget(read_config)
                 stored = (before.values or {}).get("messages") or []
-                kept = keep_stored_sender_kinds(with_removals_kept(values["messages"], stored), stored)
+                kept = keep_stored_sender_kinds(with_services_kept(with_removals_kept(values["messages"], stored), stored), stored)
                 updates["messages"] = Overwrite(kept) if "messages" in reducer_fields else kept
                 source_metadata = before.metadata
             else:

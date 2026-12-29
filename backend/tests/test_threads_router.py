@@ -4169,6 +4169,29 @@ def test_a_written_back_answer_does_not_bring_removed_thinking_back(monkeypatch,
     assert kept[1]["reasoning_content"] == "badger" and THINKING_GONE_KEY not in kept[1]
 
 
+@pytest.mark.parametrize("mode", ["full", "delta"])
+def test_a_written_back_call_keeps_the_address_digest_its_reader_was_not_given(monkeypatch, mode) -> None:
+    app, _store, checkpointer = _build_thread_app()
+    custom_factory = _wire_extension_agent(monkeypatch, app, checkpointer, mode)
+    thread_id = f"written-back-signed-{mode}"
+    signed = {"id": "c1", "index": 0, "service": "0123456789abcdef", "thought_signature": "SIG"}
+    calls = [{"name": "lookup", "args": {}, "id": "c1", "type": "tool_call"}]
+    answer = AIMessage(id="a1", content="", tool_calls=calls, additional_kwargs={"tool_calls": [signed]})
+
+    with TestClient(app) as client:
+        assert client.post("/api/threads", json={"thread_id": thread_id, "metadata": {}, "assistant_id": "extension-agent"}).status_code == 200
+        accessor = CheckpointStateAccessor.bind(custom_factory(), checkpointer, mode=mode)
+        config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+        asyncio.run(accessor.aupdate(config, {"messages": [HumanMessage(id="h1", content="question"), answer]}, as_node="model"))
+        messages = client.get(f"/api/threads/{thread_id}/state").json()["values"]["messages"]
+        assert "service" not in messages[1]["additional_kwargs"]["tool_calls"][0]
+        written = client.post(f"/api/threads/{thread_id}/state", json={"values": {"messages": messages}})
+        assert written.status_code == 200, written.text
+        stored = asyncio.run(accessor.aget(config)).values["messages"]
+
+    assert stored[1].additional_kwargs["tool_calls"] == [signed]
+
+
 def test_branch_history_seed_failure_keeps_branch_usable(monkeypatch) -> None:
     """A seeding failure must degrade, not fail the branch (best-effort)."""
 

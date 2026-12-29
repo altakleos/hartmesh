@@ -1,4 +1,4 @@
-"""A run's input can replace a saved answer by its id: removed thinking stays removed."""
+"""A run's input can replace a saved answer by its id: what its reader was not given stays as stored."""
 
 from __future__ import annotations
 
@@ -27,13 +27,13 @@ def _app_config():
     reset_app_config()
 
 
-async def _run_input(monkeypatch, messages) -> tuple[list, AsyncMock]:
+async def _run_input(monkeypatch, messages, stored=STORED) -> tuple[list, AsyncMock]:
     from test_gateway_services import _make_start_run_request
 
     from app.gateway import services
     from app.gateway.run_models import RunCreateRequest
 
-    read = AsyncMock(return_value=SimpleNamespace(values={"messages": [HumanMessage(content="question", id="h1"), STORED]}))
+    read = AsyncMock(return_value=SimpleNamespace(values={"messages": [HumanMessage(content="question", id="h1"), stored]}))
 
     async def accessor(_request, **_kwargs):
         return SimpleNamespace(aget=read), {}
@@ -74,3 +74,13 @@ async def test_a_message_with_an_id_reads_once_for_its_sender_and_not_again_for_
 async def test_a_run_without_new_messages_starts(monkeypatch) -> None:
     given, _ = await _run_input(monkeypatch, None)
     assert given is None
+
+
+@pytest.mark.asyncio
+async def test_a_run_keeps_the_address_digest_of_a_call_written_back(monkeypatch) -> None:
+    signed = {"id": "c1", "index": 0, "service": "0123456789abcdef", "thought_signature": "SIG"}
+    call = {"name": "lookup", "args": {}, "id": "c1", "type": "tool_call"}
+    stored = AIMessage(content="", id="a2", tool_calls=[call], additional_kwargs={"tool_calls": [signed]})
+    back = {"type": "ai", "id": "a2", "content": "", "tool_calls": [call], "additional_kwargs": {"tool_calls": [{"id": "c1", "index": 0, "thought_signature": "SIG"}]}}
+    given, _ = await _run_input(monkeypatch, [back], stored=stored)
+    assert given[0].additional_kwargs["tool_calls"] == [signed]

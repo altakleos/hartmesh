@@ -21,8 +21,10 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
 from deerflow.config.app_config import AppConfig
 from deerflow.config.sandbox_config import SandboxConfig
+from deerflow.models.call_failures import person_view_of_messages
 from deerflow.models.fallbacks import ModelFallback
 from deerflow.models.patched_openai import PatchedChatOpenAI, _restore_tool_call_signatures
+from deerflow.models.response_view import serialize_for_stream
 from deerflow.utils.thinking import without_thinking
 
 # ---------------------------------------------------------------------------
@@ -423,6 +425,26 @@ def test_a_stand_in_at_the_same_service_takes_over_an_open_tool_turn(streamed):
 
     assert reply.result[-1].content == "done"
     assert service.requests[-1]["model"] == "stand-in"
+
+
+def test_no_reader_is_given_the_address_digest_and_the_signature_still_goes_back():
+    service = _SigningService([_call(1, _google("A=="))])
+    signer = _model(service)
+    question = HumanMessage(content="look it up")
+    answer = _ask(signer, [question], streamed=True)
+    answer.id = "a1"
+    shown = [{"id": "call_1", "index": 0, **_google("A==")}]
+
+    row = {"event_type": "llm.ai.response", "content": answer.model_dump(), "metadata": {}}
+    assert person_view_of_messages(answer.model_dump())["additional_kwargs"]["tool_calls"] == shown
+    assert person_view_of_messages(answer).additional_kwargs["tool_calls"] == shown
+    assert person_view_of_messages([row])[0]["content"]["additional_kwargs"]["tool_calls"] == shown
+    assert serialize_for_stream({"messages": [answer]}, mode="values")["messages"][0]["additional_kwargs"]["tool_calls"] == shown
+    assert serialize_for_stream((answer, {}), mode="messages")[0]["additional_kwargs"]["tool_calls"] == shown
+
+    # What is stored is untouched, so the next request is signed.
+    assert answer.additional_kwargs["tool_calls"][0]["service"] == SERVICE
+    assert _ask(signer, [question, answer, ToolMessage(content="ok", tool_call_id="call_1")], streamed=True).content == "done"
 
 
 @pytest.mark.parametrize("reported", [None, "gemini-3-pro"])

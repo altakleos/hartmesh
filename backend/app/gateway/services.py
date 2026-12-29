@@ -80,6 +80,7 @@ from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
     is_valid_thread_incarnation,
 )
+from deerflow.models.response_view import with_services_kept
 from deerflow.projects.context import PROJECT_CONTEXT_MESSAGE_MARKER, resolve_project_context
 from deerflow.runtime import (
     END_SENTINEL,
@@ -3421,7 +3422,8 @@ async def _start_run(
 
         # A message with a saved answer's id replaces it: thinking that was removed stays removed.
         if given_message_ids and any(isinstance(message, AIMessage) and message.id in given_message_ids for message in graph_input["messages"]):
-            graph_input = {**graph_input, "messages": with_removals_kept(graph_input["messages"], await stored_at(run_checkpoint))}
+            stored = await stored_at(run_checkpoint)
+            graph_input = {**graph_input, "messages": with_services_kept(with_removals_kept(graph_input["messages"], stored), stored)}
         replay_kind = run_metadata.get("replay_kind")
         target_message_id = run_metadata.get("regenerate_from_message_id")
         scope_graph_input = graph_input if isinstance(graph_input, dict) else {"messages": []}
