@@ -40,7 +40,7 @@ from deerflow.agent_instances.admitted_memory import AdmittedMemory, sender_labe
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agent_instances.lifecycle import InstanceLifecycle
-from deerflow.agent_instances.memory import InstanceMemory, SqlMemoryStorage, execution_memory_enabled
+from deerflow.agent_instances.memory import InstanceMemory, SqlMemoryStorage, execution_memory_enabled, finish_execution_memory
 from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory import reach, removals, tools
@@ -350,6 +350,17 @@ async def test_a_refusal_is_no_failed_read_also_where_a_failed_read_ends_the_run
     assert await pottery.prompt(runtime) == ""
     with pytest.raises(AgentDenied):  # Also for who has the memory in hand already.
         await asyncio.to_thread(given.get_context, "bob", agent_name="analyst")
+
+
+async def test_a_run_that_has_ended_is_forgotten_by_the_next_one(pottery):
+    await pottery.use(INVENTED)
+    ended = await pottery.run(BOB)
+    await pottery.hand_over(ended, GLAZE)
+    finish_execution_memory(ended.context[AGENT_EXECUTION_CONTEXT_KEY])
+    assert GLAZE in await pottery.prompt(await pottery.run(BOB))
+    assert len(pottery.agents.memory_service._managers) == 1
+    # Nothing waits here for the end of the Gateway either.
+    assert await asyncio.to_thread(pottery.agents.memory_service.shutdown_flush, 1)
 
 
 async def test_settings_that_name_another_backend_than_the_one_built_give_no_memory(pottery):
