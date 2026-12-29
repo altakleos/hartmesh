@@ -89,6 +89,7 @@ export function AssignmentPageForm({
   manager,
   record,
   suggested = "",
+  suggestedFrom,
   saving,
   retry,
   error,
@@ -103,6 +104,8 @@ export function AssignmentPageForm({
   manager: boolean;
   record?: WorkRecord;
   suggested?: string;
+  /** The assignment on which the synth suggested those words. */
+  suggestedFrom?: string;
   saving: boolean;
   retry?: () => void;
   error?: string | null;
@@ -115,6 +118,8 @@ export function AssignmentPageForm({
   const work = t.agentWork;
   const id = useId();
   const [basis] = useState(record);
+  // The assignment whose suggestion filled the form, which may change after.
+  const [from] = useState(suggestedFrom);
   const [initial] = useState(() => ({
     objective: basis?.objective ?? suggested,
     criteria: basis?.success_criteria ?? "",
@@ -268,6 +273,19 @@ export function AssignmentPageForm({
             }
           : {}),
         ...(!basis || sourcesChanged ? { sources: editableSources } : {}),
+        // The server keeps the age of a suggestion that is sent as it stands.
+        ...(!basis && from
+          ? {
+              words_from: {
+                work_id: from,
+                suggestion: true as const,
+                unaltered:
+                  draft.objective.trim() === initial.objective.trim()
+                    ? ["words" as const]
+                    : [],
+              },
+            }
+          : {}),
       },
       basis,
     );

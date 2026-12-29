@@ -47,6 +47,7 @@ h/agent_instances/human_input.py: HumanInput._lookup HumanInput._receipt HumanIn
 h/agent_instances/others_tasks.py: OthersTasks.list OthersTasks.stop OthersTasks.under_way _found
 h/agent_instances/task_switch.py: TaskSwitch.of_task
 h/agent_instances/timed_task_views.py: TimedTaskViews._visible TimedTaskViews.earlier TimedTaskViews.get TimedTaskViews.of_synth of_person
+h/agent_instances/words_from.py: _assignment _conversation _task
 h/agent_instances/work.py: AgentWork._command AgentWork._count_active AgentWork._can_be_given AgentWork._receipt AgentWork._sources_read AgentWork.attempt_for_stop AgentWork.command AgentWork.delegate AgentWork.get AgentWork.history AgentWork.list AgentWork.list_page AgentWork.list_state AgentWork.parent_of_task
 h/agent_instances/work_execution.py: WorkExecution.activation_receipt WorkExecution.reserve
 h/agent_instances/work_news.py: _ended all_of waiting
@@ -60,7 +61,7 @@ app/gateway/routers/scheduled_tasks.py: _ensure_task_mutable _task_response _wit
 app/gateway/routers/subagent_batches.py: _owned_batch
 app/gateway/routers/synth_tasks.py: list_scheduled_tasks_of_a_person
 app/gateway/run_inputs.py: _own_run _store list_thread_inputs
-app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
+app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._takes_their_age _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
 app/gateway/scheduled_task_validation.py: validate_scheduled_task_create validate_scheduled_task_update
 h/subagents/batch_service.py: SubagentBatchService.read_batch_item SubagentBatchService.read_browser_batch_item
 # Ids alone. For each conversation that isn't the person's own row the route asks ``unowned_chats.may_use``.
@@ -163,7 +164,7 @@ app/gateway/synth_worker.py: SynthWorker.recover SynthWorker.stop
 app/gateway/work_execution.py: dispatch_work_stop
 app/scheduler/run_time_bound.py: TimeBoundedScheduledTaskService._a_stopped_run_is_still_unwinding TimeBoundedScheduledTaskService._confirm TimeBoundedScheduledTaskService._locally_unwinding_task_run_ids TimeBoundedScheduledTaskService._stop_overdue_runs_of TimeBoundedScheduledTaskService._supervise_retirements
 app/scheduler/service.py: ScheduledTaskService.__init__ ScheduledTaskService._drain_queue ScheduledTaskService._drain_queued_run ScheduledTaskService._expire_waiting_runs ScheduledTaskService._install_finalization_observers ScheduledTaskService._launch_queued_occurrence ScheduledTaskService._record_launched_run ScheduledTaskService._release_admission_lease ScheduledTaskService._scheduled_error ScheduledTaskService.dispatch_task ScheduledTaskService.handle_run_completion ScheduledTaskService.run_once
-app/scheduler/workers.py: RunWorker.__init__ RunWorker._done_when RunWorker._launch RunWorker._reconcile_leases RunWorker._reconcile_this_process RunWorker._sweep_after_restart RunWorker._texts_since RunWorker.provenance
+app/scheduler/workers.py: RunWorker.__init__ RunWorker._done_when RunWorker._launch RunWorker._reconcile_leases RunWorker._reconcile_this_process RunWorker._sweep_after_restart RunWorker.provenance
 app/subagent_batches/agent_jobs.py: classify_agent_submission
 app/subagent_batches/continuation.py: BatchContinuations._suppress_source_followups BatchContinuations.cancel BatchContinuations.claim_agent_jobs BatchContinuations.dispatch BatchContinuations.source_finished
 app/subagent_batches/execution.py: BoundBatchItems.run_items
@@ -300,7 +301,7 @@ app/telegram_bots/work_comment_cards.py: frozen_comment
 app/telegram_bots/work_continuation_sources.py: ActivationParentProjection.extend
 app/telegram_bots/work_continuation_state.py: child_namespace_owned
 app/telegram_bots/work_continuations.py: ContinuationActionMethods.cancel_continuation
-app/telegram_bots/work_delegate_actions.py: DelegateActionMethods._finish_delegate DelegateActionMethods._stage_no_due DelegateProjection.check_with_permissions DelegateProjection.extend
+app/telegram_bots/work_delegate_actions.py: DelegateActionMethods._finish_delegate DelegateActionMethods._stage_no_due DelegateProjection.check_with_permissions DelegateProjection.extend chat_beginning
 app/telegram_bots/work_details.py: WorkDetailProjection.extend
 app/telegram_bots/work_digest_members.py: _QuestionProjection.extend
 app/telegram_bots/work_digest_projection.py: _member_base

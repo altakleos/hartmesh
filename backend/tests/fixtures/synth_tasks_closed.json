@@ -230,6 +230,16 @@
       "minLength": 1,
       "title": "Success Criteria",
       "type": "string"
+     },
+     "words_from": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WordsFrom"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
@@ -1200,6 +1210,16 @@
       "minLength": 1,
       "title": "Title",
       "type": "string"
+     },
+     "words_from": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WordsFrom"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [

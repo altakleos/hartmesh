@@ -9,6 +9,7 @@ no client sets or reads them.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -61,3 +62,9 @@ async def conversation_began(session: AsyncSession, thread_id: str, *only) -> da
     """When this conversation began. ``only`` adds conditions; a row they leave out counts as absent."""
     found = (await session.execute(select(ThreadMetaRow.began_at, ThreadMetaRow.created_at).where(ThreadMetaRow.thread_id == thread_id, *only))).one_or_none()
     return OLD if found is None else beginning_of(*found)
+
+
+async def conversations_began(session: AsyncSession, thread_ids: Collection[str]) -> dict[str, datetime]:
+    """``conversation_began`` for several in one query; one without a row is left out."""
+    found = await session.execute(select(ThreadMetaRow.began_at, ThreadMetaRow.created_at, ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(thread_ids)))
+    return {thread_id: beginning_of(began_at, created_at) for began_at, created_at, thread_id in found}
