@@ -319,11 +319,14 @@ def test_of_a_cleared_memory_the_others_take_only_what_a_person_said(filled, db,
     assert STEAM in there(db, of_person(ANN))
 
 
-@pytest.mark.parametrize("agent", [None, BAKER])
-def test_a_clearing_of_everything_or_of_this_memory_counts_for_what_was_said_before(filled, db, model, agent):
-    filled.clear_memory(user_id=ANN, agent_name=DEFAULT_AGENT_BUCKET) if agent is None else filled.clear_memory(user_id=ANN)
-    row = clearing(db)
-    at = row.main_cleared_at if agent is None else row.cleared_at
+@pytest.mark.parametrize(
+    ("agent", "of", "refused"),
+    [(None, DEFAULT_AGENT_BUCKET, 1), (BAKER, BAKER, 1), (None, None, 1), (BAKER, None, 1), ("newcomer", None, 1), (BAKER, GARDENER, 0), (None, BAKER, 0), (BAKER, DEFAULT_AGENT_BUCKET, 0)],
+    ids=["main-alone", "agent-alone", "all-main", "all-agent", "all-newcomer", "another-agent", "agent-not-main", "main-not-agent"],
+)
+def test_what_a_person_said_before_a_clearing_counts_against_the_cleared_memories_alone(filled, db, model, agent, of, refused):
+    filled.clear_memory(user_id=ANN, agent_name=of) if of else filled.clear_memory(user_id=ANN)
+    at = clearing(db).cleared_at if of is None else clearing(db).one_cleared_at
     old = said("Ann pays on Fridays", ANN, at=0, id="m1")
     old.additional_kwargs["accepted_at"] = (at - timedelta(minutes=1)).isoformat()
     storage, before = filled._updater._storage, everything(db)
@@ -332,7 +335,7 @@ def test_a_clearing_of_everything_or_of_this_memory_counts_for_what_was_said_bef
     lesson = learn.lesson_of(learn.read_answer(json.dumps({"newFacts": [new("Ann pays on Fridays", 1)]}), shown, conversation), shown, conversation, [], filled._config, order=lambda *_a: [], metrics={}, now=NOW)
     # Even if its message had slipped through before the save.
     done = storage.learn(lesson, thread_id=None, agent_name=agent or DEFAULT_AGENT_BUCKET, user_id=ANN)
-    assert everything(db) == before and done["refused"] == 1
+    assert (everything(db) == before) is bool(refused) and done["refused"] == refused
 
 
 # --- cleared, corrected or deleted while the model reads ------------------------------------------------------

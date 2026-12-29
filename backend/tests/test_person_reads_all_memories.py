@@ -18,6 +18,7 @@ from test_people_memory_items import base as base
 from test_people_memory_items import browser as browser
 
 from deerflow.agents.memory import database_storage, reach, tools
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import learning_from
 from deerflow.agents.memory.database_pool import MemoryUnavailable
 from deerflow.agents.memory.manager import OTHERS, OWN, InstanceMemoryName, MemoryManagerError, MemoryReader, PersonMemoryName, Readable
 from deerflow.persistence import memory_items
@@ -201,6 +202,24 @@ def test_a_strangers_run_hands_nothing_over_to_be_learned(filled, monkeypatch):
     asked = {"user_id": ANN, "agent_name": BAKER}
     assert reach.to_learn_sync(run(BAKER, sender=SENDER_KIND_STRANGER), messages, **asked) is None
     assert reach.to_learn_sync(run(BAKER), messages, **asked).messages == messages
+
+
+@pytest.mark.parametrize("fed", ["all", "the-reply-alone"])
+@pytest.mark.parametrize("sender", [SENDER_KIND_PERSON, SENDER_KIND_HOST, SENDER_KIND_UNKNOWN])
+@pytest.mark.parametrize("asked_by", [SENDER_KIND_PERSON, None])
+def test_a_run_is_learned_from_with_the_memories_it_read(filled, db, monkeypatch, sender, asked_by, fed):
+    monkeypatch.setattr(reach, "read_clearing_sync", lambda *_a, **_k: Clearing(None, under_way=False))
+    kwargs = {ACCEPTED_AT_KEY: "2026-03-02T10:00:00+00:00", **({SENDER_KIND_KEY: asked_by} if asked_by else {})}
+    # The host's note stands between, and is taken out before the learning step.
+    note = HumanMessage(content="The work is done", id="n", additional_kwargs={"hide_from_ui": True, SENDER_KIND_KEY: SENDER_KIND_HOST})
+    talk = [HumanMessage(content="Look it up", id="q", additional_kwargs=kwargs), AIMessage(content="I will", id="r1"), note, AIMessage(content="Here it is", id="r2")]
+    learning = reach.to_learn_sync(run(BAKER, sender=sender), talk, user_id=ANN, agent_name=BAKER, conversation=talk)
+    assert [message.id for message in learning.messages] == [message.id for message in learning.conversation] == ["q", "r1", "n", "r2"]
+    seen = []
+    for handed in (learning.messages, learning.conversation):
+        with learning_from(handed if fed == "all" else handed[-1:], BAKER):
+            seen.append({found.item["content"] for found in filled._updater._storage.items_to_learn(agent_name=BAKER, user_id=ANN)[1]})
+    assert seen == [{RYE} if sender == SENDER_KIND_UNKNOWN else {TRAM, RYE, HEDGE}] * 2
 
 
 @pytest.mark.parametrize("handed", ["sync", "async"])

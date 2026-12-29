@@ -43,7 +43,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
 from deerflow.agents.memory.clearings import not_older
 from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close_pool, pool_of
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
-from deerflow.agents.memory.manager import OTHERS, OWN, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
+from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses
@@ -496,13 +496,14 @@ class DatabaseMemoryStorage(ItemStorage):
     def _learner(self, user_id: str, agent_name: str | None) -> DatabaseMemoryStorage:
         """This storage for the step that learns into one memory of the person's.
 
-        It works later than the run that handed the conversation over, and unbound. The last
-        message it learns from says who that run answered, and so which memories it read.
+        It works later than the run that handed the conversation over, and unbound. The messages
+        say if that run read its own memory only (``reach``), and the last one who it answered.
         """
         _agent, messages = _learning.get() or (None, ())
         last = next((message.additional_kwargs for message in reversed(messages) if message.type == "human"), {})
         own = PersonMemoryName(user_id, agent_name)
-        others = (Readable(OTHERS, own),) if reads_others(last.get(SENDER_KIND_KEY, SENDER_KIND_PERSON)) else ()
+        own_only = any(message.additional_kwargs.get(OWN_MEMORY_ONLY_KEY) for message in messages[-1:]) or not reads_others(last.get(SENDER_KIND_KEY, SENDER_KIND_PERSON))
+        others = () if own_only else (Readable(OTHERS, own),)
         return self.read_by(MemoryReader(reads=(Readable(OWN, own), *others)))
 
     def items_to_learn(self, *, agent_name: str | None = None, user_id: str) -> tuple[dict[str, Any], list[Any]]:
@@ -574,8 +575,8 @@ class DatabaseMemoryStorage(ItemStorage):
         """
         memory, known = self._allowed(user_id, agent_name), frozenset(ids)
         parts = [id_.partition(_IN) for id_ in known]
-        agents = {memory_name(agent) if named else memory.agent_name for _id, named, agent in parts} if self._reads_others else None
-        asked = memory_items.still_there(memory, {plain for plain, _named, _agent in parts}, now=datetime.now(UTC), agents=agents)
+        agents = {memory_name(agent) if named else memory.agent_name for _id, named, agent in parts} if self._reads_others else set()
+        asked = memory_items.still_there(memory, {plain for plain, _named, _agent in parts}, now=datetime.now(UTC), agents=None if agents <= {memory.agent_name} else agents)
         cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(asked).all() if known else []))
         found = (StillThere(self._known_by(row), row.text, row.used_at) for row in rows)
         return cleared, [item for item in found if item.id in known]
