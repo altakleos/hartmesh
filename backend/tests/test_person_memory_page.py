@@ -17,6 +17,7 @@ from test_people_memory_items import page as page
 from test_person_reads_all_memories import BAKER, GARDENER, HEDGE, RYE, TRAM, put
 
 from app.gateway import account_export
+from deerflow.agents.memory.manager import MemoryReader
 from deerflow.client import DeerFlowClient
 from deerflow.persistence.memory_clearings import MemoryClearingPendingRow
 from deerflow.persistence.memory_items import MemoryItemRow, of_person, of_person_with
@@ -47,14 +48,16 @@ def test_all_items_page_together_even_with_the_same_id_and_time(many, browser, s
     assert (result["total"], result["found"], result["items"][0]["agent_name"]) == (3, 1, BAKER)
 
 
-def test_each_agent_has_its_own_capacity(browser, base, page):
-    base._config.max_facts = 10
+def test_each_agent_has_its_own_capacity(browser, process, monkeypatch):
+    manager = process(max_facts=10)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
+    page = manager.read_by(MemoryReader(person=True))
     for i in range(10):
         page.add_item(f"Tray {i}", agent_name=BAKER, user_id=ANN)
     page.add_item("A ticket", user_id=ANN)
     for query in ("", "?search=ticket"):
         result = browser.get(f"/api/memory/items{query}").json()
-        assert result["total"] == 11
+        assert result["limit"] == 10 and result["total"] == 11
         assert result["full"] == [{"agent_name": BAKER, "only_by_hand": True}]
 
 

@@ -1556,14 +1556,18 @@ def _listed_after(memory: Memory, at: datetime, n: Any) -> ColumnElement[bool]:
 def person_page_rows(session: Session, memory: Memory, *, before: tuple[datetime, str] | None, limit: int, numbers: Collection[int] | None = None) -> Sequence[Any]:
     """A page over the main chat and custom agents. An id is unique only within its agent."""
     row = MemoryItemRow
-    asked = select(row.n, row.agent_name, row.made_at, *row_columns(whole=True)).where(all_of(memory))
+    asked = select(row.n, row.agent_name, row.made_at, *row_columns(whole=True))
     if numbers is not None:
-        asked = asked.where(row.n.in_(numbers))
-    elif before is not None:
-        at, address = before
-        item_id, _, agent = address.partition("@")
-        last = select(row.n).where(all_of(memory), row.agent_name == agent, row.id == item_id).correlate(None).scalar_subquery()
-        asked = asked.where(_listed_after(memory, at, func.coalesce(last, 2**63 - 1)))
+        asked = asked.where(all_of(memory), row.n.in_(numbers))
+    else:
+        # Across several agents the index cannot answer in order. Sort just the keys, then fetch the page's texts.
+        keys = select(row.n).where(all_of(memory))
+        if before is not None:
+            at, address = before
+            item_id, _, agent = address.partition("@")
+            last = select(row.n).where(all_of(memory), row.agent_name == agent, row.id == item_id).correlate(None).scalar_subquery()
+            keys = keys.where(_listed_after(memory, at, func.coalesce(last, 2**63 - 1)))
+        asked = asked.where(row.n.in_(keys.order_by(*_LISTED).limit(limit)))
     return session.execute(asked.order_by(*_LISTED).limit(limit)).all()
 
 
