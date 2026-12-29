@@ -62,6 +62,7 @@ from deerflow.tools.types import Runtime
 from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, resolve_trace_id
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.custom_events import aemit_custom_event
+from deerflow.utils.thinking import without_inline_thinking
 
 if TYPE_CHECKING:
     from deerflow.config.app_config import AppConfig
@@ -817,6 +818,18 @@ def _get_runtime_app_config(runtime: Any) -> "AppConfig | None":
     return None
 
 
+def _answer_only(build):
+    """*build* given a synth's subagent report without its inline thinking.
+
+    People read what is kept of it: the conversation, a batch's rows, the file of a long result.
+    """
+
+    def built(*args, result: str | None = None, **kwargs):
+        return build(*args, result=without_inline_thinking(result) if result else result, **kwargs)
+
+    return built
+
+
 def _task_result_command(
     *,
     tool_call_id: str,
@@ -1024,7 +1037,8 @@ async def execute_bound_item(state, runtime, item):
     limits = _get_runtime_app_config(tool_runtime).subagent_batches
 
     def result_fields(*, status, result=None, error=None, stop_reason=None, model_name=None, usage=None, source_messages=None, acceptance_verdict=None, **_kwargs):
-        text = result or ""
+        # Always a synth's: people read the row, also the one kept when its run stops.
+        text = without_inline_thinking(result or "")
         stored = text[: limits.max_result_chars]
         return {
             "succeeded": status == "completed",
@@ -1105,6 +1119,10 @@ async def _execute_delegation(
     input_control = run_input_control(parent_context) if result_builder is None else None
     input_gate = input_control.child(tool_call_id) if input_control is not None else None
     result_command = partial(_task_result_command, message_id=input_gate.result_id) if input_gate is not None else result_builder or _task_result_command
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
+
+    if isinstance(parent_context.get(AGENT_EXECUTION_CONTEXT_KEY), AgentExecution):
+        result_command = _answer_only(result_command)
     runtime_app_config = _get_runtime_app_config(runtime)
     metadata: dict = runtime.config.get("metadata", {}) if runtime is not None else {}
     allowed_subagents = metadata.get("allowed_subagents")

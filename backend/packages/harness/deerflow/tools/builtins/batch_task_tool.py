@@ -19,7 +19,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
-from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
+from deerflow.agent_instances.thinking_view import THINKING_CUT_KEY
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.config.subagent_batches_config import MAX_ITEMS_PER_BATCH_CEILING
 from deerflow.config.tool_output_config import ToolOutputConfig
@@ -43,6 +44,7 @@ from deerflow.subagents.report_contract import MAX_ACCEPTANCE_CRITERIA, MAX_CRIT
 from deerflow.tools.sync import make_sync_tool_wrapper
 from deerflow.tools.types import Runtime
 from deerflow.utils.assembly_io import run_assembly
+from deerflow.utils.thinking import without_inline_thinking
 
 
 class BatchTaskItem(BaseModel):
@@ -616,6 +618,13 @@ async def read_batch_result(runtime: Runtime, batch_id: str, position: StrictInt
     item = await submitter.read_batch_item(batch_id=batch_id, user_id=resolve_runtime_user_id(runtime), thread_id=thread_id, position=position)
     if item is None:
         return json.dumps({"status": "not_found"})
+    synth = isinstance(context.get(AGENT_EXECUTION_CONTEXT_KEY), AgentExecution)
+    if synth and isinstance(item.get("result"), str):
+        # A report stored with thinking: everyone in the conversation sees what this reads.
+        item = {**item, "result": without_inline_thinking(item["result"]) or None}
     # Reports can reach the configured million-character cap; serializing and
     # hashing the snapshot must not run on the streaming event loop.
-    return await asyncio.to_thread(_batch_result_window, item, offset, max_chars, expected_revision, _batch_result_response_limit(runtime))
+    window = await asyncio.to_thread(_batch_result_window, item, offset, max_chars, expected_revision, _batch_result_response_limit(runtime))
+    if not synth:
+        return window
+    return ToolMessage(content=window, tool_call_id=runtime.tool_call_id, name="read_batch_result", additional_kwargs={THINKING_CUT_KEY: True})

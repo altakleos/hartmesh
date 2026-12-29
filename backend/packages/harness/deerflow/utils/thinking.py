@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -45,28 +45,34 @@ _RECORD = "[Record of an earlier step: the tools that were used and what they re
 # ── Removing ─────────────────────────────────────────────────────────────
 
 
-def without_thinking(value: Any, *, shown: bool = False) -> Any:
+def without_thinking(value: Any, *, shown: bool = False, inline: bool = True) -> Any:
     """``value`` without any thinking: a message, or a list, dict or stream frame holding some.
 
     ``shown`` keeps the text aside for the one person who was shown it. Leave it
     off where nobody may read it; it also drops a text kept earlier. What holds
     no thinking comes back as the same object, and nothing is changed in place.
+    ``inline=False`` leaves ``<think>`` elements in text: a live piece can hold half of one.
     """
     if isinstance(value, AIMessage):
-        update = _removed(value.content, value.additional_kwargs, shown=shown)
+        update = _removed(value.content, value.additional_kwargs, shown=shown, inline=inline)
         return value.model_copy(update=update) if update else value
     if isinstance(value, dict):
-        if "content" in value and (_one_of(value.get("type"), _AI_TYPES) or value.get("role") == "assistant"):
+        if is_assistant_message(value):
             kwargs = value.get("additional_kwargs")
-            update = _removed(value["content"], kwargs if isinstance(kwargs, dict) else {}, shown=shown)
+            update = _removed(value["content"], kwargs if isinstance(kwargs, dict) else {}, shown=shown, inline=inline)
             return {**value, **update} if update else value
         if value.get("kind") == "ai" and isinstance(value.get("text"), str):  # a subagent's compact step
-            text = _without_inline(value["text"])
+            text = without_inline_thinking(value["text"])
             return value if text == value["text"] else {**value, "text": text}
-        return _same_or({key: item if key in _TOOL_DATA else without_thinking(item, shown=shown) for key, item in value.items()}, value)
+        return _same_or({key: item if key in _TOOL_DATA else without_thinking(item, shown=shown, inline=inline) for key, item in value.items()}, value)
     if type(value) in (list, tuple):
-        return _same_or(type(value)(without_thinking(item, shown=shown) for item in value), value)
+        return _same_or(type(value)(without_thinking(item, shown=shown, inline=inline) for item in value), value)
     return value
+
+
+def is_assistant_message(value: dict) -> bool:
+    """Whether ``value`` is the model's serialized message."""
+    return "content" in value and (_one_of(value.get("type"), _AI_TYPES) or value.get("role") == "assistant")
 
 
 def _one_of(value: Any, names: frozenset[str]) -> bool:
@@ -79,17 +85,18 @@ def _same_or(new: Any, old: Any) -> Any:
     return old if all(left is right for left, right in pairs) else new
 
 
-def _removed(content: Any, kwargs: Mapping[str, Any], *, shown: bool) -> dict[str, Any] | None:
+def _removed(content: Any, kwargs: Mapping[str, Any], *, shown: bool, inline: bool) -> dict[str, Any] | None:
     """The new ``content`` and ``additional_kwargs``, or ``None`` when there was nothing to remove."""
     new_kwargs = {key: item for key, item in kwargs.items() if key not in _THINKING_KWARGS and (shown or key != SHOWN_THINKING_KEY)}
     if isinstance(raw_calls := kwargs.get("tool_calls"), list):
         calls = [_unsigned_call(call) for call in raw_calls]
         if calls != raw_calls:
             new_kwargs["tool_calls"] = calls
+    words = without_inline_thinking if inline else str
     if isinstance(content, str):
-        new_content: Any = _without_inline(content)
+        new_content: Any = words(content)
     elif isinstance(content, list):
-        new_content = [block for item in content if (block := _without_thinking_block(item)) is not None]
+        new_content = [block for item in content if (block := _without_thinking_block(item, words)) is not None]
     else:
         new_content = content
     if new_content == content and new_kwargs == kwargs:
@@ -103,7 +110,10 @@ def _removed(content: Any, kwargs: Mapping[str, Any], *, shown: bool) -> dict[st
     return {"content": new_content, "additional_kwargs": {**new_kwargs, THINKING_GONE_KEY: True}}
 
 
-def _without_inline(text: str) -> str:
+def without_inline_thinking(text: str) -> str:
+    """An assistant's ``text`` without the thinking written into it."""
+    if "<" not in text:  # No tag without one, and most text has none.
+        return text
     cut = False
     while (unopened := _unopened(text)) is not None:
         text, cut = text[unopened[1] :], True
@@ -111,6 +121,19 @@ def _without_inline(text: str) -> str:
     if next(reasoning_spans(text, transcript=True), None) is not None:
         text = strip_think_blocks(text, transcript=True)
     return text.strip() if cut else text
+
+
+def answer_text(text: str) -> str:
+    """A whole answer as a chat app publishes it: without its thinking or white space at either end.
+
+    A live preview is cut to the same ends, so what it showed is how this text begins.
+    """
+    return without_inline_thinking(text).strip()
+
+
+def has_unopened_thinking(text: str) -> bool:
+    """Whether ``text`` closes thinking that no tag opened: what came before the tag was thinking."""
+    return _unopened(text) is not None
 
 
 def _unopened(text: str) -> tuple[int, int] | None:
@@ -128,16 +151,16 @@ def _unopened(text: str) -> tuple[int, int] | None:
     return None
 
 
-def _without_thinking_block(block: Any) -> Any:
+def _without_thinking_block(block: Any, words: Callable[[str], str]) -> Any:
     if isinstance(block, str):
-        return _without_inline(block)
+        return words(block)
     if not isinstance(block, dict):
         return block
     kind = block.get("type")
     if _one_of(kind, _THINKING_BLOCKS):
         return None
     if kind == "non_standard" and isinstance(block.get("value"), dict):
-        value = _without_thinking_block(block["value"])
+        value = _without_thinking_block(block["value"], words)
         return None if value is None else block if value is block["value"] else {**block, "value": value}
     new = {key: item for key, item in block.items() if key not in _SIGNATURES}
     if isinstance(extras := block.get("extras"), dict) and _SIGNATURES & extras.keys():
@@ -145,7 +168,7 @@ def _without_thinking_block(block: Any) -> Any:
         if not new["extras"]:
             del new["extras"]
     if kind == "text" and isinstance(text := block.get("text"), str):
-        new["text"] = _without_inline(text)
+        new["text"] = words(text)
     return block if new == block else new
 
 

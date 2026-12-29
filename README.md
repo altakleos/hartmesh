@@ -187,6 +187,8 @@ API supports inspection, generation-checked rename and instance conversations.
 Those conversations use the adopted definition and one qualified Docker Home
 across chats, for its owner and the people it is shared with. The line below the
 message box explains who can read the conversation and what the synth remembers.
+The model's thinking in a synth's conversation is shown to nobody, its owner
+included; the conversation still shows that the synth is working.
 These conversations inherit no requester files, private skills, memory or credentials. When the operator enables company
 connections, the owner of a synth can switch a selected company HTTP or SSE
 connection on for it. Everyone with access sees its name. People can

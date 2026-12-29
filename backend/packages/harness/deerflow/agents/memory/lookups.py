@@ -622,6 +622,9 @@ def quiet_old_lookups(value: Any) -> Any:
     if isinstance(value, list):
         new: Any = [quiet_old_lookups(item) for item in value]
         return value if all(one is other for one, other in zip(new, value, strict=True)) else new
+    if isinstance(value, (AIMessage, ToolMessage)):  # A checkpoint's metadata holds what a step wrote as it is.
+        dumped = value.model_dump()
+        return value if (quiet := quiet_old_message(dumped)) is dumped else quiet
     if not isinstance(value, dict):
         return value
     if "content" in value and isinstance(value.get("additional_kwargs"), dict):

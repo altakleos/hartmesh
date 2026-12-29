@@ -20,7 +20,7 @@ from deerflow.utils.thinking import with_shown_thinking
 
 def hide_context(request, thread_id, value):
     """``value`` without the hidden messages of a synth's thread, and as a person reads it unless an administrator asks."""
-    if getattr(request.state, "agent_conversation_thread_id", None) == thread_id:
+    if getattr(getattr(request, "state", None), "agent_conversation_thread_id", None) == thread_id:
         value = without_hidden_context(value)
     value = with_shown_thinking(quiet_old_lookups(value))
     return value if administrator_session(request) else person_view_of_messages(value)

@@ -752,7 +752,7 @@ def test_a_failed_read_is_told_to_the_model_and_logged_without_its_words(caplog)
     # Nor when something breaks that is not the backend: raised, it would be saved as the result.
     with patch.object(tools, "_fitting", side_effect=RuntimeError(f"no {ASKED}")):
         saved, read, _ = ask(memory_search_tool, {"query": ASKED}, [])
-    assert saved.content == "" and json.loads(read) == {"error": "The memory could not be read."}
+    assert saved.content == "" and json.loads(read) == {"error": tools._UNREADABLE}
     assert "failed" in caplog.text and ASKED not in caplog.text
 
 
@@ -798,6 +798,13 @@ def test_people_are_shown_nothing_of_what_was_saved_before() -> None:
     assert [message["additional_kwargs"].get(LOOKUPS_KEY) for message in shown] == [["c1"], ["c1"], None, None]
     assert shown[0]["content"] == "Let me see." and shown[2] is messages[2] and shown[3] is messages[3]
     assert messages == before
+
+
+def test_an_old_lookup_in_a_checkpoints_metadata() -> None:
+    call = {"name": "memory_search", "args": {"query": ASKED}, "id": "c1", "type": "tool_call"}
+    messages = [AIMessage("", tool_calls=[call]), ToolMessage(FOUND, tool_call_id="c1", name="memory_search"), AIMessage("Bus 12")]
+    shown = quiet_old_lookups({"writes": {"model": {"messages": messages}}})["writes"]["model"]["messages"]
+    assert ASKED not in repr(shown) and FOUND not in repr(shown) and shown[2] is messages[2]
 
 
 def test_what_holds_no_lookup_stays_the_same_object() -> None:

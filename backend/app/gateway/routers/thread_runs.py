@@ -2668,7 +2668,7 @@ async def list_run_events(
             except Exception:
                 pass  # No current rows to name for a failed call.
         events = person_view_of_run_events(events, app_config)
-    return events
+    return hide_context(request, thread_id, events)
 
 
 @router.get("/{thread_id}/runs/{run_id}/workspace-changes")
