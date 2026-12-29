@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
   AGENT_ID,
@@ -134,43 +134,83 @@ test(
 const longName = "Quarterly-stock-requests ".repeat(6).slice(0, 128).trim();
 const longFact = `${LONG}\n`.repeat(3).trim();
 
-test(
-  "a long name and a long fact leave the two dialogs usable at 360px",
-  { tag: "@phone" },
-  async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 640 });
-    await setupAgents(page, { instance: agent({ name: longName }) });
-    const requests = await serve(
-      page,
-      /\/api\/agent-instances\/[0-9a-f]+\/memory\/(items|facts)/,
-      memoryStandIn(inventedItems(3, () => longFact).slice(0, 1)),
-      false,
-    );
-    await page.goto(
-      `/workspace/instances?instance=${AGENT_ID}&tab=settings&section=memory`,
-    );
-    const remove = page.getByRole("button", { name: "Remove fact" });
-    await remove.click();
-    const question = page.getByRole("alertdialog");
-    for (const name of ["Cancel", "Remove fact"])
-      await expect(question.getByRole("button", { name })).toBeInViewport({
+for (const [locale, words] of [
+  [
+    "en-US",
+    {
+      cancel: "Cancel",
+      remove: "Remove fact",
+      removeTitle: "Remove this fact?",
+      removeText:
+        "It is removed at once and cannot be brought back. Conversations keep what was said in them.",
+      clear: "Clear memory",
+      clearTitle: `Clear ${longName}'s memory?`,
+      clearText: `This removes 1 fact. It cannot be undone. ${longName}'s conversations, library and tasks are not touched.`,
+    },
+  ],
+  [
+    "zh-CN",
+    {
+      cancel: "取消",
+      remove: "移除事实",
+      removeTitle: "移除这条事实？",
+      removeText: "它会立即移除，无法恢复。对话中说过的内容会保留。",
+      clear: "清空记忆",
+      clearTitle: `清空 ${longName} 的记忆？`,
+      clearText: `这将移除 1 条事实，无法撤销。${longName} 的对话、资料库和任务都不会受到影响。`,
+    },
+  ],
+] as const)
+  test(
+    `a long name and a long fact leave the two dialogs usable at 360px in ${locale}`,
+    { tag: "@phone" },
+    async ({ page, baseURL }) => {
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page
+        .context()
+        .addCookies([{ name: "locale", value: locale, url: baseURL! }]);
+      await setupAgents(page, { instance: agent({ name: longName }) });
+      const requests = await serve(
+        page,
+        /\/api\/agent-instances\/[0-9a-f]+\/memory\/(items|facts)/,
+        memoryStandIn(inventedItems(3, () => longFact).slice(0, 1)),
+        false,
+      );
+      await page.goto(
+        `/workspace/instances?instance=${AGENT_ID}&tab=settings&section=memory`,
+      );
+      const remove = page.getByRole("button", { name: words.remove });
+      await remove.click();
+      const usable = async (dialog: Locator, confirm: string) => {
+        for (const name of [words.cancel, confirm]) {
+          const button = dialog.getByRole("button", { name });
+          await expect(button).toBeInViewport({ ratio: 1 });
+          await button.click({ trial: true });
+        }
+        expect(
+          await dialog.evaluate((box) => box.scrollWidth <= box.clientWidth),
+        ).toBe(true);
+        await nothingSideways(page);
+      };
+      const question = page.getByRole("alertdialog");
+      for (const text of [words.removeTitle, words.removeText])
+        await expect(question.getByText(text)).toBeInViewport({ ratio: 1 });
+      await usable(question, words.remove);
+      await question.getByRole("button", { name: words.cancel }).click();
+      await expect(remove).toBeFocused();
+      await page.getByRole("button", { name: words.clear }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(
+        dialog.getByRole("heading", { name: words.clearTitle }),
+      ).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByText(words.clearText)).toBeInViewport({
         ratio: 1,
       });
-    await nothingSideways(page);
-    await question.getByRole("button", { name: "Cancel" }).click();
-    await expect(remove).toBeFocused();
-    await page.getByRole("button", { name: "Clear memory" }).click();
-    const dialog = page.getByRole("dialog");
-    await expect(
-      dialog.getByRole("heading", { name: `Clear ${longName}'s memory?` }),
-    ).toBeInViewport({ ratio: 1 });
-    for (const name of ["Cancel", "Clear memory"])
-      await expect(dialog.getByRole("button", { name })).toBeInViewport({
-        ratio: 1,
-      });
-    await nothingSideways(page);
-    expect(requests.filter((request) => !request.startsWith("GET"))).toEqual(
-      [],
-    );
-  },
-);
+      await usable(dialog, words.clear);
+      await dialog.getByRole("button", { name: words.cancel }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(requests.filter((request) => !request.startsWith("GET"))).toEqual(
+        [],
+      );
+    },
+  );
