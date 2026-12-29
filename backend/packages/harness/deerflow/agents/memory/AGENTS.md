@@ -400,7 +400,7 @@ backend, pass the state's messages through `messages_to_learn` first: older is w
 accepted up to the clearing, and a message without a time once there is one. A reply goes
 with the human message before it; the host's own notes (hidden or named, without the
 `accepted_at` key) open nothing. While a change is under way, or without an answer
-from the database, nothing is handed over and no mark moves, so the next run brings it. Clear a
+from the database, nothing is handed over and no mark moves; the next run brings what no compaction took. Clear a
 person's memory through `clear_recorded`, which records first; a new way to clear or to
 hand over uses the same functions. Read the record on the loop: no pool thread waits for it.
 `tests/test_cleared_memory_stays_cleared.py`.
