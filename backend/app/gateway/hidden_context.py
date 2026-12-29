@@ -8,9 +8,12 @@ and only the owner reads the memory, in its own section.
 And, to any session but an administrator's, nothing a failed model call's message kept of the error
 itself (``call_failures.person_view_of_messages``): an earlier release stored the model provider's
 own words there.
+
+Nor, on anybody's thread, what an earlier release saved of a lookup in memory.
 """
 
 from deerflow.agent_instances.hidden_context import without_hidden_context
+from deerflow.agents.memory.lookups import quiet_old_lookups
 from deerflow.models.call_failures import person_view_of_messages
 from deerflow.utils.thinking import with_shown_thinking
 
@@ -19,7 +22,7 @@ def hide_context(request, thread_id, value):
     """``value`` without the hidden messages of a synth's thread, and as a person reads it unless an administrator asks."""
     if getattr(request.state, "agent_conversation_thread_id", None) == thread_id:
         value = without_hidden_context(value)
-    value = with_shown_thinking(value)
+    value = with_shown_thinking(quiet_old_lookups(value))
     return value if administrator_session(request) else person_view_of_messages(value)
 
 

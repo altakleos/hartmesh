@@ -104,10 +104,13 @@ def _removed(content: Any, kwargs: Mapping[str, Any], *, shown: bool) -> dict[st
 
 
 def _without_inline(text: str) -> str:
-    if (unopened := _unopened(text)) is not None:
-        return _without_inline(text[unopened[1] :]).strip()
+    cut = False
+    while (unopened := _unopened(text)) is not None:
+        text, cut = text[unopened[1] :], True
     # Text without such a block keeps its spaces.
-    return text if next(reasoning_spans(text, transcript=True), None) is None else strip_think_blocks(text, transcript=True)
+    if next(reasoning_spans(text, transcript=True), None) is not None:
+        text = strip_think_blocks(text, transcript=True)
+    return text.strip() if cut else text
 
 
 def _unopened(text: str) -> tuple[int, int] | None:
@@ -322,7 +325,9 @@ def _joined(told: list[BaseMessage], message: BaseMessage, *, one_at_a_time: boo
     if _made_here(message) and (one_at_a_time or _made_here(before)):
         told[place] = _one_answer(before, before.content, message.content)
     elif _made_here(before) and one_at_a_time:
-        told[place] = _one_answer(message, before.content, message.content)
+        # At the end, not in place: a system message between them must not part a call from its result.
+        del told[place]
+        told.append(_one_answer(message, before.content, message.content))
     else:
         return False
     return True

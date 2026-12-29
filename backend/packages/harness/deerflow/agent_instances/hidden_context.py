@@ -11,6 +11,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage
 
+from deerflow.agents.memory.lookups import quiet_old_message
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY as REMINDER_KEY
 
 
@@ -36,5 +37,5 @@ def without_hidden_context(value: Any) -> Any:
     if isinstance(value, list):
         return [without_hidden_context(item) for item in value if not is_hidden_context(item)]
     if isinstance(value, dict):
-        return {key: without_hidden_context(item) for key, item in value.items()}
+        return {key: without_hidden_context(item) for key, item in quiet_old_message(value).items()}
     return value
