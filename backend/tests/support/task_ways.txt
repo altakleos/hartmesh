@@ -227,7 +227,7 @@ app/gateway/routers/agent_instances.py: _present_memory instance_connections
 app/gateway/routers/service_questions.py: _incarnation
 app/gateway/synth_branch.py: SynthBranchSource._guard SynthBranchSource.create
 h/agent_instances/agent_files.py: AgentFiles.status
-h/agent_instances/areas.py: <module> branching
+h/agent_instances/areas.py: <module> _holding
 h/agent_instances/conversation_folders.py: _deleted_among _guard remove_for_thread
 h/agent_instances/conversation_people.py: _locked _nobody_remains add delete_if_nobody_remains nobody_remains participants require_alone
 h/agent_instances/file_recovery.py: _synth
