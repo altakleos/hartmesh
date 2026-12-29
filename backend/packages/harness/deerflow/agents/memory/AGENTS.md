@@ -569,6 +569,10 @@ keeps the scores and order of `rank_matching_facts`. The words of
 `deermem/core/common_words.py` are always left out by `nearest_items`, and by
 `rank_items` only on request (never in a search).
 A stored `words` value counts only with the `cutter` that made it.
+`deermem/core/choose.py` chooses a run's items from a memory too large for the prompt, and
+says when a conversation's copy of them is out of date. Nothing calls it yet. It stays pure
+(no store, clock or setting) and `max_tokens` holds for the finished text. Order, shares and
+the note: [details](../../../../../docs/memory-guidance-details.md#choosing-items-for-a-run).
 
 Legacy fact normalization in DeerMem and `frontend/src/core/memory/import-memory.ts` uses neutral confidence `0.5` for missing or invalid values, clamps finite confidence to `[0, 1]`, trims content, and defaults blank or missing sources to `unknown`. Keep these compatibility defaults aligned.
 
