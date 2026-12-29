@@ -87,4 +87,14 @@ describe("tool step labels", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("never takes the running heading of a memory lookup from its arguments", () => {
+    const lookup = { id: "l1", name: "memory_search", args: { description } };
+    const message: Message = {
+      ...call,
+      tool_calls: [tool, lookup],
+      additional_kwargs: { deerflow_lookups: ["l1"] },
+    };
+    expect(runningToolStepHeading([message], labels)).toBeUndefined();
+  });
 });
