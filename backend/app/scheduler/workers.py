@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.scheduled_tasks.model import RUN_CONTEXT_MODES
+from deerflow.persistence.scheduled_tasks.sql import written_with_the_task
 from deerflow.runtime import ConflictError
 from deerflow.scheduler.host_notes import RUN_ERROR_LEASE_LOST, RUN_ERROR_RESTARTED
 from deerflow.scheduler.runtime import ScheduledLaunchClaim
@@ -219,15 +220,15 @@ class RunWorker:
             metadata=metadata,
             origin=origin,
             title=title,
-            **({"texts_since": since} if (since := self._texts_since(task, done_when)) else {}),
+            **({"texts_since": since} if (since := await self._texts_since(task, done_when)) else {}),
             **({"scheduled_launch_claim": claim} if claim is not None else {}),
         )
 
-    @staticmethod
-    def _texts_since(task: dict[str, Any], done_when: str | None) -> str | None:
+    async def _texts_since(self, task: dict[str, Any], done_when: str | None) -> str | None:
         """The oldest of the texts that the run is given, from the row they were read from.
 
-        A text without a moment of its own counts from when the task was made.
+        A text that came with the task is no newer than the task, nor than the
+        conversation that the task was made in.
         """
         carried = (
             ("prompt_changed_at", True),
@@ -236,9 +237,19 @@ class RunWorker:
             ("done_when_changed_at", done_when),
             ("standing_notes_since", task.get("standing_notes")),
         )
-        moments = (task.get(moment) or task.get("created_at") for moment, text in carried if text)
-        oldest = min((datetime.fromisoformat(moment) for moment in moments if moment), default=None)
-        return None if oldest is None else oldest.isoformat()
+        created = datetime.fromisoformat(task["created_at"]) if task.get("created_at") else None
+        moments, came_with_the_task = [], False
+        for key, text in carried:
+            if not text:
+                continue
+            moment = datetime.fromisoformat(task[key]) if task.get(key) else None
+            if created is not None and written_with_the_task(moment, created):
+                moment, came_with_the_task = created, True
+            if moment is not None:
+                moments.append(moment)
+        if came_with_the_task and task.get("origin_thread_id") is not None:
+            moments.append(await self._task_repo.conversation_began(task["origin_thread_id"]))
+        return min(moments).isoformat() if moments else None
 
     async def _done_when(self, task: dict[str, Any]) -> str | None:
         """Read beside the task. It fails the start rather than leave out what the person asked for."""

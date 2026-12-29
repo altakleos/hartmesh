@@ -37,7 +37,7 @@ from deerflow.agent_instances.work_files import derived
 from deerflow.config.agents_config import AGENT_NAME_PATTERN, load_agent_config
 from deerflow.persistence.scheduled_task_details import NewTaskDetails
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict, ScheduledTaskQuotaExceeded
-from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRunStatus
+from deerflow.persistence.scheduled_tasks.model import TEXT_MOMENTS, ScheduledTaskRunStatus
 from deerflow.scheduler.host_notes import RUN_ERROR_DELETED_WHILE_QUEUED, RUN_ERROR_PAUSED_WHILE_QUEUED
 from deerflow.scheduler.schedules import (
     next_run_at as compute_next_run_at,
@@ -114,7 +114,12 @@ async def _with_run_state(request: Request, repo, tasks: list[dict[str, Any]]) -
     used = await repo.automatic_runs_used_for(ids)
     active = await repo.active_run_status_for(ids)
     latest = await repo.latest_scheduled_run_for(ids)
-    return [person_view_of_task(request, {**task, "automatic_runs_used": used.get(task["id"], 0), "active_run_status": active.get(task["id"]), "latest_scheduled_run": latest.get(task["id"])}) for task in tasks]
+    return [person_view_of_task(request, {**_without_moments(task), "automatic_runs_used": used.get(task["id"], 0), "active_run_status": active.get(task["id"]), "latest_scheduled_run": latest.get(task["id"])}) for task in tasks]
+
+
+def _without_moments(task: dict[str, Any]) -> dict[str, Any]:
+    """From when a task's texts count is the host's own record, not a time of change."""
+    return {key: value for key, value in task.items() if key not in TEXT_MOMENTS}
 
 
 async def _with_words_beside(repo, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -124,7 +129,7 @@ async def _with_words_beside(repo, tasks: list[dict[str, Any]]) -> list[dict[str
 async def _task_response(request: Request, repo, task: dict[str, Any]) -> dict[str, Any]:
     (task,) = await _with_words_beside(repo, [task])
     used = await repo.automatic_runs_used_for([task["id"]])
-    return person_view_of_task(request, {**task, "automatic_runs_used": used.get(task["id"], 0), "active_run_status": await repo.get_active_run_status(task["id"])})
+    return person_view_of_task(request, {**_without_moments(task), "automatic_runs_used": used.get(task["id"], 0), "active_run_status": await repo.get_active_run_status(task["id"])})
 
 
 async def _validate_notification_group(request: Request, connection_id: str | None, *, user_id: str) -> str | None:
