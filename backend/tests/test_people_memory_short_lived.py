@@ -123,6 +123,8 @@ def test_an_item_that_ends_takes_no_part_in_the_limit_of_the_others_or_in_their_
     assert asked == []
     made(new("One more shelf", 1), items=[*lasting, ending])
     assert len(asked) == 1 and "f11" not in asked[0]
+    two = made(temporary("The kiosk on the square sells lemon ice cream"), new("The kiosk on the square sells lemon ice cream now", 1), items=[], fact_dedup_enabled=True).new
+    assert [entry.near for entry in two] == [None, None]
     # What lasts is not taken for what ends, however near the texts are.
     [entry] = made(new("The warehouse by the harbour closes at six daily", 1), items=[ending], fact_dedup_enabled=True).new
     assert entry.near is None
@@ -183,6 +185,11 @@ def test_said_again_for_a_shorter_time_it_keeps_the_later_end(base, db, model):
     assert 19 < days_left(rows(db)[BUSY]) <= 20
 
 
+def run_out_now(db, text):
+    with db.sf.begin() as session:
+        session.execute(sa.update(MemoryItemRow).where(MemoryItemRow.text == text).values(expires_at=datetime.now(UTC)))
+
+
 def ends_now(session):
     session.execute(sa.update(MemoryItemRow).where(MemoryItemRow.text == BUSY).values(expires_at=datetime.now(UTC)))
 
@@ -238,6 +245,18 @@ def test_a_memory_holds_twenty_items_that_end_and_the_oldest_goes(base, db, mode
     assert len(rows(db)) == 20
     learned(base, db, temporary("Errand 20"), thread="t20")
     assert len(rows(db)) == 20 and "Errand 0" not in rows(db) and "Errand 20" in rows(db)
+
+
+def test_one_that_ran_out_during_the_round_takes_no_place_from_a_live_one(base, db, model):
+    for number in range(20):
+        learned(base, db, temporary(f"Errand {number}"), thread=f"t{number}")
+
+    def answer(_shown):
+        run_out_now(db, "Errand 5")
+        return {"newFacts": [temporary("Errand 20")]}
+
+    talk(base, db, [person("I am busy", 6)], answer, thread="t20")
+    assert "Errand 0" in rows(db) and "Errand 20" in rows(db)
 
 
 def test_items_that_end_do_not_count_toward_the_limit(process, db, monkeypatch):
@@ -389,6 +408,13 @@ def test_changed_by_hand_it_lasts(base, page, db, model, change):
 def test_a_lasting_item_typed_into_one_that_ends_lasts(base, page, db, model):
     learned(base, db, temporary(), new(HOME, 1))
     page.change_item(rows(db)[HOME].id, BUSY, user_id=ANN)
+    [row] = rows(db).values()
+    assert row.text == BUSY and row.expires_at is None
+
+
+def test_one_that_ends_typed_into_another_that_ends_lasts(base, page, db, model):
+    learned(base, db, temporary(), temporary("Errand"))
+    page.change_item(rows(db)["Errand"].id, BUSY, user_id=ANN)
     [row] = rows(db).values()
     assert row.text == BUSY and row.expires_at is None
 

@@ -252,6 +252,54 @@ def test_load_sample_for_all_users_uses_configured_memory_manager(monkeypatch, t
     assert json.loads((second_backup_root / "u2.json").read_text())["facts"][0]["id"] == "sample"
 
 
+def test_the_backup_of_every_user_is_read_as_that_person_sees_it(monkeypatch, tmp_path):
+    import asyncio
+
+    import app.gateway.auth.repositories.sqlite as sqlite_repository
+    import deerflow.agents.memory.manager as memory_manager
+    import deerflow.config.app_config as app_config
+    import deerflow.config.paths as config_paths
+    import deerflow.persistence.engine as persistence_engine
+
+    class Memory:
+        """One that says when a fact ends to the person it is about and to nobody else."""
+
+        shows_items = True
+
+        def __init__(self, person=False):
+            self.person, self.facts = person, [{"id": "old", "expiresAt": "2027-01-01T00:00:00+00:00"}]
+
+        def read_by(self, reader):
+            return Memory(reader.person)
+
+        def get_memory(self, *, user_id):
+            return {"facts": [fact if self.person else {"id": fact["id"]} for fact in self.facts]}
+
+        def import_memory(self, sample, *, user_id):
+            return sample
+
+    class Users:
+        def __init__(self, _session_factory):
+            pass
+
+        async def list_user_ids(self):
+            return ["u1"]
+
+    async def nothing(*_args):
+        pass
+
+    monkeypatch.setattr(memory_manager, "get_memory_manager", Memory)
+    monkeypatch.setattr(sqlite_repository, "SQLiteUserRepository", Users)
+    monkeypatch.setattr(app_config.AppConfig, "from_file", lambda *_args: SimpleNamespace(database=SimpleNamespace(backend="sqlite")))
+    monkeypatch.setattr(config_paths, "get_paths", lambda: SimpleNamespace(base_dir=tmp_path))
+    monkeypatch.setattr(persistence_engine, "init_engine_from_config", nothing)
+    monkeypatch.setattr(persistence_engine, "get_session_factory", object)
+    monkeypatch.setattr(persistence_engine, "close_engine", nothing)
+
+    _count, backup_root = asyncio.run(loader.load_sample_for_all_users(SCRIPT_PATH.parents[1], {"facts": []}, no_backup=False))
+    assert json.loads((backup_root / "u1.json").read_text())["facts"] == [{"id": "old", "expiresAt": "2027-01-01T00:00:00+00:00"}]
+
+
 def test_require_persistent_database_rejects_memory():
     with pytest.raises(SystemExit, match="sqlite or postgres"):
         loader.require_persistent_database("memory")

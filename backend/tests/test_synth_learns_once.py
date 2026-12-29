@@ -388,3 +388,20 @@ async def test_a_mark_moved_back_by_compaction_is_ordered_by_its_hand_over(insta
         blocker.result(10)
     assert await asyncio.to_thread(written.wait, 10)
     assert await synth.marks() == {chat: ["id", "a3"]}
+
+
+@pytest.mark.asyncio
+async def test_a_synth_is_not_asked_for_what_holds_for_a_while_and_stores_none(instances, tmp_path, monkeypatch):
+    class Busy:
+        prompt = ""
+
+        def invoke(self, messages, **_kwargs):
+            self.prompt = "\n".join(str(message.content) for message in messages)
+            fact = {"content": "Alice is preparing the fair", "category": "context", "confidence": 0.9, "scope": "user", "durability": "temporary", "authority": "descriptive", "from": [1]}
+            return AIMessage(content=json.dumps({"newFacts": [fact]}))
+
+    synth = await Synth.start(instances, tmp_path, monkeypatch)
+    model = synth.base._llm = Busy()
+    await synth.run(await synth.chat(), said("I am preparing the fair.", 1))
+    assert "<conversation>" in model.prompt and "for a short time" not in model.prompt
+    assert await synth.facts() == []

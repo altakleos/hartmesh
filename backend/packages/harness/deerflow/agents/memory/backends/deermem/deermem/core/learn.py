@@ -83,7 +83,7 @@ INSTRUCTION = """How facts and messages are numbered here, and how to answer. Wh
 - The manner in which a person likes to get answers or to work has the category "preference", not "cognitive" or "behavior".
 - There is no summary: leave out "user" and "history"."""  # noqa: E501
 #: Added for a person's memory, which keeps such facts for a time.
-SHORT_LIVED = """- What matters to the person at present and will not stay true for long is stored too, for a short time: scope "user", durability "temporary", and "expected_valid_days" with the number of days it is likely to hold, 30 at most. What matters in this conversation alone, or in one project alone, is still not stored.
+SHORT_LIVED = """- What matters to the person at present and will not stay true for long is stored too, for a short time: scope "user", durability "temporary", and "expected_valid_days" with the number of days it is likely to hold, 30 at most. Only what a person says about their present situation is meant: what you are unsure of, what is one-off or vague, and what matters in this conversation or one project alone is not stored, so give it scope "thread", whatever another rule says about "temporary".
 - A listed fact with "temporary" is such a fact. If it is stated as something lasting, give it again as a new fact with durability "durable" and "repeats"."""  # noqa: E501
 #: After what the host adds of a list of its own, such as a project's.
 OTHER_IDS = 'Facts of a separate list have no number: use the "id" they are listed with.'

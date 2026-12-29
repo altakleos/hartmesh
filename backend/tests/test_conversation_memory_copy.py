@@ -794,6 +794,21 @@ async def turn_of(shop, text="Good morning", agent_name=None):
     return await Conversation(shop, synth=False, agent_name=agent_name).turn(text)
 
 
+async def test_a_persons_item_that_ran_out_is_no_longer_in_an_open_conversation(people):
+    shop, ids = await people()
+
+    async def ends(when):
+        async with shop.sf() as session, session.begin():
+            await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == ids[0]).values(expires_at=when))
+
+    await ends(datetime.now(UTC) + timedelta(hours=1))
+    chat = await turn_of(shop)
+    assert KILN in chat.copy
+    await ends(datetime.now(UTC) - timedelta(seconds=1))
+    await chat.start()
+    assert KILN not in chat.copy and SHELF in chat.copy
+
+
 @pytest.mark.parametrize("agent_name", [None, "helper"])
 @pytest.mark.parametrize("change", ["corrected", "deleted", "cleared", "imported", "all cleared"])
 async def test_a_persons_items_are_followed_as_a_synths(people, change, agent_name):

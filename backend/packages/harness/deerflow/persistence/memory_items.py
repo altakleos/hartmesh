@@ -1108,7 +1108,8 @@ def drop_run_out(session: Session, held: Held) -> None:
 def keep_short(session: Session, held: Held) -> None:
     """Hold the limit of short-lived items: the oldest go. That is no deletion somebody asked for, so no time is kept."""
     row = MemoryItemRow
-    beyond = select(row.n).where(where(held.memory), row.expires_at.is_not(None)).order_by(row.made_at.desc(), row.n.desc()).offset(SHORT_LIVED_AT_MOST)
+    # One that ran out during a learning round is still there, but it takes no place from a live one.
+    beyond = select(row.n).where(where(held.memory), row.expires_at > _now()).order_by(row.made_at.desc(), row.n.desc()).offset(SHORT_LIVED_AT_MOST)
     if going := session.scalars(beyond).all():
         session.execute(delete(row).where(row.n.in_(going)).execution_options(synchronize_session=False))
         _changed(session, held.row, _now())
