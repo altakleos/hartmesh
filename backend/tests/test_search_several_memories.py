@@ -542,6 +542,16 @@ async def test_nothing_to_ask_answers_empty_after_the_checks(instances, tmp_path
 
 
 @pytest.mark.asyncio
+async def test_only_the_beginning_of_a_long_question_is_looked_for(instances, tmp_path, monkeypatch):
+    host = await installation(instances, tmp_path, monkeypatch)
+    asked = []
+    monkeypatch.setattr(DeerMem, "search_memories", lambda _self, query, *_args, **_options: asked.append(query) or [])
+    long = "Kestrel " + "a" * 3_000
+    assert await host.ask([host.boathouse], " " * 3_000 + long) == []
+    assert asked == [long[:2_000]]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("twice", ["person", "instance"])
 async def test_a_memory_named_twice_is_counted_once(instances, tmp_path, monkeypatch, twice):
     host = await installation(instances, tmp_path, monkeypatch)

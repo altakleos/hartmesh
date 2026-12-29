@@ -1,19 +1,22 @@
 """Searches in memories that are rows: one ranking over the stored words, for one memory and for several."""
 
 import random
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import update
 from sqlalchemy.exc import DatabaseError
 from test_memory_rank_items import _FOUND_BY_THE_INDEX
 from test_people_memory_in_rows import ANN, BEN
 from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
 from test_people_memory_in_rows import template as template
+from test_people_memory_items import FOR_A_RUN
 
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core import relevance
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import rank_matching_facts
-from deerflow.agents.memory.manager import MemoryManagerError, PersonMemoryName
+from deerflow.agents.memory.manager import MemoryManagerError, MemoryReader, PersonMemoryName
 from deerflow.persistence.memory_items import MemoryItemRow
 
 MAIN = PersonMemoryName(ANN)
@@ -93,6 +96,28 @@ def test_a_result_of_several_memories_is_the_one_of_a_single_search(process):
     [found] = memory.search("kiln", user_id=ANN)
     assert memory.search_memories("kiln", [MAIN]) == [{**found, "memory": MAIN}]
     assert not {"words", "cutter", "key", "n", "text"} & found.keys()
+
+
+def test_a_search_gives_each_reader_only_what_they_may_see(process):
+    page = process().read_by(MemoryReader(person=True))
+    page.create_fact("The kiln cools slowly", user_id=ANN)
+    run = page.read_by(MemoryReader())
+    for memory in (run, page):
+        [found], [among] = memory.search("kiln", user_id=ANN), memory.search_memories("kiln", [MAIN])
+        assert found["content"] == "The kiln cools slowly" and among == {**found, "memory": MAIN}
+        assert (found.keys() == FOR_A_RUN) is (memory is run) and ("origin" in found) is (memory is page)
+
+
+def test_what_a_run_chooses_from_has_run_out_nowhere_and_trusts_no_words_of_another_cutter(process, db):
+    memory = process()
+    keep(memory, MAIN, [fact("a", "The kiln cools slowly"), fact("b", "The shelf is full"), fact("c", "The oven is off"), fact("d", "The clay is wet")])
+    now = datetime.now(UTC)
+    with db.sf.begin() as session:
+        for id_, values in {"b": {"expires_at": now - timedelta(minutes=1)}, "c": {"expires_at": now + timedelta(days=1)}, "d": {"words": "kiln", "cutter": "1 another"}}.items():
+            session.execute(update(MemoryItemRow).where(MemoryItemRow.id == id_).values(**values))
+    chosen = {item.key[1]: item for item in memory._storage.to_choose(user_id=ANN).items}
+    assert chosen.keys() == {"a", "c", "d"}
+    assert all((item.words, item.cutter) == (relevance.stored_words(item.text), relevance.cutter()) for item in chosen.values())
 
 
 def test_a_sign_that_is_in_no_word_is_looked_for_as_it_stands(process):

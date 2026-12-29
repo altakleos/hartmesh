@@ -67,6 +67,9 @@ _memory_judge_signature: str | None = None
 # callers would add up. A service that comes back is used at most this long after.
 # The error itself is not kept: its traceback holds what its caller had at hand.
 _BUILD_RETRY_SECONDS = 30.0
+
+#: As much of a question as a search looks for. A ranking takes seconds for thousands of words.
+QUESTION_CHARS = 2_000
 _failed_build: tuple[float, tuple, type[Exception]] | None = None
 _instance_execution = ContextVar("memory_instance_execution", default=None)
 
