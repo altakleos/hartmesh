@@ -82,7 +82,7 @@ GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/connections
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/conversations/00000000-0000-0000-0000-000000000001/participants
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/definition
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lifecycle
-GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/memory
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/memory/items
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/my-connections
 GET /api/agent-instances/notices
 GET /api/ai-models/summary

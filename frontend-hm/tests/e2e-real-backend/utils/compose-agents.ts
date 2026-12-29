@@ -18,6 +18,7 @@ import type {
 } from "../../../src/core/agent-instances/synths";
 import type { FeaturesResponse } from "../../../src/core/features/api";
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "../../e2e/utils/mock-api";
+import { memoryStandIn } from "../../fixtures/memory-stand-in";
 import { synthDetail } from "../../fixtures/synth";
 
 export { MOCK_THREAD_ID };
@@ -595,6 +596,13 @@ export async function setupAgents(
       if (post && path.endsWith("/activate")) state.runs++;
       return route.fulfill({ json: record });
     }
+    if (path.endsWith("/memory/items"))
+      return route.fulfill({
+        json: memoryStandIn([]).list(
+          new URL(request.url()).searchParams,
+          false,
+        ),
+      });
     if (path.endsWith("/memory"))
       return route.fulfill({
         json: {

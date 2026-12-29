@@ -39,6 +39,7 @@ rs.mock("@/components/workspace/person-name", () => ({
 rs.mock("@/core/agent-instances/api", () => ({
   ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
   getInstanceMemory: rs.fn(),
+  listInstanceMemoryItems: rs.fn(),
   clearInstanceMemory: rs.fn(),
   importInstanceMemory: rs.fn(),
   createInstanceFact: rs.fn(),
@@ -55,7 +56,7 @@ import type { SynthDetail } from "@/core/agent-instances/synths";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nProvider } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
-import type { UserMemory } from "@/core/memory/types";
+import type { MemoryList, UserMemory } from "@/core/memory/types";
 
 import { synthDetail } from "../../../fixtures/synth";
 
@@ -84,6 +85,25 @@ const memory: UserMemory = {
     },
   ],
 };
+const page = (
+  items: { id: string; content: string }[],
+  more: Partial<MemoryList> = {},
+): MemoryList => ({
+  items: items.map((item) => ({ ...item, agent_name: null })),
+  found: items.length,
+  total: items.length,
+  limit: 5000,
+  full: [],
+  next: null,
+  ...more,
+});
+const listed = () => page(memory.facts);
+const made = {
+  item: { id: "made", agent_name: null, content: "Start on Mondays" },
+  total: 2,
+  revision: 2,
+};
+const gone = { item: null, total: 0, revision: 3 };
 const clients: QueryClient[] = [];
 function show(overrides: Partial<SynthDetail> = {}) {
   const client = new QueryClient();
@@ -111,9 +131,13 @@ function show(overrides: Partial<SynthDetail> = {}) {
 }
 beforeEach(() => {
   rs.mocked(api.getInstanceMemory).mockReset().mockResolvedValue(memory);
+  rs.mocked(api.listInstanceMemoryItems)
+    .mockReset()
+    .mockResolvedValue(listed());
   rs.mocked(api.clearInstanceMemory).mockReset().mockResolvedValue({});
   rs.mocked(api.importInstanceMemory).mockReset().mockResolvedValue({});
-  rs.mocked(api.createInstanceFact).mockReset().mockResolvedValue({});
+  rs.mocked(api.createInstanceFact).mockReset().mockResolvedValue(made);
+  rs.mocked(api.deleteInstanceFact).mockReset().mockResolvedValue(gone);
   rs.mocked(api.changeInstanceLifecycle).mockReset().mockResolvedValue({
     instance: synthDetail(),
     complete: true,
@@ -140,16 +164,16 @@ test("shows the owner what the synth remembers, and no summary, which a synth do
 test("shows nothing of the memory to anyone but the owner, and reads none", async () => {
   const view = show({ access: "shared" });
   expect(view.container.textContent).toBe("");
-  expect(api.getInstanceMemory).not.toHaveBeenCalled();
+  expect(api.listInstanceMemoryItems).not.toHaveBeenCalled();
 });
 test("a synth that lost its owner, or whose owner changed meanwhile, says so in place of its memory", async () => {
-  rs.mocked(api.getInstanceMemory).mockRejectedValue(
+  rs.mocked(api.listInstanceMemoryItems).mockRejectedValue(
     new api.InstanceApiError(409, "DIAGNOSTIC", "ownerless"),
   );
   const view = show();
   await screen.findByText(enUS.synths.refusals.ownerless("Researcher"));
   view.unmount();
-  rs.mocked(api.getInstanceMemory).mockResolvedValue(memory);
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(listed());
   rs.mocked(api.deleteInstanceFact).mockRejectedValueOnce(
     new api.InstanceApiError(403, "DIAGNOSTIC", "not-owner"),
   );
@@ -214,7 +238,7 @@ test("after a failed clearing the memory is read again, so nothing that is gone 
   );
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Clear memory" }));
-  rs.mocked(api.getInstanceMemory).mockResolvedValue({ ...memory, facts: [] });
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page([]));
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", {
       name: "Clear memory",
@@ -235,4 +259,137 @@ test("an import that is not a memory export is refused before anything is sent",
   fireEvent.click(screen.getByRole("button", { name: "Replace memory" }));
   expect(screen.getByText(enUS.agentInstances.memoryInvalid)).toBeDefined();
   expect(api.importInstanceMemory).not.toHaveBeenCalled();
+});
+const three = [1, 2, 3].map((n) => ({ id: `f${n}`, content: `Fact ${n}` }));
+const addField = () => screen.getByLabelText<HTMLInputElement>("New fact");
+const removes = () => screen.queryAllByRole("button", { name: "Remove fact" });
+test.each([
+  [0, "Fact 2"],
+  [2, "Fact 2"],
+])(
+  "after removing entry %i the next one, or the one before, has the focus",
+  async (index, neighbour) => {
+    rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page(three));
+    show();
+    await screen.findByText("Fact 1");
+    rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+      page(three.filter((_, other) => other !== index)),
+    );
+    const button = removes()[index]!;
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(removes()).toHaveLength(2));
+    await waitFor(() => {
+      const described =
+        document.activeElement?.getAttribute("aria-describedby");
+      expect(document.getElementById(described!)?.textContent).toBe(neighbour);
+    });
+  },
+);
+test("after removing the only entry the field for a new one has the focus", async () => {
+  show();
+  await screen.findByText("Use concise updates");
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page([]));
+  fireEvent.click(removes()[0]!);
+  await waitFor(() => expect(document.activeElement).toBe(addField()));
+});
+test("a full memory keeps the field's text and says why nothing was added", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page(three, {
+      limit: 3,
+      full: [{ agent_name: null, only_by_hand: true }],
+    }),
+  );
+  rs.mocked(api.createInstanceFact).mockRejectedValue(
+    new api.InstanceApiError(409, "DIAGNOSTIC", undefined, undefined, {
+      detail: { code: "memory_full", limit: 3 },
+    }),
+  );
+  show();
+  const sentence =
+    "This memory is full, and nothing new is remembered. Remove facts you no longer need.";
+  await screen.findByText(sentence);
+  fireEvent.change(addField(), { target: { value: "One more" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add fact" }));
+  await waitFor(() => expect(screen.getAllByText(sentence)).toHaveLength(2));
+  expect(addField().value).toBe("One more");
+  expect(document.body.textContent).not.toContain("DIAGNOSTIC");
+});
+test("an added entry stands on top and the field is cleared", async () => {
+  show();
+  await screen.findByText("Use concise updates");
+  rs.mocked(api.listInstanceMemoryItems).mockReturnValue(
+    new Promise(() => undefined),
+  );
+  fireEvent.change(addField(), { target: { value: "Start on Mondays" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add fact" }));
+  await waitFor(() => expect(addField().value).toBe(""));
+  expect(screen.getAllByRole("listitem")[0]!.textContent).toContain(
+    "Start on Mondays",
+  );
+});
+test("an import with more entries than fit names the limit", async () => {
+  rs.mocked(api.importInstanceMemory).mockRejectedValue(
+    new api.InstanceApiError(422, "DIAGNOSTIC", undefined, undefined, {
+      detail: { code: "memory_too_large", limit: 5000 },
+    }),
+  );
+  show();
+  fireEvent.change(await screen.findByLabelText("Import memory"), {
+    target: { value: "{}" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Replace memory" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Replace memory",
+    }),
+  );
+  await screen.findByText(
+    "This file has more facts than this memory can hold (5000).",
+  );
+});
+test("the whole memory is read only when it is exported", async () => {
+  const blobs: Blob[] = [];
+  const create = rs.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    blobs.push(blob as Blob);
+    return "blob:memory";
+  });
+  show();
+  await screen.findByText("Use concise updates");
+  expect(api.getInstanceMemory).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Export memory" }));
+  await waitFor(() => expect(blobs).toHaveLength(1));
+  expect(JSON.parse(await blobs[0]!.text())).toEqual(memory);
+  create.mockRestore();
+});
+test("a removal that finds the entry gone says so and reads the list again", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(page(three));
+  show();
+  await screen.findByText("Fact 1");
+  rs.mocked(api.deleteInstanceFact).mockRejectedValue(
+    new api.InstanceApiError(404, "DIAGNOSTIC"),
+  );
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page([three[0]!, three[2]!]),
+  );
+  fireEvent.click(removes()[1]!);
+  await screen.findByText("This fact is no longer there.");
+  await waitFor(() => expect(removes()).toHaveLength(2));
+  expect(screen.queryByText("Fact 2")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(addField()));
+});
+test("after the last further page, a paused synth's first new entry takes the focus", async () => {
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page(three.slice(0, 1), { total: 3, found: 3, next: "after" }),
+  );
+  show({ status: "suspended" });
+  const more = await screen.findByRole("button", { name: "Show more" });
+  rs.mocked(api.listInstanceMemoryItems).mockResolvedValue(
+    page(three.slice(1), { total: 3, found: 3 }),
+  );
+  more.focus();
+  fireEvent.click(more);
+  await waitFor(() =>
+    expect(document.activeElement?.textContent).toBe("Fact 2"),
+  );
 });
