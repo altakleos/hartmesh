@@ -54,13 +54,14 @@ def offered(database, config, monkeypatch, *people):
 
 def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(released, tmp_path, monkeypatch, caplog):
     made, database = released
-    before = database.contents()
+    had = database.columns()
+    before = database.contents(had)
     copy = made.copy(database)
     upgraded = made.copy(database)
 
     upgraded.upgrade("head")
 
-    after = upgraded.contents()
+    after = upgraded.contents(had)
     changed = {name for name in before if before[name] != after[name]}
     assert changed == {"alembic_version"}
 
