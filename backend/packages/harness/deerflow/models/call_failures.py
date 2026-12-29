@@ -46,7 +46,9 @@ SHOWN = {
 UNANSWERED = "No AI model can answer right now. Your message is kept here. Ask an administrator."
 # Unused for now: it waits until DeerFlow reports an over-long conversation as its own reason.
 TOO_LONG = "This conversation is too long for {model} to go on. Start a new chat."
-NOT_ACCEPTED = "{model} did not accept this message. Change it and send it again."
+NOT_ACCEPTED = "{model} did not accept this message. Change it, choose another model, or start a new chat."
+# The wording of earlier releases, which stored runs and tasks still hold.
+_EARLIER_NOT_ACCEPTED = "{model} did not accept this message. Change it and send it again."
 # ``error_type`` on every marked message: one word, never the exception's class name.
 ERROR_TYPE = "model_failure"
 # On a marked message whose sentence names a model: that model's display name.
@@ -160,11 +162,11 @@ def sentence(cls: str, model: str | None) -> str:
     return UNANSWERED
 
 
-_REJECTED = re.compile("[^\n]{1,200}".join(re.escape(part) for part in NOT_ACCEPTED.split("{model}")))
+_REJECTED = re.compile("|".join("[^\n]{1,200}".join(re.escape(part) for part in wording.split("{model}")) for wording in (NOT_ACCEPTED, _EARLIER_NOT_ACCEPTED)))
 
 
 def is_sentence(text: object) -> bool:
-    """Whether *text* is one of the sentences ``sentence`` writes."""
+    """Whether *text* is one of the sentences ``sentence`` writes, or wrote in an earlier release."""
     return isinstance(text, str) and (text == UNANSWERED or bool(_REJECTED.fullmatch(text)))
 
 

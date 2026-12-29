@@ -41,7 +41,7 @@ export const chatModelsEn: ChatModelsTranslations = {
   unanswered:
     "No AI model can answer right now. Your message is kept here. Ask an administrator.",
   notAccepted: (model) =>
-    `${model} did not accept this message. Change it and send it again.`,
+    `${model} did not accept this message. Change it, choose another model, or start a new chat.`,
   tooLong: (model) =>
     `This conversation is too long for ${model} to go on. Start a new chat.`,
   noModel: "No AI model is set up here yet. Ask an administrator.",
