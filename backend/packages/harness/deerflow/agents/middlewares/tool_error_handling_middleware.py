@@ -15,6 +15,7 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 
+from deerflow.agents.memory.lookups import run_lookups
 from deerflow.agents.middlewares.skill_context import (
     SKILL_CONTEXT_DENIED_KEY,
     SKILL_CONTEXT_ENTRY_KEY,
@@ -86,6 +87,11 @@ def _log_tool_failure(request: ToolCallRequest, exc: Exception, mode: str) -> No
         logger.error("MCP tool execution failed (%s): %s", mode, type(exc).__name__)
     else:
         logger.exception("Tool execution failed (%s): name=%s id=%s", mode, request.tool_call.get("name"), request.tool_call.get("id"))
+
+
+def _mark_other(message: ToolMessage, request: ToolCallRequest) -> None:
+    if (lookups := run_lookups(getattr(request, "runtime", None))) is not None:
+        lookups.mark_other(message)
 
 
 TOOL_REFUSAL_REASON_CONTEXT_KEY = "tool_refusal_reason"
@@ -241,6 +247,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         # carry the same structured metadata.
         structured_error = f"{exc.__class__.__name__}: {detail}"
         message = _stamp_task_exception_status(message, tool_name=tool_name, error=structured_error)
+        _mark_other(message, request)
         _record_run_stop_reason(request, exc)
         return stamp_exception_meta(message, exc)
 
@@ -343,6 +350,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             existing.pop(SKILL_CONTEXT_ENTRY_KEY, None)
             existing.pop(SKILL_USAGE_KEY, None)
             message.additional_kwargs = existing
+            _mark_other(message, request)
             if tool_call_id is None or str(message.tool_call_id) == tool_call_id:
                 allowed: bool | None = None
                 skill_name: str | None = None
@@ -401,6 +409,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             existing.pop(SKILL_CONTEXT_ENTRY_KEY, None)
             existing.pop(SKILL_USAGE_KEY, None)
             message.additional_kwargs = existing
+            _mark_other(message, request)
             if tool_call_id is None or str(message.tool_call_id) == tool_call_id:
                 self._stamp_skill_read_metadata(message, request, tool_name=tool_name)
 

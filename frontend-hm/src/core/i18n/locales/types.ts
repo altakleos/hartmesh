@@ -2190,6 +2190,7 @@ export interface Translations {
     showWebPage: string;
     proposeAssignment: string;
     needYourHelp: string;
+    lookedInMemory: string;
     useTool: (toolName: string) => string;
     searchForRelatedInfo: string;
     searchForRelatedImages: string;

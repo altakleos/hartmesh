@@ -114,10 +114,13 @@ def without_inline_thinking(text: str) -> str:
     """An assistant's ``text`` without the thinking written into it."""
     if "<" not in text:  # No tag without one, and most text has none.
         return text
-    if (unopened := _unopened(text)) is not None:
-        return without_inline_thinking(text[unopened[1] :]).strip()
+    cut = False
+    while (unopened := _unopened(text)) is not None:
+        text, cut = text[unopened[1] :], True
     # Text without such a block keeps its spaces.
-    return text if next(reasoning_spans(text, transcript=True), None) is None else strip_think_blocks(text, transcript=True)
+    if next(reasoning_spans(text, transcript=True), None) is not None:
+        text = strip_think_blocks(text, transcript=True)
+    return text.strip() if cut else text
 
 
 def answer_text(text: str) -> str:
@@ -331,7 +334,11 @@ def _stays_behind(message: BaseMessage, *, keeps_blocks: bool) -> bool:
         return not message.content and not _own_words(message) and (keeps_blocks or not _THINKING_KWARGS & message.additional_kwargs.keys())
     if not keeps_blocks:
         return not _own_words(message).strip()
-    blocks = message.content if isinstance(message.content, list) else [message.content]
+    return says_nothing(message.content)
+
+
+def says_nothing(content: Any) -> bool:
+    blocks = content if isinstance(content, list) else [content]
     return not any(block.strip() if isinstance(block, str) else block.get("type") != "text" or str(block.get("text") or "").strip() for block in blocks)
 
 
@@ -345,7 +352,9 @@ def _joined(told: list[BaseMessage], message: BaseMessage, *, one_at_a_time: boo
     if _made_here(message) and (one_at_a_time or _made_here(before)):
         told[place] = _one_answer(before, before.content, message.content)
     elif _made_here(before) and one_at_a_time:
-        told[place] = _one_answer(message, before.content, message.content)
+        # At the end, not in place: a system message between them must not part a call from its result.
+        del told[place]
+        told.append(_one_answer(message, before.content, message.content))
     else:
         return False
     return True
@@ -357,11 +366,14 @@ def _made_here(message: AIMessage) -> bool:
 
 def _one_answer(keeper: AIMessage, first: Any, second: Any) -> AIMessage:
     """``keeper`` with both contents. The mark tells the adapter that something is missing beside it."""
+    return keeper.model_copy(update={"content": both_contents(first, second), "additional_kwargs": {**keeper.additional_kwargs, THINKING_GONE_KEY: True}})
+
+
+def both_contents(first: Any, second: Any) -> Any:
+    """Two answers' contents as one."""
     if isinstance(first, str) and isinstance(second, str):
-        content: Any = "\n\n".join(part for part in (first, second) if part)
-    else:
-        content = [block for part in (first, second) for block in (part if isinstance(part, list) else [{"type": "text", "text": part}])]
-    return keeper.model_copy(update={"content": content, "additional_kwargs": {**keeper.additional_kwargs, THINKING_GONE_KEY: True}})
+        return "\n\n".join(part for part in (first, second) if part)
+    return [block for part in (first, second) if part for block in (part if isinstance(part, list) else [{"type": "text", "text": part}])]
 
 
 def _results_of(calls: list[Any], messages: list[BaseMessage], index: int) -> tuple[list[int], BaseMessage | None]:
