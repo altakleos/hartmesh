@@ -124,7 +124,14 @@ const closedOnes = (): OthersTask[] =>
 async function open(
   page: Page,
   address: string,
-  { zh = false, mine = true, empty = false, closed = false, limit = 20 } = {},
+  {
+    zh = false,
+    mine = true,
+    empty = false,
+    closed = false,
+    limit = 20,
+    overdue = false,
+  } = {},
 ) {
   let others = closedOnes();
   mockLangGraphAPI(page);
@@ -161,6 +168,7 @@ async function open(
     }),
   );
   const tasks = empty ? [] : timed(owner);
+  if (overdue) tasks[0]!.next_run_at = at(23);
   await page.route("**/api/tasks/scheduled", (route) =>
     route.fulfill({
       json: {
@@ -246,25 +254,28 @@ async function open(
   return tasks;
 }
 
-test("@phone reading a result elsewhere keeps the next row in place", async ({
-  page,
-}) => {
-  await page.clock.install();
-  await page.setViewportSize({ width: 360, height: 740 });
-  const tasks = await open(page, LIST);
-  const row = page.getByRole("button", { name: /^Count the shelves/ });
-  const following = page.getByRole("button", { name: /^Label the new boxes/ });
-  await expect(row).toHaveAccessibleName(/New result/);
-  await page.evaluate(() => document.fonts.ready.then(() => true));
-  await row.focus();
-  const before = await following.boundingBox();
-  expect(before).not.toBeNull();
-  tasks![0]!.new_result = false;
-  await page.clock.fastForward(16_000);
-  await expect(row).not.toHaveAccessibleName(/New result/);
-  await expect(row).toBeFocused();
-  expect(await following.boundingBox()).toEqual(before);
-});
+for (const overdue of [false, true])
+  test(`@phone reading a result elsewhere keeps the next row in place (${overdue ? "overdue" : "upcoming"})`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 360, height: 740 });
+    const tasks = await open(page, LIST, { overdue });
+    const row = page.getByRole("button", { name: /^Count the shelves/ });
+    const following = page.getByRole("button", {
+      name: /^Label the new boxes/,
+    });
+    await expect(row).toHaveAccessibleName(/New result/);
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await row.focus();
+    const before = await following.boundingBox();
+    expect(before).not.toBeNull();
+    tasks![0]!.new_result = false;
+    await page.clock.fastForward(16_000);
+    await expect(row).not.toHaveAccessibleName(/New result/);
+    await expect(row).toBeFocused();
+    expect(await following.boundingBox()).toEqual(before);
+  });
 
 const wide = (page: Page) =>
   page.evaluate(
