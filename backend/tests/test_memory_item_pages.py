@@ -302,6 +302,7 @@ async def every_field(pottery):
         other = {"kind": "person", "at": "2026-02-01T00:00:00Z", "by": {"id": "bob", "name": "bob-private@example.com"}, "thread": "chat-of-bob", "message": "message-2"}
         data = {**row.data, **EVERY_FIELD, **UNLISTED, "origin": other, "origins": [other]}
         earlier = [{**row.earlier[0], "origins": [other], "origin": other}]
+        session.add(memory_items.MemoryItemVectorRow(n=row.n, model="host-only-model", vector=b"host-only-vector"))
         await session.execute(update(MemoryItemRow).where(MemoryItemRow.id == item_id).values(data=data, earlier=earlier))
     return item_id
 
@@ -331,7 +332,7 @@ def told_nothing_more(answer, *, allowed=OWNER):
 
 
 @pytest.mark.asyncio
-async def test_no_route_of_a_synths_memory_tells_more_than_its_owner_may_read(pottery):
+async def test_no_route_of_a_synths_memory_tells_more_than_its_owner_may_read(pottery, caplog):
     await pottery.use(DEFAULT)
     item_id = await every_field(pottery)
     calls = {
@@ -360,6 +361,7 @@ async def test_no_route_of_a_synths_memory_tells_more_than_its_owner_may_read(po
     told_nothing_more((await calls["DELETE", "/{instance_id}/memory/facts/{fact_id}"]()).json())
     told_nothing_more((await pottery.ask("POST", "/import", json={"document": download})).json())
     told_nothing_more(await pottery.clear())
+    assert "host-only-vector" not in caplog.text
 
 
 @pytest.mark.asyncio

@@ -161,6 +161,8 @@ class AgentMemoryRow(Base):
     cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # As in ``MemoryClearingRow``.
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    vectors_of: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    vectors_at: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     deleted_said_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)

@@ -71,6 +71,8 @@ class MemoryClearingRow(Base):
     number: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # The rest is the state of the items in the database (``memory_items``).
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    vectors_of: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    vectors_at: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # The last deletion, and when the message was sent that asked for it.
     deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
