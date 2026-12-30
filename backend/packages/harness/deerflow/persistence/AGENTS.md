@@ -36,7 +36,7 @@ times only go up, decided in the upsert. A
 column that is compared as a time uses `clock.UtcDateTime`.
 
 `memory_items.py` keeps the items of memories, one row each, for people, synths and
-what a person has with a synth; so far only synths' memories use it. Name a memory
+what a person has with a synth. Name a memory
 with `of_bot`, `of_person` or `of_person_with`, call `lock` before a write, and never
 write a row another way: the revisions decide who is refused. The module gives the
 order of locks. A write that names people holds their accounts (`hold_accounts`) before the
@@ -49,6 +49,12 @@ through `_with_words`, which cuts a few ordinary texts and empties the rest. A c
 steps, as learning is, cuts no more than one: its `Held` has the `cuts` that are left. A reader that finds
 items without the words of its `relevance.cutter()` cuts them for itself and calls
 `memory_words.store_behind`; never store them in the path of a run's start.
+
+`memory_item_vectors` holds private data derived from the current text. Lock the
+item before writing its vector and check that its text still matches. A text
+change removes the vector in the same transaction. An item deletion cascades.
+Keep vectors out of logs, responses and downloads. The memory records the model
+and revision of its last completed pass in `vectors_of` and `vectors_at`.
 
 `agents/memory/database_storage.py` puts people's memories in those rows behind
 DeerMem's storage port. What it does with items as a synth's storage does is once in

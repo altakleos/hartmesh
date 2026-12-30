@@ -211,7 +211,9 @@ def test_one_change_asks_for_its_own_item_and_not_for_the_others(large, memory):
             store(session, memory, fact(3, content="Three doors"), seen=at)
         reads = [parameters for statement, parameters in asked if statement.startswith("SELECT") and "FROM memory_items" in statement]
         assert len(reads) == 1 and "fact_3" in str(reads[0])
-        assert len(asked) <= 5
+        invalidations = [sql for sql, _ in asked if sql.startswith("DELETE FROM memory_item_vectors")]
+        assert len(invalidations) == 1
+        assert len(asked) - len(invalidations) <= 5
 
 
 def test_only_what_differs_is_checked_anew(large, monkeypatch):

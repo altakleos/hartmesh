@@ -20,7 +20,7 @@ from app.gateway import account_export
 from deerflow.agents.memory.manager import MemoryReader
 from deerflow.client import DeerFlowClient
 from deerflow.persistence.memory_clearings import MemoryClearingPendingRow
-from deerflow.persistence.memory_items import MemoryItemRow, of_person, of_person_with
+from deerflow.persistence.memory_items import MemoryItemRow, MemoryItemVectorRow, of_person, of_person_with
 
 
 @pytest.fixture
@@ -112,8 +112,11 @@ async def test_the_account_download_includes_agent_memories_without_definitions(
         put(db, of_person(A_ID, agent), text)
     put(db, of_person(BEN, "other"), "Private")
     with db.sf.begin() as session:
+        for n in session.scalars(sa.select(MemoryItemRow.n)):
+            session.add(MemoryItemVectorRow(n=n, model="private-model", vector=b"private-vector"))
         session.add(MemoryClearingPendingRow(token="t", user_id=A_ID, agent_name="departing", started_at=datetime.now(UTC), renews=True))
     entries = _archive(await deployment.export(PERSON_A))
+    assert all(b"private-model" not in data and b"private-vector" not in data for data in entries.values())
     documents = {name: [fact["content"] for fact in json.loads(data)["facts"]] for name, data in entries.items() if name.endswith("memory.json")}
     assert documents == {"memory.json": [TRAM], f"agents/{BAKER}/memory.json": [RYE], f"agents/{GARDENER}/memory.json": [HEDGE]}
     assert ("agents.json" in entries) is (agents is not None)
