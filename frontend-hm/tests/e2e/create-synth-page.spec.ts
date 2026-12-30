@@ -5,6 +5,8 @@ import {
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
 
+import { atEverySize } from "./utils/low-rows";
+
 const list = "/workspace/synths";
 const form = `${list}/new`;
 const rolesPath = "**/api/agent-instances/roles";
@@ -273,6 +275,37 @@ test("examples take their place in the brief and replacements ask first @phone",
       choice === "Keep your instructions" ? "Keep a separate note." : suggested,
     );
   }
+});
+
+test("the question about replacing instructions fits at twice the text size @phone", async ({
+  page,
+}) => {
+  await setupAgents(page);
+  await page.route(rolesPath, (route) =>
+    route.fulfill({ json: { roles: [example] } }),
+  );
+  await open(page);
+  await brief(page).fill("Keep a separate note.");
+  await examples(page).click();
+  await examplesDialog(page)
+    .getByRole("button", { name: /Document reviewer/ })
+    .click();
+  const question = page.getByRole("dialog", {
+    name: "Replace the instructions you edited?",
+  });
+  await expect(question).toBeVisible();
+  await atEverySize(page, async () => {
+    const clipped = await question.evaluate((dialog) =>
+      [dialog, ...dialog.querySelectorAll("h2,button")]
+        .filter(
+          (part) =>
+            part.scrollWidth > part.clientWidth + 1 ||
+            (part !== dialog && part.scrollHeight > part.clientHeight + 1),
+        )
+        .map((part) => part.textContent),
+    );
+    expect(clipped).toEqual([]);
+  });
 });
 
 test("examples can be retried and the empty list leaves no trigger @phone", async ({
