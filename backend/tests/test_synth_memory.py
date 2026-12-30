@@ -28,7 +28,7 @@ from deerflow.agents.memory.manager import memory_execution_scope
 from deerflow.config import app_config, memory_config
 from deerflow.config.app_config import AppConfig
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentMemoryRow
-from deerflow.persistence.memory_items import MemoryItemRow
+from deerflow.persistence.memory_items import MemoryItemRow, MemoryItemVectorRow
 
 PERMISSIONS = ["agents:read", "agents:write", "memory:read", "memory:write"]
 FACT = {"content": "Ana prefers short reports", "category": "preference", "confidence": 0.9, "scope": "user", "durability": "durable", "authority": "descriptive"}
@@ -87,7 +87,7 @@ async def synth_with(instances, **create_options):
 
     agents, authority, threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
-        for row in (AgentMemoryRow, MemoryItemRow):
+        for row in (AgentMemoryRow, MemoryItemRow, MemoryItemVectorRow):
             await connection.run_sync(row.__table__.create, checkfirst=True)
     from deerflow.agent_instances.memory import InstanceMemory
 
