@@ -595,3 +595,37 @@ for (const reason of ["late features", "failed features", "late preferences"])
       }
     },
   );
+
+test(
+  "the waiting heading fits above a growing draft and on a shorter screen",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const preferences = "**/api/v1/auth/preferences";
+    await page.route(preferences, async (route) => {
+      await held;
+      await route.fulfill({ json: { first_reply_completed: false } });
+    });
+    await open(page);
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(heading).toBeVisible({ timeout: 10_000 });
+    await expect(heading).toHaveText("New chat");
+    const draft = Array<string>(7).fill("Notes for tomorrow").join("\n");
+    const initial = (await box(page).boundingBox())!.height;
+    await box(page).fill(draft);
+    await expect
+      .poll(async () => (await box(page).boundingBox())!.height)
+      .toBeGreaterThan(initial);
+    await expect.soft(heading).toBeInViewport({ ratio: 0.99, timeout: 2000 });
+    await box(page).fill("");
+    await page.setViewportSize({ width: 360, height: 440 });
+    await expect(heading).toBeInViewport({ ratio: 0.99 });
+    const answered = page.waitForResponse(preferences);
+    release();
+    await answered;
+    await expect(heading).toHaveText("New chat");
+    await expect(heading).toBeInViewport({ ratio: 0.99 });
+  },
+);

@@ -3448,7 +3448,8 @@ Use it as-is. Or tear it apart and make it yours.
 ### The first day
 
 A new chat greets people until their first answer. If the page has already shown
-“New chat” while waiting for the server, the heading stays in place for that visit.
+“New chat” while waiting for the server, a late greeting won't replace it.
+The heading moves up if a longer draft or a shorter screen leaves less room.
 When the page loads in time, people can start with shared synths and suggestions
 from the tenant's or the product pack's `starters.json`. Administrators also see
 a link to the setup steps. A row goes once it has been used, or seen on enough days.

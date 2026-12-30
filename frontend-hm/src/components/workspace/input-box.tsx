@@ -3236,6 +3236,7 @@ export function InputBox({
       return;
     }
     const notice = newChatNotice.current;
+    const pinned = headingTop === null ? null : content.querySelector("h1");
 
     const alignStarters = () => {
       const noticeSpace = notice
@@ -3243,12 +3244,16 @@ export function InputBox({
           Number.parseFloat(getComputedStyle(root).rowGap)
         : 0;
       viewport.style.setProperty("--starter-notice-space", `${noticeSpace}px`);
-      // A late Files warning uses space above the heading. Take that space
-      // out of the gap above it, keeping the warning readable on short screens.
-      content.style.paddingTop =
-        headingTop === null
-          ? ""
-          : `${Math.max(0, headingTop - viewport.getBoundingClientRect().top)}px`;
+      // A late Files warning takes space above the heading. Keep its position
+      // unless a growing draft or a shorter screen leaves too little room.
+      if (pinned && headingTop !== null) {
+        const area = viewport.getBoundingClientRect();
+        const room = area.height - pinned.getBoundingClientRect().height;
+        const gap = Math.min(headingTop - area.top, room);
+        content.style.paddingTop = `${Math.max(0, gap)}px`;
+      } else {
+        content.style.paddingTop = "";
+      }
       // Preserve a scroll the reader made while the notice was visible.
       const scrollTop = newChatStarterScrollTop.current;
       const reserve = Math.max(
@@ -3262,10 +3267,13 @@ export function InputBox({
     };
 
     alignStarters();
-    if (notice || headingTop !== null) {
+    if (notice || pinned) {
       const observer = new ResizeObserver(alignStarters);
       if (notice) observer.observe(notice);
-      if (headingTop !== null) observer.observe(viewport);
+      if (pinned) {
+        observer.observe(viewport);
+        observer.observe(pinned);
+      }
       return () => observer.disconnect();
     }
     // Discovery can add or remove the Files warning on this render.
