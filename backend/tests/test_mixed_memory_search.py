@@ -107,7 +107,17 @@ def test_only_the_first_ten_given_count_as_used(db, process, asked, weighted):
 
 @pytest.mark.asyncio
 async def test_private_hit_requires_the_person_to_still_be_alone(pottery, asked, monkeypatch):
+    from deerflow.config import app_config
+
     await both_know_something(pottery, DEFAULT)
+    monkeypatch.setattr(manager._memory_manager._config, "embedding_submission", app_config.submitting_memory_question)
+    send = embedding.Client.questions
+
+    def submit(self, texts, within):
+        assert app_config._publish_lock.locked()
+        return send(self, texts, within)
+
+    monkeypatch.setattr(embedding.Client, "questions", submit)
     setting = EmbeddingConfig(**SERVICE)
     monkeypatch.setattr(manager._memory_manager._config, "embedding", setting)
     monkeypatch.setattr(manager._memory_manager._config, "embedding_settings", lambda: setting)
@@ -253,9 +263,15 @@ def test_cached_manager_follows_operator_changes_without_reset(db, process, monk
 
     cfg = SimpleNamespace(memory=MemoryConfig(backend_config={"embedding": SERVICE}), database=SimpleNamespace(backend="sqlite"))
 
+    for name in vars(app_config):
+        if name.startswith("_app_config"):
+            monkeypatch.setattr(app_config, name, getattr(app_config, name))
+    app_config.set_app_config(cfg)
+    peek = app_config.peek_loaded_app_config
+
     def installed(*, use_runtime_override=True):
         assert not use_runtime_override
-        return cfg
+        return peek(use_runtime_override=False)
 
     monkeypatch.setattr(app_config, "peek_loaded_app_config", installed)
     monkeypatch.setattr(manager, "get_memory_config", lambda: cfg.memory)
@@ -267,10 +283,17 @@ def test_cached_manager_follows_operator_changes_without_reset(db, process, monk
     monkeypatch.setattr(manager, "resolve_deermem_storage_path", lambda _: original._config.storage_path)
     monkeypatch.setattr(manager, "_host_default_llm", lambda: object())
     calls = []
+    locked = []
 
     def ask(self, texts, within):
+        locked.append(app_config._publish_lock.locked())
         calls.append(str(self._config.url))
-        return SimpleNamespace(result=lambda: [[1, 0]])
+
+        def result():
+            assert not app_config._publish_lock.locked()
+            return [[1, 0]]
+
+        return SimpleNamespace(result=result)
 
     monkeypatch.setattr(embedding.Client, "questions", ask)
     m = manager.get_memory_manager()
@@ -281,5 +304,15 @@ def test_cached_manager_follows_operator_changes_without_reset(db, process, monk
                 assert ids(answer)[0] == ("0" if options else "w")
             m.context_with_note(ANN, query="wheel")
         assert calls == ["http://model.invalid/"] * 3 + ["http://new.invalid/"] * 3
+
+        def remove_service(user_id):
+            assert not app_config._publish_lock.locked()
+            app_config.set_app_config(SimpleNamespace(memory=MemoryConfig(), database=cfg.database))
+            return True
+
+        monkeypatch.setattr(m._storage, "keeps_items_of", remove_service)
+        assert ids(m.search_memories("wheel", [MAIN])) == ["w"]
+        assert len(calls) == 6
+        assert locked == [True] * 6
     finally:
         m.close()

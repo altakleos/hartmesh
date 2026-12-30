@@ -4,7 +4,7 @@ from collections.abc import Hashable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from threading import BoundedSemaphore
 
-from ..config import EmbeddingConfig
+from ..config import DeerMemConfig, EmbeddingConfig
 from . import embedding
 
 
@@ -18,13 +18,15 @@ _reads = BoundedSemaphore(2)
 
 
 @contextmanager
-def reading(config: EmbeddingConfig | None, text: str) -> Iterator[embedding.Call | None]:
+def reading(config: DeerMemConfig | None, text: str) -> Iterator[tuple[embedding.Call | None, str | None]]:
     """Limit concurrent vector reads. An occupied reader never delays a word lookup."""
     if config is None or not _reads.acquire(blocking=False):
-        yield None
+        yield None, None
         return
     try:
-        yield question(config, [text])
+        with config.submitting_embedding() as service:
+            call = question(service, [text])
+        yield call, service.model_id if call else None
     finally:
         _reads.release()
 

@@ -614,7 +614,6 @@ class SqlMemoryStorage(ItemStorage):
     def look_up_with_person(self, query, limit):
         """One snapshot, including the person's facts only while the conversation is theirs alone."""
         execution = self.scope.execution
-        config = self._config.current_embedding() if self._config else None
 
         async def read(session, held):
             allowed = await session.run_sync(person_memory.state_in, execution)
@@ -624,10 +623,10 @@ class SqlMemoryStorage(ItemStorage):
             row = memory_items.MemoryItemRow
             statement = select(*memory_items.row_columns(), row.n.label("key"), row.words, row.cutter, row.instance_id, row.user_id, row.agent_name).where(where)
             if call:
-                statement = statement.add_columns(memory_items.vector_for(config.model_id)).order_by(row.n)
+                statement = statement.add_columns(memory_items.vector_for(model)).order_by(row.n)
             return await _in_parts(session, statement)
 
-        with mixed.reading(config, query) as call:
+        with mixed.reading(self._config, query) as (call, model):
             rows = self._call(write=False, in_session=read)
         self._want_words(rows, None, None)
         chosen = [row for _, row in rank_items([rows], query, limit=limit)]

@@ -1522,6 +1522,7 @@ def _collect_host_hooks() -> dict[str, Any]:
     """
     from deerflow.agents.memory.clearings import still_to_learn
     from deerflow.agents.memory.database_storage import live_embedding_settings
+    from deerflow.config.app_config import submitting_memory_question
     from deerflow.projects.memory import prepare_project_extraction
     from deerflow.projects.rule_proposals import merge_project_captures
     from deerflow.trace_context import ensure_trace_context
@@ -1533,6 +1534,7 @@ def _collect_host_hooks() -> dict[str, Any]:
 
     return {
         "embedding_settings": live_embedding_settings,
+        "embedding_submission": submitting_memory_question,
         "project_memory": scoped_project_extraction,
         "merge_queue_messages": merge_project_captures,
         "may_write": _host_may_write,

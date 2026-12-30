@@ -673,7 +673,10 @@ keeps the scores and order of `rank_matching_facts`. The words of
 `deermem/core/common_words.py` are always left out by `nearest_items`, and by
 `rank_items` only on request (never in a search).
 With an embedding service, `core/mixed.py` combines these word matches with
-item vectors. Read vectors in the same statement as the allowed items and
+item vectors. Select the service and submit the question inside
+`config.submitting_embedding()`. Leave it before any database work or wait
+so the operator can change the service while a question is pending.
+Read vectors in the same statement as the allowed items and
 wait for the question only after the read has finished. A memory still
 being indexed sends the whole search back to words. Keep vectors out of
 conversation copies. Only the first ten mixed matches count as used when

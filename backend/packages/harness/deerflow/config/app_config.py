@@ -997,6 +997,13 @@ _publish_lock = threading.Lock()
 
 
 @contextmanager
+def submitting_memory_question() -> Iterator[None]:
+    """Keep the installed settings stable only while selecting a service and submitting work."""
+    with _publish_lock:
+        yield
+
+
+@contextmanager
 def watch_memory_settings(change: Callable[[MemoryConfig | None], None]) -> Iterator[None]:
     """Observe operator settings only. Callbacks must not load settings or wait for work."""
     with _publish_lock:
