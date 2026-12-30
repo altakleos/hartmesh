@@ -916,6 +916,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             yield
             await drain_runs()
     """
+    from deerflow.agents.memory import vectors
     from deerflow.agents.memory.memory_files import move_at_start
     from deerflow.persistence.engine import close_engine, get_session_factory, init_engine_from_config
     from deerflow.runtime import make_store, make_stream_bridge
@@ -1055,6 +1056,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             model_checks.register(asyncio.get_running_loop(), provider_keys_sf)
             stack.callback(model_checks.unregister)
 
+        await stack.enter_async_context(vectors.background(getattr(config, "memory", None), config.database))
         app.state.checkpointer = await stack.enter_async_context(make_checkpointer(config))
         # The peer is closed before the parent saver, including partial
         # startup failure. Its own shutdown fences and drains isolated tasks.

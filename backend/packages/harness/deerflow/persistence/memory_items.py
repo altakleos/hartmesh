@@ -53,6 +53,7 @@ from sqlalchemy import (
     case,
     cast,
     delete,
+    event,
     exists,
     false,
     func,
@@ -409,10 +410,30 @@ def hold_accounts(session: Session, ids: Iterable[str]) -> dict[str, str | None]
     return {**{id_: None for id_ in ids if id_ == DEFAULT_USER_ID and id_ not in known}, **{account.id: (account.display_name or "").strip() or account.email for account in held if account.released_at is None}}
 
 
+_WAKES: set[Callable[[], None]] = set()
+
+
+@contextmanager
+def on_save(wake: Callable[[], None]) -> Iterator[None]:
+    """Wake background work after a commit here. The signal carries no data."""
+    _WAKES.add(wake)
+    try:
+        yield
+    finally:
+        _WAKES.discard(wake)
+
+
+def _saved(_session: Session) -> None:
+    for wake in tuple(_WAKES):
+        wake()
+
+
 def _changed(session: Session, row: MemoryClearingRow | AgentMemoryRow, at: datetime) -> None:
     row.revision += 1
     row.changed_at = at
     session.flush()
+    if _WAKES and not event.contains(session, "after_commit", _saved):
+        event.listen(session, "after_commit", _saved)
 
 
 # --- reading -------------------------------------------------------------------------------

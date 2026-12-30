@@ -11,11 +11,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 from alembic import command
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 from test_migration_0059_synths import EARLIER, Seed, operator_lines
 from test_migration_0059_synths import template as template
 
 from deerflow.persistence import memory_items
+from deerflow.persistence.agent_instances.model import AgentMemoryRow
+from deerflow.persistence.bootstrap import _get_head_revision
 
 PREVIOUS = "0104_memory_items"
 REVISION = "0105_synth_memories_in_rows"
@@ -261,7 +263,7 @@ asyncio.run(bootstrap_schema(create_async_engine(sys.argv[1]), backend=sys.argv[
     finally:
         for start in starts:
             start.kill()
-    assert before.version() == [(REVISION,)]
+    assert before.version() == [(_get_head_revision(),)]
     assert read(before, "helper")["facts"] == FACTS and len(before.rows(ITEMS)) == 4
 
 
@@ -310,7 +312,10 @@ def test_going_back_waits_for_a_fact_that_is_being_stored_and_is_refused(before)
 
     def store(connection):
         with Session(connection) as session:
-            held = memory_items.lock(session, memory_items.of_bot("helper"))
+            # Take the same locks as a synth writer, reading only columns present at 0105.
+            memory_items._hold_writer(session)
+            row = session.scalars(sa.select(AgentMemoryRow).where(AgentMemoryRow.instance_id == "helper").options(load_only(AgentMemoryRow.revision, AgentMemoryRow.changed_at)).with_for_update()).one()
+            held = memory_items.Held(memory_items.of_bot("helper"), row)
             memory_items.apply_changes(session, held, {"upserts": [{"id": "late", "content": "Saved at the last moment"}]}, scope={"instanceId": "helper"}, expected_revision=9)
             storing.set()
             assert go_on.wait(20)

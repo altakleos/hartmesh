@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -17,7 +18,7 @@ from test_people_memory_in_rows import template as template
 from test_people_memory_in_rows import texts
 
 from app.gateway import deps
-from deerflow.agents.memory import memory_files
+from deerflow.agents.memory import memory_files, vectors
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import engine
 
@@ -71,3 +72,39 @@ async def test_gateway_moves_after_the_schema_is_ready_and_before_serving(kind, 
 def test_gateway_leaves_files_for_other_storage_and_search(monkeypatch, backend, options):
     monkeypatch.setattr(memory_files, "move", lambda *_: pytest.fail("unexpected move"))
     memory_files.move_at_start(MemoryConfig(backend_config=options), SimpleNamespace(backend=backend))
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_owns_the_vector_worker_even_if_later_startup_fails(monkeypatch):
+    database = SimpleNamespace(backend="sqlite", checkpoint_channel_mode="full", checkpoint_delta=SimpleNamespace(snapshot_frequency=10))
+    settings = SimpleNamespace(memory=MemoryConfig(), database=database, run_events=SimpleNamespace(backend="memory"))
+    order = []
+
+    class StopHere(Exception):
+        pass
+
+    @asynccontextmanager
+    async def background(memory, storage):
+        assert memory is settings.memory and storage is database
+        order.append("start")
+        try:
+            yield
+        finally:
+            order.append("stop")
+
+    monkeypatch.setattr("deerflow.runtime.make_stream_bridge", lambda _: _fake_context(None))
+    monkeypatch.setattr(engine, "init_engine_from_config", AsyncMock(side_effect=lambda _: order.append("schema")))
+    monkeypatch.setattr(engine, "close_engine", AsyncMock(side_effect=lambda: order.append("close")))
+    monkeypatch.setattr(engine, "get_session_factory", lambda: None)
+    monkeypatch.setattr(memory_files, "move_at_start", lambda *_: order.append("move"))
+    monkeypatch.setattr(deps, "_pin_provider_accounts_to_their_issuer", AsyncMock())
+    monkeypatch.setattr(vectors, "background", background)
+
+    def fail_later(_config):
+        raise StopHere
+
+    monkeypatch.setattr("deerflow.runtime.checkpointer.async_provider.make_checkpointer", fail_later)
+    with pytest.raises(StopHere):
+        async with deps.langgraph_runtime(FastAPI(), settings):
+            pytest.fail("A request was admitted")
+    assert order == ["schema", "move", "start", "stop", "close"]

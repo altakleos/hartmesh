@@ -411,6 +411,13 @@ DeerMem's optional `backend_config.embedding` describes a service. In
 with `questions` or `items`, then use `await call.wait()` on the loop or
 `call.result()` on a thread. The deadline includes other work done meanwhile.
 Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.
+Only the Gateway starts `vectors.background`, after schema setup, for enabled
+DeerMem in the database. A save signals it after commit. No transaction spans
+a service call. On PostgreSQL the session holding the advisory lock writes
+the results. After a disconnect a new session must win the lock again.
+The Gateway observes operator memory settings through `watch_memory_settings`.
+Stop sending to the old destination before publishing a change. Join and
+replace the worker outside the configuration lock.
 
 `MemoryManager.search_memories` takes names, never a person and an agent apart: a missing
 agent name is the main chat's bucket, not all of a person's. Contract: `backends/README.md`
