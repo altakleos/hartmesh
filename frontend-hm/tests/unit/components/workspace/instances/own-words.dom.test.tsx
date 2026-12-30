@@ -140,10 +140,16 @@ const field = (name: string) =>
 const box = () => field(own.question);
 const button = (name: string | RegExp) =>
   screen.getByRole<HTMLButtonElement>("button", { name });
+// A result can return focus on the frame after its description appears.
+const afterPaint = () =>
+  new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
 const press = async (name: string | RegExp) => {
   await act(async () => {
     fireEvent.click(button(name));
   });
+  await afterPaint();
 };
 const type = (target: HTMLElement, value: string) =>
   fireEvent.change(target, { target: { value } });
@@ -159,14 +165,17 @@ const answers = (...all: OwnWordsAnswer[]) =>
   );
 /** An answer that comes when it is told to, whatever has become of the request. */
 function later() {
-  let give!: (answer: OwnWordsAnswer) => Promise<void>;
+  let give!: (answer: OwnWordsAnswer | Error) => Promise<void>;
   rs.mocked(synths.writeInstructions).mockImplementationOnce(
     () =>
-      new Promise((resolve) => {
-        give = (answer) => act(async () => resolve(answer));
+      new Promise((resolve, reject) => {
+        give = (answer) =>
+          act(async () =>
+            answer instanceof Error ? reject(answer) : resolve(answer),
+          );
       }),
   );
-  return (answer: OwnWordsAnswer) => give(answer);
+  return (answer: OwnWordsAnswer | Error) => give(answer);
 }
 const fails = (reason?: string, status = 503) =>
   rs
@@ -645,3 +654,94 @@ test("says it in Chinese", async () => {
   expect(described()).toContain("是哪一种种子？");
   expect(button(zh.asTheyAre)).toBeDefined();
 });
+
+test("the wait has one name even when its text wraps", async () => {
+  later();
+  await show();
+  await say(WORDS);
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: own.writing }),
+  );
+});
+
+test("the answer is described before focus returns from the wait", async () => {
+  const give = later();
+  await show();
+  await say(WORDS);
+  await give({ kind: "question", text: "Which plots?" });
+  expect(screen.getByText("Which plots?")).toBeDefined();
+  expect(document.activeElement).not.toBe(box());
+  await waitFor(() => expect(document.activeElement).toBe(box()));
+  expect(described()).toContain("Which plots?");
+});
+
+test("a person who moved to a different control keeps focus", async () => {
+  const give = later();
+  await show();
+  await say(WORDS);
+  await give({ kind: "question", text: "Which plots?" });
+  const other = button(own.asTheyAre);
+  other.focus();
+  await afterPaint();
+  expect(document.activeElement).toBe(other);
+});
+
+test("the wait takes focus after the retry button gives it up", async () => {
+  fails("not-written");
+  later();
+  await show();
+  await say(WORDS);
+  const retry = button(own.again);
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  const waiting = screen.getByText(own.writing);
+  expect(document.activeElement).not.toBe(waiting);
+  await afterPaint();
+  expect(document.activeElement).toBe(waiting);
+});
+
+for (const response of ["question", "cannot", "failure"] as const) {
+  test(`Back keeps focus when the response arrives (${response})`, async () => {
+    const give = later();
+    await show();
+    await say(WORDS);
+    const back = screen.getByRole("link", { name: enUS.synths.list.title });
+    back.focus();
+    expect(document.activeElement).toBe(back);
+    await give(
+      response === "failure"
+        ? new Error("unavailable")
+        : { kind: response, text: "Answer" },
+    );
+    await afterPaint();
+    expect(document.activeElement).toBe(back);
+  });
+}
+
+for (const retry of [false, true]) {
+  test(`the wait takes focus before removing ${retry ? own.again : own.goOn}`, async () => {
+    if (retry) fails("not-written");
+    later();
+    await show();
+    if (retry) await say(WORDS);
+    else type(box(), WORDS);
+    const opener = button(retry ? own.again : own.goOn);
+    opener.focus();
+    fireEvent.click(opener);
+    expect(opener.disabled).toBe(true);
+    // Browsers can blur a disabled button on the next frame. Happy DOM
+    // only moves focus if the button is enabled when blur() runs.
+    opener.disabled = false;
+    opener.blur();
+    opener.disabled = true;
+    expect(document.activeElement).toBe(document.body);
+    const waiting = screen.getByText(own.writing);
+    await afterPaint();
+    expect(document.activeElement).toBe(waiting);
+    expect(opener.isConnected).toBe(true);
+    expect(opener.disabled).toBe(true);
+    await act(afterPaint);
+    expect(opener.isConnected).toBe(false);
+    expect(document.activeElement).toBe(waiting);
+  });
+}
