@@ -40,6 +40,51 @@ def test_main_print_outputs_final_ai_answer(monkeypatch, capsys):
     assert capsys.readouterr().out == "hi\n"
 
 
+@pytest.mark.parametrize("mode", ["--print", "--json", "--tui"])
+@pytest.mark.parametrize("outcome", ["saved", "timeout", "failure"])
+def test_terminal_finishes_memory_before_exit(monkeypatch, capsys, mode, outcome):
+    from deerflow.agents.memory import manager
+
+    events = []
+
+    def flush(timeout):
+        events.append(("flush", timeout))
+        if outcome == "failure":
+            raise RuntimeError("private message")
+        return outcome == "saved"
+
+    monkeypatch.setattr(manager, "_memory_manager", SimpleNamespace(shutdown_flush=flush))
+    monkeypatch.setattr(manager, "get_memory_config", lambda: SimpleNamespace(shutdown_flush_timeout_seconds=3.5))
+    if mode == "--tui":
+        from deerflow.tui import app, session
+
+        monkeypatch.setattr(session, "open_session", lambda: SimpleNamespace(close=lambda: events.append("closed")))
+        monkeypatch.setattr(app, "DeerFlowTUI", lambda *_: SimpleNamespace(run=lambda: events.append("ran"), return_code=0))
+        assert app.run_tui(cli.LaunchPlan(mode="tui")) == 0
+        assert events == ["ran", ("flush", 3.5), "closed"]
+    else:
+        monkeypatch.setattr(cli, "_make_session", _FakeSession)
+        assert cli.main([mode, "hello"]) == 0
+        assert events == [("flush", 3.5)]
+    output = capsys.readouterr()
+    assert output.err == ("" if outcome == "saved" else "Warning: Some memory updates may not have been saved.\n")
+    assert "private message" not in output.out
+    if mode == "--print":
+        assert output.out == "hi\n"
+    if mode == "--json":
+        assert [json.loads(line)["type"] for line in output.out.splitlines()] == ["messages-tuple", "end"]
+
+
+def test_exit_does_not_start_memory(monkeypatch, capsys):
+    from deerflow.agents.memory import manager
+
+    monkeypatch.setattr(manager, "_memory_manager", None)
+    monkeypatch.setattr(manager, "get_memory_config", lambda: pytest.fail("read settings"))
+    monkeypatch.setattr(cli, "_make_session", _FakeSession)
+    assert cli.main(["--print", "hello"]) == 0
+    assert not capsys.readouterr().err
+
+
 @pytest.mark.no_auto_user  # a local terminal session refuses a signed-in context
 @pytest.mark.parametrize("mode", ["--print", "--json", "--cli"])
 def test_piped_message_preserves_indentation_and_trims_trailing_whitespace(monkeypatch, tmp_path, mode):

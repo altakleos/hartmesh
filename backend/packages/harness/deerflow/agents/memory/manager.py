@@ -1753,6 +1753,12 @@ def forget_waiting_updates(thread_id: str) -> bool:
     return manager is None or manager.forget_thread(thread_id)
 
 
+def finish_pending_memory() -> bool:
+    """Drain this process's existing backend on terminal exit, without starting a new one."""
+    manager = _memory_manager
+    return manager is None or manager.shutdown_flush(get_memory_config().shutdown_flush_timeout_seconds)
+
+
 def built_manager_class() -> type[MemoryManager] | None:
     """The class of the installation's backend, ``None`` until it is built. Builds and reads nothing, so it can be asked on the event loop."""
     return None if _memory_manager is None else type(_memory_manager)

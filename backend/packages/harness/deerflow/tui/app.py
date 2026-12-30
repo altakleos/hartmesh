@@ -1004,6 +1004,7 @@ class DeerFlowTUI(App):
 
 def run_tui(plan) -> int:
     """Construct the embedded session and run the app. Returns a process exit code."""
+    from .cli import finish_memory
     from .session import open_session
 
     try:
@@ -1018,6 +1019,7 @@ def run_tui(plan) -> int:
         app.run()
         return app.return_code or 0
     finally:
-        # Stop the background DB loop + dispose the engine so repeated run_tui
-        # calls in one process don't leak loops / connection pools.
-        session.close()
+        try:
+            finish_memory()
+        finally:
+            session.close()

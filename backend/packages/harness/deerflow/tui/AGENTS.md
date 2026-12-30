@@ -34,6 +34,10 @@ namespace in the actual saver and check its identity across deletion and reuse.
 
 Periodic spinner and transcript callbacks check `App.is_running` before accessing mounted widgets.
 
+On exit, `cli.finish_memory` drains the existing memory backend before the
+interactive session closes or the headless command returns. Keep warnings on
+stderr and preserve the run's exit status.
+
 Thread switching must reject active runs both before resolving/opening a picker
 and when applying the picker callback, which may outlive the idle state in which
 it opened. Keep the current thread and transcript unchanged when rejecting a
