@@ -728,8 +728,13 @@ for (const retry of [false, true]) {
     const opener = button(retry ? own.again : own.goOn);
     opener.focus();
     fireEvent.click(opener);
-    // A browser can blur the disabled button on the following frame.
+    expect(opener.disabled).toBe(true);
+    // Browsers can blur a disabled button on the next frame. Happy DOM
+    // only moves focus if the button is enabled when blur() runs.
+    opener.disabled = false;
     opener.blur();
+    opener.disabled = true;
+    expect(document.activeElement).toBe(document.body);
     const waiting = screen.getByText(own.writing);
     await afterPaint();
     expect(document.activeElement).toBe(waiting);
