@@ -48,6 +48,7 @@ export function TaskRow({
   icon: Icon,
   tone,
   status,
+  reserveStatus,
   beneath,
   selected = false,
   className,
@@ -58,6 +59,7 @@ export function TaskRow({
   icon: LucideIcon;
   tone: RowTone;
   status: ReactNode;
+  reserveStatus?: string;
   beneath?: string;
   selected?: boolean;
 } & Omit<ComponentProps<"button">, "title">) {
@@ -90,6 +92,13 @@ export function TaskRow({
           <span data-line className="text-muted-foreground block text-sm">
             {line}
           </span>
+        )}
+        {!status && reserveStatus && (
+          <span
+            aria-hidden
+            className="invisible block text-sm font-semibold before:content-[attr(data-label)]"
+            data-label={reserveStatus}
+          />
         )}
         {status && (
           <span
@@ -281,13 +290,13 @@ export function SynthTaskRow({
               <Strong>{texts.newResult}</Strong>
               {next && ` · ${next}`}
             </>
-          ) : (
+          ) : next ? (
             <span className="grid">
               {/* Reserve the wrapped height of the unread state during refresh. */}
               <span
                 aria-hidden
                 className="invisible col-start-1 row-start-1 after:content-[attr(data-time)]"
-                data-time={next ? ` · ${next}` : ""}
+                data-time={` · ${next}`}
               >
                 <span
                   className="font-semibold before:content-[attr(data-label)]"
@@ -296,7 +305,7 @@ export function SynthTaskRow({
               </span>
               <span className="col-start-1 row-start-1">{next}</span>
             </span>
-          ),
+          ) : null,
         ];
     }
   })();
@@ -323,6 +332,7 @@ export function SynthTaskRow({
       icon={icon}
       tone={tone}
       status={status}
+      reserveStatus={standing.kind === "next" ? texts.newResult : undefined}
       beneath={beneath}
       onClick={(event) => open(event.currentTarget)}
       {...row}
