@@ -27,7 +27,7 @@ from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from . import mixed
-from .message_processing import _said_by_a_person, extract_message_text
+from .message_processing import _said_by_a_person, extract_message_text, what_teaches
 from .prompt import format_conversation_for_update
 from .relevance import nearest_items
 from .updater import (
@@ -258,7 +258,7 @@ def _by_meaning(items: Sequence[StoredItem], messages: Sequence[Any], config: An
 
     from .nearness import nearest
 
-    lines = (format_conversation_for_update([message], label_senders=label_senders) for message in messages)
+    lines = (format_conversation_for_update([message], label_senders=label_senders) for message in what_teaches(list(messages)))
     vectors = [(i, item.vector) for i, item in enumerate(items)]
     scores: dict[int, float] = {}
     deadline = None
@@ -303,13 +303,15 @@ def choose(items: Sequence[StoredItem], messages: Sequence[Any], config: Any, *,
 
             order = four_and_one(meaning, (item.key for item in nearest), SHOWN_AT_MOST)
             by_key = {item.key: item for item in items}
-            # Keep unranked items when everything fits. Otherwise reserve the
-            # review slots, leaving the relative order of the other hits intact.
-            if len(items) <= SHOWN_AT_MOST:
-                keys = dict.fromkeys((*order, *by_key))
-            else:
-                keys = dict.fromkeys((*review, *order))
-            items = [by_key[key] for key in list(keys)[:SHOWN_AT_MOST]]
+            # Leave ranked reviews in place. Reserve room at the end for
+            # reviews with no match, or for every item when they all fit.
+            extra = by_key if len(items) <= SHOWN_AT_MOST else review
+            wanted = set(extra)
+            for key in order:
+                if len(wanted) == SHOWN_AT_MOST:
+                    break
+                wanted.add(key)
+            items = [by_key[key] for key in dict.fromkeys((*order, *extra)) if key in wanted]
         else:
             wanted = set(review)
             for near in nearest:
