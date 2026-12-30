@@ -300,12 +300,15 @@ class ItemStorage(MemoryStorage):
             items.append(Item(memory, known_by, text, category, confidence, from_text(used_at), bool(by_hand), from_text(made_at).date(), None, words if cut_by == by else stored_words(text), by, avoid))
         old = {key(row) if key else (name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
         others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {name})) if key else ()
-        return Stored(name, tuple(items), cleared, old, others)
+        vectors = {item.key: bytes.fromhex(row.packed) if row.packed is not None else None for item, row in zip(items, rows, strict=True)} if any(row.packed is not None for row in rows) else {}
+        return Stored(name, tuple(items), cleared, old, others, vectors=vectors)
 
-    def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None) -> Sequence[Any]:
+    def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None, model: str | None = None) -> Sequence[Any]:
         """All items that have not run out, as ``relevance.rank_items`` takes them. ``found`` makes items of the few that are wanted."""
         row = MemoryItemRow
         also = (row.n.label("key"), row.words, row.cutter, row.expires_at, row.instance_id, row.user_id, row.agent_name)
+        if model:
+            also += (memory_items.vector_for(model),)
         rows = self._rows_to_rank(agent_name, user_id, also)
         now = datetime.now(UTC)
         rows = [row for row in rows if not (row.expires_at and row.expires_at <= now)]

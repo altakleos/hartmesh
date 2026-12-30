@@ -1,0 +1,202 @@
+"""Read word matches and vector matches under the same memory permissions."""
+
+from types import SimpleNamespace
+
+import pytest
+import sqlalchemy as sa
+from test_agent_instances import instances as instances
+from test_memory_item_rows import statements
+from test_memory_search_in_rows import MAIN, fact, ids, keep
+from test_people_memory_in_rows import ANN, BEN
+from test_people_memory_in_rows import db as db
+from test_people_memory_in_rows import process as process
+from test_people_memory_in_rows import template as template
+from test_person_memory_in_a_run import CLAY, WITHOUT_VAT, both_know_something
+from test_person_memory_names import DEFAULT
+from test_person_memory_with_synth import _joined
+from test_person_memory_with_synth import pottery as pottery
+from test_synth_search_with_person import asking, search
+
+from deerflow.agents.memory import manager
+from deerflow.agents.memory.backends.deermem.deermem.config import EmbeddingConfig
+from deerflow.agents.memory.backends.deermem.deermem.core import embedding
+from deerflow.agents.memory.backends.deermem.deermem.core.nearness import pack
+from deerflow.agents.memory.manager import OTHERS, OWN, MemoryReader, PersonMemoryName, Readable
+from deerflow.persistence.agent_instances.model import AgentMemoryRow
+from deerflow.persistence.memory_clearings import MemoryClearingRow
+from deerflow.persistence.memory_items import MemoryItemRow as Item
+from deerflow.persistence.memory_items import MemoryItemVectorRow as Vector
+
+SERVICE = dict(url="http://model.invalid", model="copper", dimensions=2)
+MODEL = EmbeddingConfig(**SERVICE).model_id
+OTHER = PersonMemoryName(ANN, "rides")
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    calls = []
+
+    def start(self, texts, within=1):
+        calls.append((texts, within))
+        return SimpleNamespace(result=lambda: [[1, 0]])
+
+    monkeypatch.setattr(embedding.Client, "questions", start)
+    return calls
+
+
+def fill(db, memory):
+    keep(memory, MAIN, [fact(str(i), f"Ticket {i}") for i in range(9)] + [fact("w", "wheel bearing", category="goal")])
+    keep(memory, OTHER, [fact("0", "Orange paint")])
+    keep(memory, PersonMemoryName(BEN), [fact("z", "Turbo")])
+    with db.sf.begin() as s:
+        s.execute(sa.update(MemoryClearingRow).values(vectors_of=MODEL))
+        for row in s.scalars(sa.select(Item)):
+            if row.id != "w":
+                angle = (int(row.id) + 2 if not row.agent_name else 1) if row.user_id == ANN else 0
+                s.add(Vector(n=row.n, model=MODEL, vector=pack([10, angle])))
+
+
+def test_one_question_per_search_across_memories_and_categories(db, process, asked):
+    m = process(embedding=SERVICE)
+    fill(db, m)
+    for find in (m.look_up, m.search):
+        result = find("wheel", 6, user_id=ANN)
+        assert ids(result) == ["0", "1", "2", "3", "w", "4"]
+        assert all("vector" not in str(hit) for hit in result)
+    assert ids(m.search("wheel", category="goal", user_id=ANN)) == ["w"]
+    hits = m.search_memories("wheel", [MAIN, OTHER], 6)
+    assert [(hit["memory"], hit["id"]) for hit in hits] == [(OTHER, "0"), (MAIN, "0"), (MAIN, "1"), (MAIN, "2"), (MAIN, "w"), (MAIN, "3")]
+    reader = m.read_by(MemoryReader(reads=(Readable(OWN, MAIN), Readable(OTHERS, None))))
+    with statements(reader._storage._people.pool.engine) as sql:
+        assert [h["content"] for h in reader.look_up("wheel", 2, user_id=ANN)] == ["Orange paint", "Ticket 0"]
+    assert len([q for q, _ in sql if q.startswith("SELECT")]) == 1
+    assert asked == [(["wheel"], 1)] * 5
+
+
+def test_one_unfinished_memory_or_bad_vector_restores_the_word_order(db, process, asked):
+    m = process(embedding=SERVICE)
+    fill(db, m)
+    with db.sf.begin() as s:
+        s.execute(sa.update(MemoryClearingRow).where(MemoryClearingRow.agent_name == "rides").values(vectors_of="old"))
+        s.execute(sa.update(Vector).where(Vector.n.in_(sa.select(Item.n).where(Item.text == "Ticket 0"))).values(model="old"))
+    assert ids(m.search_memories("wheel", [OTHER, MAIN])) == ["w"]
+    assert ids(m.look_up("wheel", 1, user_id=ANN)) == ["1"]
+    with db.sf.begin() as s:
+        s.execute(sa.update(Vector).values(vector=b"x"))
+    assert ids(m.look_up("wheel", user_id=ANN)) == ["w"]
+    assert ids(process().search("wheel", user_id=ANN)) == ["w"]
+    assert len(asked) == 3
+
+
+@pytest.mark.parametrize("weighted", [True, False])
+def test_only_the_first_ten_given_count_as_used(db, process, asked, weighted):
+    m = process(embedding=SERVICE, token_counting="char", retrieval_relevance_enabled=weighted, max_injection_tokens=3000)
+    keep(m, MAIN, [fact(str(i), f"Box {i}") for i in range(40)])
+    with db.sf.begin() as s:
+        s.execute(sa.update(MemoryClearingRow).values(vectors_of=MODEL))
+        for row in s.scalars(sa.select(Item)):
+            s.add(Vector(n=row.n, model=MODEL, vector=pack([40, int(row.id)])))
+    _, note = m.context_with_note(ANN, query="oranges")
+    # With equal confidence and no matching words the weighted order breaks
+    # ties by ID, so positions five and ten take "10" and "11".
+    expected = [*range(8), 10, 11] if weighted else range(10)
+    assert {key for _, key, _, used in note["items"] if used} == set(map(str, expected))
+    assert len(note["items"]) > 30 and "vector" not in str(note)
+    assert asked == [(["oranges"], 1)]
+
+
+@pytest.mark.asyncio
+async def test_private_hit_requires_the_person_to_still_be_alone(pottery, asked, monkeypatch):
+    await both_know_something(pottery, DEFAULT)
+    monkeypatch.setattr(manager._memory_manager._config, "embedding", EmbeddingConfig(**SERVICE))
+    async with pottery.sf.begin() as s:
+        for table in (MemoryClearingRow, AgentMemoryRow):
+            await s.execute(sa.update(table).values(vectors_of=MODEL))
+        for row in await s.scalars(sa.select(Item)):
+            s.add(Vector(n=row.n, model=MODEL, vector=pack([1, 0] if row.user_id else [0, 1])))
+    runtime = asking(pottery, await pottery.run())
+    hits = (await search(runtime, "oranges"))["results"]
+    assert WITHOUT_VAT in hits[0]["text"] and CLAY in hits[1]["text"]
+    await _joined(pottery, runtime.context["thread_id"])
+    [hit] = (await search(runtime, "oranges"))["results"]
+    assert CLAY in hit["text"]
+
+
+@pytest.mark.parametrize("tool", [True, False])
+def test_the_prompt_follows_settings_even_before_the_service_answers(tool, monkeypatch):
+    from deerflow.agents.lead_agent import prompt
+    from deerflow.agents.memory import database_storage
+    from deerflow.config.memory_config import MemoryConfig
+
+    monkeypatch.setattr(database_storage, "storage_hook", lambda config: {"make_storage": object()})
+    config = MemoryConfig(enabled=True, mode="tool" if tool else "middleware")
+
+    def read():
+        return prompt._build_memory_tool_section(app_config=SimpleNamespace(memory=config)) if tool else prompt._lookup_guidance(config)
+
+    assert "meaning" not in read()
+    config.backend_config["embedding"] = SERVICE
+    text = read()
+    assert "meaning" in text and "short sentence" in text and "name or number" in text
+    assert "other words" in text and "unrelated" in text and "every" in text
+    assert "goes by words" not in text
+
+
+def test_given_only_a_small_budget_the_nearest_answer_beats_recent_items(process, db, asked):
+    m = process(embedding=SERVICE, token_counting="char", max_injection_tokens=100)
+    keep(m, MAIN, [fact(str(i), f"Box {i} holds green ribbon") for i in range(3000)])
+    with db.sf.begin() as s:
+        s.execute(sa.update(MemoryClearingRow).values(vectors_of=MODEL))
+        for row in s.scalars(sa.select(Item)):
+            s.add(Vector(n=row.n, model=MODEL, vector=pack([1, 0] if row.id == "2777" else [0, 1])))
+    text, note = m.context_with_note(ANN, query="oranges")
+    assert "Box 2777" in text and note["items"][0][1] == "2777"
+
+
+def test_question_runs_during_word_search_and_a_timeout_uses_only_words(db, process, monkeypatch):
+    from deerflow.agents.memory.backends.deermem import deer_mem
+
+    m = process(embedding=SERVICE)
+    fill(db, m)
+    events = []
+    original = deer_mem.rank_items
+
+    def rank(*args, **kw):
+        events.append("words")
+        return original(*args, **kw)
+
+    def ask(self, texts, within):
+        assert within == 1
+        events.append("sent")
+
+        def result():
+            assert m._storage._people.pool.engine.pool.checkedout() == 0
+            events.append("expired")
+            return None
+
+        return SimpleNamespace(result=result)
+
+    monkeypatch.setattr(deer_mem, "rank_items", rank)
+    monkeypatch.setattr(embedding.Client, "questions", ask)
+    assert ids(m.look_up("wheel", user_id=ANN)) == ["w"]
+    assert events == ["sent", "words", "expired"]
+
+
+def test_two_vector_reads_leave_the_next_reader_free_to_search_by_words(process, db, asked, monkeypatch):
+    m = process(embedding=SERVICE)
+    fill(db, m)
+    depth = 0
+    original = m._storage.to_rank
+    nested = []
+
+    def read(**options):
+        nonlocal depth
+        depth += 1
+        if depth <= 2:
+            nested.append(ids(m.look_up("wheel", 1, user_id=ANN)))
+        return original(**options)
+
+    monkeypatch.setattr(m._storage, "to_rank", read)
+    assert ids(m.look_up("wheel", 1, user_id=ANN)) == ["0"]
+    assert nested == [["w"], ["0"]]
+    assert len(asked) == 2

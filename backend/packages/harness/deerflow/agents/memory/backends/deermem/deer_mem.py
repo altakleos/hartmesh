@@ -27,6 +27,7 @@ import logging
 import threading
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any, ClassVar, Literal, NamedTuple
@@ -36,7 +37,8 @@ from pydantic import ConfigDict, PrivateAttr
 from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
-from .deermem.core.choose import Note, Room, choose, note_of, own_and_persons, own_first, rank_by_words, readable, search_items, with_merged
+from .deermem.core import mixed
+from .deermem.core.choose import Note, Room, _question, choose, note_of, own_and_persons, own_first, rank_by_words, readable, search_items, with_merged, word_order
 from .deermem.core.eviction import EVICTION_POLICY_HYBRID_V1
 from .deermem.core.llm import build_llm
 from .deermem.core.message_processing import (
@@ -90,6 +92,10 @@ class _Fact(NamedTuple):
     row: Any
     #: Makes facts of rows; the one fact itself where the memory came as a document.
     found: Callable[[Sequence[Any]], list[dict[str, Any]]]
+
+    @property
+    def vector(self):
+        return self.row.vector
 
 
 def _call_backend(operation):
@@ -478,7 +484,11 @@ class DeerMem(MemoryManager):
         if self.mode == "tool" and self._synth:
             return "", Note(()).to_json()
         old, now = Note.from_json(note), datetime.now(UTC)
-        stored = _call_backend(lambda: self._storage.to_choose(agent_name=_resolve_agent_name(agent_name), user_id=user_id, earlier=old is not None, **storage))
+        config = self._config.embedding
+        with mixed.reading(config, _question(query or "")) as call:
+            if call:
+                storage["model"] = config.model_id
+            stored = _call_backend(lambda: self._storage.to_choose(agent_name=_resolve_agent_name(agent_name), user_id=user_id, earlier=old is not None, **storage))
         with stored.turn():
             if old is not None:
                 old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
@@ -489,7 +499,13 @@ class DeerMem(MemoryManager):
                 shares = own_and_persons(stored.memory, persons, (writers or {}).get(user_id or ""), self._config.max_injection_tokens)
             present = readable(stored.items, shares=shares, now=now)
             fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
-            choice = choose(stored.by_use or present, fitting, shares=shares, room=self._room(query), now=now, writers=writers, old=old)
+            room = self._room(query)
+        if call and stored.vectors:
+            matches = mixed.order(call, ((item.key, stored.vectors.get(item.key)) for item in present), word_order(present, fitting, room), 30)
+            if matches is not None:
+                room = replace(room, matches=tuple(matches))
+        with stored.turn():
+            choice = choose(stored.by_use or present, fitting, shares=shares, room=room, now=now, writers=writers, old=old)
         used = [item for item in choice.items if item.key in choice.used]
         self.note_given({item.id: item.used_at for item in used if item.memory != persons}, agent_name=agent_name, user_id=user_id)
         if theirs := {item.id: item.used_at for item in used if item.memory == persons}:
@@ -534,7 +550,7 @@ class DeerMem(MemoryManager):
         strategy ranks every fact in scope (adapter-free, deterministic) and
         may return related facts without a literal substring match.
 
-        A memory in the database is always ranked by the words stored with its facts.
+        In the database a configured embedding service can supplement the stored words.
         """
         return self._find(query, top_k, user_id=user_id, agent_name=agent_name, category=category, only_matching=False)
 
@@ -581,7 +597,11 @@ class DeerMem(MemoryManager):
         return results
 
     def _search_rows(self, query: str, *, top_k: int, user_id: str | None, agent_name: str, category: str | None, only_matching: bool) -> list[dict[str, Any]]:
-        rows = [row for row in self._storage.to_rank(agent_name=agent_name, user_id=user_id) if category is None or row.category == category]
+        config = self._config.embedding
+        with mixed.reading(config, query) as call:
+            options = {"model": config.model_id} if call else {}
+            rows = [row for row in self._storage.to_rank(agent_name=agent_name, user_id=user_id, **options) if category is None or row.category == category]
+        candidates = rows
         if self._config.retrieval_relevance_enabled:
             if only_matching:
                 rows = [row for _, row in rank_items([rows], query)]
@@ -592,7 +612,7 @@ class DeerMem(MemoryManager):
                 # Signs that are in no word, such as an accent by itself.
                 literally = query.strip().lower()
                 chosen = sorted((row for row in rows if literally in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:top_k]
-        return self._storage.found(chosen)
+        return self._storage.found(mixed.ranked(call, candidates, chosen, top_k))
 
     def search_memories(
         self,
@@ -616,23 +636,34 @@ class DeerMem(MemoryManager):
         named: dict[tuple[Any, ...], MemoryName] = {}
         for name in memories:
             named.setdefault(_memory_key(name), name)
-        parts = (self._facts_to_rank(key, named[key], category, instance_readers) for key in sorted(named))
-        best = [fact for _, fact in rank_items(parts, query, limit=top_k)]
-        # A question without a word reads nothing, but a memory that cannot be read must still be told.
-        deque(map(list, parts), maxlen=0)
+        config = self._config.embedding
+        if config and (not named or any(isinstance(name, PersonMemoryName) and not self._storage.keeps_items_of(name.user_id) for name in named.values())):
+            config = None
+        with mixed.reading(config, query) as call:
+            options = {"model": config.model_id} if call else {}
+            parts = (self._facts_to_rank(key, named[key], category, instance_readers, **options) for key in sorted(named))
+            if call:
+                rows = [fact for part in parts for fact in part]
+            else:
+                best = [fact for _, fact in rank_items(parts, query, limit=top_k)]
+                # A question without a word reads nothing, but a memory that cannot be read must still be told.
+                deque(map(list, parts), maxlen=0)
+        if call:
+            chosen = [fact for _, fact in rank_items([rows], query, limit=top_k)]
+            best = mixed.ranked(call, rows, chosen, top_k)
         return [{**fact.found([fact.row])[0], "memory": fact.memory} for fact in best]
 
-    def _facts_to_rank(self, key: tuple[Any, ...], name: MemoryName, category: str | None, readers: Mapping[str, Any] | None) -> Iterator[_Fact]:
+    def _facts_to_rank(self, key: tuple[Any, ...], name: MemoryName, category: str | None, readers: Mapping[str, Any] | None, **options) -> Iterator[_Fact]:
         """The facts of one memory, which is read when the first of them is asked for."""
         if isinstance(name, InstanceMemoryName):
             reader = readers[name.instance_id]
-            rows, found = _call_backend(reader.to_rank), reader.found
+            rows, found = _call_backend(lambda: reader.to_rank(**options)), reader.found
         elif not isinstance(name, PersonMemoryName):
             # Only in the database (``with_synth_storage.py``); the host refuses the name where there is none.
             theirs = self._storage.with_synth(name.user_id, name.instance_id)
-            rows, found = _call_backend(theirs.to_rank), theirs.found
+            rows, found = _call_backend(lambda: theirs.to_rank(**options)), theirs.found
         elif self._storage.keeps_items_of(name.user_id):
-            rows, found = _call_backend(lambda: self._storage.to_rank(agent_name=_resolve_agent_name(name.agent_name), user_id=name.user_id)), self._storage.found
+            rows, found = _call_backend(lambda: self._storage.to_rank(agent_name=_resolve_agent_name(name.agent_name), user_id=name.user_id, **options)), self._storage.found
         else:
             for fact in self.get_memory(user_id=name.user_id, agent_name=name.agent_name).get("facts", []):
                 if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category):

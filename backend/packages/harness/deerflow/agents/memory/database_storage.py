@@ -371,7 +371,7 @@ class _Starts:
             if (error := batch.result.exception()) is not None:
                 raise copy.copy(error)
             result = batch.result.result()
-        return Stored(result.memory, result.items, result.cleared, dict(result.earlier), result.others, turn=batch.turn, by_use=batch.by_use)
+        return Stored(result.memory, result.items, result.cleared, dict(result.earlier), result.others, turn=batch.turn, by_use=batch.by_use, vectors=result.vectors)
 
 
 class DatabaseMemoryStorage(ItemStorage):
@@ -832,17 +832,17 @@ class DatabaseMemoryStorage(ItemStorage):
         """The id a run knows this row's item by, as ``_named_by`` gives it."""
         return row.id if self._own is None or row.agent_name == self._own.agent_name else f"{row.id}{_IN}{row.agent_name or DEFAULT_AGENT_BUCKET}"
 
-    def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False) -> Stored:
+    def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False, model: str | None = None) -> Stored:
         """The items a run's choice is made from: of all memories it reads, by one statement."""
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
         self._people._prepare()
 
         def load(seconds: float) -> Stored:
-            cleared, found = self._people.pool.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all))), seconds=seconds)
+            cleared, found = self._people.pool.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all, model=model))), seconds=seconds)
             key = (lambda row: (row.agent_name, self._known_by(row))) if among_all else None
             return self._stored(memory.agent_name, found, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=key)
 
-        return self._starts.read((user_id, memory, self._own, self._reader.reads, self._reader.person, self._reader.changes, earlier, memory_items._AS_OF.get()), load)
+        return self._starts.read((user_id, memory, self._own, self._reader.reads, self._reader.person, self._reader.changes, earlier, model, memory_items._AS_OF.get()), load)
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
         """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.

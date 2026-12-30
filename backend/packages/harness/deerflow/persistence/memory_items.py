@@ -535,6 +535,40 @@ def _all_as_json_postgresql(element: _AllAsJson, compiler: Any, **options: Any) 
     return f"CAST(json_agg(json_build_array({compiler.process(element.clauses, **options)})) AS TEXT)"
 
 
+def vector_for(model: str, *, as_text: bool = False) -> ColumnElement:
+    """Project only the vector belonging to the admitted item, in the same snapshot.
+
+    NULL means the memory needs a full pass. A missing or refused individual
+    item contributes an empty byte string and can still match by words.
+    """
+    item, vector = MemoryItemRow, MemoryItemVectorRow
+    person, synth = MemoryClearingRow, AgentMemoryRow
+    name = case((item.instance_id != "", WITH_SYNTH + item.instance_id), else_=item.agent_name)
+    own = select(person.vectors_of).where(person.user_id == item.user_id, person.agent_name == name).correlate(item).scalar_subquery()
+    shared = select(synth.vectors_of).where(synth.instance_id == item.instance_id).correlate(item).scalar_subquery()
+    ready = case((item.user_id != "", own), else_=shared) == model
+    value = select(vector.vector).where(vector.n == item.n, vector.model == model).correlate(item).scalar_subquery()
+    packed = func.coalesce(value, b"")
+    return case((ready, _VectorText(packed) if as_text else packed)).label("vector")
+
+
+class _VectorText(FunctionElement):
+    """The choice travels as JSON. Keep an unready memory distinct from an absent item vector."""
+
+    inherit_cache = True
+    type = Text()
+
+
+@compiles(_VectorText, "sqlite")
+def _sqlite_vector_text(element, compiler, **options):
+    return f"hex({compiler.process(element.clauses, **options)})"
+
+
+@compiles(_VectorText, "postgresql")
+def _pg_vector_text(element, compiler, **options):
+    return f"encode({compiler.process(element.clauses, **options)}, 'hex')"
+
+
 class ToChoose(NamedTuple):
     """What the choice looks at of an item. The times are as the database writes them: ``clock.from_text``."""
 
@@ -553,9 +587,10 @@ class ToChoose(NamedTuple):
     # The old texts, as JSON text; only where they were asked for.
     earlier: str | None = None
     user_id: str | None = None
+    packed: str | None = None
 
 
-def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False, beside: Memory | None = None) -> Select:
+def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False, beside: Memory | None = None, model: str | None = None) -> Select:
     """The items a run's choice is made from, in one statement and one value, which ``listed`` reads.
 
     Without those that have run out. With *earlier* the old texts too. *among_all*: of all
@@ -567,6 +602,8 @@ def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False,
     if beside is not None:
         this = or_(this, where(beside))
         old = [cast(row.earlier, Text) if earlier else null(), row.user_id]
+    if model:
+        old = [cast(row.earlier, Text) if earlier else null(), row.user_id, vector_for(model, as_text=True)]
     fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), row.agent_name, *old)
     return select(_AllAsJson(*fields)).where(this)
 

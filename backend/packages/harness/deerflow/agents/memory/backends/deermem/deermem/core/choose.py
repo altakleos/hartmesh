@@ -162,6 +162,8 @@ class Room:
     #: The weight of relevance against certainty, where ``retrieval_relevance_enabled`` is on.
     relevance_weight: float | None = None
     diversity_weight: float = 0.0
+    # A global prefix across all shares. None preserves the word-only policy.
+    matches: tuple[Key, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -196,6 +198,7 @@ class Stored:
     #: Runs given the same read can take turns ranking their items.
     turn: Callable[[], AbstractContextManager] = field(default=nullcontext, compare=False, repr=False)
     by_use: ByUse | None = field(default=None, compare=False, repr=False)
+    vectors: Mapping[Key, bytes | None] = field(default_factory=dict, compare=False, repr=False)
 
 
 # --- what a copy holds -------------------------------------------------------------------------
@@ -632,8 +635,10 @@ def choose(
     names = _Names(everybody.values())
     held = {one.key: one for one in old.items} if old else {}
 
+    counted = fitting if room.matches is None else frozenset(room.matches[:10])
+
     def was_used(item: Item) -> bool:
-        return _is_guaranteed(item, room) or item.key in fitting or (item.key in held and held[item.key].used)
+        return _is_guaranteed(item, room) or item.key in counted or (item.key in held and held[item.key].used)
 
     after = {memory for share in shares if share.after for memory in share.memories}
 
@@ -694,8 +699,23 @@ def _fill_shares(copy: _Copy, shares: Sequence[Share], present: Sequence[Item], 
         copy.fill(order, copy.left, by_share=True)
 
 
+def word_order(items: Sequence[Item], fitting: Mapping[Key, float], room: Room) -> Iterable[Key]:
+    """The word candidates for a mixed choice, before the budget is divided."""
+    if room.relevance_weight is None:
+        return fitting
+    return (item.key for item in _order(sorted(items, key=_by_use), fitting, room, lambda _: True))
+
+
 def _order(pool: Sequence[Item], fitting: Mapping[Key, float], room: Room, given: Callable[[Item], bool]) -> Iterator[Item]:
     """The items of one share, the first to be given first. ``pool`` has the last used first."""
+    if room.matches is not None:
+        matches = set(room.matches)
+        here = {item.key: item for item in pool if item.key in matches}
+        yield from (here[key] for key in room.matches if key in here)
+        pool = [item for item in pool if item.key not in matches]
+        if room.relevance_weight is None:
+            yield from pool
+            return
     if room.relevance_weight is None:
         here = {item.key: item for item in pool if item.key in fitting}
         yield from (here[key] for key in fitting if key in here)

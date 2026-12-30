@@ -31,6 +31,7 @@ from deerflow.agent_instances import agent_access, person_memory
 from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
+from deerflow.agents.memory.backends.deermem.deermem.core import mixed
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, rank_items
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn
@@ -580,7 +581,7 @@ class SqlMemoryStorage(ItemStorage):
         document, items = self._read(agent_name, user_id, whole=False)
         return {**document, "facts": items}
 
-    def to_choose(self, *, agent_name=None, user_id=None, earlier=False, with_person=False):
+    def to_choose(self, *, agent_name=None, user_id=None, earlier=False, with_person=False, model=None):
         """Read both memories under the same conversation admission when the person is alone."""
         from deerflow.agents.memory import reach
 
@@ -589,14 +590,14 @@ class SqlMemoryStorage(ItemStorage):
         with_person = with_person and reach.may_have_persons(execution)
 
         async def read(session, memory):
-            return await session.scalar(memory_items.to_choose(memory, earlier=earlier))
+            return await session.scalar(memory_items.to_choose(memory, earlier=earlier, model=model))
 
         async def read_admitted(session, held):
             state = await session.run_sync(person_memory.state_in, execution) if with_person else None
             if state is None:
                 return _number(held), await read(session, held.memory), None
             beside = memory_items.of_person_with(execution.requester.subject_id, name)
-            return _number(held), await session.scalar(memory_items.to_choose(held.memory, earlier=earlier, beside=beside)), state
+            return _number(held), await session.scalar(memory_items.to_choose(held.memory, earlier=earlier, beside=beside, model=model)), state
 
         if self.scope.large and not with_person:
             number, rows = self.service.read_then_admit(self.scope, read)
@@ -612,6 +613,7 @@ class SqlMemoryStorage(ItemStorage):
     def look_up_with_person(self, query, limit):
         """One snapshot, including the person's facts only while the conversation is theirs alone."""
         execution = self.scope.execution
+        config = self._config.embedding if self._config else None
 
         async def read(session, held):
             allowed = await session.run_sync(person_memory.state_in, execution)
@@ -620,13 +622,17 @@ class SqlMemoryStorage(ItemStorage):
                 where |= memory_items.where(memory_items.of_person_with(execution.requester.subject_id, execution.instance.id))
             row = memory_items.MemoryItemRow
             statement = select(*memory_items.row_columns(), row.n.label("key"), row.words, row.cutter, row.instance_id, row.user_id, row.agent_name).where(where)
+            if call:
+                statement = statement.add_columns(memory_items.vector_for(config.model_id)).order_by(row.n)
             return await _in_parts(session, statement)
 
-        rows = self._call(write=False, in_session=read)
+        with mixed.reading(config, query) as call:
+            rows = self._call(write=False, in_session=read)
         self._want_words(rows, None, None)
         chosen = [row for _, row in rank_items([rows], query, limit=limit)]
         if not chosen and (literal := query.strip().lower()):
             chosen = sorted((row for row in rows if literal in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:limit]
+        chosen = mixed.ranked(call, rows, chosen, limit)
         results, partial_read = {}, False
         for private in (False, True):
             hits = [row for row in chosen if bool(row.user_id) == private]
