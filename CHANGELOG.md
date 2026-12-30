@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Conversations
 
 - A lookup appears as “Looked in its memory”. The lookup question and results stay out of the visible conversation and later replies don't receive the lookup again. Anything the assistant or a summary already wrote stays. Old results from an installation's own tools named `memory_search` or `memory_get` are hidden too. To turn off lookup separately, use a tool policy.
-- A synth's thinking is hidden from the conversation, including older conversations. With models that write only the closing mark of their thinking, it can be visible until the answer finishes. Your own chat still shows thinking.
+- A synth's thinking is hidden in new and existing conversations. If a model marks where its thinking ends but omits the opening marker, the text can appear briefly while the answer streams. Your own chat still shows thinking.
 
 - When a model refuses a message, the chat says “Change it, choose another model, or start a new chat.” Gemini tool calls through the OpenAI-compatible adapter keep the signature attached to the right call.
 - Cancelling a branch no longer leaves the source conversation busy. In Telegram, a finished preview no longer leaves a placeholder or a Stop button behind.
