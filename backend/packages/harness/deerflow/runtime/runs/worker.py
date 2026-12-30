@@ -43,7 +43,7 @@ from langgraph.types import Command, Overwrite, StateSnapshot
 from deerflow.agent_instances.thinking_view import LiveThinking
 from deerflow.agents.goal_state import GoalEvaluation, GoalState
 from deerflow.agents.interaction_policy import RunInteractionPolicy, resolve_run_interaction_policy
-from deerflow.agents.memory.lookups import RUN_LOOKUPS_CONTEXT_KEY, RunLookups
+from deerflow.agents.memory.lookups import LOOKUPS_KEY, RUN_LOOKUPS_CONTEXT_KEY, RunLookups
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.agents.middlewares.tool_error_handling_middleware import TOOL_REFUSAL_REASON_CONTEXT_KEY
 from deerflow.config.app_config import AppConfig
@@ -680,6 +680,10 @@ class _LargeFileToolChunkBatcher:
         identity = (namespace, message_id, discriminator)
         name_fragment = tool_chunk.get("name")
         tool_name = self.tool_names.get(identity, "")
+        # A later call can reuse the same slot, including a private lookup.
+        if tool_name in _LARGE_FILE_TOOL_NAMES and name_fragment and name_fragment != tool_name:
+            self.tool_names.pop(identity)
+            return [*self.flush(), chunk]
         if tool_name not in _LARGE_FILE_TOOL_NAMES and isinstance(name_fragment, str) and name_fragment:
             tool_name += name_fragment
             if any(candidate.startswith(tool_name) for candidate in _LARGE_FILE_TOOL_NAMES):
@@ -698,7 +702,15 @@ class _LargeFileToolChunkBatcher:
         sanitized_additional_kwargs = additional_kwargs
         if isinstance(additional_kwargs, dict) and ("function_call" in additional_kwargs or "tool_calls" in additional_kwargs):
             sanitized_additional_kwargs = {key: value for key, value in additional_kwargs.items() if key not in {"function_call", "tool_calls"}}
-        has_non_tool_payload = bool(getattr(message, "content", None) or sanitized_additional_kwargs or getattr(message, "usage_metadata", None) or getattr(message, "response_metadata", None))
+        # An empty lookup mark vouches for ordinary arguments even when replay
+        # starts after the name. Keep it on the batch without emitting a blank event.
+        tool_kwargs = {}
+        if isinstance(sanitized_additional_kwargs, dict) and LOOKUPS_KEY in sanitized_additional_kwargs:
+            if sanitized_additional_kwargs[LOOKUPS_KEY] != []:
+                return [*self.flush(), chunk]
+            tool_kwargs = {LOOKUPS_KEY: []}
+        has_visible_kwargs = sanitized_additional_kwargs and sanitized_additional_kwargs != tool_kwargs
+        has_non_tool_payload = bool(getattr(message, "content", None) or has_visible_kwargs or getattr(message, "usage_metadata", None) or getattr(message, "response_metadata", None))
         outputs: list[Any] = []
         if self.pending_identity is not None and self.pending_identity != identity:
             outputs.extend(self.flush())
@@ -715,7 +727,7 @@ class _LargeFileToolChunkBatcher:
 
         tool_only_message = model_copy(
             update={
-                "additional_kwargs": {},
+                "additional_kwargs": tool_kwargs,
                 "content": "",
                 "invalid_tool_calls": [],
                 "response_metadata": {},

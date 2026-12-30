@@ -652,6 +652,38 @@ async def test_replay_keeps_a_current_call_with_only_content_blocks():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("call_id", ["file", None])
+@pytest.mark.parametrize("lookup_id", ["lookup", None])
+async def test_replay_keeps_a_file_batch_without_its_name_but_not_a_lookup_in_its_place(call_id, lookup_id):
+    from deerflow.runtime.runs.worker import _LargeFileToolChunkBatcher
+
+    lookups = fresh()
+    batcher = _LargeFileToolChunkBatcher(batch_size=2)
+    pieces = [
+        chunk("write_file", '{"content":"', call_id),
+        chunk(None, "first ", None),
+        chunk(None, "second", None),
+        chunk(None, '"}', None),
+        chunk("memory_search", "", lookup_id),
+        chunk(None, SAID, None),
+    ]
+    frames = [frame for piece in pieces for frame in batcher.push(lookups.for_stream((piece, {})))]
+    frames.extend(batcher.finish())
+    assert len(frames) == 4
+    assert frames[0][0].tool_call_chunks[0]["args"] == '{"content":"first '
+    assert frames[1][0].additional_kwargs[LOOKUPS_KEY] == []
+    assert frames[2][0].tool_call_chunks[0]["name"] == "memory_search"
+    if lookup_id:
+        assert frames[2][0].additional_kwargs[LOOKUPS_KEY] == [lookup_id]
+    else:
+        assert LOOKUPS_KEY not in frames[2][0].additional_kwargs
+    assert ASKED not in repr(frames)
+    resumed = await replayed(frames, "user", skip=1)
+    assert resumed[0]["tool_call_chunks"][0]["args"] == 'second"}'
+    assert ASKED not in repr(resumed)
+
+
+@pytest.mark.asyncio
 async def test_replay_knows_a_call_by_its_id_when_there_is_no_index():
     pieces = [chunk("timetable", "", "b", None), chunk(None, BUS, "b", None), chunk(None, SAID, "a", None)]
     shown = await replayed(pieces, "user", skip=0)

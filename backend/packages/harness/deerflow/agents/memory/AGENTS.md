@@ -209,10 +209,10 @@ What a run looks up stays in its process (`lookups.py`):
   same name gets an empty mark. Only readers of older messages and streams infer
   lookups by name. They leave stored state intact.
 - Run streams filter those old messages before publication and again on delivery.
-  A replay can start in the middle of a call. `RunLookups.for_stream` marks ordinary
-  argument fragments after `live` has checked them. For older frames, `ReplayCalls`
-  remembers identified ordinary calls within one subscription and withholds
-  fragments it cannot attribute.
+  `RunLookups.for_stream` marks ordinary arguments checked by `live`. File batches
+  keep that mark so replay can start mid-call. For older frames, `ReplayCalls`
+  remembers identified ordinary calls for one subscription and withholds
+  unrecognized fragments.
 - A tool gets the question by its call id. A run continued by another process has none.
 - Without a `RunLookups` (agents built with `create_deerflow_agent` and run by the
   caller) lookups are saved in full.
