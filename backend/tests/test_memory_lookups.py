@@ -587,6 +587,8 @@ def test_a_second_call_in_the_same_place_is_told_too() -> None:
 
 BUS = '{"line": "12"}'
 LOOSE = {
+    "a new id before its name": [chunk("write_file", BUS, None), chunk(None, SAID, "lookup"), chunk("memory_search", "", None)],
+    "a new id after a name alone": [chunk("write_file", "", None), chunk(None, SAID, "lookup"), chunk("memory_search", "", None)],
     "neither place nor id": [chunk("timetable", BUS, None, None), chunk("memory_search", SAID, None, None)],
     "one place, no id": [chunk("timetable", BUS, None), chunk("memory_search", SAID, None)],
     "a name in parts after another call": [chunk("timetable", BUS, None), chunk("memory", "", None), chunk("_search", SAID, None)],
@@ -684,6 +686,24 @@ async def test_replay_keeps_a_file_batch_without_its_name_but_not_a_lookup_in_it
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("call_id", ["file", None])
+async def test_a_new_id_cannot_borrow_a_file_calls_name_on_replay(call_id):
+    from deerflow.runtime.runs.worker import _LargeFileToolChunkBatcher
+
+    lookups = fresh()
+    batcher = _LargeFileToolChunkBatcher()
+    pieces = [chunk("write_file", BUS, call_id), chunk(None, SAID, "lookup"), chunk("memory_search", "", None)]
+    current = [lookups.for_stream((piece, {})) for piece in pieces]
+    frames = [frame for piece in current for frame in batcher.push(piece)]
+    frames.extend(batcher.finish())
+    for skip in range(len(frames)):
+        assert ASKED not in repr(await replayed(frames, "user", skip=skip))
+    assert ASKED not in repr(current)
+    assert frames[0][0].tool_call_chunks[0]["args"] == BUS
+    assert frames[0][0].tool_call_chunks[0]["id"] == call_id
+
+
+@pytest.mark.asyncio
 async def test_replay_knows_a_call_by_its_id_when_there_is_no_index():
     pieces = [chunk("timetable", "", "b", None), chunk(None, BUS, "b", None), chunk(None, SAID, "a", None)]
     shown = await replayed(pieces, "user", skip=0)
@@ -739,6 +759,11 @@ def test_a_name_that_only_begins_like_a_lookups_gets_its_arguments(pieces) -> No
 def test_arguments_that_waited_for_a_name_do_not_go_to_the_next_call() -> None:
     sent = live(fresh(), chunk("memo", SAID, None), chunk("timetable", BUS, None))
     assert [piece.tool_call_chunks[0]["args"] for piece in sent] == ["", BUS]
+
+
+def test_a_late_id_waits_for_a_name_before_releasing_file_arguments():
+    sent = live(fresh(), chunk("write_file", "", None), chunk(None, BUS, "file"), chunk("write_file", "", None))
+    assert [piece.tool_call_chunks[0]["args"] for piece in sent] == ["", "", BUS]
 
 
 def test_arguments_held_back_go_out_in_every_form() -> None:

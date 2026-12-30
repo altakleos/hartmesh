@@ -681,7 +681,8 @@ class _LargeFileToolChunkBatcher:
         name_fragment = tool_chunk.get("name")
         tool_name = self.tool_names.get(identity, "")
         # A later call can reuse the same slot, including a private lookup.
-        if tool_name in _LARGE_FILE_TOOL_NAMES and name_fragment and name_fragment != tool_name:
+        new_id = tool_call_id and self.pending_identity == identity and tool_call_id != self.pending_message.tool_call_chunks[0].get("id")
+        if tool_name in _LARGE_FILE_TOOL_NAMES and (new_id or (name_fragment and name_fragment != tool_name)):
             self.tool_names.pop(identity)
             return [*self.flush(), chunk]
         if tool_name not in _LARGE_FILE_TOOL_NAMES and isinstance(name_fragment, str) and name_fragment:

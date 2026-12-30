@@ -391,7 +391,9 @@ class RunLookups:
         identity = part.get("call_id") or part.get("id")
         identity = identity if isinstance(identity, str) and not identity.startswith("fc_") else ""
         if identity and identity != slot.id:
-            if slot.id:
+            # A new id cannot inherit an anonymous ordinary call's name. Its
+            # arguments must wait for its own name, which may be a lookup's.
+            if slot.id or (slot.name and not slot.begun):
                 slot.begun, slot.name, slot.arguments, slot.held = None, "", False, ""
                 slot.looked = slot.looked and not alone
             slot.id = identity
