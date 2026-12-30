@@ -24,6 +24,7 @@ import type { ChannelProvider } from "@/core/channels/types";
 import { useTelegram } from "@/core/features/hooks";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
 import { telegramPaused } from "@/core/telegram-bots/rows";
+import { cn } from "@/lib/utils";
 
 import { openChatApp, replaceChatApp } from "../settings/settings-dialog-store";
 import type { useSettingsChannels } from "../settings/use-settings-channels";
@@ -228,7 +229,12 @@ function Apps({
               ? waiting
               : count(n);
   return (
-    <div className="flex min-h-full flex-col gap-3 md:min-h-[calc(100%_-_60px)]">
+    <div
+      className={cn(
+        "flex min-h-full flex-col gap-3 md:min-h-[calc(100%_-_60px)]",
+        company && "[&_button]:scroll-my-2",
+      )}
+    >
       {!!error && !company && (
         <LoadFailed
           again={() => {

@@ -158,18 +158,31 @@ async function tabTo(page: Page, control: Locator, webkit: boolean) {
   await expect(control).toBeFocused();
 }
 
-for (const [width, height, zh] of [
+for (const [width, height, zh, large] of [
   [360, 640, false],
   [768, 1024, true],
   [1280, 800, false],
+  [320, 650, true, true],
+  [360, 640, false, true],
+  [768, 1024, false, true],
 ] as const)
-  test(`@workspace-smoke Slack changes its app and back by keyboard at ${width} px, Chinese ${zh}`, async ({
+  test(`@workspace-smoke Slack changes its app and back by keyboard at ${width} px, Chinese ${zh}${large ? " at 200%" : ""}`, async ({
     page,
     browserName,
   }) => {
     const webkit = browserName === "webkit";
     const say = (en: string, cn: string) => (zh ? cn : en);
     await page.setViewportSize({ width, height });
+    if (large)
+      await page.addInitScript(() =>
+        document.addEventListener("DOMContentLoaded", () =>
+          document.documentElement.style.setProperty(
+            "font-size",
+            "200%",
+            "important",
+          ),
+        ),
+      );
     const server = await start(page, theirs({ kept: true }), zh);
     const list = heading(page, say("Apps for the company", "公司的应用"));
     const here = page.getByText(
