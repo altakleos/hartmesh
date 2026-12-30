@@ -20,7 +20,7 @@ from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryMarkRow, AgentMemoryRow
 from deerflow.persistence.memory_clearings import MemoryClearingRow
-from deerflow.persistence.memory_items import MemoryItemRow, of_bot, read_document
+from deerflow.persistence.memory_items import MemoryItemRow, MemoryItemVectorRow, of_bot, read_document
 
 
 @pytest.mark.asyncio
@@ -161,7 +161,7 @@ async def test_instance_prompt_and_model_dispatch_recheck_whole_memory_audience(
 async def setup_memory(instances):
     agents, authority, threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
-        for row in (AgentMemoryRow, AgentMemoryMarkRow, MemoryClearingRow, MemoryItemRow):
+        for row in (AgentMemoryRow, AgentMemoryMarkRow, MemoryClearingRow, MemoryItemRow, MemoryItemVectorRow):
             await connection.run_sync(row.__table__.create, checkfirst=True)
     return agents, authority, threads, sf, InstanceMemory(agents)
 

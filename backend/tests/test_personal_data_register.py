@@ -319,6 +319,12 @@ ROWS = (
     ("memory_items", {"n": 4, "id": "4", "instance_id": "s-team", "user_id": ""}, False),
     ("memory_items", {"n": 5, "id": "5", "instance_id": "s-team", "user_id": "ann"}, True),
     ("memory_items", {"n": 6, "id": "6", "instance_id": "s-team", "user_id": "ben"}, False),
+    ("memory_item_vectors", {"n": 1}, True),
+    ("memory_item_vectors", {"n": 2}, False),
+    ("memory_item_vectors", {"n": 3}, True),
+    ("memory_item_vectors", {"n": 4}, False),
+    ("memory_item_vectors", {"n": 5}, True),
+    ("memory_item_vectors", {"n": 6}, False),
     ("person_memory_marks", {"user_id": "ann", "thread_id": "t-both"}, True),
     ("person_memory_marks", {"user_id": "ben", "thread_id": "t-both"}, False),
     ("instance_memory_names_left", {"account_id": "ann", "instance_id": "s-ann"}, True),
@@ -477,6 +483,13 @@ def test_a_deletion_leaves_nothing_of_the_person_and_everything_of_the_others(da
     made = {company.key(table, {**dict.fromkeys(company.tables.tables[table].columns.keys()), **row.values}): (ENTRIES[table], row) for table, listed in company.made.items() for row in listed}
     assert set(company.made) == set(database.tables()) - NOT_FILLED
     wanted = {key for key, (entry, row) in made.items() if _goes(entry, row)}
+    # A personal item in a shared synth names its owner. The vector has
+    # only the item's number, so it must follow that exact item's fate.
+    for key in made:
+        if key[0] == "memory_item_vectors":
+            assert ("memory_items", key[1]) in made
+            if ("memory_items", key[1]) in wanted:
+                wanted.add(key)
     went = set(before) - set(after)
     assert went == wanted, f"Left behind: {sorted(wanted - went)}. Taken from others: {sorted(went - wanted)}"
 

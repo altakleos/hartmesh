@@ -1,5 +1,8 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0106_memory_item_vectors` adds an empty table and two fields per memory.
+Downgrade drops the vectors and progress fields. All item rows stay in place.
+
 `0105_synth_memories_in_rows`: each synth's facts move from `document` into rows; the column goes, and summaries with it.
 What cannot be read is left out and logged without text. A synth's fact blocks downgrade.
 

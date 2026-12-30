@@ -35,7 +35,35 @@ from functools import partial
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, exists, false, func, insert, null, or_, select, text, type_coerce, update
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    ColumnElement,
+    Double,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    PrimaryKeyConstraint,
+    Select,
+    String,
+    Text,
+    and_,
+    case,
+    cast,
+    delete,
+    exists,
+    false,
+    func,
+    insert,
+    null,
+    or_,
+    select,
+    text,
+    type_coerce,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -141,6 +169,16 @@ class MemoryItemRow(Base):
     earlier: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # Every other field of the item, word for word.
     data: Mapped[dict] = mapped_column(JSON)
+
+
+class MemoryItemVectorRow(Base):
+    """Private to the current text. An empty vector records a refusal for that model."""
+
+    __tablename__ = "memory_item_vectors"
+
+    n: Mapped[int] = mapped_column(ForeignKey("memory_items.n", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    model: Mapped[str] = mapped_column(String(255))
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
 
 
 class PersonMemoryMarkRow(Base):
@@ -752,6 +790,8 @@ def apply_changes(
     )
     write_planned(session, planned)
     if planned.differs:
+        if imported is not None:
+            _reset_vectors(held.row)
         _changed(session, held.row, planned.at)
     return planned.stored
 
@@ -767,6 +807,7 @@ class Planned(NamedTuple):
     memory: Memory
     expiring: list[tuple[int, str]]
     trimmed: set[str]
+    changed_text: frozenset[int]
 
     @property
     def differs(self) -> bool:
@@ -815,6 +856,12 @@ def write_planned(session: Session, planned: Planned) -> None:
     if planned.other:
         statement = update(row).where(_rows_in(planned.memory), row.id == bindparam("expected_id")).execution_options(synchronize_session=False)
         session.execute(statement, [{**item, "expected_id": item["id"]} for item in sorted(planned.other, key=lambda item: item["n"])])
+        # Lock the items by writing them first. As for the update, a recycled
+        # SQLite row number alone must never identify the item.
+        changed = [(item["n"], item["id"]) for item in planned.other if item["n"] in planned.changed_text]
+        if changed:
+            numbers = select(row.n).where(_rows_in(planned.memory), _matches_items(session, changed))
+            session.execute(delete(MemoryItemVectorRow).where(MemoryItemVectorRow.n.in_(numbers)).execution_options(synchronize_session=False))
     if planned.new:
         session.execute(insert(MemoryItemRow), planned.new)
 
@@ -840,6 +887,8 @@ def begin_import(held: Held, planned: Planned, imported: Origin, revision: int) 
     if held.row.revision != revision:
         raise MemoryManifestRevisionConflict("The memory has changed")
     told, since = _told(imported, held), _when(imported.at)
+    if planned.differs:
+        _reset_vectors(held.row)
     for row in (*planned.other, *planned.new):
         row["data"]["origin"], row["held_since"] = told, since
 
@@ -935,7 +984,8 @@ def _planned(
                 new_text.append(other[-1])
     _with_words(new_text, held)
     expiring = [(n, key) for key, (n, item) in there.items() if EXPIRES_AT in item] if held.row is None else []
-    return Planned(stored, [(there[key][0], key) for key in going], other, new, at, held.memory, expiring, set())
+    changed_text = frozenset(row["n"] for row in new_text if "n" in row)
+    return Planned(stored, [(there[key][0], key) for key in going], other, new, at, held.memory, expiring, set(), changed_text)
 
 
 def review_again(session: Session, memory: Memory, when: Mapping[str, datetime]) -> None:
@@ -1078,7 +1128,8 @@ def _store_one(session: Session, held: Held, row: MemoryItemRow | None, item: di
     if anew:
         item["createdAt"] = item["updatedAt"]
     columns = _columns(item, at, host)
-    if row is None or row.text != columns["text"]:
+    changed_text = row is not None and row.text != columns["text"]
+    if row is None or changed_text:
         _with_words([columns], held)
     if row is None:
         session.add(MemoryItemRow(**held.memory._asdict(), **columns))
@@ -1091,6 +1142,8 @@ def _store_one(session: Session, held: Held, row: MemoryItemRow | None, item: di
         if anew:
             row.review_at = None
     session.flush()
+    if changed_text:
+        session.execute(delete(MemoryItemVectorRow).where(MemoryItemVectorRow.n == row.n))
 
 
 def _take_origin(whole: Mapping[str, Any], origin: Origin, held: Held, *, learned: bool) -> dict[str, Any]:
@@ -1396,9 +1449,15 @@ def forget_synths(session: Session, instance_ids: Collection[str]) -> None:
     _delete_all(session, MemoryItemRow.instance_id.in_(instance_ids))
 
 
+def _reset_vectors(row: MemoryClearingRow | AgentMemoryRow) -> None:
+    """Require a full pass after a clear or replacement, even for the same model."""
+    row.vectors_of, row.vectors_at = "", 0
+
+
 def clear(session: Session, held: Held) -> int:
     """Delete the items of this memory, and the notes of what was dropped. When it was cleared, its number or epoch is for the caller to set."""
     gone = session.execute(delete(MemoryItemRow).where(_rows_in(held.memory)).execution_options(synchronize_session=False)).rowcount
+    _reset_vectors(held.row)
     held.row.dropped = None
     _changed(session, held.row, _now())
     return gone
@@ -1431,6 +1490,7 @@ def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:
     _delete_all(session, MemoryItemRow.user_id == user_id)
     at = _now()
     for row in rows:
+        _reset_vectors(row)
         row.dropped = None
         _changed(session, row, at)
     return rows
@@ -1480,6 +1540,7 @@ def forget_before(session: Session, user_id: str, agent_name: str, at: datetime 
         return False
     held = lock(session, memory)
     session.execute(delete(MemoryItemRow).where(where(memory), *before).execution_options(synchronize_session=False))
+    _reset_vectors(held.row)
     held.row.dropped = None
     _changed(session, held.row, _now())
     return True
