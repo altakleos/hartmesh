@@ -664,6 +664,9 @@ It is the one ranking for every search in rows (`DeerMem.search`, `search_memori
 few that were chosen. `search_memories` ranks memories in files with it too.
 A stored `words` value counts only with the `cutter` that made it: raise `relevance._CUT`
 when `stored_words` gives anything else for a text.
+`deermem/core/nearness.py` scores packed vectors in batches. Give `nearest` and
+`four_and_one` keys unique across all participating memories. Callers own
+access checks and the fallback to words on invalid vectors.
 `deermem/core/choose.py` chooses a run's items from a memory too large for the prompt, and
 says when a conversation's copy of them is out of date. It stays pure
 (no store, clock or setting) and `max_tokens` holds for the finished text. Order, shares and
