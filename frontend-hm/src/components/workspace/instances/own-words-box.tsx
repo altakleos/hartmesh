@@ -85,7 +85,7 @@ export function OwnWordsBox({
   const goesTo = useRef<"box" | "progress" | "button" | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const progress = useRef<HTMLDivElement>(null);
-  const showedProgress = useRef(false);
+  const focusWhileWriting = useRef<Element | null>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
   const firstButton = useRef<HTMLButtonElement>(null);
   /** Where the button that was pressed last ended, in the window. */
@@ -93,23 +93,28 @@ export function OwnWordsBox({
 
   // What is said is tied to the part that takes the focus, so that a screen reader says it once.
   useLayoutEffect(() => {
-    const waited = showedProgress.current;
-    showedProgress.current = writing;
+    const previous = document.activeElement;
+    const waitedOn = focusWhileWriting.current;
+    focusWhileWriting.current = writing ? previous : null;
     const next = goesTo.current;
     if (!next) return;
     goesTo.current = null;
     const target = { box, progress, button: firstButton }[next].current;
     if (!target) return;
-    if (!writing && (!waited || !said)) {
+    if (!writing && (!waitedOn || !said)) {
       target.focus();
       return;
     }
+    // Removing the wait or Stop puts focus on the body. Keep a move to
+    // another control even if it happened before the reply arrived.
+    if (!writing && previous !== document.body && previous !== waitedOn) return;
     // Give the browser a paint to retire the old control and publish the
     // new description before focus announces it. Respect a move elsewhere.
-    const previous = document.activeElement;
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        if (document.activeElement === previous) target.focus();
+        if (document.activeElement !== previous) return;
+        if (writing) focusWhileWriting.current = target;
+        target.focus();
       });
     });
     return () => cancelAnimationFrame(frame);

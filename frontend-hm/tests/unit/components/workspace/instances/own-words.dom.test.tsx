@@ -165,14 +165,17 @@ const answers = (...all: OwnWordsAnswer[]) =>
   );
 /** An answer that comes when it is told to, whatever has become of the request. */
 function later() {
-  let give!: (answer: OwnWordsAnswer) => Promise<void>;
+  let give!: (answer: OwnWordsAnswer | Error) => Promise<void>;
   rs.mocked(synths.writeInstructions).mockImplementationOnce(
     () =>
-      new Promise((resolve) => {
-        give = (answer) => act(async () => resolve(answer));
+      new Promise((resolve, reject) => {
+        give = (answer) =>
+          act(async () =>
+            answer instanceof Error ? reject(answer) : resolve(answer),
+          );
       }),
   );
-  return (answer: OwnWordsAnswer) => give(answer);
+  return (answer: OwnWordsAnswer | Error) => give(answer);
 }
 const fails = (reason?: string, status = 503) =>
   rs
@@ -696,3 +699,21 @@ test("the wait takes focus after the focused retry button has gone", async () =>
   await afterPaint();
   expect(document.activeElement).toBe(waiting);
 });
+
+for (const response of ["question", "cannot", "failure"] as const) {
+  test(`Back keeps focus when the response arrives (${response})`, async () => {
+    const give = later();
+    await show();
+    await say(WORDS);
+    const back = screen.getByRole("link", { name: enUS.synths.list.title });
+    back.focus();
+    expect(document.activeElement).toBe(back);
+    await give(
+      response === "failure"
+        ? new Error("unavailable")
+        : { kind: response, text: "Answer" },
+    );
+    await afterPaint();
+    expect(document.activeElement).toBe(back);
+  });
+}
