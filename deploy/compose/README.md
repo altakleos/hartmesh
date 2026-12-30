@@ -21,7 +21,8 @@ Ensure uid 1000 can read them. Restart the embeddings service after replacing fi
 
 To opt out, set `HARTMESH_MEMORY_BY_MEANING=off` in the installation's
 `.env` and recreate the services. On a 6 GiB guest the model stays unloaded.
-If files are missing or damaged, check `docker compose logs embeddings`.
+If files are missing or damaged, inspect the service log with
+`docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env logs embeddings`.
 The health check reports process availability even when the model is offline.
 Search uses words when the service is unavailable. Changing the configured
 address to an external server sends every indexed item's text and every search
@@ -7567,8 +7568,9 @@ network (`gateway`, which Compose did recreate, still did), the Gateway
 crash-looped on `socket.gaierror` from `asyncpg`, nginx exited, and the command
 returned `dependency failed to start`. The stack does not recover on its own.
 
-The move is therefore a **short full-stack outage**, on the order of a minute:
-every service sits on the one network, so there is no rolling variant.
+Allow about a minute for a **full-stack outage**. The Gateway and its
+dependencies share the application network and must move together.
+The private embeddings network keeps its own subnet.
 
 ```bash
 cd /opt/hartmesh

@@ -327,8 +327,8 @@ from an older example names the smaller numbers: take these lines out to get the
 
 A full memory in the database makes room for each fact that is added. The fact that was not
 used for the longest time goes, however certain it is. A fact counts as used when a search
-finds it, when it fits a message or is of a guaranteed category and a conversation is given
-it, and when somebody adds the same text again. A fact that a person typed or corrected on
+returns it, when a conversation uses it as described below, or when somebody adds
+the same text again. A fact that a person typed or corrected on
 the page never goes, also after a conversation has corrected it. When only such facts are
 left, nothing is added: the page answers 409 with the code `memory_full` and the limit, or
 with `fact_id: null` where the whole memory was asked for, the tool returns an error, and
@@ -346,8 +346,11 @@ corrected, deleted or has run out, or the memory is cleared or imported, the nex
 there brings the present text, whoever sends it. Facts learned since do not change an open
 conversation; a new one gets them. When a memory is too large for the prompt, a conversation
 is given the guaranteed categories, what fits the message, facts that name the people who
-write there, and then what was used last. A fact of a guaranteed category, such as a
-correction, and one that fits the message count as used when they are given, once a day.
+write there, and then what was used last. A fact of a guaranteed category,
+such as a correction, counts as used when given to the conversation. With
+word search, so do the matching facts it receives. When the database combines
+meaning and words, only the first ten matches count toward usage if included.
+The usage date changes at most once a day.
 
 Automatic extraction skips exact duplicates at apply time.
 Legacy memory files are normalized when read or imported, including recoverable fact metadata, so older local data remains usable as the schema evolves. Frontend and backend normalization use confidence `0.5` when missing or invalid, default blank sources to `unknown`, and trim fact content. A stored confidence that cannot become a finite float, such as an unbounded JSON integer in a hand-edited file, also falls back to `0.5` instead of failing a memory read, import, prompt build or relevance ranking.
@@ -400,7 +403,21 @@ block in both modes and the extra search tool in middleware mode.
 In both modes `memory_search` uses the first 2,000 characters of the query.
 Tool mode takes a result limit (default 10).
 
-In `middleware` mode an agent that is given memory can also search it while it answers, with `memory_search`: the injected block has a size limit and is made when the conversation begins, so it can be incomplete or older. Nothing has to be chosen or approved, and tool policies apply to it as to any tool. The search goes by words. It finds what this run may read, at most 10 results and about 1,500 tokens at a time, and a reply can search eight times; after that it is not offered the search any more. What shares no word with the question is not found, also with `retrieval_relevance_enabled`. The tool is missing where memory is off for the installation or the agent, with `memory.injection_enabled: false`, for subagents, and with a backend that cannot search several memories (`deermem` and `mem0` can). If the memory cannot be read, the model is told so, and with `failure_policy.read: fail_closed` the run ends. Learning goes on as before.
+In `middleware` mode an agent can use `memory_search` to find facts that
+were left out of the initial memory block or saved later. It searches only
+the memories the run may read. A reply can search eight times. Each search
+returns up to ten results within about 1,500 tokens. Tool policies apply.
+
+In both modes, database-backed DeerMem can combine word matches with
+matches by meaning. When both lists have results left, every fifth place
+goes to a word match. A search by words alone needs a word in common,
+even with `retrieval_relevance_enabled`. Try a different wording if
+the first search misses a fact.
+
+Middleware search requires memory and injection to be enabled and a backend
+that can search multiple memories, such as `deermem` or `mem0`. Subagents
+cannot use it. A read failure is reported to the model. With
+`failure_policy.read: fail_closed`, it ends the run.
 
 In both modes a result is the item's text, escaped, with its date and, where several memories are searched, whose it is. In `tool` mode it also has the id, because `memory_get`, `memory_update` and `memory_delete` take it. Backends other than `deermem` and `mem0` give their facts whole, as before.
 
