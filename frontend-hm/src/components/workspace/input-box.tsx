@@ -657,7 +657,8 @@ export function InputBox({
   const newChatStarterScrollTop = useRef(0);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   // What the words now in the box came from. Emptying the box forgets it.
-  const firstPageOpen = useFeatures(selectFirstPage).data === true;
+  const firstPage = useFeatures(selectFirstPage);
+  const firstPageOpen = firstPage.data === true;
   const dictated = useRef(false);
   const writtenFrom = useRef<{ row: string; words: string } | null>(null);
   const [askedRow, setAskedRow] = useState<{
@@ -2403,20 +2404,6 @@ export function InputBox({
     visit: string;
     top: number;
   } | null>(null);
-  useLayoutEffect(() => {
-    const content = newChatStarterContent.current;
-    const heading = content?.querySelector("h1");
-    if (!earlyComposer || !offerStarterRows || !content || !heading) return;
-    if (getComputedStyle(heading).visibility !== "visible") return;
-    setShownEarly({
-      visit: threadId,
-      top:
-        heading.getBoundingClientRect().top -
-        content.getBoundingClientRect().top,
-    });
-    // Only as the page comes alive.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const headingTop = shownEarly?.visit === threadId ? shownEarly.top : null;
   const starters = useStarterRows({
     noModel,
@@ -2435,6 +2422,27 @@ export function InputBox({
     occupied: () =>
       !!textInput.value || !!textareaRef.current?.value || !!selectedSlashSkill,
   });
+  // The heading can also become visible while the server is still deciding
+  // whether this visit gets a greeting. Keep that first visible heading.
+  const pendingHeading =
+    firstPage.data === undefined || (starters.on && newPerson === null);
+  useLayoutEffect(() => {
+    if (!offerStarterRows || headingTop !== null) return;
+    if (!earlyComposer && (starters.held || !pendingHeading)) return;
+    const heading = newChatStarterContent.current?.querySelector("h1");
+    if (!heading || getComputedStyle(heading).visibility !== "visible") return;
+    setShownEarly({
+      visit: threadId,
+      top: heading.getBoundingClientRect().top,
+    });
+  }, [
+    earlyComposer,
+    headingTop,
+    offerStarterRows,
+    pendingHeading,
+    starters.held,
+    threadId,
+  ]);
   const hasServerRows =
     starters.rows.length > 0 ||
     starters.synths.length > 0 ||
@@ -3228,6 +3236,7 @@ export function InputBox({
       return;
     }
     const notice = newChatNotice.current;
+    const pinned = headingTop === null ? null : content.querySelector("h1");
 
     const alignStarters = () => {
       const noticeSpace = notice
@@ -3235,6 +3244,16 @@ export function InputBox({
           Number.parseFloat(getComputedStyle(root).rowGap)
         : 0;
       viewport.style.setProperty("--starter-notice-space", `${noticeSpace}px`);
+      // A late Files warning takes space above the heading. Keep its position
+      // unless a growing draft or a shorter screen leaves too little room.
+      if (pinned && headingTop !== null) {
+        const area = viewport.getBoundingClientRect();
+        const room = area.height - pinned.getBoundingClientRect().height;
+        const gap = Math.min(headingTop - area.top, room);
+        content.style.paddingTop = `${Math.max(0, gap)}px`;
+      } else {
+        content.style.paddingTop = "";
+      }
       // Preserve a scroll the reader made while the notice was visible.
       const scrollTop = newChatStarterScrollTop.current;
       const reserve = Math.max(
@@ -3248,12 +3267,17 @@ export function InputBox({
     };
 
     alignStarters();
-    if (notice) {
+    if (notice || pinned) {
       const observer = new ResizeObserver(alignStarters);
-      observer.observe(notice);
+      if (notice) observer.observe(notice);
+      if (pinned) {
+        observer.observe(viewport);
+        observer.observe(pinned);
+      }
       return () => observer.disconnect();
     }
-  }, [newChatHeading, showNewChatNotice]);
+    // Discovery can add or remove the Files warning on this render.
+  }, [firstPage.status, headingTop, newChatHeading, showNewChatNotice]);
 
   const header = !earlyComposer && extraHeader && (
     <div
@@ -3391,9 +3415,6 @@ export function InputBox({
                   ? offerStarterRows && "show-late"
                   : starters.held && "invisible",
               )}
-              style={
-                headingTop === null ? undefined : { paddingTop: headingTop }
-              }
             >
               <h1
                 id={questionId}

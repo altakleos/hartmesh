@@ -343,10 +343,12 @@ export function BriefStep({
           }}
         >
           <DialogHeader className="border-b pb-3">
-            <DialogTitle>{roleCopy.replaceBrief}</DialogTitle>
+            <DialogTitle className="wrap-anywhere">
+              {roleCopy.replaceBrief}
+            </DialogTitle>
           </DialogHeader>
           <DialogDescription>{copy.replaceHelp}</DialogDescription>
-          <DialogFooter className="grid grid-cols-1 border-t pt-3 md:flex">
+          <DialogFooter className="grid grid-cols-1 border-t pt-3 md:flex [&>button]:h-auto [&>button]:max-w-full [&>button]:wrap-anywhere [&>button]:whitespace-normal">
             <Button
               ref={keepBrief}
               type="button"

@@ -444,6 +444,34 @@ test("a row survives its chat app being disabled meanwhile", async ({
   await expect(rows(page).getByRole("button")).toHaveCount(2);
 });
 
+async function watchHeading(page: Page) {
+  // In every frame: where the heading stands, or that it is not shown.
+  await page.addInitScript(() => {
+    const places: (number | null)[] = [];
+    Object.assign(window, { headingPlaces: places });
+    const look = () => {
+      const heading = document.querySelector("main h1");
+      const place =
+        heading && getComputedStyle(heading).visibility === "visible"
+          ? Math.round(heading.getBoundingClientRect().y)
+          : null;
+      if (places.at(-1) !== place) places.push(place);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+}
+
+async function expectSteadyHeading(page: Page) {
+  const places = await page.evaluate(
+    () =>
+      (window as unknown as { headingPlaces: (number | null)[] }).headingPlaces,
+  );
+  // Once shown, it is never again gone or elsewhere.
+  const shown = places.slice(places.findIndex((place) => place !== null));
+  expect(shown).toEqual([expect.any(Number)]);
+}
+
 for (const [scripts, wait] of [
   ["at once", 0],
   ["later than the page waits", 3_500],
@@ -456,21 +484,7 @@ for (const [scripts, wait] of [
       const held = new Promise<void>((resolve) => (release = resolve));
       // Opened before its scripts are held back, so that the page is warm.
       await open(page, { answer: () => (wait ? Promise.resolve() : held) });
-      // In every frame: where the heading stands, or that it is not shown.
-      await page.addInitScript(() => {
-        const places: (number | null)[] = [];
-        Object.assign(window, { headingPlaces: places });
-        const look = () => {
-          const heading = document.querySelector("main h1");
-          const place =
-            heading && getComputedStyle(heading).visibility === "visible"
-              ? Math.round(heading.getBoundingClientRect().y)
-              : null;
-          if (places.at(-1) !== place) places.push(place);
-          requestAnimationFrame(look);
-        };
-        requestAnimationFrame(look);
-      });
+      await watchHeading(page);
       const start = Date.now();
       await page.route(/\/_next\/static\/.*\.js/, async (route) => {
         const left = start + wait - Date.now();
@@ -490,14 +504,7 @@ for (const [scripts, wait] of [
       if (!wait) await expect(rows(page)).toHaveCount(1);
       await page.waitForTimeout(1_000);
       await expect(rows(page)).toHaveCount(wait ? 0 : 1);
-      const places = await page.evaluate(
-        () =>
-          (window as unknown as { headingPlaces: (number | null)[] })
-            .headingPlaces,
-      );
-      // Once shown, it is never again gone or elsewhere.
-      const shown = places.slice(places.findIndex((place) => place !== null));
-      expect(shown).toEqual([expect.any(Number)]);
+      await expectSteadyHeading(page);
     },
   );
 
@@ -532,3 +539,93 @@ for (const [late, wait] of [
       expect((await box(page).boundingBox())!.y).toBeCloseTo(before.box!.y, 0);
     },
   );
+
+for (const reason of ["late features", "failed features", "late preferences"])
+  test(
+    `New chat stays in place after the page stops waiting for ${reason}`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      let release = () => undefined as void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      // A new visitor would get a greeting if the answer arrived in time.
+      await open(page);
+      await watchHeading(page);
+      const preferences = "**/api/v1/auth/preferences";
+      const features = "**/api/features";
+      await page.route(preferences, async (route) => {
+        if (reason === "late preferences") await held;
+        await route.fulfill({ json: { first_reply_completed: false } });
+      });
+      await page.route(features, async (route) => {
+        if (reason !== "late preferences") await held;
+        if (reason === "failed features")
+          await route.fulfill({ status: 503, json: {} });
+        else await route.fallback();
+      });
+      await page.reload();
+      await expect(box(page)).toBeEditable();
+      const heading = page.getByRole("heading", { level: 1 });
+      await expect(heading).toBeVisible({ timeout: 10_000 });
+      await expect(heading).toHaveText("New chat");
+      const message = await box(page).boundingBox();
+      const response = page.waitForResponse(
+        reason === "late preferences" ? preferences : features,
+      );
+      release();
+      await response;
+      if (reason === "failed features") {
+        // Discovery has finished retrying once the warning appears.
+        await expect(
+          page.getByText("Files are not available right now.", {
+            exact: false,
+          }),
+        ).toBeVisible({ timeout: 10_000 });
+      }
+      await page.waitForTimeout(500);
+      await expect(heading).toHaveText("New chat");
+      await expectSteadyHeading(page);
+      expect((await box(page).boundingBox())!.y).toBeCloseTo(message!.y, 0);
+      await expect(rows(page)).toHaveCount(0);
+      if (reason !== "failed features") {
+        await page.reload();
+        await expect(
+          page.getByRole("heading", { name: /^Welcome/ }),
+        ).toBeVisible();
+        await expect(rows(page)).toBeVisible();
+      }
+    },
+  );
+
+test(
+  "the waiting heading fits above a growing draft and on a shorter screen",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const preferences = "**/api/v1/auth/preferences";
+    await page.route(preferences, async (route) => {
+      await held;
+      await route.fulfill({ json: { first_reply_completed: false } });
+    });
+    await open(page);
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(heading).toBeVisible({ timeout: 10_000 });
+    await expect(heading).toHaveText("New chat");
+    const draft = Array<string>(7).fill("Notes for tomorrow").join("\n");
+    const initial = (await box(page).boundingBox())!.height;
+    await box(page).fill(draft);
+    await expect
+      .poll(async () => (await box(page).boundingBox())!.height)
+      .toBeGreaterThan(initial);
+    await expect.soft(heading).toBeInViewport({ ratio: 0.99, timeout: 2000 });
+    await box(page).fill("");
+    await page.setViewportSize({ width: 360, height: 440 });
+    await expect(heading).toBeInViewport({ ratio: 0.99 });
+    const answered = page.waitForResponse(preferences);
+    release();
+    await answered;
+    await expect(heading).toHaveText("New chat");
+    await expect(heading).toBeInViewport({ ratio: 0.99 });
+  },
+);

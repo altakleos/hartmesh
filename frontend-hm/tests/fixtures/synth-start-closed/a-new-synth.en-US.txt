@@ -20,7 +20,7 @@
   - link "Synths":
     - /url: /workspace/synths
   - heading "New synth" [level=1]
-  - paragraph: A synth is an AI colleague with a name, a brief, a memory and its own files.
+  - paragraph: A synth is an AI colleague with a name, instructions, a memory and its own files.
   - text: Name
   - textbox "Name":
     - /placeholder: "For example: Reporting analyst"
@@ -37,7 +37,7 @@
   - button "Start from an example"
   - textbox "Instructions":
     - /placeholder: "Describe the role in a few sentences: what to do, what to keep, and when to ask a person."
-  - paragraph: The brief also guides what the synth remembers. A line that only says not to pass something on does not keep the synth from remembering it. If you want something not remembered, say so in the brief. You can change the brief later.
+  - paragraph: The instructions also guide what the synth remembers. A line that only says not to pass something on does not keep the synth from remembering it. If you want something not remembered, say so in the instructions. You can change them later.
   - paragraph: A new synth gets none of your files. You attach the ones it needs.
   - button "Cancel"
   - button "Create synth"

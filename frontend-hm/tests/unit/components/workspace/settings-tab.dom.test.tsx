@@ -520,7 +520,7 @@ test("the released form for a new synth says what a line cannot keep from being 
   expect(copy.create.briefHelp).toContain(
     "A line that only says not to pass something on does not keep the synth from remembering it.",
   );
-  expect(copy.create.briefHelp).toContain("say so in the brief");
+  expect(copy.create.briefHelp).toContain("say so in the instructions");
 });
 
 test("a private synth has its note in place of the list of people and Hand over", async () => {
