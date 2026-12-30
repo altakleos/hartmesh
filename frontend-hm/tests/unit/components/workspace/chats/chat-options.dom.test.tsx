@@ -263,6 +263,60 @@ describe("how long it holds", () => {
     expect(line.textContent).toBe("");
   });
 
+  test("the checkbox describes the current choice on focus and uses only the live line for changes", () => {
+    renderSynth(<Options />);
+    open();
+    take("large");
+    const line = screen.getByText(/holds for this chat/);
+    const box = tick()!;
+    box.focus();
+    expect(box.getAttribute("aria-describedby")).toBe(line.id);
+    for (const checked of [true, false]) {
+      fireEvent.click(box);
+      expect(document.activeElement).toBe(box);
+      expect(box.checked).toBe(checked);
+      expect(line.getAttribute("aria-live")).toBe("polite");
+      expect(line.textContent).toContain(
+        checked ? "New chats start" : "holds for this chat",
+      );
+      expect(box.hasAttribute("aria-describedby")).toBe(false);
+      act(() => list().focus());
+      box.focus();
+      expect(box.getAttribute("aria-describedby")).toBe(line.id);
+    }
+    act(() => list().focus());
+    take("plain");
+    expect(line.getAttribute("aria-live")).toBe("polite");
+    expect(box.getAttribute("aria-describedby")).toBe(line.id);
+  });
+
+  test("a click without focus leaves the new description ready for focus", () => {
+    renderSynth(<Options />);
+    open();
+    take("large");
+    const box = tick()!;
+    list().focus();
+    fireEvent.click(box);
+    expect(document.activeElement).not.toBe(box);
+    box.focus();
+    expect(box.getAttribute("aria-describedby")).toBe(
+      screen.getByText(/New chats start like this/).id,
+    );
+  });
+
+  test("the checkbox describes the line when it comes back after a change", () => {
+    renderSynth(<Options startsWith={{ model_name: "large", mode: null }} />);
+    open();
+    const box = tick()!;
+    box.focus();
+    fireEvent.click(box);
+    expect(tick()).toBeNull();
+    take("large");
+    expect(tick()!.getAttribute("aria-describedby")).toBe(
+      screen.getByText(/holds for this chat/).id,
+    );
+  });
+
   test("taking the tick away empties the setting", () => {
     const large = { model_name: "large", mode: null };
     renderSynth(<Options first={large} startsWith={large} />);

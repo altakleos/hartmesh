@@ -96,6 +96,33 @@ function useTakesLong(saving: boolean) {
   return saving && long;
 }
 
+function NewChatsCheckbox({
+  checked,
+  line,
+  onChange,
+}: {
+  checked: boolean;
+  line: string;
+  onChange: (checked: boolean) => void;
+}) {
+  // Describe the choice on focus. After a toggle, let the live line
+  // announce the change once, without also changing a focused description.
+  const [toggled, setToggled] = useState(false);
+  return (
+    <input
+      type="checkbox"
+      className="shrink-0"
+      checked={checked}
+      aria-describedby={toggled ? undefined : line}
+      onBlur={() => setToggled(false)}
+      onChange={({ currentTarget }) => {
+        if (currentTarget === document.activeElement) setToggled(true);
+        onChange(currentTarget.checked);
+      }}
+    />
+  );
+}
+
 export function ChatOptions({
   models,
   thinkingName,
@@ -144,14 +171,10 @@ export function ChatOptions({
       </p>
       {next && !agent && (
         <label className="hover:bg-muted flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 font-medium">
-          <input
-            type="checkbox"
-            className="shrink-0"
+          <NewChatsCheckbox
             checked={next.same}
-            aria-describedby={line}
-            onChange={(event) =>
-              setNewChats(event.target.checked ? choice : NOTHING)
-            }
+            line={line}
+            onChange={(checked) => setNewChats(checked ? choice : NOTHING)}
           />
           {copy.useForNewChats}
         </label>
