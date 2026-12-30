@@ -81,6 +81,7 @@ export function OwnWordsBox({
   const id = useId();
   const [said, setSaid] = useState<Said | null>(null);
   const [writing, setWriting] = useState(false);
+  const [leaving, setLeaving] = useState<string | null>(null);
   const request = useRef<AbortController>(null);
   const goesTo = useRef<"box" | "progress" | "button" | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -110,12 +111,22 @@ export function OwnWordsBox({
     if (!writing && previous !== document.body && previous !== waitedOn) return;
     // Give the browser a paint to retire the old control and publish the
     // new description before focus announces it. Respect a move elsewhere.
-    let frame = requestAnimationFrame(() => {
+    let frame: number;
+    function afterPaint(run: () => void) {
       frame = requestAnimationFrame(() => {
-        if (document.activeElement !== previous) return;
-        if (writing) focusWhileWriting.current = target;
-        target.focus();
+        frame = requestAnimationFrame(run);
       });
+    }
+    afterPaint(() => {
+      // A screen reader can silently lose its place if the focused button
+      // disappears before it receives the new focus event.
+      if (writing && firstButton.current) afterPaint(() => setLeaving(null));
+      // Disabling the opener can move focus to the body on a later frame.
+      const current = document.activeElement;
+      if (current !== previous && !(writing && current === document.body))
+        return;
+      if (writing) focusWhileWriting.current = target;
+      target.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [said, writing]);
@@ -145,6 +156,7 @@ export function OwnWordsBox({
   }
   function rest() {
     request.current = null;
+    setLeaving(null);
     setWriting(false);
     onBusy(false);
   }
@@ -177,6 +189,9 @@ export function OwnWordsBox({
     request.current = mine;
     goesTo.current = "progress";
     setSaid(null);
+    const opener = firstButton.current;
+    if (opener && document.activeElement === opener)
+      setLeaving(opener.textContent);
     setWriting(true);
     onBusy(true);
     try {
@@ -303,30 +318,39 @@ export function OwnWordsBox({
               <span className="min-w-0 wrap-anywhere">{said.text}</span>
             </p>
           )}
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2 md:flex md:flex-wrap [&>button]:h-auto [&>button]:min-h-(--control-target-size) [&>button]:whitespace-normal">
-            {!over && (
-              <Button
-                ref={firstButton}
-                type="button"
-                aria-describedby={failed ? `${id}-said` : undefined}
-                onClick={(event) => press(event.currentTarget, false)}
-              >
-                {failed ? copy.again : copy.goOn}
-              </Button>
-            )}
-            {(failed || said?.kind === "question") && (
-              <Button
-                ref={over ? firstButton : undefined}
-                type="button"
-                variant="outline"
-                aria-describedby={over ? `${id}-said` : undefined}
-                onClick={(event) => press(event.currentTarget, true)}
-              >
-                {copy.asTheyAre}
-              </Button>
-            )}
-          </div>
         </>
+      )}
+      {(!writing || leaving) && (
+        <div
+          className={
+            writing
+              ? "sr-only"
+              : "grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2 md:flex md:flex-wrap [&>button]:h-auto [&>button]:min-h-(--control-target-size) [&>button]:whitespace-normal"
+          }
+        >
+          {!over && (
+            <Button
+              ref={firstButton}
+              disabled={writing}
+              type="button"
+              aria-describedby={failed ? `${id}-said` : undefined}
+              onClick={(event) => press(event.currentTarget, false)}
+            >
+              {leaving ?? (failed ? copy.again : copy.goOn)}
+            </Button>
+          )}
+          {(failed || said?.kind === "question") && (
+            <Button
+              ref={over ? firstButton : undefined}
+              type="button"
+              variant="outline"
+              aria-describedby={over ? `${id}-said` : undefined}
+              onClick={(event) => press(event.currentTarget, true)}
+            >
+              {copy.asTheyAre}
+            </Button>
+          )}
+        </div>
       )}
     </section>
   );

@@ -686,7 +686,7 @@ test("a person who moved to a different control keeps focus", async () => {
   expect(document.activeElement).toBe(other);
 });
 
-test("the wait takes focus after the focused retry button has gone", async () => {
+test("the wait takes focus after the retry button gives it up", async () => {
   fails("not-written");
   later();
   await show();
@@ -715,5 +715,28 @@ for (const response of ["question", "cannot", "failure"] as const) {
     );
     await afterPaint();
     expect(document.activeElement).toBe(back);
+  });
+}
+
+for (const retry of [false, true]) {
+  test(`the wait takes focus before removing ${retry ? own.again : own.goOn}`, async () => {
+    if (retry) fails("not-written");
+    later();
+    await show();
+    if (retry) await say(WORDS);
+    else type(box(), WORDS);
+    const opener = button(retry ? own.again : own.goOn);
+    opener.focus();
+    fireEvent.click(opener);
+    // A browser can blur the disabled button on the following frame.
+    opener.blur();
+    const waiting = screen.getByText(own.writing);
+    await afterPaint();
+    expect(document.activeElement).toBe(waiting);
+    expect(opener.isConnected).toBe(true);
+    expect(opener.disabled).toBe(true);
+    await act(afterPaint);
+    expect(opener.isConnected).toBe(false);
+    expect(document.activeElement).toBe(waiting);
   });
 }
