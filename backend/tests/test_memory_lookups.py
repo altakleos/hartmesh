@@ -687,20 +687,53 @@ async def test_replay_keeps_a_file_batch_without_its_name_but_not_a_lookup_in_it
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("call_id", ["file", None])
-async def test_a_new_id_cannot_borrow_a_file_calls_name_on_replay(call_id):
+@pytest.mark.parametrize("new_id", ["lookup", "fc_1"])
+@pytest.mark.parametrize("size", [1, 2, 10])
+async def test_a_new_id_cannot_borrow_a_file_calls_name_on_replay(call_id, new_id, size):
     from deerflow.runtime.runs.worker import _LargeFileToolChunkBatcher
 
     lookups = fresh()
-    batcher = _LargeFileToolChunkBatcher()
-    pieces = [chunk("write_file", BUS, call_id), chunk(None, SAID, "lookup"), chunk("memory_search", "", None)]
+    batcher = _LargeFileToolChunkBatcher(batch_size=size)
+    pieces = [chunk("write_file", BUS, call_id), chunk(None, SAID, new_id), chunk("memory_search", "", None)]
+    assert ASKED not in repr(live(fresh(), *pieces))
     current = [lookups.for_stream((piece, {})) for piece in pieces]
     frames = [frame for piece in current for frame in batcher.push(piece)]
     frames.extend(batcher.finish())
-    for skip in range(len(frames)):
-        assert ASKED not in repr(await replayed(frames, "user", skip=skip))
+    for role in ("user", "admin"):
+        for skip in range(len(frames)):
+            assert ASKED not in repr(await replayed(frames, role, skip=skip))
     assert ASKED not in repr(current)
+    assert all("fc_1" not in message.additional_kwargs.get(LOOKUPS_KEY, []) for message, _ in current)
     assert frames[0][0].tool_call_chunks[0]["args"] == BUS
     assert frames[0][0].tool_call_chunks[0]["id"] == call_id
+
+
+@pytest.mark.parametrize("identifier", [{"id": "fc_next"}, {"call_id": "fc_next"}, {"call_id": "next"}])
+def test_responses_may_send_a_new_id_in_a_frame_without_arguments(identifier):
+    def piece(**fields):
+        return AIMessageChunk([{"type": "function_call", "index": 0, **fields}], id="run-1")
+
+    sent = live(fresh(), piece(name="write_file", arguments=BUS), piece(**identifier), piece(arguments=SAID), piece(name="memory_search", arguments=""))
+    assert ASKED not in repr(sent)
+
+
+@pytest.mark.asyncio
+async def test_responses_item_ids_do_not_borrow_a_call_name_or_become_call_ids():
+    def response(item_id, name, args, call_id=None):
+        return AIMessageChunk([{"type": "function_call", "id": item_id, "call_id": call_id, "name": name, "arguments": args, "index": 0}], id="run-1")
+
+    pieces = [
+        response("fc_first", "write_file", "", "one"),
+        response("fc_first", None, BUS),
+        response("fc_second", None, SAID, "one"),
+        response("fc_second", "memory_search", "", "one"),
+    ]
+    sent = live(fresh(), *pieces)
+    assert BUS in sent[1].content[0]["arguments"]
+    assert ASKED not in repr(sent)
+    assert sent[-1].additional_kwargs[LOOKUPS_KEY] == ["one"]
+    for skip in range(len(pieces)):
+        assert ASKED not in repr(await replayed(pieces, "admin", skip=skip))
 
 
 @pytest.mark.asyncio
