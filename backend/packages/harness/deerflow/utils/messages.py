@@ -68,6 +68,18 @@ IMPORTED_HISTORY_CHANNEL = "imported_history"
 IMPORTED_HISTORY_UNRESOLVED = "unresolved"
 
 
+#: State channel, server-owned. True once a run of a synth here was given something of
+#: what it has with the person of this conversation alone. A reply can repeat that, so
+#: from then on the synth's own memory learns here only from what people write. It is
+#: written before the reply that could, and lives in state for the reasons above; whoever
+#: joins later changes nothing.
+REPLIES_DO_NOT_TEACH_CHANNEL = "replies_do_not_teach"
+
+
+def replies_teach(state: Mapping) -> bool:
+    return not state.get(REPLIES_DO_NOT_TEACH_CHANNEL)
+
+
 def accepted_time(value: Any) -> datetime | None:
     """The moment a value under :data:`ACCEPTED_AT_KEY` names, in UTC, or ``None``."""
     try:
@@ -104,20 +116,21 @@ def imported_history_source(state: Mapping) -> str | None:
 FOLLOWS_IMPORTED_HISTORY_KEY = "deerflow_follows_imported_history"
 
 
-def own_messages_for_memory(messages: list[Any], imported_history: object = None) -> list[Any]:
+def own_messages_for_memory(messages: list[Any], imported_history: object = None, replies: bool = True) -> list[Any]:
     """Drop imported history and mark the remaining copies when the thread is a copy.
 
     *imported_history* is the thread's :data:`IMPORTED_HISTORY_CHANNEL` value.
     The thread also counts as a copy when a message carries the import mark,
     which covers state written before the channel existed. Nothing is
-    returned for :data:`IMPORTED_HISTORY_UNRESOLVED`.
+    returned for :data:`IMPORTED_HISTORY_UNRESOLVED`. Without *replies* only what
+    people wrote is left (:func:`replies_teach`), with no such mark: this is no copy.
     """
     if imported_history == IMPORTED_HISTORY_UNRESOLVED:
         return []
     own = without_shown_thinking(without_imported_history(messages))
     is_copy = len(own) != len(messages) or bool(imported_history)
     if not is_copy:
-        return [message for message in own if not is_failure_notice(message)]
+        return [message for message in own if not is_failure_notice(message) and (replies or is_real_user_message(message))]
     # A reply or compaction summary can repeat the other person’s details.
     # Only a newly authored user turn can contribute personal memory in a copy.
     return [message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, FOLLOWS_IMPORTED_HISTORY_KEY: True}}) for message in own if is_real_user_message(message)]

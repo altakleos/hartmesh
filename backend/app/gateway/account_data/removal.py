@@ -31,7 +31,7 @@ from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import retrieval_index_directory
 from deerflow.agents.memory.backends.deermem.deermem.core.retrieval import forget_user
-from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryName, resolve_deermem_storage_path
+from deerflow.agents.memory.manager import MemoryManager, MemoryName, PersonMemoryName, resolve_deermem_storage_path
 from deerflow.agents.memory.names import memory_text
 from deerflow.agents.memory.reach import backend_of_people
 from deerflow.agents.memory.removals import remove_from, takes_names
@@ -39,7 +39,7 @@ from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence import memory_items
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
-from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings, instance_names, instance_names_left
+from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings, everybodys_names_with, instance_names, instance_names_left
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -303,8 +303,11 @@ class Removal:
         names = self._names.setdefault(account_id, set())
         now = [*await MemoryClearings(self._sf).names_so_far(account_id, current=True)]
         async with self._sf() as session:
-            for synth in await instance_names_left(session, account_id):
+            synths = await instance_names_left(session, account_id)
+            for synth in synths:
                 now += instance_names(synth.instance_id, synth.number)
+            # Also what others had with these synths: their rows stay.
+            now += await everybodys_names_with(session, {synth.instance_id for synth in synths})
         # The service never got these, and they would hold up all the others for ever.
         if unusable := {_whose(name) for name in now if name not in names and not _is_a_name(name)}:
             logger.warning("Nothing is asked of the memory service for what is noted of account %s under %s: that names no memory", account_id, ", ".join(sorted(map(repr, unusable))))
@@ -467,7 +470,7 @@ def _messages_that_wait(account_id: str) -> list[tuple[str, dict]]:
 
 
 def _whose(name: MemoryName) -> str | None:
-    return name.instance_id if isinstance(name, InstanceMemoryName) else name.agent_name
+    return name.agent_name if isinstance(name, PersonMemoryName) else name.instance_id
 
 
 def _is_a_name(name: MemoryName) -> bool:

@@ -18,18 +18,22 @@ from __future__ import annotations
 import copy
 import functools
 import logging
+import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import Future, wait
+from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import delete, func, select, type_coerce
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from deerflow.agents.memory import memory_files
-from deerflow.agents.memory.backends.deermem.deermem.core.choose import Stored
+from deerflow.agents.memory import database_pool, memory_files
+from deerflow.agents.memory.backends.deermem.deermem.core.choose import ByUse, Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
@@ -51,7 +55,6 @@ from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, search
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses, memory_words
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.engine import bring_schema_up_to_date
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingPendingRow, MemoryClearingRow, memory_name, read_now
@@ -62,6 +65,9 @@ from deerflow.persistence.thread_meta.beginning import beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON
+
+if TYPE_CHECKING:
+    from deerflow.agents.memory.with_synth_storage import WithSynthStorage
 
 logger = logging.getLogger(__name__)
 
@@ -176,10 +182,8 @@ class PeoplesMemories:
 
         def admitted(session: Session) -> T:
             require_account(session, user_id, hold=True)
-            if with_synth is not None:
-                status = session.scalar(select(AgentInstanceRow.status).where(AgentInstanceRow.id == with_synth).with_for_update(read=True))
-                if status in (None, "deleted"):
-                    raise MemoryOwnerGone("Nothing more is remembered with this synth")
+            if with_synth is not None and not memory_items.hold_synth(session, with_synth):
+                raise MemoryOwnerGone("Nothing more is remembered with this synth")
             return work(session)
 
         self._prepare()
@@ -300,6 +304,76 @@ class StillThere(NamedTuple):
     avoid: str
 
 
+@contextmanager
+def _turn(lock: threading.Lock):
+    """Rank in turn to leave the loop time. If a choice stalls, the rest can choose independently."""
+    held = lock.acquire(timeout=database_pool.READ_SECONDS)
+    try:
+        yield
+    finally:
+        if held:
+            lock.release()
+
+
+class _Batch:
+    def __init__(self):
+        self.size = 0
+        self.started = False
+        self.turn = functools.partial(_turn, threading.Lock())
+        self.by_use: ByUse | None = None
+        self.result: Future[Stored] = Future()
+
+
+class _Starts:
+    """A read begins at once. Only callers already waiting when the next read begins share it."""
+
+    def __init__(self):
+        self.turn = threading.Condition()
+        self.pending: dict[tuple, _Batch] = {}
+
+    def read(self, key: tuple, load: Callable[[float], Stored]) -> Stored:
+        database_pool.require_off_loop()
+        deadline = time.monotonic() + database_pool.READ_SECONDS
+        with self.turn:
+            batch = self.pending.get(key)
+            if batch is None:
+                self.pending[key] = _Batch()
+                leader = True
+            else:
+                batch.size += 1
+                if not self.turn.wait_for(lambda: self.pending.get(key) is not batch, deadline - time.monotonic()):
+                    batch.size -= 1
+                    raise MemoryUnavailable("The memory could not be reached")
+                leader = not batch.started
+                batch.started = True
+        if leader:
+            try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise MemoryUnavailable("The memory could not be reached")
+                result = load(remaining)
+                if batch is None or batch.size == 1:
+                    return result
+                batch.by_use = ByUse(result.items)
+                batch.result.set_result(result)
+            except BaseException as error:
+                if batch is not None:
+                    batch.result.set_exception(error)
+                raise
+            finally:
+                with self.turn:
+                    if self.pending.pop(key).size:
+                        self.pending[key] = _Batch()
+                        self.turn.notify_all()
+        else:
+            if not wait([batch.result], timeout=deadline - time.monotonic()).done:
+                raise MemoryUnavailable("The memory could not be reached")
+            if (error := batch.result.exception()) is not None:
+                raise copy.copy(error)
+            result = batch.result.result()
+        return Stored(result.memory, result.items, result.cleared, dict(result.earlier), result.others, turn=batch.turn, by_use=batch.by_use)
+
+
 class DatabaseMemoryStorage(ItemStorage):
     """The memories of people. A call is one transaction on the pool's threads, and its caller waits.
 
@@ -314,6 +388,7 @@ class DatabaseMemoryStorage(ItemStorage):
     def __init__(self, config: Any, pool: MemoryPool, *, prepare: Callable[[], None] = lambda: None) -> None:
         self._config = config.in_rows()
         self._people = PeoplesMemories(pool, prepare)
+        self._starts = _Starts()
         self._closed = False
         # Touches no file until it is asked. The search index is about people, so it has none.
         self._nobodys = create_storage(config.model_copy(update={"retrieval_adapter": ""}))
@@ -329,6 +404,12 @@ class DatabaseMemoryStorage(ItemStorage):
         if not self._closed:
             self._closed = True
             give_back(self._people.pool)
+
+    def with_synth(self, user_id: str, instance_id: str, *, changes: bool = False) -> WithSynthStorage:
+        """What this person has with this synth, for them alone; to be read, and with *changes* changed or cleared."""
+        from deerflow.agents.memory.with_synth_storage import WithSynthStorage
+
+        return WithSynthStorage(self._config, self._people, user_id, instance_id, changes=changes)
 
     # --- what ``ItemStorage`` asks --------------------------------------------------------
 
@@ -754,9 +835,14 @@ class DatabaseMemoryStorage(ItemStorage):
     def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False) -> Stored:
         """The items a run's choice is made from: of all memories it reads, by one statement."""
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
-        cleared, found = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all))))
-        key = (lambda row: (row.agent_name, self._known_by(row))) if among_all else None
-        return self._stored(memory.agent_name, found, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=key)
+        self._people._prepare()
+
+        def load(seconds: float) -> Stored:
+            cleared, found = self._people.pool.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all))), seconds=seconds)
+            key = (lambda row: (row.agent_name, self._known_by(row))) if among_all else None
+            return self._stored(memory.agent_name, found, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=key)
+
+        return self._starts.read((user_id, memory, self._own, self._reader.reads, self._reader.person, self._reader.changes, earlier, memory_items._AS_OF.get()), load)
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
         """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.

@@ -36,7 +36,7 @@ from pydantic import PrivateAttr
 from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
-from .deermem.core.choose import Note, Room, choose, note_of, own_first, rank_by_words, readable, search_items, with_merged
+from .deermem.core.choose import Note, Room, choose, note_of, own_and_persons, own_first, rank_by_words, readable, search_items, with_merged
 from .deermem.core.eviction import EVICTION_POLICY_HYBRID_V1
 from .deermem.core.llm import build_llm
 from .deermem.core.message_processing import (
@@ -72,7 +72,10 @@ def _memory_key(name: MemoryName) -> tuple[Any, ...]:
         return ("person", name.user_id, _resolve_agent_name(name.agent_name))
     if isinstance(name, InstanceMemoryName):
         return ("instance", name.instance_id)
-    raise TypeError("A memory is named by PersonMemoryName or InstanceMemoryName")
+    # A host with the older two-name contract has no third member of this union.
+    if isinstance(name, MemoryName):
+        return ("person with instance", name.user_id, name.instance_id)
+    raise TypeError("A memory is named by PersonMemoryName, InstanceMemoryName or PersonInstanceMemoryName")
 
 
 class _Fact(NamedTuple):
@@ -413,7 +416,7 @@ class DeerMem(MemoryManager):
         call site (``_get_memory_context``); this returns only the body.
         """
         if self._storage.keeps_items_of(user_id):
-            return self.context_with_note(user_id, agent_name=agent_name, query=query)[0]
+            return self._chosen(user_id, agent_name=agent_name, query=query)[0]
         injection_agent = None if self.mode == "tool" else _resolve_agent_name(agent_name)
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=injection_agent, user_id=user_id))
         if self._synth:
@@ -456,18 +459,39 @@ class DeerMem(MemoryManager):
         """
         if not self._storage.keeps_items_of(user_id):
             return super().context_with_note(user_id, agent_name=agent_name, query=query, writers=writers, note=note)
+        # Only here, where a note says so, is a synth's run given what it has with its person.
+        return self._chosen(user_id, agent_name=agent_name, query=query, writers=writers, note=note, **({"with_person": True} if self._synth else {}))
+
+    def _chosen(
+        self,
+        user_id: str | None,
+        *,
+        agent_name: str | None,
+        query: str | None,
+        writers: Mapping[str, str] | None = None,
+        note: dict[str, Any] | None = None,
+        **storage: Any,
+    ) -> tuple[str, dict[str, Any]]:
         if self.mode == "tool" and self._synth:
             return "", Note(()).to_json()
         old, now = Note.from_json(note), datetime.now(UTC)
-        stored = _call_backend(lambda: self._storage.to_choose(agent_name=_resolve_agent_name(agent_name), user_id=user_id, earlier=old is not None))
-        if old is not None:
-            old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
-        shares = own_first(stored.memory, stored.others, self._config.max_injection_tokens)
-        present = readable(stored.items, shares=shares, now=now)
-        fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
-        choice = choose(present, fitting, shares=shares, room=self._room(query), now=now, writers=writers, old=old)
-        self.note_given({item.id: item.used_at for item in choice.items if item.key in choice.used}, agent_name=agent_name, user_id=user_id)
-        return choice.text, note_of(choice, cleared={stored.memory: stored.cleared}).to_json()
+        stored = _call_backend(lambda: self._storage.to_choose(agent_name=_resolve_agent_name(agent_name), user_id=user_id, earlier=old is not None, **storage))
+        with stored.turn():
+            if old is not None:
+                old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
+            persons, cleared = stored.persons[0] if stored.persons else None, dict([(stored.memory, stored.cleared), *([stored.persons] if stored.persons else [])])
+            if persons is None:
+                shares = own_first(stored.memory, stored.others, self._config.max_injection_tokens)
+            else:
+                shares = own_and_persons(stored.memory, persons, (writers or {}).get(user_id or ""), self._config.max_injection_tokens)
+            present = readable(stored.items, shares=shares, now=now)
+            fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
+            choice = choose(stored.by_use or present, fitting, shares=shares, room=self._room(query), now=now, writers=writers, old=old)
+        used = [item for item in choice.items if item.key in choice.used]
+        self.note_given({item.id: item.used_at for item in used if item.memory != persons}, agent_name=agent_name, user_id=user_id)
+        if theirs := {item.id: item.used_at for item in used if item.memory == persons}:
+            self._storage.note_given(theirs, agent_name=agent_name, user_id=user_id, with_person=True)
+        return choice.text, note_of(choice, cleared=cleared, persons=persons).to_json()
 
     def look_at_copy(self, ids: Sequence[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[Any]]:
         """For ``memory/copies.py``, of a person's memory in rows: the mark of its last clearing, and those of *ids* that this reader still finds."""
@@ -600,6 +624,10 @@ class DeerMem(MemoryManager):
         if isinstance(name, InstanceMemoryName):
             reader = readers[name.instance_id]
             rows, found = _call_backend(reader.to_rank), reader.found
+        elif not isinstance(name, PersonMemoryName):
+            # Only in the database (``with_synth_storage.py``); the host refuses the name where there is none.
+            theirs = self._storage.with_synth(name.user_id, name.instance_id)
+            rows, found = _call_backend(theirs.to_rank), theirs.found
         elif self._storage.keeps_items_of(name.user_id):
             rows, found = _call_backend(lambda: self._storage.to_rank(agent_name=_resolve_agent_name(name.agent_name), user_id=name.user_id)), self._storage.found
         else:

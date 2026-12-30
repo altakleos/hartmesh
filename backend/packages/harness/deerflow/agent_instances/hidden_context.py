@@ -19,6 +19,7 @@ from deerflow.agent_instances.thinking_view import THINKING_CUT_KEY, message_wit
 from deerflow.agents.memory.lookups import quiet_old_message
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY as REMINDER_KEY
 from deerflow.subagents.status_contract import SUBAGENT_RESULT_BRIEF_KEY, SUBAGENT_STATUS_KEY
+from deerflow.utils.messages import REPLIES_DO_NOT_TEACH_CHANNEL
 from deerflow.utils.thinking import without_inline_thinking
 
 #: What stands under these keys belongs to a tool, whatever its fields are called.
@@ -79,7 +80,8 @@ def without_hidden_context(value: Any, *, thinking: bool = False) -> Any:
     if not thinking:
         value = _without_thinking(quiet_old_message(value))
     # A history holds thousands of plain values; only what can hold a message is walked.
-    return {key: item if type(item) in _PLAIN else without_hidden_context(item, thinking=thinking or key in _TOOL_DATA) for key, item in value.items()}
+    # That a synth has something of one person's alone is that person's too, so the state's mark of it stays here.
+    return {key: item if type(item) in _PLAIN else without_hidden_context(item, thinking=thinking or key in _TOOL_DATA) for key, item in value.items() if thinking or key != REPLIES_DO_NOT_TEACH_CHANNEL}
 
 
 def _without_thinking(value: dict) -> dict:

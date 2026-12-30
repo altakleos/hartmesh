@@ -35,7 +35,7 @@ from functools import partial
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, exists, false, func, insert, or_, select, text, type_coerce, update
+from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, exists, false, func, insert, null, or_, select, text, type_coerce, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -46,7 +46,7 @@ from sqlalchemy.sql import bindparam, tuple_
 from sqlalchemy.sql.functions import FunctionElement
 
 from deerflow.config.paths import make_safe_user_id
-from deerflow.persistence.agent_instances.model import AgentMemoryRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingPendingRow, MemoryClearingRow, memory_name
@@ -317,9 +317,9 @@ def _rows_of(session: Session, user_id: str, *only: ColumnElement[bool]) -> list
     return list(session.scalars(select(row).where(row.user_id == user_id, *only).order_by(row.agent_name).with_for_update().execution_options(populate_existing=True)))
 
 
-def _add_row(session: Session, user_id: str, agent_name: str) -> None:
+def _add_row(session: Session, user_id: str, agent_name: str, *, cleared_at: datetime | None = None) -> None:
     insert_new = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    session.execute(insert_new(MemoryClearingRow).values(user_id=user_id, agent_name=agent_name).on_conflict_do_nothing(index_elements=["user_id", "agent_name"]))
+    session.execute(insert_new(MemoryClearingRow).values(user_id=user_id, agent_name=agent_name, cleared_at=cleared_at).on_conflict_do_nothing(index_elements=["user_id", "agent_name"]))
 
 
 def lock(session: Session, memory: Memory) -> Held:
@@ -341,9 +341,10 @@ def lock(session: Session, memory: Memory) -> Held:
     found = _rows_of(session, memory.user_id, MemoryClearingRow.agent_name.in_(wanted))
     if len(found) < len(wanted):
         _add_row(session, memory.user_id, WHOLE)
-        _rows_of(session, memory.user_id, MemoryClearingRow.agent_name == WHOLE)
+        [main] = _rows_of(session, memory.user_id, MemoryClearingRow.agent_name == WHOLE)
         if name != WHOLE:
-            _add_row(session, memory.user_id, name)
+            # One with a synth is asked by its own row alone, so that row has to know that everything was cleared before.
+            _add_row(session, memory.user_id, name, cleared_at=main.cleared_at if memory.instance_id else None)
         found = _rows_of(session, memory.user_id, MemoryClearingRow.agent_name.in_(wanted))
     return Held(memory, next(row for row in found if row.agent_name == name))
 
@@ -513,9 +514,10 @@ class ToChoose(NamedTuple):
     agent_name: str
     # The old texts, as JSON text; only where they were asked for.
     earlier: str | None = None
+    user_id: str | None = None
 
 
-def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False) -> Select:
+def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False, beside: Memory | None = None) -> Select:
     """The items a run's choice is made from, in one statement and one value, which ``listed`` reads.
 
     Without those that have run out. With *earlier* the old texts too. *among_all*: of all
@@ -524,6 +526,9 @@ def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False)
     row = MemoryItemRow
     old = [cast(row.earlier, Text)] if earlier else []
     this = all_of(memory) if among_all else where(memory)
+    if beside is not None:
+        this = or_(this, where(beside))
+        old = [cast(row.earlier, Text) if earlier else null(), row.user_id]
     fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), row.agent_name, *old)
     return select(_AllAsJson(*fields)).where(this)
 
@@ -547,13 +552,24 @@ def still_there(memory: Memory, ids: Collection[str], *, now: datetime, agents: 
     return select(row.id, row.text, row.used_at, row.agent_name, _avoid()).where(where(memory) if agents is None else and_(all_of(memory), row.agent_name.in_(agents)), _still_there(ids, now))
 
 
+def noted_in(memory: Memory, ids: Collection[str], *, now: datetime) -> ColumnElement[bool]:
+    """The items of *ids* that this memory still has and that have not run out."""
+    return and_(where(memory), _still_there(ids, now))
+
+
+def noted_fields() -> tuple[ColumnElement[Any], ...]:
+    """What the look at a copy needs of an item."""
+    row = MemoryItemRow
+    return row.id, row.text, row.used_at, _avoid()
+
+
 def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Select:
     """The epoch of a synth's memory and those of *ids* that it still has and that have not run out, in one statement.
 
     A row without an ``id`` says that none of them is left; no row at all, that the memory is gone.
     """
-    row, there = MemoryItemRow, and_(where(of_bot(instance_id)), _still_there(ids, now))
-    return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at, _avoid()).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
+    there = noted_in(of_bot(instance_id), ids, now=now)
+    return select(AgentMemoryRow.epoch, *noted_fields()).join_from(AgentMemoryRow, MemoryItemRow, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
 
 
 def count_items(session: Session, memory: Memory, *, among_all: bool = False) -> int:
@@ -1382,6 +1398,24 @@ def clear(session: Session, held: Held) -> int:
     held.row.dropped = None
     _changed(session, held.row, _now())
     return gone
+
+
+def hold_synth(session: Session, instance_id: str) -> bool:
+    """After the account, hold the synth until its memory with this person has changed."""
+    status = session.scalar(select(AgentInstanceRow.status).where(AgentInstanceRow.id == instance_id).with_for_update(read=True))
+    return status not in (None, "deleted")
+
+
+def clear_with_synth(session: Session, user_id: str, instance_id: str) -> Held:
+    """Empty what this person has with this synth, and no other memory: a new number, and what was said up to now is forgotten.
+
+    One step, whoever keeps the items. For the person alone, also when they have lost access.
+    """
+    held, now = lock(session, of_person_with(user_id, instance_id)), _now()
+    held.row.number += 1
+    held.row.cleared_at = max(held.row.cleared_at or now, now)
+    clear(session, held)
+    return held
 
 
 def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:

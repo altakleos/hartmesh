@@ -152,6 +152,7 @@ from deerflow.utils.messages import (
     IMPORTED_HISTORY_CHANNEL,
     IMPORTED_HISTORY_KEY,
     ORIGINAL_USER_CONTENT_KEY,
+    REPLIES_DO_NOT_TEACH_CHANNEL,
     SENDER_ID_KEY,
     SENDER_KIND_HOST,
     SENDER_KIND_KEY,
@@ -796,7 +797,7 @@ def _normalize_input_messages(
 #: record that clearing a satisfied goal writes; a caller copy would forge one.
 #: The loop middleware alone writes frequency caps and their run identity.
 #: Reserve the upstream snapshot name even though we render from live state.
-SERVER_OWNED_STATE_CHANNELS = frozenset({"sandbox", "thread_data", "viewed_images", "goal_outcome", "applied_run_inputs", LOOP_CAP_STATE_KEY, IMPORTED_HISTORY_CHANNEL, "durable_context_snapshot"})
+SERVER_OWNED_STATE_CHANNELS = frozenset({"sandbox", "thread_data", "viewed_images", "goal_outcome", "applied_run_inputs", LOOP_CAP_STATE_KEY, IMPORTED_HISTORY_CHANNEL, REPLIES_DO_NOT_TEACH_CHANNEL, "durable_context_snapshot"})
 
 #: The ``write_todos`` status contract the todo middleware renders.
 _TODO_STATUSES = frozenset({"pending", "in_progress", "completed", "blocked", "waiting"})

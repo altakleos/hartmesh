@@ -17,7 +17,7 @@ from deerflow.config.memory_config import get_memory_config
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, resolve_trace_id
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, imported_history_source, own_messages_for_memory
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, imported_history_source, own_messages_for_memory, replies_teach
 
 if TYPE_CHECKING:
     from deerflow.config.memory_config import MemoryConfig
@@ -224,7 +224,7 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
     def _resolve_messages(self, state: MemoryMiddlewareState, runtime: Runtime, learned: Sequence) -> tuple[list, str]:
         """What is handed over of the messages the memory may learn, and the trace they belong to."""
         # Asked of the whole state: a copied message that is left out still says that this is a copy.
-        messages = own_messages_for_memory(list(learned), imported_history_source(state))
+        messages = own_messages_for_memory(list(learned), imported_history_source(state), replies_teach(state))
         # The memory update fires on a threading.Timer thread that inherits no
         # ContextVars, so the id is captured here, while the request context is
         # still alive, and carried as data. The runtime context is authoritative

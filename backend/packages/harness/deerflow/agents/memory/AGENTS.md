@@ -228,8 +228,10 @@ a search their texts in slices; other backends cut their whole `get_memory`.
 
 #### Which memories a run reads
 
-Only `reach.readable` says it; never widen it at a caller. It has effect where people's memories
-are items: [details](../../../../../docs/memory-guidance-details.md#several-memories-of-one-person).
+`reach.readable` sets the upper bound for [personal memories](../../../../../docs/memory-guidance-details.md#several-memories-of-one-person).
+Recheck `WITH_PERSON` under admission on every copy and lookup. Never group these reads.
+Before a reply can use private facts, set `replies_do_not_teach` and keep thinking
+within that run. Preserve the flag through branching and compaction.
 
 #### DeerMem storage contract
 

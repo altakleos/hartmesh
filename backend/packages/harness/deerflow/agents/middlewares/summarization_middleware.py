@@ -42,7 +42,7 @@ from deerflow.models.reasoning import resolve_reasoning_contract
 from deerflow.models.vllm_provider import VllmChatModel, count_tokens_with_replayed_reasoning
 from deerflow.runtime.events.catalog import MIDDLEWARE_SUMMARIZE_TAG
 from deerflow.utils.assembly_io import run_assembly
-from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, imported_history_source, is_failure_notice
+from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, imported_history_source, is_failure_notice, replies_teach
 
 logger = logging.getLogger(__name__)
 _SUMMARY_TRIGGER_MESSAGE_NAME = "summary"
@@ -145,6 +145,8 @@ class SummarizationEvent:
     # What was read, before the hooks got their thread, of when the memory was cleared.
     # None: nobody read it, and the hook asks for itself.
     clearing: Callable[[], Any] | None = None
+    # Whether a memory may learn from the replies here (``utils/messages.py``).
+    replies_teach: bool = True
 
 
 @dataclass(frozen=True)
@@ -1089,7 +1091,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         # duplicate that work on the next attempt. Messages are still removed after
         # this returns (in _maybe_summarize), so hooks run before they are gone.
         source = imported_history_source(state)
-        self._fire_hooks(messages_to_summarize, preserved_messages, runtime, imported_history=source, conversation=state["messages"])
+        self._fire_hooks(messages_to_summarize, preserved_messages, runtime, imported_history=source, conversation=state["messages"], teach=replies_teach(state))
         self._record_compaction(
             source_content_hashes,
             summary=summary,
@@ -1141,7 +1143,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         self._record_summary_telemetry(runtime, previous_summary, summary, len(messages_to_summarize), llm_call_skipped=llm_call_skipped)
         # Fire hooks only once a replacement summary exists (see compact_state).
         source = imported_history_source(state)
-        await self._afire_hooks(messages_to_summarize, preserved_messages, runtime, imported_history=source, conversation=state["messages"])
+        await self._afire_hooks(messages_to_summarize, preserved_messages, runtime, imported_history=source, conversation=state["messages"], teach=replies_teach(state))
         self._record_compaction(
             source_content_hashes,
             summary=summary,
@@ -1234,6 +1236,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         *,
         imported_history: str | None = None,
         conversation: Sequence[AnyMessage] = (),
+        teach: bool = True,
         clearing: Callable[[], Any] | None = None,
     ) -> None:
         if not self._before_summarization_hooks:
@@ -1248,6 +1251,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
             imported_history=imported_history,
             conversation=tuple(conversation),
             clearing=clearing,
+            replies_teach=teach,
         )
 
         for hook in self._before_summarization_hooks:
@@ -1265,6 +1269,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         *,
         imported_history: str | None = None,
         conversation: Sequence[AnyMessage] = (),
+        teach: bool = True,
     ) -> None:
         """Async counterpart of :meth:`_fire_hooks`, run in a worker thread.
 
@@ -1278,7 +1283,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         if not self._before_summarization_hooks:
             return
         clearing = await clearing_for_flush(runtime, _resolve_agent_name(runtime))
-        await asyncio.to_thread(partial(self._fire_hooks, imported_history=imported_history, conversation=conversation, clearing=lambda: clearing), messages_to_summarize, preserved_messages, runtime)
+        await asyncio.to_thread(partial(self._fire_hooks, imported_history=imported_history, conversation=conversation, teach=teach, clearing=lambda: clearing), messages_to_summarize, preserved_messages, runtime)
 
 
 def _summary_model_thinking_enabled(name: str | None, app_config: Any) -> bool:

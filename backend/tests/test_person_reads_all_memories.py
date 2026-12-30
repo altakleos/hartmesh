@@ -126,7 +126,8 @@ def test_the_memory_of_nobody_answers_as_it_did(filled):
 @pytest.mark.parametrize("by", ["runtime", "scope"])
 @pytest.mark.parametrize("sender", [SENDER_KIND_PERSON, SENDER_KIND_HOST, SENDER_KIND_STRANGER])
 def test_a_synth_reads_its_own_memory_whoever_writes_to_it(monkeypatch, by, sender):
-    execution = SimpleNamespace(instance=SimpleNamespace(id="s1"))
+    # Two people share this conversation, so neither person's private facts belong in it.
+    execution = SimpleNamespace(instance=SimpleNamespace(id="s1"), requester=SimpleNamespace(subject_id=ANN), work=None, participants=2)
     if by == "runtime":
         monkeypatch.setattr(reach, "execution_of", lambda _runtime: execution)
     else:
