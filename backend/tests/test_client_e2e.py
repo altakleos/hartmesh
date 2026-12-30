@@ -858,6 +858,19 @@ class TestConfigManagement:
 class TestMemoryAccess:
     """Memory system queries through real code paths."""
 
+    def test_a_temporary_gateway_keeps_its_memory_to_itself(self, tmp_path, monkeypatch):
+        from support.real_gateway import installed
+
+        from deerflow.agents.memory import manager
+
+        # The client can be running before the temporary Gateway starts.
+        client_memory = object()
+        monkeypatch.setattr(manager, "_memory_manager", client_memory)
+        with installed("sqlite", tmp_path, monkeypatch):
+            assert manager._memory_manager is None
+            assert manager.get_memory_manager() is not client_memory
+        assert manager._memory_manager is client_memory
+
     def test_get_memory_returns_dict(self, e2e_env):
         """get_memory() returns a dict (may be empty initial state)."""
         c = DeerFlowClient(checkpointer=None, thinking_enabled=False)
