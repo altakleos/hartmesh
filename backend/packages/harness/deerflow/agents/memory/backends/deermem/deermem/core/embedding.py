@@ -76,6 +76,7 @@ class Call:
         self._deadline = deadline
         self._question = question
         self._answer: Future[Vectors | None] = Future()
+        self._sending: asyncio.Task | None = None
         self.status_code: int | None = None
 
     def result(self) -> Vectors | None:
@@ -92,6 +93,27 @@ class Call:
             await asyncio.wait([asyncio.wrap_future(self._answer)], timeout=max(0, self._deadline - monotonic()))
         return self.result()
 
+    def cancel(self) -> None:
+        """Abandon the answer and interrupt the transport, even from another thread."""
+        self._finish(None, None)
+        task = self._sending
+        if task is not None:
+            try:
+                task.get_loop().call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass  # The worker already closed its loop.
+
+    async def _deliver(self, texts: Sequence[str]) -> tuple[int | None, Vectors | None]:
+        self._sending = asyncio.current_task()
+        try:
+            if self._answer.done() or monotonic() >= self._deadline:
+                return None, None
+            config = self._owner._config
+            prefix = config.before_question if self._question else config.before_item
+            return await _request(config, texts, prefix, self._deadline)
+        finally:
+            self._sending = None
+
     def _finish(self, status: int | None, answer: Vectors | None) -> None:
         with self._owner._lock:
             if self._answer.done():
@@ -104,13 +126,10 @@ class Call:
             self._answer.set_result(answer)
 
     def _send(self, texts: Sequence[str]) -> None:
-        config = self._owner._config
-        prefix = config.before_question if self._question else config.before_item
         status, answer = None, None
         try:
-            if monotonic() < self._deadline:
-                status, answer = asyncio.run(_request(config, texts, prefix, self._deadline))
-        except Exception:  # noqa: BLE001 -- transport and decoding errors may include private content
+            status, answer = asyncio.run(self._deliver(texts))
+        except (Exception, asyncio.CancelledError):  # noqa: BLE001 -- transport and decoding errors may include private content
             pass
         finally:
             _slots.release()

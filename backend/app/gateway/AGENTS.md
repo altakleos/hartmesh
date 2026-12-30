@@ -52,6 +52,8 @@ admin checks, masked atomic edits and MCP cache reloads.
 
 Memory shutdown (`_shutdown_runs_and_memory`): drain runs before flush/close. A malformed config edit must not abort teardown, host `close()`
 must be quick or internally bounded, and all hooks fit within pod grace: [details](../../docs/gateway-guidance-details.md#memory-and-extension-shutdown).
+Keep `vectors.background` in the runtime exit stack after the file move.
+It owns its database connection and interrupts pending embedding calls on exit.
 
 Routers with persistent writes drain through
 `app.gateway.persistent_writes.run_drained_write`.
