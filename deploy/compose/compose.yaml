@@ -13,6 +13,9 @@
 # `image:` below into a digest.
 name: hartmesh
 
+x-backend-image: &backend-image
+  image: ghcr.io/altakleos/hartmesh-backend@sha256:7b990934f9294ae99e13ff46814a5619d5e6dd1c2ca15248fb6cb3c4601e3572
+
 services:
   # ── PostgreSQL 16 ────────────────────────────────────────────────────────
   postgres:
@@ -75,7 +78,7 @@ services:
 
   # Storage preparation is a privileged one-shot, outside the running-service budget.
   storage-init:
-    image: ghcr.io/altakleos/hartmesh-backend@sha256:7b990934f9294ae99e13ff46814a5619d5e6dd1c2ca15248fb6cb3c4601e3572
+    <<: *backend-image
     working_dir: /app/backend
     entrypoint: ["uv", "run", "--no-sync", "python", "-m", "app.storage_init"]
     command: ["prepare", "--at-start"]
@@ -105,7 +108,7 @@ services:
     restart: "no"
 
   embeddings:
-    image: ghcr.io/altakleos/hartmesh-backend@sha256:7b990934f9294ae99e13ff46814a5619d5e6dd1c2ca15248fb6cb3c4601e3572
+    <<: *backend-image
     working_dir: /app/backend
     entrypoint: ["uv", "run", "--no-sync", "python", "-m", "app.embedding_service"]
     command: ["--root", "/opt/hartmesh/embeddings", "--model", "embeddinggemma-300m", "--minimum-mib", "6500", "--enabled", "${HARTMESH_MEMORY_BY_MEANING:-on}"]

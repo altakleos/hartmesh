@@ -1861,6 +1861,7 @@ def test_storage_init_is_pinned_outside_the_memory_equality(compose: dict) -> No
 
 def test_storage_init_runs_the_backend_image_by_one_digest(compose: dict, pin_images: ModuleType, tmp_path: Path) -> None:
     backend = compose["services"]["gateway"]["image"]
+    assert COMPOSE.read_text(encoding="utf-8").count(backend) == 3
     assert compose["services"]["storage-init"]["image"] == compose["services"]["gateway"]["environment"]["HARTMESH_STORAGE_INIT_IMAGE"] == backend
     files = _placeholder_profile(pin_images, tmp_path)
     before = pin_images.read_references(files.images)
@@ -1868,6 +1869,7 @@ def test_storage_init_runs_the_backend_image_by_one_digest(compose: dict, pin_im
     updated = yaml.safe_load(files.compose.read_text(encoding="utf-8"))["services"]
     expected = next(ref for ref in result.references if pin_images.repository_of(ref) == pin_images.repository_of(backend))
     assert updated["gateway"]["image"] == updated["storage-init"]["image"] == updated["gateway"]["environment"]["HARTMESH_STORAGE_INIT_IMAGE"] == expected
+    assert updated["embeddings"]["image"] == expected
     assert expected != backend
     assert len(before) == len(result.references) == len(IMAGES.read_text(encoding="utf-8").splitlines())
     updated["gateway"]["environment"]["HARTMESH_STORAGE_INIT_IMAGE"] = "ghcr.io/altakleos/hartmesh-backend@sha256:" + "0" * 64
