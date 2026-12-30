@@ -312,6 +312,18 @@ test("another synth means other people, so the switch is off again", async () =>
   expect(words().value).toBe("Count the shelves.");
 });
 
+test("a focused switch describes the change without a second live announcement", async () => {
+  await open({ who: NOVA, when: "now" });
+  const toggle = everyone()!;
+  toggle.focus();
+  fireEvent.click(toggle);
+  const description = document.getElementById(
+    toggle.getAttribute("aria-describedby")!,
+  );
+  expect(description?.textContent).toMatch(/^Everyone who can use Nova/);
+  expect(heard()).toBe("");
+});
+
 test("the box speaks Chinese", async () => {
   await open({ who: NOVA, when: "now" }, "zh-CN");
   expect(screen.getByRole("option", { name: "Nova · 共享" })).toBeTruthy();
