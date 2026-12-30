@@ -348,8 +348,9 @@ checkpointer:
 stream_bridge:
   type: redis
 
-memory:
-  storage_path: memory.json
+# Built-in DeerMem uses the application database. See the upgrade steps in
+# the Compose README before starting the Gateway with an existing home.
+memory: {}
 
 verification:
   receipts_enabled: true

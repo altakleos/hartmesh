@@ -651,6 +651,8 @@ C'est la différence entre un chatbot avec accès à des outils et un agent dot�
 
 ### Mémoire à long terme
 
+Avec SQLite ou PostgreSQL, DeerMem conserve par défaut 5 000 faits par mémoire dans la base. Avant la mise à niveau, arrêtez toutes les instances du Gateway et sauvegardez la base et le volume de données. Au démarrage, le Gateway transfère les faits et supprime les résumés. Une mémoire illisible reste vide et son fichier est conservé. Pour revenir en arrière, restaurez les deux sauvegardes. [Guide de migration](docs/guide/memory.md#upgrading-to-database-storage).
+
 La plupart des agents oublient tout dès qu'une conversation se termine. DeerFlow, lui, se souvient.
 
 D'une session à l'autre, DeerFlow construit une mémoire persistante de votre profil, de vos préférences et de vos connaissances accumulées. Plus vous l'utilisez, mieux il vous connaît — votre style d'écriture, votre stack technique, vos workflows récurrents. La mémoire est stockée localement et reste sous votre contrôle.

@@ -5,6 +5,22 @@ LangGraph runtime), **frontend** (Next.js), **nginx** (internal reverse proxy
 preserving the compose routing), and the **provisioner** (K8s-native sandbox
 that spawns code-execution Pods on demand).
 
+## First upgrade to database memory
+
+The default rollout overlaps Gateway versions. For this upgrade, suspend any
+autoscaler, scale the old Gateway Deployment to zero and wait for every old
+Pod to terminate. Stop other writers. Back up the application database,
+home PVC and any separate memory root together. Deploy the new version,
+verify the first Gateway's startup log and the Memory page, then restore the
+desired replica count and autoscaling. Allow up to five extra PostgreSQL
+connections per Gateway process for personal memory.
+
+The Gateway moves readable facts and learning progress before serving.
+Summaries disappear. It removes the old files after commit. An unreadable
+memory starts empty and its files remain. To roll back, stop writers and
+restore both the database and volumes before starting the old version.
+See [memory upgrades](../../../docs/guide/memory.md#upgrading-to-database-storage).
+
 This chart translates the production `docker/docker-compose.yaml` into native
 Kubernetes resources. No existing repo files are modified.
 
@@ -370,14 +386,10 @@ kubectl -n deer-flow exec deploy/deer-flow-provisioner -- curl -s localhost:8002
   stays the default because the WeChat QR login and browser tools are still
   single-instance. Before raising replicas, also set
   `persistence.home.accessMode: ReadWriteMany` on multi-node clusters (thread
-  uploads, outputs, memory and `extensions_config.json` live on that volume)
+  uploads, outputs and `extensions_config.json` live on that volume)
   and `agent_storage.backend: db` so custom agents are visible on every Pod.
-  Memory itself is multi-instance safe on that volume (per-user file locks,
-  journaled writes, and a Pod re-syncs a user's search index on its next
-  search after a peer writes), but DeerMem's derived SQLite FTS5 index is
-  not: SQLite WAL is unsupported on network filesystems, every Pod start would
-  rebuild a shared index under its peers, and one Pod's corruption recovery
-  would delete it from under them. The default `config` therefore sets
+  With file-backed DeerMem, every Pod needs a local FTS5 index. SQLite WAL
+  is unsupported on network filesystems. The default `config` sets
   `memory.backend_config.retrieval_index_path: /var/lib/deerflow/memory-index`,
   a Pod-local `emptyDir` the gateway Deployment mounts; keep that line when you
   override `config:` — a multi-instance gateway that leaves the index under

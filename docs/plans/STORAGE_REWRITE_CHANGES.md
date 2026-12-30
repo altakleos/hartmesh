@@ -1,5 +1,10 @@
 # DeerMem Storage Rewrite: Implementation Guide
 
+> **File storage only.** For current SQLite and PostgreSQL installations,
+> read the [Gateway upgrade steps](../guide/memory.md#upgrading-to-database-storage).
+> `migrate_memory_markdown.py` and `load_memory_sample.py --target` refuse
+> file operations when personal memory uses the database.
+
 > This document explains the final PR behavior for readers who are new to the codebase. It complements `STORAGE_REWRITE_PLAN.md`: the plan explains the intended contract; this file explains where the code changed and how a request travels through it.
 
 ## 1. What changed on disk

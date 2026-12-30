@@ -35,7 +35,7 @@ graph TB
   UserContext["Current user ContextVar — request-scoped identity"]:::state
   Repositories["Repositories — AUTO resolves user_id from context"]:::state
   Files["Filesystem — users/{user_id}/threads/{thread_id}/user-data"]:::data
-  Memory["Memory and agents — users/{user_id}/memory.json and agents"]:::data
+  Memory["按用户隔离的数据库记忆和自定义 agent"]:::data
 
   Browser --> AuthMiddleware
   Browser --> CSRFMiddleware
@@ -239,14 +239,8 @@ lead-agent 工厂使用同一身份边界：Agent Server 的保留 auth 字段�
 
 ### Memory
 
-默认 memory 存储：
+使用 SQLite 或 PostgreSQL 时，内置 DeerMem 默认按用户和智能体分开存储 `memory_items`。Gateway 在启动阶段迁移旧文件。文件模式下，`memory.backend_config.storage_path` 指定根目录，每个用户仍有独立目录。详见[升级指南](AUTH_UPGRADE.md)。
 
-```text
-{base_dir}/users/{user_id}/memory.json
-{base_dir}/users/{user_id}/agents/{agent_name}/memory.json
-```
-
-有用户上下文时，空或相对 `memory.storage_path` 都使用上述 per-user 默认路径；只有绝对 `memory.storage_path` 会视为显式 opt-out（退出） per-user isolation，所有用户共享该路径。无用户上下文的 legacy 路径仍会把相对 `storage_path` 解析到 `Paths.base_dir` 下。
 
 ### 自定义 agent
 
@@ -255,8 +249,7 @@ lead-agent 工厂使用同一身份边界：Agent Server 的保留 auth 字段�
 ```text
 {base_dir}/users/{user_id}/agents/{agent_name}/
 ├── config.yaml
-├── SOUL.md
-└── memory.json
+└── SOUL.md
 ```
 
 旧布局 `{base_dir}/agents/{agent_name}/` 只作为只读兼容回退。更新或删除旧共享 agent 会要求先运行迁移脚本。

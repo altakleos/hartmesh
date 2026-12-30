@@ -951,6 +951,8 @@ Gateway API 调用方可以启用 `read_conversation`，并在一次 run 中提�
 
 ### 长期记忆
 
+使用 SQLite 或 PostgreSQL 时，DeerMem 默认将个人记忆存入数据库，每份记忆可保留 5,000 条事实。升级前请停止所有 Gateway，同时备份数据库和主数据卷。新 Gateway 启动时会迁移事实并丢弃旧摘要。无法读取的记忆从空白开始，原文件保留。回退时请同时恢复两份备份。详见[迁移指南](docs/guide/memory.md#upgrading-to-database-storage)。
+
 大多数 agents 会在对话结束后把一切都忘掉，DeerFlow 不一样。
 
 跨 session 使用时，DeerFlow 会逐步积累关于你的持久 memory，包括你的个人偏好、知识背景，以及长期沉淀下来的工作习惯。你用得越多，它越了解你的写作风格、技术栈和重复出现的工作流。memory 保存在本地，控制权也始终在你手里。

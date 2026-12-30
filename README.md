@@ -195,11 +195,12 @@ connection on for it. Everyone with access sees its name. People can
 also enable their own service connections individually in the synth's Settings.
 Only a reply to that person's message can use the personal connections they enabled.
 Synths can still propose and report work in Telegram with no company connections.
-DeerMem facts and summaries use a
-separate instance scope, with current audience checks and stale-write fencing.
-A synth has one memory, used for everyone it answers; only its owner reads or
-changes it. The step that writes it is told the synth's instructions and the name of
-the person each message came from.
+Each synth has its own DeerMem facts. The Gateway checks who can see the
+conversation and rejects stale writes. The owner manages the shared facts.
+In middleware mode the synth can also use facts you share only with it,
+in a conversation that has always been yours alone. Those facts stay off
+the owner's shared memory page. A reply may still mention them, so check
+the conversation before sharing it.
 The synth's Files tab and direct Home file APIs accept uploads up to 64 MiB
 before or during a run, reuse identical files and preserve different files under
 numbered names. Authorized people can edit a loaded revision, create folders,
@@ -2012,7 +2013,7 @@ such a checkout, use `bash ./scripts/<name>.sh ...`.
 
 5. **Access**: http://localhost:2026
 
-6. **(Optional) Load sample memory data for local review.** To replace memory for every registered user in a disposable review environment:
+6. **(Optional) Load sample memory data for local review.** To replace main chat facts for every registered user in a disposable review environment:
 
    ```bash
    cd backend
@@ -5533,13 +5534,16 @@ become available in the next batch, when rejected additions can be retried.
 
 ### Long-Term Memory
 
-DeerMem trims oversized user/history summaries against the configured token
-counter, including the omission marker and retained facts. Mixed-language text
-does not rely on an average character/token ratio; the existing guaranteed-fact
-allowance remains unchanged.
+With the usual SQLite or PostgreSQL setup, DeerMem keeps your facts in the
+application database. **Before upgrading**, stop every Gateway and back up
+the home volume, the application database and any separate memory folder.
+Start only the new version. It moves facts and learning progress before serving
+requests and removes the old files after committing. Summaries are discarded.
+An unreadable memory starts empty and its files stay in place. To roll back,
+restore both backups together. See [the upgrade steps](docs/guide/memory.md#upgrading-to-database-storage).
 
 Settings > Appearance > Language also supplies the preferred language for replies
-and new automatic DeerMem facts and summary updates on subsequent chat turns and
+and newly learned DeerMem facts on subsequent chat turns and
 replays. Explicit user language requests take precedence. Existing memories are
 not bulk translated, and other memory backends retain their own language policy.
 Model-native reasoning text may still use another language.
@@ -5558,11 +5562,30 @@ Settings > Memory shows its load error, and a data download leaves the file out
 and says so. The `memory_get` and `memory_add` tools report the failure to the
 model, and the run continues. An empty memory is one the service returned empty.
 
-Settings > Memory shows a summary and individual facts. Open a fact to read
-its source, change it or delete it. Focus starts on the source conversation
-link or **Change**. Add a fact from the list, or use **Forget everything** to
-clear the summary and facts. Confirmed edits stay visible if an older read
-finishes afterward. Failed edits keep the draft and leave the cached memory intact.
+**Settings > Memory** lists facts from your main chat and custom agents together.
+Open a fact to see where it came from, correct it or delete it. **Add a fact**
+writes to the main chat. **Forget everything** also clears your custom agents'
+memories and your personal facts with synths. Deleting facts leaves earlier
+messages and replies in place. Exporting one memory and downloading all your
+account data have [different scopes](docs/guide/memory.md#managing-your-facts).
+
+When you correct a fact, DeerMem keeps up to five previous versions, including
+their sources, who made each change and when. Learning can use these to avoid
+restoring an outdated fact. Searches and prompts for answers omit old versions.
+If the new wording matches another fact, that fact gets the history.
+
+Deleting a fact erases its current and previous texts and origins from memory.
+The system records the request and deletion times to prevent older messages
+from teaching it again. The chat keeps its messages. Earlier checkpoints can
+still hold the memory the model received for those turns.
+
+A download includes a separate file for each nonempty personal memory with
+a synth, identified only by ID after access ends. In the usual middleware
+mode a synth can use `memory_search` to look there only in a conversation
+that has always been yours alone. A group, a branch carrying another person's
+history and an assignment cannot use it. Automatic learning does not yet
+populate this separate memory. A reply can mention private facts, so review
+past replies before sharing a chat. The chat hides the synth's thinking.
 
 DeerMem debounces pending updates independently per conversation, user, and agent.
 `memory.backend_config.debounce_seconds` sets the quiet period (default 30 seconds),
@@ -5586,7 +5609,7 @@ The opt-in [DeerMem scope-isolation benchmark](backend/scripts/benchmark/deermem
 checks semantic safety across facts and summaries, and fact routing across users
 and agents. Failed extraction attempts are retryable execution errors, not safety passes.
 
-For DeerMem, `memory.backend_config.storage_class: markdown` opts into tolerant
+For file-backed DeerMem, `memory.backend_config.storage_class: markdown` opts into tolerant
 summary reads while keeping JSON writes and the existing UI. A hand-edited
 `memory.json` can contain its JSON object inside a fenced `memory-json` block;
 embedded backticks and later fenced notes are supported. Invalid UTF-8 bytes and
@@ -5664,15 +5687,25 @@ the [Honcho backend guide](backend/packages/harness/deerflow/agents/memory/backe
 Memory updates now skip duplicate fact entries at apply time, so repeated preferences and context do not accumulate endlessly across sessions.
 Legacy memory files are normalized when read or imported, including recoverable fact metadata, so older local data remains usable as the schema evolves. Frontend and backend normalization use confidence `0.5` when missing or invalid, default blank sources to `unknown`, and trim fact content. A stored confidence that cannot become a finite float, such as an unbounded JSON integer in a hand-edited file, also falls back to `0.5` instead of failing a memory read, import, prompt build or relevance ranking.
 
-In the default DeerMem `middleware` mode, automatic extraction now classifies every proposed fact by scope, durability, and authority before a deterministic write gate accepts it. Only durable, descriptive user-level facts are stored; current-thread or project constraints and one-time action permissions stay in conversation state. User-global summaries require both user scope and descriptive authority, contradiction removals are scope-gated, and a replacement-dependent removal is applied only when its replacement actually survives validation and storage. These classification labels are extraction-only metadata, add no extra LLM call, and are not written into the fact files. The explicit CRUD tools in `memory.mode: tool` remain a separate, model-directed path. Deployments that override the bundled DeerMem prompts via `memory.backend_config.prompts_dir` must add the new classification fields to their custom templates (the `memory_update` fact/summary/removal formats and the `consolidation` consolidated-fact schema): the write gate fails closed, so an un-migrated template stops every extraction-driven fact, summary, and removal write, surfacing only through the `rejected_by_scope_gate` metrics and the high-rejection-rate warning.
+In the default DeerMem `middleware` mode, automatic extraction now classifies every proposed fact by scope, durability, and authority before a deterministic write gate accepts it. Personal memory accepts descriptive facts, including temporary facts with an expiry in database storage. Project facts belong to the project. One-time action permissions stay in the conversation. File-backed summaries require both user scope and descriptive authority, contradiction removals are scope-gated, and a replacement-dependent removal is applied only when its replacement actually survives validation and storage. These classification labels are extraction-only metadata, add no extra LLM call, and are not written into the fact files. The explicit CRUD tools in `memory.mode: tool` remain a separate, model-directed path. Deployments that override the bundled DeerMem prompts via `memory.backend_config.prompts_dir` must add the new classification fields to their custom templates (the `memory_update` fact/summary/removal formats and the `consolidation` consolidated-fact schema): the write gate fails closed, so an un-migrated template stops every extraction-driven fact, summary, and removal write, surfacing only through the `rejected_by_scope_gate` metrics and the high-rejection-rate warning.
 
-A memory kept in the database, such as a synth's, holds 5000 facts by default and drops the one unused for the longest time when it is full, but never one that a person typed or corrected on the page. A memory in files holds 100. `memory.backend_config.max_facts` (10 to 10000) sets both, and files hold 500 at most; see [the memory guide](docs/guide/memory.md). The eviction settings below are for memories in files.
+Each database memory holds **5,000 lasting facts** by default. When it fills,
+the least recently used eligible fact goes first. Facts you enter or correct
+by hand are protected. If all are protected, make space before adding another.
+Lowering the limit removes excess facts gradually on saves that add facts.
+An import over the limit is refused. `memory.backend_config.max_facts`
+accepts 10 to 10,000. Remove an older explicit value to get the new default.
+File storage defaults to 100 and caps the limit at 500. The eviction settings
+below apply to files.
 
 When a fact scope reaches `max_facts`, DeerMem still uses the historical confidence-only eviction order by default. Operators can opt in to `memory.backend_config.fact_eviction_policy: hybrid-v1`, which combines bounded confidence (65%), explicit-confirmation freshness (25%), and query-driven access heat (10%). Hybrid signal metadata is collected only while hybrid-v1 or shadow mode is enabled. Automatic confirmation from lexical reinforcement signals and model-selected fact IDs is disabled: a phrase elsewhere in a batch cannot establish that the user confirmed a particular fact. Existing confirmation metadata remains readable; extraction and injection never increment it. Custom prompts may retain factsToReinforce for compatibility, but that proposal alone cannot update confirmation counters or reset staleness. Access heat is stored in a separate decaying sidecar and increases only when `memory_search` actually returns the fact, so reads do not rewrite canonical Markdown or its `updatedAt`. Hybrid mode also reserves a bounded minimum of correction slots (10% of the cap, at most 10; unused slots return to normal competition). Capacity deletion remains physical, but a bounded metadata-only audit records fact IDs, categories, policy scores, and reasons without copying fact content. `fact_eviction_shadow_enabled: true` evaluates hybrid-v1 alongside the default policy without changing actual retention. This feature adds no LLM invocation and can be rolled back by selecting `confidence`.
 
 When `lastConfirmedAt` is absent, hybrid confirmation freshness and staleness review use `createdAt`. Repeated mentions in conversation do not refresh either timestamp.
 
-File-backed memory now separates global user context from agent facts. Each user has one `memory.json` containing only the project-independent `user` and `history` summaries; every fact is a canonical Markdown file below `agents/{agent_name}/facts/`. Existing lead-agent middleware, API, Settings, import/export, and embedded-client calls that omit `agent_name` resolve inside DeerMem to the reserved `__default__` bucket. That bucket is outside the valid custom-agent name grammar, so a real custom agent named `lead-agent` has a separate fact repository and deleting a custom agent cannot delete a memory-only directory without `config.yaml`. Public agent identifiers are case-insensitive and canonicalized to lowercase. Runtime/API readers still receive a compatibility `facts` array for the selected/default agent, so the frontend does not read agent facts from `memory.json`; structured Markdown `source` metadata is projected to the historical string field at the MemoryManager boundary. An unscoped Clear All first migrates facts from unread legacy per-agent JSON without adopting its soon-to-be-cleared summaries, then removes shared summaries and facts from every agent bucket while preserving agent configuration files, so a later read cannot resurrect skipped legacy facts; an explicitly agent-scoped clear removes only that agent's facts. On first normal read, old facts embedded in the user JSON are migrated automatically to `__default__`; facts written to the earlier implicit `lead-agent` bucket are also moved when that directory is not a real custom agent. Migration and normal writes notify the configured retrieval adapter only after durable storage locks are released. DeerMem uses a scope-aware SQLite FTS5/BM25 adapter by default, stores only rebuildable derived index data under `.retrieval/` (or under `memory.backend_config.retrieval_index_path` when set; a relative value resolves against `storage_path`), and rebuilds it in the background during Gateway startup or lazily on the first scoped search. A corrupt derived index is recreated automatically. When several Gateway instances share one `storage_path`, point `retrieval_index_path` at instance-local disk: SQLite's WAL mode is unsupported on network filesystems, each instance re-syncs a user's index on its next search after a peer writes, and a declared multi-instance deployment (`deployment.multi_instance: true` / `DEER_FLOW_MULTI_INSTANCE=1`) that leaves the index under the memory root logs a warning at startup. The Helm chart mounts a Pod-local `emptyDir` for it. Set `memory.backend_config.retrieval_adapter` to an empty string to disable it and use the local substring fallback. Chinese tokenization is optional; install the backend `memory-zh` extra (`uv sync --extra memory-zh`) for jieba-assisted sub-phrase search. Journaled writes, a shared user lock, and optimistic user-memory revisions prevent silent lost updates.
+For installations still using **file storage**, the following details apply.
+Personal memory in the database has no shared summary or Markdown index.
+
+Each user with file storage has one `memory.json` containing only the project-independent `user` and `history` summaries; every fact is a canonical Markdown file below `agents/{agent_name}/facts/`. Existing lead-agent middleware, API, Settings, import/export, and embedded-client calls that omit `agent_name` resolve inside DeerMem to the reserved `__default__` bucket. That bucket is outside the valid custom-agent name grammar, so a real custom agent named `lead-agent` has a separate fact repository and deleting a custom agent cannot delete a memory-only directory without `config.yaml`. Public agent identifiers are case-insensitive and canonicalized to lowercase. Runtime/API readers still receive a compatibility `facts` array for the selected/default agent, so the frontend does not read agent facts from `memory.json`; structured Markdown `source` metadata is projected to the historical string field at the MemoryManager boundary. An unscoped Clear All first migrates facts from unread legacy per-agent JSON without adopting its soon-to-be-cleared summaries, then removes shared summaries and facts from every agent bucket while preserving agent configuration files, so a later read cannot resurrect skipped legacy facts; an explicitly agent-scoped clear removes only that agent's facts. On first normal read, old facts embedded in the user JSON are migrated automatically to `__default__`; facts written to the earlier implicit `lead-agent` bucket are also moved when that directory is not a real custom agent. Migration and normal writes notify the configured retrieval adapter only after durable storage locks are released. File storage uses a scope-aware SQLite FTS5/BM25 adapter by default, stores only rebuildable derived index data under `.retrieval/` (or under `memory.backend_config.retrieval_index_path` when set; a relative value resolves against `storage_path`), and rebuilds it in the background during Gateway startup or lazily on the first scoped search. A corrupt derived index is recreated automatically. When several Gateway instances share one `storage_path`, point `retrieval_index_path` at instance-local disk: SQLite's WAL mode is unsupported on network filesystems, each instance re-syncs a user's index on its next search after a peer writes, and a declared multi-instance deployment (`deployment.multi_instance: true` / `DEER_FLOW_MULTI_INSTANCE=1`) that leaves the index under the memory root logs a warning at startup. The Helm chart mounts a Pod-local `emptyDir` for it. Set `memory.backend_config.retrieval_adapter` to an empty string to disable it and use the local substring fallback. Chinese tokenization is optional; install the backend `memory-zh` extra (`uv sync --extra memory-zh`) for jieba-assisted sub-phrase search. Journaled writes, a shared user lock, and optimistic user-memory revisions prevent silent lost updates.
 
 If a full-text query is malformed, DeerMem can retry it as individual terms.
 If the index is unavailable, DeerMem searches saved facts within the same
@@ -5695,7 +5728,15 @@ Search and automatic injection use the same IDF weighting for the same
 user/agent candidate scope. Category-filtered search and injection's separate
 guaranteed/regular token budgets can still yield different final selections.
 
-Memory injection follows the configured operation mode. In `middleware` mode, DeerMem injects the user-global summaries and the selected agent's facts. Custom-agent bootstrap conversations use that agent's fact bucket as well, so setup details do not leak into the default agent's memory. In `tool` mode, the automatic `<memory>` block contains only the global `user` and `history` summaries; agent facts are retrieved explicitly through `memory_search`, avoiding duplicate automatic and tool-returned fact context. Setting `memory.injection_enabled: false` still disables the entire block in either mode. When a fact ID is already known, `memory_get(fact_id)` returns that exact fact from the current user and agent scope without searching by content. Missing or out-of-scope IDs return a not-found error; backends without the required read or agent-scope capability return an unsupported error.
+With database storage, a person's chat receives a selection of facts in both
+`middleware` and `tool` mode. In `middleware` mode DeerMem learns after a turn.
+In `tool` mode the model decides when to add, change or delete a fact. A synth
+in tool mode looks facts up itself. File storage gives tool mode only the shared
+summaries. Setting `memory.injection_enabled: false` removes the initial memory
+block in both modes and the extra search tool in middleware mode.
+
+In both modes `memory_search` uses the first 2,000 characters of the query.
+Tool mode takes a result limit (default 10).
 
 In `middleware` mode an agent that is given memory can also search it while it answers, with `memory_search`: the injected block has a size limit and is made when the conversation begins, so it can be incomplete or older. Nothing has to be chosen or approved, and tool policies apply to it as to any tool. The search goes by words. It finds what this run may read, at most 10 results and about 1,500 tokens at a time, and a reply can search eight times; after that it is not offered the search any more. What shares no word with the question is not found, also with `retrieval_relevance_enabled`. The tool is missing where memory is off for the installation or the agent, with `memory.injection_enabled: false`, for subagents, and with a backend that cannot search several memories (`deermem` and `mem0` can). If the memory cannot be read, the model is told so, and with `failure_policy.read: fail_closed` the run ends. Learning goes on as before.
 
@@ -5705,7 +5746,7 @@ In both modes, what the model asks and what `memory_search` and `memory_get` ans
 
 An individual Custom Agent can opt out of memory without changing the global setting. Add `memory_enabled: false` to that agent's `users/{user_id}/agents/{name}/config.yaml`. The agent still receives the current-date reminder, but DeerFlow does not inject recalled memory, queue passive or summarization-driven memory updates (including manual `/compact`), expose memory tools, or add memory-tool instructions for that agent. If an existing agent is switched off, its previously injected memory block is removed from checkpoint state before the next model call while its date reminder and conversation remain. Omitting the field (or setting it to `true`) preserves the existing global `memory` behavior.
 
-Single-fact repository operations are genuinely incremental: an upsert/delete reads, journals, writes, and re-indexes only the addressed fact files, and returns an explicit incomplete delta rather than a cache-dependent fake full document. Summary change sets merge the supplied `user`/`history` child keys over the persisted sections so a partial update cannot erase omitted siblings; full imports normalize both sections to the complete compatibility schema before applying replacement values. Imports reject malformed fact lists or blank/non-text content with HTTP 400 before changing stored memory; recoverable legacy metadata still receives defaults. An explicit empty fact list remains an intentional clear. Manager/API compatibility methods materialize a fresh full document only when their public response contract requires one. Fact-level point operations use separate expected user-memory and fact revisions and may explicitly rebase when every addressed fact precondition still holds. Snapshot-derived operations such as scoped clear, capped create, consolidation, and trimming never replay stale delete/trim sets: a manifest conflict reloads the complete document and recomputes the operation, with a bounded retry. Fact paths use the first two hexadecimal characters of `SHA-256(fact_id)` so generated `fact_*` IDs distribute across shards. The cache token combines the shared JSON's nanosecond mtime, size, and persisted revision; this prevents coarse-mtime same-size writes from returning stale data without scanning fact files. Direct out-of-band Markdown edits require an explicit reload. Storage-specific conflicts and corruption are translated at the MemoryManager boundary; the Gateway returns conflict as HTTP 409 and a stable, non-sensitive corruption error as HTTP 500. Full-document `save()` remains a compatibility API and computes a diff before writing; malformed or missing `facts` can no longer silently erase an agent's Markdown files. Legacy migration preserves non-empty `user`/`history` before deleting an agent `memory.json`; conflicting summaries keep the legacy file and fail loudly instead of choosing a winner.
+For file storage, single-fact repository operations are genuinely incremental: an upsert/delete reads, journals, writes, and re-indexes only the addressed fact files, and returns an explicit incomplete delta rather than a cache-dependent fake full document. Summary change sets merge the supplied `user`/`history` child keys over the persisted sections so a partial update cannot erase omitted siblings; full imports normalize both sections to the complete compatibility schema before applying replacement values. Imports reject malformed fact lists or blank/non-text content with HTTP 400 before changing stored memory; recoverable legacy metadata still receives defaults. An explicit empty fact list remains an intentional clear. Manager/API compatibility methods materialize a fresh full document only when their public response contract requires one. Fact-level point operations use separate expected user-memory and fact revisions and may explicitly rebase when every addressed fact precondition still holds. Snapshot-derived operations such as scoped clear, capped create, consolidation, and trimming never replay stale delete/trim sets: a manifest conflict reloads the complete document and recomputes the operation, with a bounded retry. Fact paths use the first two hexadecimal characters of `SHA-256(fact_id)` so generated `fact_*` IDs distribute across shards. The cache token combines the shared JSON's nanosecond mtime, size, and persisted revision; this prevents coarse-mtime same-size writes from returning stale data without scanning fact files. Direct out-of-band Markdown edits require an explicit reload. Storage-specific conflicts and corruption are translated at the MemoryManager boundary; the Gateway returns conflict as HTTP 409 and a stable, non-sensitive corruption error as HTTP 500. Full-document `save()` remains a compatibility API and computes a diff before writing; malformed or missing `facts` can no longer silently erase an agent's Markdown files. Legacy migration preserves non-empty `user`/`history` before deleting an agent `memory.json`; conflicting summaries keep the legacy file and fail loudly instead of choosing a winner.
 
 DeerMem backup imports restore saved fact contents even after those facts have
 been edited, using the current stored revisions to protect the restore. Older
@@ -5714,7 +5755,15 @@ importer substitutes current revisions. Rejected imports preserve stored memory.
 A concurrent write during import still returns HTTP 409 so the caller can reload
 and retry.
 
-Legacy facts in `memory.json` migrate automatically into the reserved `__default__` Markdown bucket on the user's first normal memory read. Operators who prefer to audit or complete the migration before serving traffic can run the optional idempotent CLI from `backend/`:
+For people using the database, `migrate_memory_markdown.py` and
+`load_memory_sample.py --target` refuse to operate on files. The Gateway
+handles the move. To try the sample on a disposable account, sign in as
+that user and send the contents of `backend/docs/memory-settings-sample.json`
+as the JSON body of an authenticated `POST /api/memory/import` request.
+This replaces the main chat's facts. Leave out `agent_name`.
+
+**File storage only.** Older JSON facts move to the `__default__` Markdown
+bucket on first read. To inspect or run that file conversion from `backend/`:
 
 ```bash
 PYTHONPATH=. python scripts/migrate_memory_markdown.py --all-users --dry-run

@@ -4,7 +4,16 @@ Detail moved out of `packages/harness/deerflow/agents/memory/AGENTS.md` so the m
 
 ## Migration commands
 
-Run the proactive migration from `backend/`:
+With SQLite or PostgreSQL and the built-in storage and retrieval adapters,
+`agents/memory/memory_files.py::move_at_start` runs off the Gateway loop after
+schema initialization. It transfers each person's readable facts and thread
+marks in a transaction. A move marker prevents replay after a crash. A kept
+marker prevents retrying unreadable files. Whole clearings also cover agents
+without a row. Keep recovery files out of subsequent imports after a clear.
+See [upgrade and rollback](../../docs/guide/memory.md#upgrading-to-database-storage).
+
+The Markdown migration and `load_memory_sample.py --target` refuse database
+memories. For file-backed installations run the conversion from `backend/`:
 
 ```bash
 PYTHONPATH=. python scripts/migrate_memory_markdown.py --all-users --dry-run
@@ -22,10 +31,15 @@ The older isolation migration remains available:
 PYTHONPATH=. python scripts/migrate_user_isolation.py --dry-run
 ```
 
-It assigns legacy `memory.json`, `agents/`, `skills/`, and the global `USER.md`
-to `--user-id` (default `default`); `threads/` go to their `threads_meta` owner.
+It assigns agents, skills, the global `USER.md` and legacy `memory.json` to
+`--user-id` (default `default`). Threads go to their `threads_meta` owner.
+Run it before the Gateway moves this person's memory. If the Gateway already
+moved it, preserve the old file separately and use the Memory page to import it.
+Import replaces the selected memory.
 
 ## Retrieval index and ranking
+
+The SQLite FTS5 index described here applies to file storage. Database memories use stored words.
 
 FTS5 scores all SQL-filtered matches before selecting composite `top_k`.
 Do not pre-limit by BM25 alone. A streaming heap bounds retained Python

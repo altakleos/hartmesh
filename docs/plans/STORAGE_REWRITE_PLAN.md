@@ -1,5 +1,10 @@
 # DeerMem Storage Rewrite Plan
 
+> **File storage only.** For current SQLite and PostgreSQL installations,
+> read the [Gateway upgrade steps](../guide/memory.md#upgrading-to-database-storage).
+> `migrate_memory_markdown.py` and `load_memory_sample.py --target` refuse
+> file operations when personal memory uses the database.
+
 > Status: implemented in PR #4279 and retained as the design record requested during review.
 > Scope: file-backed storage only. Retrieval ranking, embeddings, project scope, and recall policy remain separate work.
 
