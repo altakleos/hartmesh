@@ -123,7 +123,8 @@ def private_skill_management(client, management_actor, monkeypatch, tmp_path):
     from deerflow.skills.storage.user_scoped_skill_storage import UserScopedSkillStorage
 
     client._customer_administration_policy = CustomerAdministrationPolicy(local_skill_management=True)
-    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: Paths(base_dir=tmp_path))
+    # Middleware imported during a chat keeps its reference to get_paths.
+    monkeypatch.setattr("deerflow.config.paths._paths", Paths(base_dir=tmp_path))
     storage = UserScopedSkillStorage(get_effective_user_id(), host_path=str(tmp_path / "skills"))
     monkeypatch.setattr("deerflow.client.get_or_new_user_skill_storage", lambda user_id, **kwargs: storage)
     yield storage
@@ -3142,6 +3143,14 @@ class TestMcpConfig:
 
 @pytest.mark.usefixtures("private_skill_management")
 class TestSkillsManagement:
+    def test_private_skills_leave_the_chat_path_scope_intact(self, tmp_path):
+        from deerflow.config.paths import get_paths, paths_scope
+
+        chat = Paths(tmp_path / "chat")
+        with paths_scope(chat):
+            assert get_paths() is chat
+        assert get_paths().base_dir == tmp_path
+
     def _make_skill(self, name="test-skill", enabled=True):
         s = MagicMock()
         s.name = name
