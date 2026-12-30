@@ -10,6 +10,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
 
 SETTINGS = {"url": "http://local.invalid", "model": "atlas", "dimensions": 2}
@@ -45,6 +46,15 @@ def test_errors_do_not_print_the_credentials():
     with pytest.raises(ValidationError) as error:
         DeerMemConfig.from_backend_config({"embedding": {"api_key": SECRET, "url": "http://user:other-secret@local.invalid"}})
     assert SECRET not in str(error.value) and "other-secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("url", ["http://user:other-secret@local.invalid", SETTINGS["url"]])
+def test_backend_construction_keeps_invalid_settings_private(url):
+    with pytest.raises(ValidationError) as error:
+        DeerMem.from_config({"embedding": {"api_key": "red-key", "url": url, "model": "atlas"}}, mode="tool")
+    message = str(error.value)
+    assert "dimensions" in message
+    assert "red-key" not in message and "other-secret" not in message
 
 
 @pytest.mark.parametrize("name", ["before_question", "before_item"])
