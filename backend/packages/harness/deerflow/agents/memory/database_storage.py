@@ -837,8 +837,13 @@ class DatabaseMemoryStorage(ItemStorage):
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
         self._people._prepare()
 
+        def read(session: Session):
+            cleared = _cleared_mark(session, user_id, agent_name)
+            statement = memory_items.to_choose(memory, earlier=earlier, among_all=among_all, model=model)
+            return cleared, session.execute(statement).all() if model else session.scalar(statement)
+
         def load(seconds: float) -> Stored:
-            cleared, found = self._people.pool.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all, model=model))), seconds=seconds)
+            cleared, found = self._people.pool.read(read, seconds=seconds)
             key = (lambda row: (row.agent_name, self._known_by(row))) if among_all else None
             return self._stored(memory.agent_name, found, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=key)
 

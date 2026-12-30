@@ -535,7 +535,7 @@ def _all_as_json_postgresql(element: _AllAsJson, compiler: Any, **options: Any) 
     return f"CAST(json_agg(json_build_array({compiler.process(element.clauses, **options)})) AS TEXT)"
 
 
-def vector_for(model: str, *, as_text: bool = False) -> ColumnElement:
+def vector_for(model: str) -> ColumnElement:
     """Project only the vector belonging to the admitted item, in the same snapshot.
 
     NULL means the memory needs a full pass. A missing or refused individual
@@ -548,25 +548,7 @@ def vector_for(model: str, *, as_text: bool = False) -> ColumnElement:
     shared = select(synth.vectors_of).where(synth.instance_id == item.instance_id).correlate(item).scalar_subquery()
     ready = case((item.user_id != "", own), else_=shared) == model
     value = select(vector.vector).where(vector.n == item.n, vector.model == model).correlate(item).scalar_subquery()
-    packed = func.coalesce(value, b"")
-    return case((ready, _VectorText(packed) if as_text else packed)).label("vector")
-
-
-class _VectorText(FunctionElement):
-    """The choice travels as JSON. Keep an unready memory distinct from an absent item vector."""
-
-    inherit_cache = True
-    type = Text()
-
-
-@compiles(_VectorText, "sqlite")
-def _sqlite_vector_text(element, compiler, **options):
-    return f"hex({compiler.process(element.clauses, **options)})"
-
-
-@compiles(_VectorText, "postgresql")
-def _pg_vector_text(element, compiler, **options):
-    return f"encode({compiler.process(element.clauses, **options)}, 'hex')"
+    return case((ready, func.coalesce(value, b""))).label("vector")
 
 
 class ToChoose(NamedTuple):
@@ -587,11 +569,11 @@ class ToChoose(NamedTuple):
     # The old texts, as JSON text; only where they were asked for.
     earlier: str | None = None
     user_id: str | None = None
-    packed: str | None = None
+    packed: bytes | None = None
 
 
 def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False, beside: Memory | None = None, model: str | None = None) -> Select:
-    """The items a run's choice is made from, in one statement and one value, which ``listed`` reads.
+    """The items a run's choice is made from, in one statement. With vectors keep the binary rows to avoid expanding them in JSON.
 
     Without those that have run out. With *earlier* the old texts too. *among_all*: of all
     memories of this person (``all_of``).
@@ -603,14 +585,20 @@ def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False,
         this = or_(this, where(beside))
         old = [cast(row.earlier, Text) if earlier else null(), row.user_id]
     if model:
-        old = [cast(row.earlier, Text) if earlier else null(), row.user_id, vector_for(model, as_text=True)]
+        old = cast(row.earlier, Text) if earlier else null()
+        return (
+            select(row.id, row.text, row.category, row.confidence, cast(row.used_at, Text), row.by_hand, cast(row.made_at, Text), row.words, row.cutter, _avoid(), row.agent_name, old, row.user_id, vector_for(model))
+            .where(this)
+            .order_by(row.n)
+        )
     fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), row.agent_name, *old)
     return select(_AllAsJson(*fields)).where(this)
 
 
-def listed(found: str | None) -> list[ToChoose]:
+def listed(found: str | Sequence[Any] | None) -> list[ToChoose]:
     """The items in the value of ``to_choose``. Not for an event loop: it takes some milliseconds."""
-    return [ToChoose(*fields) for fields in json.loads(found or "[]")]
+    fields = json.loads(found) if isinstance(found, str) else found
+    return [ToChoose(*row) for row in fields or ()]
 
 
 def _still_there(ids: Collection[str], now: datetime) -> ColumnElement[bool]:

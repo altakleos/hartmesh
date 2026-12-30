@@ -589,15 +589,16 @@ class SqlMemoryStorage(ItemStorage):
         execution, name = self.scope.execution, self.scope.instance.id
         with_person = with_person and reach.may_have_persons(execution)
 
-        async def read(session, memory):
-            return await session.scalar(memory_items.to_choose(memory, earlier=earlier, model=model))
+        async def read(session, memory, beside=None):
+            statement = memory_items.to_choose(memory, earlier=earlier, beside=beside, model=model)
+            return await _in_parts(session, statement) if model else await session.scalar(statement)
 
         async def read_admitted(session, held):
             state = await session.run_sync(person_memory.state_in, execution) if with_person else None
             if state is None:
                 return _number(held), await read(session, held.memory), None
             beside = memory_items.of_person_with(execution.requester.subject_id, name)
-            return _number(held), await session.scalar(memory_items.to_choose(held.memory, earlier=earlier, beside=beside, model=model)), state
+            return _number(held), await read(session, held.memory, beside), state
 
         if self.scope.large and not with_person:
             number, rows = self.service.read_then_admit(self.scope, read)

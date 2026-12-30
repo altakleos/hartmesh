@@ -11,7 +11,7 @@ from test_people_memory_in_rows import ANN, BEN
 from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
 from test_people_memory_in_rows import template as template
-from test_person_memory_in_a_run import CLAY, WITHOUT_VAT, both_know_something
+from test_person_memory_in_a_run import CLAY, WITHOUT_VAT, Chat, both_know_something
 from test_person_memory_names import DEFAULT
 from test_person_memory_with_synth import _joined
 from test_person_memory_with_synth import pottery as pottery
@@ -66,7 +66,7 @@ def test_one_question_per_search_across_memories_and_categories(db, process, ask
     assert ids(m.search("wheel", category="goal", user_id=ANN)) == ["w"]
     hits = m.search_memories("wheel", [MAIN, OTHER], 6)
     assert [(hit["memory"], hit["id"]) for hit in hits] == [(OTHER, "0"), (MAIN, "0"), (MAIN, "1"), (MAIN, "2"), (MAIN, "w"), (MAIN, "3")]
-    reader = m.read_by(MemoryReader(reads=(Readable(OWN, MAIN), Readable(OTHERS, None))))
+    reader = m.read_by(MemoryReader(reads=(Readable(OWN, MAIN), Readable(OTHERS, MAIN))))
     with statements(reader._storage._people.pool.engine) as sql:
         assert [h["content"] for h in reader.look_up("wheel", 2, user_id=ANN)] == ["Orange paint", "Ticket 0"]
     assert len([q for q, _ in sql if q.startswith("SELECT")]) == 1
@@ -114,6 +114,10 @@ async def test_private_hit_requires_the_person_to_still_be_alone(pottery, asked,
             await s.execute(sa.update(table).values(vectors_of=MODEL))
         for row in await s.scalars(sa.select(Item)):
             s.add(Vector(n=row.n, model=MODEL, vector=pack([1, 0] if row.user_id else [0, 1])))
+    chat = await Chat(pottery).start(text="oranges")
+    assert CLAY in chat.copy and WITHOUT_VAT in chat.copy
+    assert [used for _, _, _, used in chat.note["items"]] == [1, 1]
+    assert asked == [(["oranges"], 1)]
     runtime = asking(pottery, await pottery.run())
     hits = (await search(runtime, "oranges"))["results"]
     assert WITHOUT_VAT in hits[0]["text"] and CLAY in hits[1]["text"]
@@ -200,3 +204,15 @@ def test_two_vector_reads_leave_the_next_reader_free_to_search_by_words(process,
     assert ids(m.look_up("wheel", 1, user_id=ANN)) == ["0"]
     assert nested == [["w"], ["0"]]
     assert len(asked) == 2
+
+
+def test_start_reads_packed_bytes_in_one_statement_without_converting_to_hex(db, process, asked):
+    memory = process(embedding=SERVICE, token_counting="char")
+    fill(db, memory)
+    with statements(memory._storage._people.pool.engine) as sql:
+        _, note = memory.context_with_note(ANN, query="wheel")
+    reads = [q for q, _ in sql if q.startswith("SELECT")]
+    assert len(reads) == 2
+    [selection] = [q for q in reads if "memory_item_vectors" in q]
+    assert "hex(" not in selection.lower() and "encode(" not in selection.lower()
+    assert {key for _, key, _, used in note["items"] if used} == {str(i) for i in range(9)} | {"w"}

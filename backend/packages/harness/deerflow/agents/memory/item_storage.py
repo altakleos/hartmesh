@@ -278,7 +278,7 @@ class ItemStorage(MemoryStorage):
     def _stored(
         self,
         name: str,
-        found: str | None,
+        found: str | Sequence[Any] | None,
         cleared: str,
         *,
         earlier: bool,
@@ -300,7 +300,7 @@ class ItemStorage(MemoryStorage):
             items.append(Item(memory, known_by, text, category, confidence, from_text(used_at), bool(by_hand), from_text(made_at).date(), None, words if cut_by == by else stored_words(text), by, avoid))
         old = {key(row) if key else (name, row.id): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
         others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {name})) if key else ()
-        vectors = {item.key: bytes.fromhex(row.packed) if row.packed is not None else None for item, row in zip(items, rows, strict=True)} if any(row.packed is not None for row in rows) else {}
+        vectors = {item.key: row.packed for item, row in zip(items, rows, strict=True)} if any(row.packed is not None for row in rows) else {}
         return Stored(name, tuple(items), cleared, old, others, vectors=vectors)
 
     def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None, model: str | None = None) -> Sequence[Any]:
