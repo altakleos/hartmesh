@@ -1746,7 +1746,7 @@ class MemoryUpdater:
         seen_at = datetime.now(UTC)
         with learning_from(feed, agent_name):
             _document, items = self._storage.items_to_learn(agent_name=agent_name, user_id=user_id)
-        shown = learn.choose(items, messages, self._config, now=datetime.now(UTC))
+        shown = learn.choose(items, messages, self._config, now=datetime.now(UTC), label_senders=self._synth)
         hints = [self._build_signal_hints(signals), _MANUAL_HINT if any(map(learn.is_manual, shown.items.values())) else ""]
         variables = {
             "current_memory": learn.facts_text(shown),

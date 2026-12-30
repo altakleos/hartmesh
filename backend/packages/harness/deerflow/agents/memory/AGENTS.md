@@ -379,8 +379,11 @@ keep its watermark unchanged, and repeat the paid call. Reject batches with
 refers to the original `newFacts` positions.
 
 A storage with `keeps_items` (a synth's, and a person's in the database) learns through `core/learn.py` instead: at most
-150 facts, those nearest to the conversation, 20 of them for review. Facts and messages
-have numbers for one call; `read_answer` leaves out and counts what names a number that
+150 facts, those nearest to the conversation, 20 of them for review.
+For indexed memories, rank against each formatted message. Keep each item's best
+score and share 30 seconds across batches. Recheck the destination before each
+batch. Keep old wording in the word search and all items in duplicate checks.
+Facts and messages have numbers for one call; `read_answer` leaves out and counts what names a number that
 was not shown, names a fact in two ways, is unknown, or holds a text the storage would
 refuse. A refusal loses the whole answer and repeats the paid call, so whatever a storage
 starts to refuse must be left out there too. Never guess, and never take an origin, a time or

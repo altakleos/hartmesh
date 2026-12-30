@@ -181,11 +181,16 @@ class ItemStorage(MemoryStorage):
         With them those of the other memories that whoever learns reads, by the same statement.
         """
         also = (MemoryItemRow.review_at, MemoryItemRow.words, MemoryItemRow.cutter, MemoryItemRow.instance_id, MemoryItemRow.user_id, MemoryItemRow.agent_name)
+        service = self._config.current_embedding() if self._config else None
+        model = service.model_id if service else None
+        if model:
+            also += (memory_items.vector_for(model),)
         document, rows = self._rows(agent_name, user_id, whole=True, also=also, to_learn=True)
         own, found = self._names(agent_name, user_id), []
         for row, item in zip(rows, memory_items.items_of(rows, whole=True), strict=True):
             memory = Memory(row.instance_id, row.user_id, row.agent_name)
-            found.append(StoredItem(self._named_by(memory, item), row.review_at, row.words, row.cutter, None if memory == own else row.agent_name or MAIN_CHAT))
+            owner = None if memory == own else row.agent_name or MAIN_CHAT
+            found.append(StoredItem(self._named_by(memory, item), row.review_at, row.words, row.cutter, owner, model, row.vector if model else None))
         return document, found
 
     def _placed(self, held: Held, item_id: str) -> tuple[Memory, str]:
