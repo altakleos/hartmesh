@@ -2656,7 +2656,11 @@ async def list_run_events(
         else event
         for event in events
     ]
-    if events and not administrator_session(request):
+    if events and administrator_session(request):
+        from deerflow.models.call_failures import without_opaque_run_messages
+
+        events = [without_opaque_run_messages(event) for event in events]
+    elif events:
         # Only an administrator's own session reads which model provider a failed call went to, or an error's own words.
         from deerflow.config.app_config import get_app_config
         from deerflow.models.call_failures import person_view_of_run_events

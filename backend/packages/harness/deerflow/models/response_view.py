@@ -92,6 +92,7 @@ _STREAM_RESPONSE_FIELDS: frozenset[str] = frozenset()
 
 def serialize_for_stream(chunk: Any, *, mode: str) -> Any:
     """Filter the serializer's fresh containers before either bridge sees them."""
+    from deerflow.agents.memory.lookups import quiet_old_lookups
     from deerflow.runtime.serialization import serialize
 
     payload = serialize(chunk, mode=mode)
@@ -115,4 +116,4 @@ def serialize_for_stream(chunk: Any, *, mode: str) -> Any:
                     scrub(item, metadata=key == "metadata")
 
     scrub(payload)
-    return payload
+    return quiet_old_lookups(payload)

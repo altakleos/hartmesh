@@ -205,9 +205,14 @@ What a run looks up stays in its process (`lookups.py`):
 - A model call's error is logged without its text, which can quote them.
 - `without_lookups` takes the calls and results out of what later runs and summaries
   read. It decides on the saved mark only, so an old message reads the same each time.
-- A tool is a lookup if it runs the host's function, never by its name: an installation's
-  own of that name gets an empty mark. Only `quiet_old_message` goes by the name, for
-  what was saved before marks: it changes what people are shown, not the state.
+- A tool is a lookup if it runs the host's function. An installation's own tool of the
+  same name gets an empty mark. Only readers of older messages and streams infer
+  lookups by name. They leave stored state intact.
+- Run streams filter those old messages before publication and again on delivery.
+  `RunLookups.for_stream` marks ordinary arguments checked by `live`. File batches
+  keep that mark so replay can start mid-call. For older frames, `ReplayCalls`
+  remembers identified ordinary calls for one subscription and withholds
+  unrecognized fragments.
 - A tool gets the question by its call id. A run continued by another process has none.
 - Without a `RunLookups` (agents built with `create_deerflow_agent` and run by the
   caller) lookups are saved in full.

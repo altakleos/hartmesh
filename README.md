@@ -835,6 +835,9 @@ With `run_events.backend: db`, caller-supplied ISO 8601 event timestamps are nor
 
 Run event streams include `run.terminal` for the owning worker's confirmed final
 Run status, while `run.end` continues to describe each root graph completion.
+The run events API omits messages stored as plain text in `run.end` snapshots
+for every reader, including administrators. These copies can contain private
+memory searches. The run messages API provides the conversation.
 Terminal publication is best effort; event persistence failure does not undo the
 Run outcome or prevent stream completion. Recovery with built-in SQL Run and Event stores
 sharing an engine uses one pooled connection for each guarded event write, so it
@@ -5742,7 +5745,7 @@ In `middleware` mode an agent that is given memory can also search it while it a
 
 In both modes a result is the item's text, escaped, with its date and, where several memories are searched, whose it is. In `tool` mode it also has the id, because `memory_get`, `memory_update` and `memory_delete` take it. Backends other than `deermem` and `mem0` give their facts whole, as before.
 
-In both modes, what the model asks and what `memory_search` and `memory_get` answer stay in the reply being written. The chat, its events and downloads show that the model looked, without the question or the result, and a later message starts without them, so the model looks again if it needs to. The person whose chat it is still sees the model's thinking, which can mention what was found. Tracing, if an operator turns it on, still records the requests sent to the model, and those contain the question and the result.
+In both modes, what the model asks and what `memory_search` and `memory_get` answer stay in the reply being written. The chat, its events and downloads show that the model looked, without the question or the result, and a later message starts without them, so the model looks again if it needs to. Live and replayed streams also hide questions and results saved by earlier versions. When replay starts midway through an older tool call, the chat omits any arguments it cannot safely match to a tool. The person whose chat it is still sees the model's thinking, which can mention what was found. Tracing, if an operator turns it on, still records the requests sent to the model, and those contain the question and the result.
 
 An individual Custom Agent can opt out of memory without changing the global setting. Add `memory_enabled: false` to that agent's `users/{user_id}/agents/{name}/config.yaml`. The agent still receives the current-date reminder, but DeerFlow does not inject recalled memory, queue passive or summarization-driven memory updates (including manual `/compact`), expose memory tools, or add memory-tool instructions for that agent. If an existing agent is switched off, its previously injected memory block is removed from checkpoint state before the next model call while its date reminder and conversation remain. Omitting the field (or setting it to `true`) preserves the existing global `memory` behavior.
 

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from support.model_provider_stand_in import provider_message
 from support.run_start import reporting_reuse
 from test_answer_history import sql as sql
@@ -158,14 +158,21 @@ def test_terminal_outputs_stored_with_a_stringified_message(tmp_path, monkeypatc
     store = JsonlRunEventStore(base_dir=tmp_path)
     app = message_app(role, store)
     monkeypatch.setattr(thread_runs, "_require_run_visible_to_scope", AsyncMock(return_value=None))
-    asyncio.run(store.put(thread_id="thread-1", run_id="run-1", event_type="run.end", category="outputs", content={"title": "Example", "messages": [ANSWER, ANSWER.model_dump()]}))
+    lookup = AIMessage(content="", tool_calls=[{"name": "memory_search", "args": {"query": "private question"}, "id": "lookup"}])
+    result = ToolMessage(content="private result", name="memory_search", tool_call_id="lookup")
+    outputs = {"title": "Example", "messages": [lookup, result, ANSWER, ANSWER.model_dump()]}
+    asyncio.run(store.put(thread_id="thread-1", run_id="run-1", event_type="run.end", category="outputs", content=outputs))
+    (stored_event,) = asyncio.run(store.list_events("thread-1", "run-1", user_id=None))
+    assert stored_event["content"]["messages"][:2] == [str(lookup), str(result)]
     with TestClient(app) as client:
         response = client.get("/api/threads/thread-1/runs/run-1/events?event_types=run.end")
     assert response.status_code == 200, response.text
     (event,) = response.json()
     assert event["content"]["title"] == "Example"
+    assert "private question" not in response.text
+    assert "private result" not in response.text
     if role == "admin":
-        assert event["content"]["messages"] == [str(ANSWER), ANSWER.model_dump()]
+        assert event["content"]["messages"] == [ANSWER.model_dump()]
     else:
         assert "upstream" not in response.text
         assert event["content"]["messages"] == [{**ANSWER.model_dump(), "response_metadata": {"finish_reason": "stop"}}]

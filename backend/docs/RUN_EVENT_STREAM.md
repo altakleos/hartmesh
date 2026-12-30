@@ -292,8 +292,11 @@ nested representation is not currently identical across storage backends:
   `json.dumps(default=str)`, so nested values that are not directly JSON
   serializable are read back as strings.
 
-On a synth's conversation the events route returns `run.end.content` without
-`messages`; each message is an event of its own.
+The events route omits string entries from `run.end.content.messages` for all
+readers, including administrators. A string can contain a private memory lookup
+that the message filters need structured fields to recognize. On a synth's
+conversation the route omits the entire `messages` field. Each message is an
+event of its own.
 
 Consumers may use `run.end` as root-invocation completion evidence, but must
 not infer the final Run outcome or depend on backend-identical nested output

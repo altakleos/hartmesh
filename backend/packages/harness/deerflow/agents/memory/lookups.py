@@ -71,12 +71,12 @@ class _Taken(NamedTuple):
 class _Slot:
     """One place of a live answer: the call that is written there now, as far as it can be told."""
 
-    __slots__ = ("begun", "name", "id", "arguments", "looked", "held")
+    __slots__ = ("begun", "name", "id", "item_id", "arguments", "looked", "held")
 
     def __init__(self) -> None:
         #: What the pieces of the name can be: a lookup's, or the beginning of one. ``None``: no name yet; none: another tool's.
         self.begun: set[str] | None = None
-        self.id = ""
+        self.id = self.item_id = ""
         #: The last piece of a name, whether arguments followed it, and whether a lookup was here.
         self.name, self.arguments, self.looked = "", False, False
         #: Arguments that wait for the whole name.
@@ -318,6 +318,27 @@ class RunLookups:
         message = self._piece(frame[0]) if isinstance(frame[0], AIMessageChunk) else self.take(frame[0])
         return frame if message is frame[0] else (message, frame[1])
 
+    def for_stream(self, frame: Any) -> Any:
+        """Mark ordinary argument fragments that a replay might read without their name."""
+        checked = self.live(frame)
+        if not isinstance(checked, tuple) or len(checked) != 2 or not isinstance(piece := checked[0], AIMessageChunk) or LOOKUPS_KEY in piece.additional_kwargs:
+            return checked
+
+        # The live filter already held back every possible lookup. Only the
+        # worker can vouch for what remains when the name came in another frame.
+        anonymous = False
+
+        def check(part):
+            nonlocal anonymous
+            if isinstance(part, dict) and _may_hold_arguments(part) and _possible_lookup_name(_plain(_name(part))) and _with_args(part, None) != part:
+                anonymous = True
+            return part
+
+        _over_calls(piece, lambda _: check)
+        if anonymous:
+            return piece.model_copy(update={"additional_kwargs": {**piece.additional_kwargs, LOOKUPS_KEY: []}}), checked[1]
+        return checked
+
     def _piece(self, piece: AIMessageChunk) -> AIMessageChunk:
         if not self._names:
             return self._marked_other(piece) if piece.tool_call_chunks else piece
@@ -329,7 +350,8 @@ class RunLookups:
                 return lambda part: part  # What LangChain has read from the pieces is read again below.
 
             def change(part: Any) -> Any:
-                if not isinstance(part, dict) or not _may_hold_arguments(part):
+                # A provider can announce the next call before sending any arguments.
+                if not isinstance(part, dict) or not (_may_hold_arguments(part) or part.get("type") in ("function_call", "tool_call", "tool_use") or part.get("call_id")):
                     return part
                 index = part.get("index")
                 slot = slots.setdefault((place, index), _Slot())
@@ -367,22 +389,24 @@ class RunLookups:
         after a lookup only a piece that brings another name is let out. ``alone``: the place
         is one call's until an id says that the next one begins.
         """
-        identity = part.get("call_id") or part.get("id")
-        identity = identity if isinstance(identity, str) and not identity.startswith("fc_") else ""
-        if identity and identity != slot.id:
-            if slot.id:
-                slot.begun, slot.name, slot.arguments, slot.held = None, "", False, ""
-                slot.looked = slot.looked and not alone
-            slot.id = identity
+        identity, item_id = _piece_ids(part)
+        # Either id can start a new call before its name arrives. A name that
+        # already permits arguments must not carry over to an unfamiliar id.
+        ordinary = slot.name and not slot.begun
+        if (identity and identity != slot.id and (slot.id or ordinary)) or (item_id and item_id != slot.item_id and (slot.item_id or ordinary)):
+            slot.begun, slot.name, slot.arguments, slot.held = None, "", False, ""
+            slot.looked = slot.looked and not alone
+            slot.id = slot.item_id = ""
+        slot.id, slot.item_id = identity or slot.id, item_id or slot.item_id
         name = _name(part)
         if name:
             if slot.name and slot.arguments and name != slot.name:
-                slot.begun, slot.id, slot.held = None, identity, ""  # A name after arguments is the next call's.
+                slot.begun, slot.id, slot.item_id, slot.held = None, identity, item_id, ""  # A name after arguments is the next call's.
             # Some services send the name in parts, some all of it with every piece, and a new call can begin here.
             joined = {before + name for before in slot.begun or ()}
             slot.begun = {one for one in (name, *joined) if self._can_be_lookup(one)}
             if slot.begun and slot.name and slot.name != name and not any(map(self._can_be_lookup, joined)):
-                slot.id, slot.held = identity, ""  # Not a further part of the name: another call without an id.
+                slot.id, slot.item_id, slot.held = identity, item_id, ""  # Not a further part of the name: another call without an id.
             slot.name, slot.arguments = name, False
         text = _text(part)
         slot.arguments = slot.arguments or bool(text) or _with_args(part, None) != part
@@ -405,6 +429,16 @@ class RunLookups:
 
 
 # ── The places a call can be in ───────────────────────────────────────────
+
+
+def _piece_ids(part: Mapping[str, Any]) -> tuple[str, str]:
+    """A Responses item id identifies fragments but must never mark a lookup as its call id."""
+    raw, call = part.get("id"), part.get("call_id")
+    raw = raw if isinstance(raw, str) else ""
+    call = call if isinstance(call, str) and call else raw
+    if call.startswith("fc_"):
+        return "", call
+    return call, raw if raw.startswith("fc_") else ""
 
 
 def _name(part: Mapping[str, Any]) -> str:
@@ -627,6 +661,58 @@ def _joined(words: AIMessage, answer: AIMessage) -> AIMessage | None:
 # ── From before lookups were kept apart ───────────────────────────────────
 
 
+def _possible_lookup_name(name: str) -> bool:
+    # A replay can start with a suffix of the name, or with no name at all.
+    return any(name in tool for tool in _FIELDS)
+
+
+class ReplayCalls:
+    """Which positions of an older stream this reader knows are another tool's.
+
+    A cursor or eviction can leave only the arguments. Never infer a name from
+    their contents, or from a different answer or subgraph.
+    """
+
+    def __init__(self) -> None:
+        self._ordinary: dict[tuple[str, str, str, int | str], tuple[str, str]] = {}
+
+    def quiet(self, event: str, value: Any) -> Any:
+        if event.split("|", 1)[0] not in ("messages", "messages-tuple"):
+            return value
+        pair = isinstance(value, (list, tuple)) and value
+        message = value[0] if pair else value
+        if not isinstance(message, dict) or message.get("type") != "AIMessageChunk" or LOOKUPS_KEY in (message.get("additional_kwargs") or {}):
+            return value
+
+        def start(place: str):
+            def change(part):
+                if not isinstance(part, dict):
+                    return part
+                name = _plain(_name(part))
+                index = part.get("index")
+                identity, item_id = _piece_ids(part)
+                position = index if isinstance(index, int) else identity or item_id
+                key = (event, message.get("id"), place, position)
+                identifiable = isinstance(position, (int, str)) and position != "" and isinstance(message.get("id"), str)
+                if not _possible_lookup_name(name):
+                    if identifiable and (identity or item_id):
+                        self._ordinary[key] = identity, item_id
+                    elif identifiable:
+                        self._ordinary.pop(key, None)
+                    return part
+                if identifiable:
+                    known = self._ordinary.get(key)
+                    if not name and known and (not identity or identity == known[0]) and (not item_id or item_id == known[1]):
+                        return part
+                    self._ordinary.pop(key, None)
+                return _with_args(part, None) if _may_hold_arguments(part) or "extras" in part else part
+
+            return change
+
+        quiet = _over_calls(message, start)
+        return [quiet, *value[1:]] if pair else quiet
+
+
 def quiet_old_message(message: dict[str, Any]) -> dict[str, Any]:
     """A serialized message as people get it: a lookup saved by an earlier release says only that it was one.
 
@@ -639,7 +725,7 @@ def quiet_old_message(message: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(kwargs, dict) or LOOKUPS_KEY in kwargs or "content" not in message:
         return message
     kind = message.get("type")
-    if kind == "tool" and _plain(message.get("name")) in _FIELDS:
+    if kind in ("tool", "ToolMessageChunk") and _plain(message.get("name")) in _FIELDS:
         return {**message, "content": "", "artifact": None, "additional_kwargs": {**kwargs, LOOKUPS_KEY: _ids([message.get("tool_call_id")])}}
     calls = [*(message.get("tool_calls") or ()), *(message.get("invalid_tool_calls") or ())] if kind in ("ai", "AIMessageChunk") else []
     named = [call for call in calls if isinstance(call, dict) and _plain(call.get("name")) in _FIELDS]

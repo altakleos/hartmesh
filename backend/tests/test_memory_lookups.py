@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from langchain.agents.middleware.types import ExtendedModelResponse, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, message_chunk_to_message, messages_from_dict, messages_to_dict
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, ToolMessageChunk, message_chunk_to_message, messages_from_dict, messages_to_dict
 from langchain_core.tools import tool
 from test_thinking_gone import ADAPTERS, _given, _payload, _saved
 from test_thinking_gone import adapter as adapter  # noqa: F401 -- fixture
@@ -587,6 +587,8 @@ def test_a_second_call_in_the_same_place_is_told_too() -> None:
 
 BUS = '{"line": "12"}'
 LOOSE = {
+    "a new id before its name": [chunk("write_file", BUS, None), chunk(None, SAID, "lookup"), chunk("memory_search", "", None)],
+    "a new id after a name alone": [chunk("write_file", "", None), chunk(None, SAID, "lookup"), chunk("memory_search", "", None)],
     "neither place nor id": [chunk("timetable", BUS, None, None), chunk("memory_search", SAID, None, None)],
     "one place, no id": [chunk("timetable", BUS, None), chunk("memory_search", SAID, None)],
     "a name in parts after another call": [chunk("timetable", BUS, None), chunk("memory", "", None), chunk("_search", SAID, None)],
@@ -595,6 +597,165 @@ LOOSE = {
     "in one place": [chunk("memory_search", "", None), chunk("timetable", "", None), chunk(None, SAID, None)],
     "with ids but no place": [chunk("memory_search", "", "a", None), chunk("timetable", "", "b", None), chunk(None, SAID, None, None)],
 }
+
+
+async def replayed(pieces, role, *, skip=1, event="messages"):
+    from app.gateway.services import sse_consumer
+    from deerflow.runtime.runs.schemas import RunStatus
+    from deerflow.runtime.stream_bridge import MemoryStreamBridge
+
+    class Request:
+        headers = {}
+        state = SimpleNamespace(user=SimpleNamespace(system_role=role))
+
+        async def is_disconnected(self):
+            return False
+
+    bridge = MemoryStreamBridge()
+    record = SimpleNamespace(run_id="run-1", thread_id="thread-1", status=RunStatus.running)
+    for piece in pieces:
+        message, metadata = piece if isinstance(piece, tuple) else (piece, {})
+        await bridge.publish(record.run_id, event, [message.model_dump(), metadata])
+    await bridge.publish_end(record.run_id)
+    stream = bridge.subscribe(record.run_id)
+    for _ in range(skip):
+        Request.headers["Last-Event-ID"] = (await anext(stream)).id
+    await stream.aclose()
+    frames = [frame async for frame in sse_consumer(bridge, record, Request(), None, apply_on_disconnect=False)]
+    assert len(frames) == len(pieces) - skip + 1
+    return [json.loads(next(line[5:] for line in frame.splitlines() if line.startswith("data:")))[0] for frame in frames[:-1]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["admin", "user"])
+@pytest.mark.parametrize("pieces", {**STREAMS, **LOOSE}.values(), ids={**STREAMS, **LOOSE})
+async def test_an_older_stream_can_resume_in_the_middle_of_a_lookup(pieces, role):
+    for skip in range(len(pieces)):
+        shown = await replayed(pieces, role, skip=skip, event="messages|child" if skip else "messages")
+        assert "zebra" not in repr(shown)
+
+
+@pytest.mark.asyncio
+async def test_replayed_tool_results():
+    pieces = [ToolMessageChunk(FOUND, tool_call_id="one", name="memory_get"), ToolMessageChunk("hourly", tool_call_id="two", name="timetable")]
+    shown = await replayed(pieces, "user", skip=0)
+    assert FOUND not in repr(shown) and shown[1]["content"] == "hourly"
+
+
+@pytest.mark.asyncio
+async def test_replay_keeps_a_current_call_with_only_content_blocks():
+    lookups = fresh()
+    pieces = [
+        AIMessageChunk([{"type": "function_call", "name": "timetable", "call_id": "b", "arguments": "", "index": 1}], id="answer"),
+        AIMessageChunk([{"type": "function_call", "arguments": BUS, "index": 1}], id="answer"),
+    ]
+    (last,) = await replayed([lookups.for_stream((piece, {})) for piece in pieces], "admin")
+    assert last["content"][0]["arguments"] == BUS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call_id", ["file", None])
+@pytest.mark.parametrize("lookup_id", ["lookup", None])
+async def test_replay_keeps_a_file_batch_without_its_name_but_not_a_lookup_in_its_place(call_id, lookup_id):
+    from deerflow.runtime.runs.worker import _LargeFileToolChunkBatcher
+
+    lookups = fresh()
+    batcher = _LargeFileToolChunkBatcher(batch_size=2)
+    pieces = [
+        chunk("write_file", '{"content":"', call_id),
+        chunk(None, "first ", None),
+        chunk(None, "second", None),
+        chunk(None, '"}', None),
+        chunk("memory_search", "", lookup_id),
+        chunk(None, SAID, None),
+    ]
+    frames = [frame for piece in pieces for frame in batcher.push(lookups.for_stream((piece, {})))]
+    frames.extend(batcher.finish())
+    assert len(frames) == 4
+    assert frames[0][0].tool_call_chunks[0]["args"] == '{"content":"first '
+    assert frames[1][0].additional_kwargs[LOOKUPS_KEY] == []
+    assert frames[2][0].tool_call_chunks[0]["name"] == "memory_search"
+    if lookup_id:
+        assert frames[2][0].additional_kwargs[LOOKUPS_KEY] == [lookup_id]
+    else:
+        assert LOOKUPS_KEY not in frames[2][0].additional_kwargs
+    assert ASKED not in repr(frames)
+    resumed = await replayed(frames, "user", skip=1)
+    assert resumed[0]["tool_call_chunks"][0]["args"] == 'second"}'
+    assert ASKED not in repr(resumed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call_id", ["file", None])
+@pytest.mark.parametrize("new_id", ["lookup", "fc_1"])
+@pytest.mark.parametrize("size", [1, 2, 10])
+async def test_a_new_id_cannot_borrow_a_file_calls_name_on_replay(call_id, new_id, size):
+    from deerflow.runtime.runs.worker import _LargeFileToolChunkBatcher
+
+    lookups = fresh()
+    batcher = _LargeFileToolChunkBatcher(batch_size=size)
+    pieces = [chunk("write_file", BUS, call_id), chunk(None, SAID, new_id), chunk("memory_search", "", None)]
+    assert ASKED not in repr(live(fresh(), *pieces))
+    current = [lookups.for_stream((piece, {})) for piece in pieces]
+    frames = [frame for piece in current for frame in batcher.push(piece)]
+    frames.extend(batcher.finish())
+    for role in ("user", "admin"):
+        for skip in range(len(frames)):
+            assert ASKED not in repr(await replayed(frames, role, skip=skip))
+    assert ASKED not in repr(current)
+    assert all("fc_1" not in message.additional_kwargs.get(LOOKUPS_KEY, []) for message, _ in current)
+    assert frames[0][0].tool_call_chunks[0]["args"] == BUS
+    assert frames[0][0].tool_call_chunks[0]["id"] == call_id
+
+
+@pytest.mark.parametrize("identifier", [{"id": "fc_next"}, {"call_id": "fc_next"}, {"call_id": "next"}])
+def test_responses_may_send_a_new_id_in_a_frame_without_arguments(identifier):
+    def piece(**fields):
+        return AIMessageChunk([{"type": "function_call", "index": 0, **fields}], id="run-1")
+
+    sent = live(fresh(), piece(name="write_file", arguments=BUS), piece(**identifier), piece(arguments=SAID), piece(name="memory_search", arguments=""))
+    assert ASKED not in repr(sent)
+
+
+@pytest.mark.asyncio
+async def test_responses_item_ids_do_not_borrow_a_call_name_or_become_call_ids():
+    def response(item_id, name, args, call_id=None):
+        return AIMessageChunk([{"type": "function_call", "id": item_id, "call_id": call_id, "name": name, "arguments": args, "index": 0}], id="run-1")
+
+    pieces = [
+        response("fc_first", "write_file", "", "one"),
+        response("fc_first", None, BUS),
+        response("fc_second", None, SAID, "one"),
+        response("fc_second", "memory_search", "", "one"),
+    ]
+    sent = live(fresh(), *pieces)
+    assert BUS in sent[1].content[0]["arguments"]
+    assert ASKED not in repr(sent)
+    assert sent[-1].additional_kwargs[LOOKUPS_KEY] == ["one"]
+    for skip in range(len(pieces)):
+        assert ASKED not in repr(await replayed(pieces, "admin", skip=skip))
+
+
+@pytest.mark.asyncio
+async def test_replay_knows_a_call_by_its_id_when_there_is_no_index():
+    pieces = [chunk("timetable", "", "b", None), chunk(None, BUS, "b", None), chunk(None, SAID, "a", None)]
+    shown = await replayed(pieces, "user", skip=0)
+    assert shown[1]["tool_call_chunks"][0]["args"] == BUS
+    assert "zebra" not in repr(shown)
+
+
+@pytest.mark.asyncio
+async def test_replay_keeps_the_arguments_of_another_tool():
+    pieces = [chunk("memory_search", "", "a"), chunk("timetable", "", "b", 1), chunk(None, SAID, None), chunk(None, BUS, None, 1)]
+    shown = await replayed(pieces, "user", event="messages-tuple")
+    assert "zebra" not in repr(shown)
+    assert shown[-1]["tool_call_chunks"][0]["args"] == BUS
+
+    # Today's worker saw the name, even when the reconnecting reader did not.
+    lookups = fresh()
+    current = [lookups.for_stream((piece, {})) for piece in pieces]
+    (last,) = await replayed(current, "admin", skip=3)
+    assert last["tool_call_chunks"][0]["args"] == BUS
 
 
 @pytest.mark.parametrize("pieces", LOOSE.values(), ids=LOOSE)
@@ -631,6 +792,11 @@ def test_a_name_that_only_begins_like_a_lookups_gets_its_arguments(pieces) -> No
 def test_arguments_that_waited_for_a_name_do_not_go_to_the_next_call() -> None:
     sent = live(fresh(), chunk("memo", SAID, None), chunk("timetable", BUS, None))
     assert [piece.tool_call_chunks[0]["args"] for piece in sent] == ["", BUS]
+
+
+def test_a_late_id_waits_for_a_name_before_releasing_file_arguments():
+    sent = live(fresh(), chunk("write_file", "", None), chunk(None, BUS, "file"), chunk("write_file", "", None))
+    assert [piece.tool_call_chunks[0]["args"] for piece in sent] == ["", "", BUS]
 
 
 def test_arguments_held_back_go_out_in_every_form() -> None:
@@ -846,6 +1012,57 @@ def old_messages() -> list[dict]:
         AIMessage("", tool_calls=[{"name": "timetable", "args": {"line": "12"}, "id": "c2", "type": "tool_call"}]).model_dump(),
         ToolMessage("hourly", tool_call_id="c2", name="timetable").model_dump(),
     ]
+
+
+@pytest.mark.parametrize("mode", ["values", "updates", "checkpoints", "tasks", "debug"])
+def test_old_lookups_stay_out_of_the_replay_buffer(mode):
+    from deerflow.models.response_view import serialize_for_stream
+
+    state = {"messages": old_messages()}
+    chunk = {"values": state, "updates": {"model": state}, "checkpoints": {"values": state}, "tasks": {"input": state}, "debug": {"payload": {"values": state}}}[mode]
+    sent = serialize_for_stream(chunk, mode=mode)
+    assert ASKED not in repr(sent) and FOUND not in repr(sent)
+    assert "hourly" in repr(sent)
+    assert ASKED in repr(state) and FOUND in repr(state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["admin", "user"])
+@pytest.mark.parametrize("replay", [False, True])
+async def test_old_lookups_in_a_new_runs_stream(role, replay):
+    from app.gateway.services import sse_consumer
+    from deerflow.runtime.runs.schemas import RunStatus
+    from deerflow.runtime.runs.worker import _publish_stream_item
+    from deerflow.runtime.stream_bridge import MemoryStreamBridge
+
+    class Request:
+        headers = {}
+        state = SimpleNamespace(user=SimpleNamespace(system_role=role))
+
+        async def is_disconnected(self):
+            return False
+
+    bridge = MemoryStreamBridge()
+    record = SimpleNamespace(run_id="run-2", thread_id="thread-1", status=RunStatus.running)
+    await bridge.publish(record.run_id, "custom", {"ready": True})
+    stream = sse_consumer(bridge, record, Request(), None, apply_on_disconnect=False)
+    ready = await anext(stream)
+    messages = old_messages()
+    if replay:
+        # The bridge may still hold a snapshot from an earlier worker.
+        await stream.aclose()
+        await bridge.publish(record.run_id, "values", {"messages": messages})
+        Request.headers["Last-Event-ID"] = next(line[3:].strip() for line in ready.splitlines() if line.startswith("id:"))
+        stream = sse_consumer(bridge, record, Request(), None, apply_on_disconnect=False)
+    else:
+        history = [(AIMessage if msg["type"] == "ai" else ToolMessage)(**msg) for msg in messages]
+        await _publish_stream_item(bridge=bridge, run_id=record.run_id, mode="values", chunk={"messages": history}, namespace=(), file_tool_chunk_batcher=None, subagent_events=None)
+    await bridge.publish_end(record.run_id)
+    frame, end = [item async for item in stream]
+    assert frame.startswith("event: values") and end.startswith("event: end")
+    assert ASKED not in frame and FOUND not in frame
+    assert "Let me see." in frame and "hourly" in frame
+    assert ASKED in repr(messages) and FOUND in repr(messages)
 
 
 def test_people_are_shown_nothing_of_what_was_saved_before() -> None:

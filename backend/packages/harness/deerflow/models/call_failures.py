@@ -347,6 +347,19 @@ def visible_model_record(record: dict | None) -> dict | None:
     return {**record, "stand_ins": [_visible_switch(change) for change in record["stand_ins"]]}
 
 
+def without_opaque_run_messages(event: Any) -> Any:
+    """Omit SQL and JSONL string copies of messages from a root graph's outputs.
+
+    An opaque rendering can include a memory lookup that even an administrator
+    may not read. Only structured messages can go through the message filters.
+    """
+    if isinstance(event, dict) and event.get("event_type") == "run.end":
+        content = event.get("content")
+        if isinstance(content, dict) and isinstance(content.get("messages"), list):
+            return {**event, "content": {**content, "messages": [msg for msg in content["messages"] if not isinstance(msg, str)]}}
+    return event
+
+
 def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[Any]:
     """Run events as a session other than an administrator's reads them; the stored events are unchanged.
 
@@ -376,11 +389,8 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
         kind, content = (event.get("event_type"), event.get("content")) if isinstance(event, dict) else (None, None)
         if kind == "llm.stand_in":
             event = {**event, "content": _visible_switch(content)}
-        if kind == "run.end" and isinstance(content, dict) and isinstance(content.get("messages"), list):
-            # SQL and JSONL stringify BaseMessage objects in these snapshots.
-            # An opaque rendering cannot be projected reliably. Structured
-            # messages remain readable here and on the message routes.
-            event = {**event, "content": {**content, "messages": [msg for msg in content["messages"] if not isinstance(msg, str)]}}
+        if kind == "run.end":
+            event = without_opaque_run_messages(event)
         if kind == "subagent.end" and isinstance(content, dict) and content.get("error") is not None:
             event = {**event, "content": {**content, "error": person_view_of_subagent_error(content["error"], content.get("status"))}}
         if kind == "subagent.step" and _unclassified_step(content):
