@@ -294,11 +294,15 @@ def test_local_embeddings_have_only_the_gateway_as_a_peer(compose: dict) -> None
     services = compose["services"]
     model = services["embeddings"]
     assert model["image"] == services["gateway"]["image"]
-    assert model["networks"] == ["embeddings"]
+    assert model["networks"] == {"embeddings": {"ipv4_address": "10.201.27.2"}}
+    assert services["gateway"]["networks"]["embeddings"] == {"ipv4_address": "10.201.27.3"}
+    assert model["environment"]["NO_PROXY"] == model["environment"]["no_proxy"] == "localhost,127.0.0.1,::1"
     assert {name for name, service in services.items() if "embeddings" in service.get("networks", [])} == {"embeddings", "gateway"}
     network = compose["networks"]["embeddings"]
     assert network["internal"] is True
     assert network["driver_opts"]["com.docker.network.bridge.gateway_mode_ipv4"] == "isolated"
+    assert network["driver_opts"]["com.docker.network.bridge.gateway_mode_ipv6"] == "isolated"
+    assert network["ipam"]["config"] == [{"subnet": "10.201.27.0/29"}]
     assert not any("embeddings" in service.get("depends_on", {}) for service in services.values())
     assert model["read_only"] and model["cap_drop"] == ["ALL"] and model["user"] == "1000:1000"
     assert model["security_opt"] == ["no-new-privileges:true"]
@@ -306,6 +310,8 @@ def test_local_embeddings_have_only_the_gateway_as_a_peer(compose: dict) -> None
     assert not model.get("ports") and not model.get("env_file")
     assert model["mem_limit"] == model["memswap_limit"] == "704m"
     assert model["pids_limit"] == 64 and model["cpus"] == 2
+    assert model["cpu_shares"] == 128
+    assert model["command"][-4:] == ["--minimum-mib", "6500", "--enabled", "${HARTMESH_MEMORY_BY_MEANING:-on}"]
     assert "app.embedding_service" in model["entrypoint"]
     assert "/healthz" in str(model["healthcheck"])
     for name in ("NO_PROXY", "no_proxy"):
@@ -317,7 +323,7 @@ def test_local_embeddings_can_be_disabled(render_config: ModuleType, compose: di
     env = _base_environ()
     document, _ = render_config.render(template, (), env)
     config = document["memory"]["backend_config"]["embedding"]
-    assert config["url"] == "http://embeddings:8080/v1/embeddings"
+    assert config["url"] == "http://10.201.27.2:8080/v1/embeddings"
     assert config["model"] in compose["services"]["embeddings"]["command"]
     assert config["dimensions"] == 768
     assert config["before_item"] == "title: none | text: "
@@ -814,7 +820,7 @@ def test_gateway_wiring_follows_the_contract(compose: dict) -> None:
 
 def test_sandbox_network_is_declared_and_joined_by_no_service(compose: dict) -> None:
     assert set(compose["networks"]) == {"app", "sandbox", "embeddings"}
-    assert compose["services"]["gateway"]["networks"] == ["app", "embeddings"]
+    assert set(compose["services"]["gateway"]["networks"]) == {"app", "embeddings"}
     assert {name for name, service in compose["services"].items() if service.get("networks") == ["app"]} == SERVICES - ONE_SHOT_SERVICES - {"gateway", "embeddings"}
     assert compose["services"]["storage-init"]["network_mode"] == "none"
     assert "networks" not in compose["services"]["storage-init"]

@@ -121,6 +121,8 @@ services:
       UV_OFFLINE: "1"
       OPENBLAS_NUM_THREADS: "1"
       TOKENIZERS_PARALLELISM: "false"
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
     volumes:
       - ./embeddings:/opt/hartmesh/embeddings:ro
     healthcheck:
@@ -135,7 +137,9 @@ services:
     pids_limit: 64
     cpus: 2
     cpu_shares: 128
-    networks: [embeddings]
+    networks:
+      embeddings:
+        ipv4_address: 10.201.27.2
     restart: unless-stopped
 
   # ── Gateway (FastAPI + embedded agent runtime) ───────────────────────────
@@ -345,7 +349,10 @@ services:
     # own steps that have a limit, memory flush included; the rest is slack
     # (README: "Stopping the Gateway").
     stop_grace_period: 90s
-    networks: [app, embeddings]
+    networks:
+      app: {}
+      embeddings:
+        ipv4_address: 10.201.27.3
     restart: unless-stopped
 
   # ── Frontend (Next.js) ───────────────────────────────────────────────────
@@ -480,6 +487,10 @@ networks:
     internal: true
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+    ipam:
+      config:
+        - subnet: 10.201.27.0/29
   # The six services. Pinned so AUTH_TRUSTED_PROXIES above is stable, and
   # pinned *here* rather than left to Docker because a bridge is a connected
   # route inside the guest: every address in this range stops being reachable

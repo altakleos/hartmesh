@@ -5,7 +5,9 @@
 Provision 7 GiB of RAM. The Gateway uses a private HTTP service to compare a
 question with saved facts. The service runs EmbeddingGemma 300M in 4-bit ONNX
 format on two CPU threads. It has no public port or internet route. Only the
-Gateway shares its internal Docker network.
+Gateway shares its internal Docker network. Reserve `10.201.27.0/29`
+for this bridge. The Gateway uses the numeric address `10.201.27.2` so
+that stopping the service cannot redirect requests through a DNS search domain.
 
 Before building a server image, read the [Gemma terms](embeddings/TERMS.txt),
 [use restrictions](embeddings/PROHIBITED_USE.txt) and [notice](embeddings/NOTICE.txt).

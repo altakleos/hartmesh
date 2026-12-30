@@ -353,7 +353,7 @@ stream_bridge:
 memory:
   backend_config:
     embedding:
-      url: http://embeddings:8080/v1/embeddings
+      url: http://10.201.27.2:8080/v1/embeddings
       model: embeddinggemma-300m
       dimensions: 768
       before_question: "task: search result | query: "
