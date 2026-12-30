@@ -291,6 +291,8 @@ def test_import_checks_pairs_without_growing_the_postgres_query(page, db):
         if engine.dialect.name == "postgresql":
             assert len(queries) == 2
             assert queries[0][0] == queries[1][0]
+            # A small batch can use the primary key before comparing pairs.
+            assert "memory_items.n = ANY" in queries[0][0]
 
 
 def test_a_file_brings_old_texts_and_what_was_typed_and_no_origin(page, db):
