@@ -1,4 +1,5 @@
 **/.env
+deploy/compose/embeddings/model/
 **/.env.*
 !**/.env.example
 Dockerfile

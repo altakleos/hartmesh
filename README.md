@@ -5545,6 +5545,25 @@ become available in the next batch, when rejected additions can be retried.
 
 ### Long-Term Memory
 
+The [Compose profile](deploy/compose/README.md#local-memory-search) can
+match saved facts by meaning across languages as well as by words. Its
+local EmbeddingGemma service needs a 7 GiB server and separately installed
+model files under the Gemma terms. On 6 GiB servers, or while the model is
+offline, searches use words. Set `HARTMESH_MEMORY_BY_MEANING=off` to keep
+word search alone. Configuring an external embedding endpoint sends it
+the text of every indexed fact, every search question and the messages
+compared with saved facts during memory updates.
+
+For database memory, set `memory.backend_config.embedding` in
+[`config.yaml`](config.example.yaml) to use an embedding service.
+Omit this block to keep searches local to the database. Existing facts
+are indexed in the background. Try a short question for a match by
+meaning, or enter a name or number exactly as it appears. While facts
+are being indexed or if the service takes more than a second to answer
+a search, HartMesh uses word matches. See the
+[Gemma terms](deploy/compose/embeddings/TERMS.txt) before installing
+the optional model files.
+
 With the usual SQLite or PostgreSQL setup, DeerMem keeps your facts in the
 application database. **Before upgrading**, stop every Gateway and back up
 the home volume, the application database and any separate memory folder.
@@ -5749,7 +5768,21 @@ block in both modes and the extra search tool in middleware mode.
 In both modes `memory_search` uses the first 2,000 characters of the query.
 Tool mode takes a result limit (default 10).
 
-In `middleware` mode an agent that is given memory can also search it while it answers, with `memory_search`: the injected block has a size limit and is made when the conversation begins, so it can be incomplete or older. Nothing has to be chosen or approved, and tool policies apply to it as to any tool. The search goes by words. It finds what this run may read, at most 10 results and about 1,500 tokens at a time, and a reply can search eight times; after that it is not offered the search any more. What shares no word with the question is not found, also with `retrieval_relevance_enabled`. The tool is missing where memory is off for the installation or the agent, with `memory.injection_enabled: false`, for subagents, and with a backend that cannot search several memories (`deermem` and `mem0` can). If the memory cannot be read, the model is told so, and with `failure_policy.read: fail_closed` the run ends. Learning goes on as before.
+In `middleware` mode an agent can use `memory_search` to find facts that
+were left out of the initial memory block or saved later. It searches only
+the memories the run may read. A reply can search eight times. Each search
+returns up to ten results within about 1,500 tokens. Tool policies apply.
+
+In both modes, database-backed DeerMem can combine word matches with
+matches by meaning. When both lists have results left, every fifth place
+goes to a word match. A search by words alone needs a word in common,
+even with `retrieval_relevance_enabled`. Try a different wording if
+the first search misses a fact.
+
+Middleware search requires memory and injection to be enabled and a backend
+that can search multiple memories, such as `deermem` or `mem0`. Subagents
+cannot use it. A read failure is reported to the model. With
+`failure_policy.read: fail_closed`, it ends the run.
 
 In both modes a result is the item's text, escaped, with its date and, where several memories are searched, whose it is. In `tool` mode it also has the id, because `memory_get`, `memory_update` and `memory_delete` take it. Backends other than `deermem` and `mem0` give their facts whole, as before.
 

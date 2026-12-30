@@ -76,13 +76,13 @@ CONTRACT_KEYS = {
     "REDIS_PASSWORD",
     "AUTH_JWT_SECRET",
 }
-SERVICES = {"gateway", "frontend", "nginx", "postgres", "redis", "searxng", "storage-init"}
+SERVICES = {"gateway", "frontend", "nginx", "postgres", "redis", "searxng", "storage-init", "embeddings"}
 ONE_SHOT_SERVICES = {"storage-init"}
 # Storage preparation reads the first four counts and capacities; HARTMESH_SYNTHS_PER_USER concerns the Gateway alone.
 STORAGE_INIT_KEYS = {"HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_SYNTHS", "HARTMESH_SYNTH_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB"}
 # Optional keys compose.yaml itself interpolates; each must carry its own
 # default so an existing tenant .env that never heard of it still renders.
-OPTIONAL_KEYS = {"HARTMESH_APP_SUBNET", "HARTMESH_SANDBOX_RESOLV_CONF"}
+OPTIONAL_KEYS = {"HARTMESH_APP_SUBNET", "HARTMESH_SANDBOX_RESOLV_CONF", "HARTMESH_MEMORY_BY_MEANING"}
 # Optional secrets compose.yaml interpolates with an empty default, so they can
 # come from the environment of the `docker compose` command and stay off the
 # data disk the .env lives on (README: "Provider keys in the product").
@@ -290,7 +290,52 @@ def test_resolver_override_is_only_for_open_runsc(render_config: ModuleType, tmp
 # ── compose.yaml ─────────────────────────────────────────────────────────────
 
 
-def test_profile_declares_the_six_services_the_storage_one_shot_and_no_named_volumes(compose: dict) -> None:
+def test_local_embeddings_have_only_the_gateway_as_a_peer(compose: dict) -> None:
+    services = compose["services"]
+    model = services["embeddings"]
+    assert model["image"] == services["gateway"]["image"]
+    assert model["networks"] == {"embeddings": {"ipv4_address": "10.201.27.2"}}
+    assert services["gateway"]["networks"]["embeddings"] == {"ipv4_address": "10.201.27.3"}
+    assert model["environment"]["NO_PROXY"] == model["environment"]["no_proxy"] == "localhost,127.0.0.1,::1"
+    assert {name for name, service in services.items() if "embeddings" in service.get("networks", [])} == {"embeddings", "gateway"}
+    network = compose["networks"]["embeddings"]
+    assert network["internal"] is True
+    assert network["driver_opts"]["com.docker.network.bridge.gateway_mode_ipv4"] == "isolated"
+    assert network["driver_opts"]["com.docker.network.bridge.gateway_mode_ipv6"] == "isolated"
+    assert network["ipam"]["config"] == [{"subnet": "10.201.27.0/29"}]
+    assert not any("embeddings" in service.get("depends_on", {}) for service in services.values())
+    assert model["read_only"] and model["cap_drop"] == ["ALL"] and model["user"] == "1000:1000"
+    assert model["security_opt"] == ["no-new-privileges:true"]
+    assert model["volumes"] == ["./embeddings:/opt/hartmesh/embeddings:ro"]
+    assert not model.get("ports") and not model.get("env_file")
+    assert model["mem_limit"] == model["memswap_limit"] == "832m"
+    assert model["pids_limit"] == 64 and model["cpus"] == 2
+    assert model["cpu_shares"] == 128
+    assert model["command"][-4:] == ["--minimum-mib", "6500", "--enabled", "${HARTMESH_MEMORY_BY_MEANING:-on}"]
+    assert "app.embedding_service" in model["entrypoint"]
+    assert "/healthz" in str(model["healthcheck"])
+    for name in ("NO_PROXY", "no_proxy"):
+        assert "embeddings" in services["gateway"]["environment"][name].split(",")
+
+
+def test_local_embeddings_can_be_disabled(render_config: ModuleType, compose: dict) -> None:
+    template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    env = _base_environ()
+    document, _ = render_config.render(template, (), env)
+    config = document["memory"]["backend_config"]["embedding"]
+    assert config["url"] == "http://10.201.27.2:8080/v1/embeddings"
+    assert config["model"] in compose["services"]["embeddings"]["command"]
+    assert config["dimensions"] == 768
+    assert config["before_item"] == "title: none | text: "
+    assert config["before_question"] == "task: search result | query: "
+    key = "HARTMESH_MEMORY_BY_MEANING"
+    without, _ = render_config.render(template, (), {**env, key: "off"})
+    assert "embedding" not in without["memory"].get("backend_config", {})
+    with pytest.raises(render_config.RenderError, match=key):
+        render_config.render(template, (), {**env, key: "wrong"})
+
+
+def test_profile_declares_the_seven_services_the_storage_one_shot_and_no_named_volumes(compose: dict) -> None:
     assert compose["name"] == "hartmesh"
     assert set(compose["services"]) == SERVICES
     assert "volumes" not in compose, "named volumes would live on the root disk, which is not tenant data"
@@ -338,6 +383,9 @@ def test_two_slim_sandboxes_at_one_gib_with_proxies_fit_the_five_gib_budget(comp
     sandbox = _mib(env["DEER_FLOW_SANDBOX_MEMORY"])
     proxy = _mib(env["DEER_FLOW_SANDBOX_PROXY_MEMORY"])
     services = sum(MEMORY_MIB.values())
+    total = services + SANDBOX_SLOTS * (sandbox + proxy) + _mib(compose["services"]["embeddings"]["mem_limit"])
+    assert total == 5120 + 832
+    assert 7 * 1024 - total == 1216
     assert sandbox == 1024, "a slim sandbox holds 436 to 484 MiB right after boot and a 5,000-row report peaks at 713 MiB in it; 512 MiB thrashed for 289 s on the tenant class (README: Two 1 GiB slots)"
     assert env["DEER_FLOW_SANDBOX_CPUS"] == "2", "a render wants about 1.6 CPUs and the cold boot halves at two (README: Two 1 GiB slots)"
     assert int(env["DEER_FLOW_SANDBOX_PIDS_LIMIT"]) == 256, "host-side tasks: 58 idle, 62 rendering, 134 under a forty-way fan-out (README: Slim services profile)"
@@ -720,7 +768,7 @@ def test_readme_tells_the_operator_to_remove_orphaned_sandboxes_before_an_upgrad
     note = readme[readme.index("**Upgrading a guest that already runs sandboxes.**") :]
     assert "docker ps --filter name=hartmesh-space- --filter name=deer-flow-sandbox- --filter name=deer-flow-netproxy-" in note
     assert "docker rm -f $(docker ps -q --filter name=hartmesh-space- --filter name=deer-flow-sandbox- --filter name=deer-flow-netproxy-)" in note
-    assert "6336 MiB" in note, "two surviving 512 MiB sandboxes beside the two new 1 GiB slots on the 6 GiB guest"
+    assert "6336 MiB" in note and "7168 MiB" in note, "two surviving slots with their relays, before and after counting embeddings"
 
 
 def test_readme_carries_the_hold_file_lines():
@@ -773,8 +821,9 @@ def test_gateway_wiring_follows_the_contract(compose: dict) -> None:
 
 
 def test_sandbox_network_is_declared_and_joined_by_no_service(compose: dict) -> None:
-    assert set(compose["networks"]) == {"app", "sandbox"}
-    assert {name for name, service in compose["services"].items() if service.get("networks") == ["app"]} == SERVICES - ONE_SHOT_SERVICES
+    assert set(compose["networks"]) == {"app", "sandbox", "embeddings"}
+    assert set(compose["services"]["gateway"]["networks"]) == {"app", "embeddings"}
+    assert {name for name, service in compose["services"].items() if service.get("networks") == ["app"]} == SERVICES - ONE_SHOT_SERVICES - {"gateway", "embeddings"}
     assert compose["services"]["storage-init"]["network_mode"] == "none"
     assert "networks" not in compose["services"]["storage-init"]
     run = (PROFILE / "gateway" / "run.sh").read_text(encoding="utf-8")
@@ -904,7 +953,7 @@ def test_env_example_lists_exactly_the_fixed_contract_keys() -> None:
     keys = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
     assert keys == CONTRACT_KEYS | SIGN_ON_KEYS, "the example shows sign-on-only mode"
     comments = [line for line in lines if line.startswith("#")]
-    assert len(comments) == 41
+    assert len(comments) == 43
     assert "sign-on-only" in comments[0] and LOCAL_PASSWORDS_KEY in comments[0] and "callback" in comments[0]
     assert "Membership follows the claim" in comments[1] and "HARTMESH_SIGN_ON_ROLES" in comments[1]
     assert [line.split("=", 1)[0] for line in comments[2:5]] == ["#HARTMESH_SIGN_ON_ACCESS_CLAIM", "#HARTMESH_SIGN_ON_ACCESS_VALUES", "#HARTMESH_SIGN_ON_ROLES"], "the optional access keys are shown commented out"
@@ -946,7 +995,8 @@ def test_env_example_lists_exactly_the_fixed_contract_keys() -> None:
     assert comments[37] == "#HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER=20"
     assert "Technical screens" in comments[38] and "at a customer" in comments[38]
     assert comments[39] == "#HARTMESH_TECHNICAL_SCREENS=on"
-    assert "verbatim" in comments[40] and "subset" in comments[40]
+    assert "memory search" in comments[40] and comments[41] == "#HARTMESH_MEMORY_BY_MEANING=on"
+    assert "verbatim" in comments[42] and "subset" in comments[42]
     values = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
     assert values["HARTMESH_TRUSTED_PROXIES"] == "192.0.2.10,192.0.2.11"
     assert values["HARTMESH_PUBLIC_HOST"] == "tenant.example.com"
@@ -976,7 +1026,9 @@ def test_compose_renders_one_subnet_into_both_places_with_and_without_the_overri
         assert rendered["networks"]["app"]["ipam"]["config"][0]["subnet"] == expected
         assert rendered["services"]["gateway"]["environment"]["AUTH_TRUSTED_PROXIES"] == expected
         assert {name for name, service in rendered["services"].items() if service.get("ports")} == {"nginx"}
-        assert {name for name, service in rendered["services"].items() if list(service.get("networks", {})) == ["app"]} == SERVICES - ONE_SHOT_SERVICES
+        assert set(rendered["services"]["gateway"]["networks"]) == {"app", "embeddings"}
+        assert list(rendered["services"]["embeddings"]["networks"]) == ["embeddings"]
+        assert {name for name, service in rendered["services"].items() if list(service.get("networks", {})) == ["app"]} == SERVICES - ONE_SHOT_SERVICES - {"gateway", "embeddings"}
 
 
 def test_profile_consumes_no_key_outside_the_contract() -> None:
@@ -1809,6 +1861,7 @@ def test_storage_init_is_pinned_outside_the_memory_equality(compose: dict) -> No
 
 def test_storage_init_runs_the_backend_image_by_one_digest(compose: dict, pin_images: ModuleType, tmp_path: Path) -> None:
     backend = compose["services"]["gateway"]["image"]
+    assert COMPOSE.read_text(encoding="utf-8").count(backend) == 3
     assert compose["services"]["storage-init"]["image"] == compose["services"]["gateway"]["environment"]["HARTMESH_STORAGE_INIT_IMAGE"] == backend
     files = _placeholder_profile(pin_images, tmp_path)
     before = pin_images.read_references(files.images)
@@ -1816,6 +1869,7 @@ def test_storage_init_runs_the_backend_image_by_one_digest(compose: dict, pin_im
     updated = yaml.safe_load(files.compose.read_text(encoding="utf-8"))["services"]
     expected = next(ref for ref in result.references if pin_images.repository_of(ref) == pin_images.repository_of(backend))
     assert updated["gateway"]["image"] == updated["storage-init"]["image"] == updated["gateway"]["environment"]["HARTMESH_STORAGE_INIT_IMAGE"] == expected
+    assert updated["embeddings"]["image"] == expected
     assert expected != backend
     assert len(before) == len(result.references) == len(IMAGES.read_text(encoding="utf-8").splitlines())
     updated["gateway"]["environment"]["HARTMESH_STORAGE_INIT_IMAGE"] = "ghcr.io/altakleos/hartmesh-backend@sha256:" + "0" * 64

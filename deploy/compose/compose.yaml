@@ -13,6 +13,9 @@
 # `image:` below into a digest.
 name: hartmesh
 
+x-backend-image: &backend-image
+  image: ghcr.io/altakleos/hartmesh-backend@sha256:7b990934f9294ae99e13ff46814a5619d5e6dd1c2ca15248fb6cb3c4601e3572
+
 services:
   # ── PostgreSQL 16 ────────────────────────────────────────────────────────
   postgres:
@@ -75,7 +78,7 @@ services:
 
   # Storage preparation is a privileged one-shot, outside the running-service budget.
   storage-init:
-    image: ghcr.io/altakleos/hartmesh-backend@sha256:7b990934f9294ae99e13ff46814a5619d5e6dd1c2ca15248fb6cb3c4601e3572
+    <<: *backend-image
     working_dir: /app/backend
     entrypoint: ["uv", "run", "--no-sync", "python", "-m", "app.storage_init"]
     command: ["prepare", "--at-start"]
@@ -103,6 +106,44 @@ services:
     memswap_limit: 256m
     pids_limit: 64
     restart: "no"
+
+  embeddings:
+    <<: *backend-image
+    working_dir: /app/backend
+    entrypoint: ["uv", "run", "--no-sync", "python", "-m", "app.embedding_service"]
+    command: ["--root", "/opt/hartmesh/embeddings", "--model", "embeddinggemma-300m", "--minimum-mib", "6500", "--enabled", "${HARTMESH_MEMORY_BY_MEANING:-on}"]
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    environment:
+      PYTHONPATH: "."
+      PYTHONDONTWRITEBYTECODE: "1"
+      UV_CACHE_DIR: /tmp/uv-cache
+      UV_OFFLINE: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      TOKENIZERS_PARALLELISM: "false"
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
+    volumes:
+      - ./embeddings:/opt/hartmesh/embeddings:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 30s
+      start_interval: 3s
+      start_period: 90s
+      timeout: 5s
+      retries: 3
+    mem_limit: 832m
+    memswap_limit: 832m
+    pids_limit: 64
+    cpus: 2
+    cpu_shares: 128
+    networks:
+      embeddings:
+        ipv4_address: 10.201.27.2
+    restart: unless-stopped
 
   # ── Gateway (FastAPI + embedded agent runtime) ───────────────────────────
   gateway:
@@ -230,8 +271,10 @@ services:
       DEER_FLOW_SANDBOX_CONTAINER_USER: "1000:1000"
       DEER_FLOW_SANDBOX_IMAGE_STARTUP_CAPS: "0"
       DEER_FLOW_SANDBOX_SECCOMP_UNCONFINED: "0"
-      NO_PROXY: localhost,127.0.0.1,::1,gateway,frontend,nginx,postgres,redis,searxng,host.docker.internal
-      no_proxy: localhost,127.0.0.1,::1,gateway,frontend,nginx,postgres,redis,searxng,host.docker.internal
+      NO_PROXY: localhost,127.0.0.1,::1,gateway,frontend,nginx,postgres,redis,searxng,host.docker.internal,embeddings
+      no_proxy: localhost,127.0.0.1,::1,gateway,frontend,nginx,postgres,redis,searxng,host.docker.internal,embeddings
+      OPENBLAS_NUM_THREADS: "1"
+      HARTMESH_MEMORY_BY_MEANING: ${HARTMESH_MEMORY_BY_MEANING:-on}
     volumes:
       # The one bind mount outside the data directory this design accepts: the
       # Gateway cannot create sandboxes without the host daemon, and the VM
@@ -309,7 +352,10 @@ services:
     # own steps that have a limit, memory flush included; the rest is slack
     # (README: "Stopping the Gateway").
     stop_grace_period: 90s
-    networks: [app]
+    networks:
+      app: {}
+      embeddings:
+        ipv4_address: 10.201.27.3
     restart: unless-stopped
 
   # ── Frontend (Next.js) ───────────────────────────────────────────────────
@@ -439,6 +485,15 @@ services:
     restart: unless-stopped
 
 networks:
+  embeddings:
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+    ipam:
+      config:
+        - subnet: 10.201.27.0/29
   # The six services. Pinned so AUTH_TRUSTED_PROXIES above is stable, and
   # pinned *here* rather than left to Docker because a bridge is a connected
   # route inside the guest: every address in this range stops being reachable

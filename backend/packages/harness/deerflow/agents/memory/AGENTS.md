@@ -409,8 +409,13 @@ The rejection counter and high-rejection warning expose this condition.
 
 #### Searching several memories in one call
 
-DeerMem's optional `backend_config.embedding` describes a service. In
-`core/embedding.py`, `client(settings)` returns None when absent. Start a call
+DeerMem's optional `backend_config.embedding` describes a service.
+Without it, use words alone. The Compose profile runs EmbeddingGemma 300M
+under the Gemma terms in `deploy/compose/embeddings/`. Keep the model,
+dimensions, question and item prefixes and input limit in configuration.
+An external endpoint receives facts, questions and messages used for
+learning. Change the model name when changing vector spaces.
+In `core/embedding.py`, `client(settings)` returns None when absent. Start a call
 with `questions` or `items`, then use `await call.wait()` on the loop or
 `call.result()` on a thread. The deadline includes other work done meanwhile.
 Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.

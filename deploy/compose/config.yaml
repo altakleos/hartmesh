@@ -350,7 +350,15 @@ stream_bridge:
 
 # Built-in DeerMem uses the application database. See the upgrade steps in
 # the Compose README before starting the Gateway with an existing home.
-memory: {}
+memory:
+  backend_config:
+    embedding:
+      url: http://10.201.27.2:8080/v1/embeddings
+      model: embeddinggemma-300m
+      dimensions: 768
+      before_question: "task: search result | query: "
+      before_item: "title: none | text: "
+      max_chars: 2048
 
 verification:
   receipts_enabled: true

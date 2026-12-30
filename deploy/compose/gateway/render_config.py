@@ -1083,6 +1083,14 @@ def render(
     """Return the rendered document and the fragments it included."""
 
     document: dict[str, Any] = dict(template)
+    meaning = environ.get("HARTMESH_MEMORY_BY_MEANING", "on")
+    if meaning not in ("on", "off"):
+        raise RenderError("HARTMESH_MEMORY_BY_MEANING must be on or off")
+    if meaning == "off" and "memory" in document:
+        memory = dict(_mapping(document["memory"], "memory"))
+        settings = dict(_mapping(memory.get("backend_config", {}), "memory.backend_config"))
+        settings.pop("embedding", None)
+        document["memory"] = {**memory, "backend_config": settings}
     if "tenant_bundle" in document:
         from deerflow.config.tenant_bundle import (
             TenantBundleCompatibilityError,
