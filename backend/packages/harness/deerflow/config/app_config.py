@@ -1,7 +1,8 @@
 import logging
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -991,6 +992,34 @@ class AppConfig(BaseModel):
 # Serialize cache revisions and their source pin across readers and writers.
 _app_config_lock = threading.RLock()
 _app_config: AppConfig | None = None
+_memory_watchers: set[Callable[[MemoryConfig | None], None]] = set()
+_publish_lock = threading.Lock()
+
+
+@contextmanager
+def watch_memory_settings(change: Callable[[MemoryConfig | None], None]) -> Iterator[None]:
+    """Observe operator settings only. Callbacks must not load settings or wait for work."""
+    with _publish_lock:
+        if _app_config is not None:
+            change(getattr(_app_config, "memory", None))
+        _memory_watchers.add(change)
+    try:
+        yield
+    finally:
+        with _publish_lock:
+            _memory_watchers.discard(change)
+
+
+def _publish(config: AppConfig | None) -> None:
+    # Retire previous destinations before publishing. The separate short lock
+    # lets a Gateway subscribe or leave without waiting for file reads.
+    global _app_config
+    with _publish_lock:
+        for change in _memory_watchers:
+            change(getattr(config, "memory", None))
+        _app_config = config
+
+
 _app_config_path: Path | None = None
 _app_config_mtime: float | None = None
 _app_config_signature: _ConfigSignature | None = None
@@ -1048,7 +1077,7 @@ def _load_and_cache_app_config(config_path: str | None = None, *, extensions_sou
     raw, signature = _read_config_with_signature(resolved_path)
     startup_pack = getattr(_app_config, "product_pack", None) if _app_config is not None and not _app_config_is_custom and _app_config_path == resolved_path else None
     config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source, startup_pack)
-    _app_config = config
+    _publish(config)
     _app_config_path = resolved_path
     _app_config_mtime = signature[0]
     _app_config_signature = signature
@@ -1161,7 +1190,7 @@ def reset_app_config() -> None:
     global _app_config, _app_config_path, _app_config_mtime, _app_config_signature, _app_config_is_custom
     global _app_config_source, _app_config_extensions_source
     with _app_config_lock:
-        _app_config = None
+        _publish(None)
         _app_config_path = None
         _app_config_mtime = None
         _app_config_signature = None
@@ -1181,7 +1210,7 @@ def set_app_config(config: AppConfig) -> None:
     global _app_config, _app_config_path, _app_config_mtime, _app_config_signature, _app_config_is_custom
     global _app_config_source, _app_config_extensions_source
     with _app_config_lock:
-        _app_config = config
+        _publish(config)
         _app_config_path = None
         _app_config_mtime = None
         _app_config_signature = None

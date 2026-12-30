@@ -19,6 +19,7 @@ from deerflow.agents.memory import vectors
 from deerflow.agents.memory.backends.deermem.deermem.config import EmbeddingConfig
 from deerflow.agents.memory.backends.deermem.deermem.core.nearness import pack
 from deerflow.agents.memory.database_pool import MemoryPool
+from deerflow.config import app_config
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items as items
 from deerflow.persistence.memory_clearings import MemoryClearingPendingRow
@@ -278,6 +279,54 @@ async def test_a_save_wakes_the_worker_and_shutdown_interrupts_a_slow_service(db
         await asyncio.to_thread(put, db, PERSON, fact(2))
     assert await asyncio.to_thread(ended.wait, 2)
     assert not await asyncio.to_thread(saved, db)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("removed", [True, False])
+async def test_a_reload_cancels_the_old_destination_and_restarts_with_current_settings(db, monkeypatch, removed):
+    memory, database = configuration(db)
+    for name in vars(app_config):
+        if name.startswith("_app_config"):
+            monkeypatch.setattr(app_config, name, getattr(app_config, name))
+    app_config.set_app_config(SimpleNamespace(memory=memory))
+    asked, ended = threading.Event(), threading.Event()
+    second, stopped = threading.Event(), threading.Event()
+    sent = []
+
+    async def pending(self, request):
+        sent.append((request.url.host, json.loads(request.content)["input"]))
+        (asked if request.url.host == "vector.invalid" else second).set()
+        try:
+            await asyncio.sleep(30)
+        finally:
+            (ended if request.url.host == "vector.invalid" else stopped).set()
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", pending)
+    async with vectors.background(memory, database) as first:
+        await asyncio.to_thread(put, db, PERSON, fact(1, content=TEXT))
+        assert await asyncio.to_thread(asked.wait, 6)
+        if removed:
+            app_config.set_app_config(SimpleNamespace(memory=MemoryConfig()))
+            assert first.stop.is_set()
+            assert await asyncio.to_thread(ended.wait, 3)
+        await asyncio.to_thread(put, db, PERSON, fact(1, content="Repaired"))
+        changed = CONFIG.model_copy(update={"url": "http://dock.invalid"})
+        app_config.set_app_config(SimpleNamespace(memory=MemoryConfig(backend_config={"embedding": changed})))
+        assert first.stop.is_set()
+        assert await asyncio.to_thread(ended.wait, 3)
+        assert await asyncio.to_thread(second.wait, 6)
+        assert sent == [("vector.invalid", [TEXT]), ("dock.invalid", ["Repaired"])]
+    assert await asyncio.to_thread(stopped.wait, 3)
+    assert not await asyncio.to_thread(saved, db)
+
+
+@pytest.mark.asyncio
+async def test_the_worker_leaves_with_the_gateway_on_startup_failure():
+    watching = set(app_config._memory_watchers)
+    with pytest.raises(ValueError, match="startup failed"):
+        async with vectors.background(MemoryConfig(), SimpleNamespace(backend="sqlite")):
+            raise ValueError("startup failed")
+    assert app_config._memory_watchers == watching
 
 
 def test_delays_double_to_ten_minutes_and_a_save_cannot_shortcut_them(monkeypatch, caplog):

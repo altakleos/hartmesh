@@ -144,23 +144,24 @@ class Worker:
         self.client = embedding.client(settings)
         self.stop = threading.Event()
         self.wake = threading.Event()
+        self._sending = threading.Lock()
         self._current: embedding.Call | None = None
         self._delay = 0
 
     def close(self) -> None:
-        self.stop.set()
-        self.wake.set()
-        current = self._current
-        if current is not None:
-            current.cancel()
+        with self._sending:
+            self.stop.set()
+            self.wake.set()
+            current = self._current
+            if current is not None:
+                current.cancel()
 
     def _ask(self, batch: list[_Item]) -> dict[_Item, bytes] | None:
-        if self.stop.is_set():
-            raise Unavailable
-        self._current = call = self.client.items([item.text for item in batch])
-        try:
+        with self._sending:
             if self.stop.is_set():
-                call.cancel()
+                raise Unavailable
+            self._current = call = self.client.items([item.text for item in batch])
+        try:
             answer = call.result()
         finally:
             self._current = None
@@ -243,30 +244,88 @@ class Worker:
                 self._pause()
 
 
-@asynccontextmanager
-async def background(memory: MemoryConfig | None, database: DatabaseConfig) -> AsyncIterator[Worker | None]:
-    """Own one worker for a Gateway using the default backend and database storage."""
+def _worker(memory: MemoryConfig | None, database: DatabaseConfig) -> Worker | None:
     from deerflow.agents.memory.database_storage import kept_in_database
 
     if not isinstance(memory, MemoryConfig) or not memory.enabled or memory.backend_config.get("embedding") is None or not kept_in_database(memory, database):
-        yield None
-        return
+        return None
 
     from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
     from deerflow.agents.memory.manager import _resolve_manager_class
 
-    if await asyncio.to_thread(_resolve_manager_class, memory.manager_class) is not DeerMem:
-        yield None
+    if _resolve_manager_class(memory.manager_class) is not DeerMem:
+        return None
+    return Worker(EmbeddingConfig.model_validate(memory.backend_config["embedding"]))
+
+
+@asynccontextmanager
+async def _running(worker: Worker | None, database: DatabaseConfig) -> AsyncIterator[None]:
+    if worker is None:
+        yield
         return
-    worker = Worker(EmbeddingConfig.model_validate(memory.backend_config["embedding"]))
     thread = threading.Thread(target=worker.run, args=(database.app_sync_sqlalchemy_url,), name="memory-vectors", daemon=True)
     with memory_items.on_save(worker.wake.set):
         thread.start()
         try:
-            yield worker
+            yield
         finally:
             worker.close()
             try:
                 await await_drained(asyncio.wait_for(asyncio.to_thread(thread.join, 2), timeout=2))
             except TimeoutError:
                 logger.warning("The memory vector worker is still stopping")
+
+
+@asynccontextmanager
+async def background(memory: MemoryConfig | None, database: DatabaseConfig) -> AsyncIterator[Worker | None]:
+    """Stop submissions at publication, then replace the worker on the Gateway loop."""
+    from deerflow.config.app_config import watch_memory_settings
+
+    loop = asyncio.get_running_loop()
+    changed = asyncio.Event()
+    ready = loop.create_future()
+    lock = threading.Lock()
+    worker = None
+
+    def change(settings: MemoryConfig | None) -> None:
+        nonlocal memory
+        with lock:
+            if memory == settings:
+                return
+            memory = settings
+            if worker is not None:
+                worker.close()
+            loop.call_soon_threadsafe(changed.set)
+
+    async def follow() -> None:
+        nonlocal worker
+        while True:
+            settings = memory
+            try:
+                candidate = await asyncio.to_thread(_worker, settings, database)
+            except Exception:  # noqa: BLE001 -- settings can contain a key
+                logger.warning("Cannot start the memory vector worker with these settings")
+                candidate = None
+            with lock:
+                if settings is not memory:
+                    continue
+                worker = candidate
+            async with _running(worker, database):
+                if not ready.done():
+                    ready.set_result(None)
+                while settings is memory and (worker is None or not worker.stop.is_set()):
+                    await changed.wait()
+                    changed.clear()
+
+    with watch_memory_settings(change):
+        task = asyncio.create_task(follow())
+        try:
+            await asyncio.wait((task, ready), return_when=asyncio.FIRST_COMPLETED)
+            if task.done():
+                task.result()
+            yield worker
+        finally:
+            task.cancel()
+            await await_drained(asyncio.wait([task]))
+            if not task.cancelled():
+                task.result()
