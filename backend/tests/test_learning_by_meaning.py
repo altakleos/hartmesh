@@ -189,3 +189,77 @@ def test_a_pause_between_batches_discards_partial_answers(monkeypatch):
     messages = [said("insulation")] * 65
     shown = choose(items, messages, settings, now=NOW)
     assert calls == [64] and not shown.items
+
+
+def test_the_service_only_gets_messages_the_update_can_learn_from(db, process, monkeypatch):
+    from test_learning_step_sees_numbers import ACCEPTED_AT_KEY, LATER_THAN_ANY, Step, minute, said
+
+    from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_STRANGER, SUMMARY_MESSAGE_NAME
+
+    memory = process(embedding=SERVICE)
+    prepare(db, memory, 2)
+    updater = memory._updater
+    updater._llm = Step()
+    calls = []
+
+    def ask(self, texts, within):
+        calls.append(texts)
+        return SimpleNamespace(result=lambda: [[1, 0]] * len(texts))
+
+    monkeypatch.setattr(embedding.Client, "questions", ask)
+    messages = [
+        said("Eligible earlier context", kind=SENDER_KIND_STRANGER),
+        said("Pick up the parcel", ANN),
+        AIMessage(content="At noon", id="noon"),
+        said("Excluded visitor", kind=SENDER_KIND_STRANGER),
+        said("Excluded notice", kind=SENDER_KIND_HOST),
+        HumanMessage(content="Excluded marker", name=SUMMARY_MESSAGE_NAME, id="summary"),
+    ]
+    for message in messages:
+        message.additional_kwargs[ACCEPTED_AT_KEY] = minute(LATER_THAN_ANY)
+    assert updater.update_memory(messages, thread_id="pickup", user_id=ANN)
+    assert list(updater._llm.shown[0].messages) == ["Eligible earlier context", "Pick up the parcel", "At noon"]
+    assert calls == [["User: Eligible earlier context", "User: Pick up the parcel", "Assistant: At noon"]]
+
+
+def test_the_model_changes_between_read_and_submission(db, process, monkeypatch):
+    memory = process(embedding=SERVICE)
+    prepare(db, memory)
+    updater = memory._updater
+    settings = updater._config.embedding
+    read = updater._storage.items_to_learn
+    calls = []
+
+    def switch(**scope):
+        found = read(**scope)
+        updater._config.embedding = settings.model_copy(update={"model": "replacement"})
+        return found
+
+    def ask(self, texts, within):
+        calls.append(texts)
+        return SimpleNamespace(result=lambda: [[1, 0]])
+
+    monkeypatch.setattr(embedding.Client, "questions", ask)
+    monkeypatch.setattr(updater._storage, "items_to_learn", switch)
+    shown = lesson(memory, [HumanMessage(content="Flag")])
+    assert calls == []
+    assert "Shipping resumes" not in shown
+
+
+def test_review_reserves_space_without_moving_matches_from_their_rank(monkeypatch):
+    from datetime import timedelta
+
+    from test_learning_step_sees_numbers import NOW, config, said, stored
+
+    from deerflow.agents.memory.backends.deermem.deermem.core.learn import choose
+
+    monkeypatch.setattr(embedding.Client, "questions", lambda *args, **kw: SimpleNamespace(result=lambda: [[1, 0]]))
+    settings = config(embedding=SERVICE, staleness_review_enabled=True, staleness_min_candidates=1)
+    due = {100: NOW - timedelta(days=1), 151: NOW - timedelta(days=2)}
+    items = [stored(i, "porcelain" if i == 115 else None, made=NOW, review_at=due.get(i))._replace(model=MODEL, vector=pack([200, i])) for i in range(152)]
+    for count in (150, 151, 152):
+        shown = choose(items[:count], [said("porcelain")], settings, now=NOW)
+        assert len(shown.items) == 150
+        assert shown.items[5]["id"] == "f115" and shown.items[102]["id"] == "f100"
+        assert shown.review == ((150, 102) if count == 152 else (102,))
+        assert shown.items[150]["id"] == ("f151" if count == 152 else "f149")
