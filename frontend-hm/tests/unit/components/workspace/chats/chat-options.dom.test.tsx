@@ -290,6 +290,20 @@ describe("how long it holds", () => {
     expect(box.getAttribute("aria-describedby")).toBe(line.id);
   });
 
+  test("a click without focus leaves the new description ready for focus", () => {
+    renderSynth(<Options />);
+    open();
+    take("large");
+    const box = tick()!;
+    list().focus();
+    fireEvent.click(box);
+    expect(document.activeElement).not.toBe(box);
+    box.focus();
+    expect(box.getAttribute("aria-describedby")).toBe(
+      screen.getByText(/New chats start like this/).id,
+    );
+  });
+
   test("the checkbox describes the line when it comes back after a change", () => {
     renderSynth(<Options startsWith={{ model_name: "large", mode: null }} />);
     open();
