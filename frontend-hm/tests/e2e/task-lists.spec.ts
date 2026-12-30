@@ -243,7 +243,28 @@ async function open(
     await expect(
       page.getByText(/^(A (scheduled )?task is|(定时)?任务是)/),
     ).toBeVisible({ timeout: 30_000 });
+  return tasks;
 }
+
+test("@phone reading a result elsewhere keeps the next row in place", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 360, height: 740 });
+  const tasks = await open(page, LIST);
+  const row = page.getByRole("button", { name: /^Count the shelves/ });
+  const following = page.getByRole("button", { name: /^Label the new boxes/ });
+  await expect(row).toHaveAccessibleName(/New result/);
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await row.focus();
+  const before = await following.boundingBox();
+  expect(before).not.toBeNull();
+  tasks![0]!.new_result = false;
+  await page.clock.fastForward(16_000);
+  await expect(row).not.toHaveAccessibleName(/New result/);
+  await expect(row).toBeFocused();
+  expect(await following.boundingBox()).toEqual(before);
+});
 
 const wide = (page: Page) =>
   page.evaluate(

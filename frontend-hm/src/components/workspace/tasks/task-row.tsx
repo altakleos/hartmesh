@@ -281,6 +281,21 @@ export function SynthTaskRow({
               <Strong>{texts.newResult}</Strong>
               {next && ` · ${next}`}
             </>
+          ) : next ? (
+            <span className="grid">
+              {/* Reserve the wrapped height of the unread state during refresh. */}
+              <span
+                aria-hidden
+                className="invisible col-start-1 row-start-1 after:content-[attr(data-time)]"
+                data-time={` · ${next}`}
+              >
+                <span
+                  className="font-semibold before:content-[attr(data-label)]"
+                  data-label={texts.newResult}
+                />
+              </span>
+              <span className="col-start-1 row-start-1">{next}</span>
+            </span>
           ) : (
             next
           ),
