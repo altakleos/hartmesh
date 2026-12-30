@@ -421,7 +421,8 @@ def test_one_change_in_a_large_memory_writes_two_rows(memory, db):
     with statements(memory._storage._people.pool.engine) as found:
         memory.update_fact("fact_7", content="It moved", user_id=ANN)
     writes = [(text, values) for text, values in found if text.startswith(("INSERT", "UPDATE memory", "DELETE")) and "WHERE 0" not in text]
-    assert [text.split()[1] for text, _values in writes] == ["memory_items", "memory_clearings"]
+    assert len(writes) == 3 and writes[1][0].startswith("DELETE FROM memory_item_vectors WHERE memory_item_vectors.n =")
+    assert [writes[i][0].split()[1] for i in (0, 2)] == ["memory_items", "memory_clearings"]
     assert not any(isinstance(values, list) and len(values) > 1 for _text, values in writes)
 
 
