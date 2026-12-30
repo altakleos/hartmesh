@@ -6,6 +6,7 @@ import sqlite3
 import threading
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -97,6 +98,43 @@ def test_every_memory_is_found_in_the_database_and_its_files_are_gone(config, fi
     assert left(config) == [f"agents/{BAKER}/SOUL.md", f"agents/{BAKER}/config.yaml"] and left(config, BEN) == []
     with db.sf() as session:
         assert {used.year for used in session.scalars(sa.select(MemoryItemRow.used_at))} == {2024}
+
+
+def old_agent_memory(config):
+    place = folder(config) / "agents" / BAKER
+    place.mkdir(parents=True)
+    old = {
+        "version": "1.0",
+        "user": {"workContext": {"summary": "The bakery moved", "updatedAt": LONG_AGO}},
+        "facts": [{"id": "fact_old", "content": RYE, "category": "context", "confidence": 0.9, "createdAt": LONG_AGO, "source": "chat-1"}],
+    }
+    (place / "memory.json").write_text(json.dumps(old), encoding="utf-8")
+
+
+def test_an_old_agent_memory_alone_leaves_no_shared_summary_on_the_first_start(config, pool, process):
+    old_agent_memory(config)
+    assert memory_files.move(pool, config) == (1, 0)
+    assert texts(process(), BAKER) == [RYE] and texts(process()) == []
+    assert left(config) == []
+    assert memory_files.move(pool, config) == (0, 0)
+
+
+def test_an_interrupted_agent_migration_keeps_its_summary_and_journal(config, pool, process, monkeypatch):
+    old_agent_memory(config)
+    journal = folder(config) / ".memory.journal.json"
+    unlink = Path.unlink
+
+    def interrupt(path, **kwargs):
+        if path == journal:
+            raise OSError
+        return unlink(path, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", interrupt)
+    assert memory_files.move(pool, config) == (0, 1)
+    assert texts(process(), BAKER) == []
+    assert journal.is_file()
+    assert "The bakery moved" in (folder(config) / "memory.json").read_text(encoding="utf-8")
+    assert (folder(config) / "agents" / BAKER / "memory.json").is_file()
 
 
 def test_a_memory_in_its_oldest_form_is_moved_too(config, pool, process):
