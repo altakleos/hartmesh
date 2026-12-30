@@ -1,5 +1,30 @@
 # HartMesh tenant VM compose profile
 
+## Local memory search
+
+Provision 7 GiB of RAM. The Gateway uses a private HTTP service to compare a
+question with saved facts. The service runs EmbeddingGemma 300M in 4-bit ONNX
+format on two CPU threads. It has no public port or internet route. Only the
+Gateway shares its internal Docker network.
+
+Before building a server image, read the [Gemma terms](embeddings/TERMS.txt),
+[use restrictions](embeddings/PROHIBITED_USE.txt) and [notice](embeddings/NOTICE.txt).
+From this directory, run `bash scripts/fetch-embedding-files.sh` with curl and
+GNU coreutils available. It downloads the three files pinned in
+`embeddings/files.txt` and verifies their sizes and SHA-256 digests. They live
+in `embeddings/model/` on the server. The published containers contain no weights.
+When replacing the bundle, run the command again with the previous
+`embeddings/model` directory as its only argument to reuse verified files.
+Ensure uid 1000 can read them. Restart the embeddings service after replacing files.
+
+To opt out, set `HARTMESH_MEMORY_BY_MEANING=off` in the installation's
+`.env` and recreate the services. On a 6 GiB guest the model stays unloaded.
+If files are missing or damaged, check `docker compose logs embeddings`.
+The health check reports process availability even when the model is offline.
+Search uses words when the service is unavailable. Changing the configured
+address to an external server sends every indexed item's text and every search
+question to that server.
+
 ## First upgrade to database memory
 
 Stop all Gateway containers and other writers before the upgrade. Back up
@@ -2085,10 +2110,10 @@ measurement that decides whether 120 can come down.
 
 ## Memory budget
 
-The guest has 6 GiB and no swap. In-VM limits sum to at most 5.0 GiB so it
-keeps at least 512 MiB `MemAvailable` under a burst of sandbox starts plus a
-1 GiB file operation (the line was drawn when every sandbox ran Chromium; the
-slim profile has not moved it).
+The guest has 7 GiB and no swap. The target is at least 512 MiB
+`MemAvailable` during a burst of sandbox starts and a 1 GiB file operation.
+The six existing services and two sandbox slots retain their 5 GiB budget.
+Of the additional GiB, 704 MiB goes to local embeddings and 320 MiB stays free.
 
 | Service | `mem_limit` = `memswap_limit` |
 | --- | --- |
@@ -2098,7 +2123,9 @@ slim profile has not moved it).
 | postgres | 768 MiB |
 | redis | 256 MiB (`maxmemory 128mb`, `volatile-lru`) |
 | searxng | 256 MiB |
-| **services** | **2880 MiB** |
+| **services on the app network** | **2880 MiB** |
+| embeddings | 704 MiB |
+| **all running services** | **3584 MiB** |
 
 Equal `memswap_limit` is an assertion of intent: with no swap device it
 changes nothing measurable. The services were 3072 MiB (exactly 3.0 GiB) with
@@ -2130,9 +2157,9 @@ cache leaves 214 MiB above the historical 586 MiB baseline for other processes.
 These figures describe limits and a historical baseline. The release image's
 actual workload peak is a separate measurement.
 
-Every term of that line, so a change to one has to name the other it took
-from: services 2880 MiB (the table above), two 1024 MiB sandbox slots, and
-their two 96 MiB relays is 5120 MiB, exactly 5.0 GiB.
+The original six services (2880 MiB), two 1024 MiB sandbox slots and
+their two 96 MiB relays use 5120 MiB of limits. With embeddings the total
+is 5824 MiB. The slot count stays at two.
 `storage-init`'s 256 MiB is outside that sum: the one-shot exits before the
 Gateway starts. Its separate startup `mount-all` helper retains 128 MiB and uses
 the remaining VM headroom.

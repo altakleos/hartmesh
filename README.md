@@ -5537,6 +5537,14 @@ become available in the next batch, when rejected additions can be retried.
 
 ### Long-Term Memory
 
+The [Compose profile](deploy/compose/README.md#local-memory-search) can
+match saved facts by meaning across languages as well as by words. Its
+local EmbeddingGemma service needs a 7 GiB server and separately installed
+model files under the Gemma terms. On 6 GiB servers, or while the model is
+offline, searches use words. Set `HARTMESH_MEMORY_BY_MEANING=off` to keep
+word search alone. Configuring an external embedding endpoint sends it
+the text of every indexed fact and every search question.
+
 With the usual SQLite or PostgreSQL setup, DeerMem keeps your facts in the
 application database. **Before upgrading**, stop every Gateway and back up
 the home volume, the application database and any separate memory folder.
