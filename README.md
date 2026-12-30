@@ -3447,9 +3447,11 @@ Use it as-is. Or tear it apart and make it yours.
 
 ### The first day
 
-A new chat greets people until their first answer. It offers rows to begin with:
-shared synths, entries of the tenant's or the product pack's `starters.json`, and
-for administrators a page with the setup steps. A row goes once it has been used, or seen on enough days.
+A new chat greets people until their first answer. If the page has already shown
+“New chat” while waiting for the server, the heading stays in place for that visit.
+When the page loads in time, people can start with shared synths and suggestions
+from the tenant's or the product pack's `starters.json`. Administrators also see
+a link to the setup steps. A row goes once it has been used, or seen on enough days.
 "Who can see what" in Settings names the readers of a chat, its place of storage
 and the companies behind the models. The assistant answers such questions from the same
 facts.
