@@ -341,6 +341,12 @@ def _move_person(pool: MemoryPool, files: FileMemoryStorage, manifest: Path, age
     for agent in agents:
         if states[agent] == MOVED:
             _remove(manifest, agent)
+    # Loading an old agent can create a shared summary and lock where neither
+    # existed. Leave them for recovery if any of the reads failed.
+    if DEFAULT_AGENT_BUCKET not in agents and read and all(states[agent] == MOVED for agent in agents):
+        if not _linked_person(manifest) and not (manifest.parent / ".memory.journal.json").exists():
+            manifest.unlink(missing_ok=True)
+            (manifest.parent / ".memory.lock").unlink(missing_ok=True)
     return result
 
 
