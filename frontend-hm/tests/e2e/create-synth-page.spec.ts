@@ -5,6 +5,8 @@ import {
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
 
+import { atEverySize } from "./utils/low-rows";
+
 const list = "/workspace/synths";
 const form = `${list}/new`;
 const rolesPath = "**/api/agent-instances/roles";
@@ -239,26 +241,29 @@ test("examples take their place in the brief and replacements ask first @phone",
   const dialog = examplesDialog(page);
   const rows = dialog
     .getByRole("button")
-    .filter({ hasText: /Document reviewer|Blank brief/ });
+    .filter({ hasText: /Document reviewer|Blank instructions/ });
   await expect(rows).toHaveCount(2);
-  await expect(rows.last()).toContainText("Blank brief");
+  await expect(rows.last()).toContainText("Blank instructions");
   await expect(rows.last()).toHaveAttribute("aria-current", "true");
   await centrePress(page, rows.first(), hasTouch);
   await expect(brief(page)).toHaveValue(`${suggested}\n\n${example.soul}`);
   await expect(name(page)).toHaveValue(example.name);
   await expect(examples(page)).toBeFocused();
-  for (const choice of ["Keep your brief", "Use the example's brief"]) {
+  for (const choice of [
+    "Keep your instructions",
+    "Use the example's instructions",
+  ]) {
     await brief(page).fill("Keep a separate note.");
     await centrePress(page, examples(page), hasTouch);
     await expect(
-      choice === "Keep your brief" ? rows.first() : rows.last(),
+      choice === "Keep your instructions" ? rows.first() : rows.last(),
     ).toHaveAttribute("aria-current", "true");
     await centrePress(page, rows.last(), hasTouch);
     const replace = page.getByRole("dialog", {
-      name: "Replace the brief you edited?",
+      name: "Replace the instructions you edited?",
     });
     await expect(
-      replace.getByRole("button", { name: "Keep your brief" }),
+      replace.getByRole("button", { name: "Keep your instructions" }),
     ).toBeFocused();
     await centrePress(
       page,
@@ -267,9 +272,40 @@ test("examples take their place in the brief and replacements ask first @phone",
     );
     await expect(examples(page)).toBeFocused();
     await expect(brief(page)).toHaveValue(
-      choice === "Keep your brief" ? "Keep a separate note." : suggested,
+      choice === "Keep your instructions" ? "Keep a separate note." : suggested,
     );
   }
+});
+
+test("the question about replacing instructions fits at twice the text size @phone", async ({
+  page,
+}) => {
+  await setupAgents(page);
+  await page.route(rolesPath, (route) =>
+    route.fulfill({ json: { roles: [example] } }),
+  );
+  await open(page);
+  await brief(page).fill("Keep a separate note.");
+  await examples(page).click();
+  await examplesDialog(page)
+    .getByRole("button", { name: /Document reviewer/ })
+    .click();
+  const question = page.getByRole("dialog", {
+    name: "Replace the instructions you edited?",
+  });
+  await expect(question).toBeVisible();
+  await atEverySize(page, async () => {
+    const clipped = await question.evaluate((dialog) =>
+      [dialog, ...dialog.querySelectorAll("h2,button")]
+        .filter(
+          (part) =>
+            part.scrollWidth > part.clientWidth + 1 ||
+            (part !== dialog && part.scrollHeight > part.clientHeight + 1),
+        )
+        .map((part) => part.textContent),
+    );
+    expect(clipped).toEqual([]);
+  });
 });
 
 test("examples can be retried and the empty list leaves no trigger @phone", async ({
@@ -290,7 +326,7 @@ test("examples can be retried and the empty list leaves no trigger @phone", asyn
     "The ready-made roles could not be loaded.",
   );
   await expect(
-    dialog.getByRole("button", { name: /Blank brief/ }),
+    dialog.getByRole("button", { name: /Blank instructions/ }),
   ).toBeVisible();
   await centrePress(
     page,

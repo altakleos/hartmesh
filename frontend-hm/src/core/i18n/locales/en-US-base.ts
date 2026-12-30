@@ -509,13 +509,13 @@ export function createEnUS(product: string): Translations {
         `This file has more facts than this memory can hold (${limit}).`,
       create: {
         nameInvalid: "Use a name of 1 to 128 characters.",
-        roleBlank: "Blank brief",
+        roleBlank: "Blank instructions",
         roleBlankDescription: "Describe the role yourself.",
         rolesFailed:
           "The ready-made roles could not be loaded. Describe the role below, or try again.",
-        replaceBrief: "Replace the brief you edited?",
-        keepBrief: "Keep your brief",
-        useRoleBrief: "Use the example's brief",
+        replaceBrief: "Replace the instructions you edited?",
+        keepBrief: "Keep your instructions",
+        useRoleBrief: "Use the example's instructions",
         briefPlaceholder:
           "Describe the role in a few sentences: what to do, what to keep, and when to ask a person.",
         briefTooLong:
@@ -819,17 +819,18 @@ export function createEnUS(product: string): Translations {
         nameHelp: "The name people see wherever this synth appears.",
         brief: "Instructions",
         introduction:
-          "A synth is an AI colleague with a name, a brief, a memory and its own files.",
+          "A synth is an AI colleague with a name, instructions, a memory and its own files.",
         briefOptional: "(you can leave it empty)",
         briefPurpose:
           "Its standing instructions: what it is responsible for and how it works.",
         briefHelp:
-          "The brief also guides what the synth remembers. A line that only says not to pass something on does not keep the synth from remembering it. If you want something not remembered, say so in the brief. You can change the brief later.",
+          "The instructions also guide what the synth remembers. A line that only says not to pass something on does not keep the synth from remembering it. If you want something not remembered, say so in the instructions. You can change them later.",
         examples: "Start from an example",
         exampleNamed: (name) => `Example: ${name}`,
-        examplesHelp: "An example fills the brief. You can change every word.",
+        examplesHelp:
+          "An example fills in the instructions. You can change every word.",
         replaceHelp:
-          "The example's brief takes the place of what you wrote. What you wrote is not kept.",
+          "The example's instructions replace what you wrote. What you wrote is not kept.",
         nameRequired: "Type a name for this synth.",
         sharingRequired: "Choose who will use it.",
         leaveTitle: "Leave without creating the synth?",
@@ -852,7 +853,7 @@ export function createEnUS(product: string): Translations {
         },
         briefSuggestion: ADDED_SENTENCE["en-US"],
         briefSuggestionHelp:
-          "The first sentence is a suggestion: keep it, change it or delete it. The synth follows what its brief says about what to keep to itself. It is an instruction, not a lock.",
+          "The first sentence is a suggestion: keep it, change it or delete it. The synth follows its instructions about what to keep to itself. It is an instruction, not a lock.",
         filesNote:
           "A new synth gets none of your files. You attach the ones it needs.",
         submit: "Create synth",
