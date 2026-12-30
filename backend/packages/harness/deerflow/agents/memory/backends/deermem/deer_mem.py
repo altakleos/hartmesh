@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any, ClassVar, Literal, NamedTuple
 
-from pydantic import PrivateAttr
+from pydantic import ConfigDict, PrivateAttr
 
 from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryItemAnswer, MemoryManager, MemoryName, PersonMemoryName
 
@@ -134,6 +134,9 @@ def _compat_document(memory_data: dict[str, Any]) -> dict[str, Any]:
 
 class DeerMem(MemoryManager):
     """Default memory backend: file-backed facts + debounced LLM extraction."""
+
+    # model_post_init raises nested settings errors through this model too.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     # Backend-private dependencies are PrivateAttr (not pydantic fields): they
     # are non-pydantic objects (storage / llm / queue) that must NOT participate

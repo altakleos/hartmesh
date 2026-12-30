@@ -17,7 +17,7 @@ from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core import relevance
 from deerflow.agents.memory.backends.deermem.deermem.core.relevance import rank_matching_facts
 from deerflow.agents.memory.manager import MemoryManagerError, MemoryReader, PersonMemoryName
-from deerflow.persistence.memory_items import MemoryItemRow
+from deerflow.persistence.memory_items import MemoryItemRow, MemoryItemVectorRow
 
 MAIN = PersonMemoryName(ANN)
 AGENTS = [PersonMemoryName(ANN, name) for name in (None, "baker", "packer", "seller", "driver")]
@@ -132,6 +132,7 @@ def test_a_sign_that_is_in_no_word_is_looked_for_as_it_stands(process):
 def test_a_memory_that_cannot_be_read_fails_every_question(process, db, question):
     memory = process()
     keep(memory, MAIN, [fact("a", "The kiln cools slowly")])
+    MemoryItemVectorRow.__table__.drop(db.engine)
     MemoryItemRow.__table__.drop(db.engine)
     with pytest.raises((MemoryManagerError, DatabaseError)):
         memory.search_memories(question, [MAIN])

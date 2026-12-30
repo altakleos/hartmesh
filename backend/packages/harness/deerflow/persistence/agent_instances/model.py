@@ -165,6 +165,8 @@ class AgentMemoryRow(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     deleted_said_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     dropped: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    vectors_of: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    vectors_at: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class AgentMemoryMarkRow(Base):

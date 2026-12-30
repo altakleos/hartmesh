@@ -406,6 +406,12 @@ The rejection counter and high-rejection warning expose this condition.
 
 #### Searching several memories in one call
 
+DeerMem's optional `backend_config.embedding` describes a service. In
+`core/embedding.py`, `client(settings)` returns None when absent. Start a call
+with `questions` or `items`, then use `await call.wait()` on the loop or
+`call.result()` on a thread. The deadline includes other work done meanwhile.
+Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.
+
 `MemoryManager.search_memories` takes names, never a person and an agent apart: a missing
 agent name is the main chat's bucket, not all of a person's. Contract: `backends/README.md`
 (DeerMem, mem0; with names, the answer is refused if a memory was cleared or taken away
@@ -664,6 +670,9 @@ It is the one ranking for every search in rows (`DeerMem.search`, `search_memori
 few that were chosen. `search_memories` ranks memories in files with it too.
 A stored `words` value counts only with the `cutter` that made it: raise `relevance._CUT`
 when `stored_words` gives anything else for a text.
+`deermem/core/nearness.py` scores packed vectors in batches. Give `nearest` and
+`four_and_one` keys unique across all participating memories. Callers own
+access checks and the fallback to words on invalid vectors.
 `deermem/core/choose.py` chooses a run's items from a memory too large for the prompt, and
 says when a conversation's copy of them is out of date. It stays pure
 (no store, clock or setting) and `max_tokens` holds for the finished text. Order, shares and
