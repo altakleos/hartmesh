@@ -133,6 +133,22 @@ def _peer_writes_extensions(path: Path, *, middlewares: list[str], skills: dict 
     atomic_write_extensions_config(path, {"mcpServers": {}, "skills": skills or {}, "middlewares": middlewares})
 
 
+def test_memory_listeners_see_a_file_change_and_reset_only_while_registered(tmp_path, monkeypatch):
+    _stage_singleton_configs(tmp_path, monkeypatch, middlewares=[])
+    changes = []
+    try:
+        before = get_app_config()
+        with app_config_module.watch_memory_settings(changes.append):
+            _write_config_with_sections(tmp_path / "config.yaml", {"memory": {"enabled": False}})
+            after = get_app_config()
+            assert not after.memory.enabled
+            reset_app_config()
+        get_app_config()
+        assert changes == [before.memory, after.memory, None]
+    finally:
+        _reset_config_singletons()
+
+
 def test_checkpoint_channel_mode_defaults_to_full() -> None:
     assert DatabaseConfig().checkpoint_channel_mode == "full"
 

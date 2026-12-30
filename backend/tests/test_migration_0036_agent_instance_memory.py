@@ -20,7 +20,7 @@ from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.bootstrap import _get_alembic_config
 
 # What later revisions add to the memory table and take from it.
-_ADDED_LATER = {"cleared_at", "revision", "changed_at", "deleted_at", "deleted_said_at", "dropped"}
+_ADDED_LATER = {"cleared_at", "revision", "vectors_of", "vectors_at", "changed_at", "deleted_at", "deleted_said_at", "dropped"}
 _GONE_LATER = {"document"}
 
 

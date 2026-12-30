@@ -21,9 +21,12 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import batched
+from time import monotonic
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
+from . import mixed
 from .message_processing import _said_by_a_person, extract_message_text
 from .prompt import format_conversation_for_update
 from .relevance import nearest_items
@@ -128,6 +131,8 @@ class StoredItem(NamedTuple):
     words: str | None = None
     cutter: str | None = None
     of: str | None = None
+    model: str | None = None
+    vector: bytes | None = None
 
     @property
     def key(self) -> str:
@@ -246,22 +251,72 @@ def _groups(items: Mapping[int, dict[str, Any]], config: Any) -> dict[str, list[
     return {category: [fact["id"] for fact in group[: config.consolidation_max_sources]] for category, group in largest}
 
 
-def choose(items: Sequence[StoredItem], messages: Sequence[Any], config: Any, *, now: datetime) -> Shown:
+def _by_meaning(items: Sequence[StoredItem], messages: Sequence[Any], config: Any, label_senders: bool) -> list[str]:
+    """Keep each item's best score, without retaining a conversation's worth of vectors."""
+    if len(items) < 2 or any(item.vector is None for item in items) or not any(item.vector for item in items):
+        return []
+
+    from .nearness import nearest
+
+    lines = (format_conversation_for_update([message], label_senders=label_senders) for message in messages)
+    vectors = [(i, item.vector) for i, item in enumerate(items)]
+    scores: dict[int, float] = {}
+    deadline = None
+    for batch in batched(filter(None, lines), 64):
+        # A queued lesson can outlive the settings used to read its items.
+        with config.submitting_embedding() as service:
+            now = monotonic()
+            if deadline is None:
+                deadline = now + 30
+            if service is None or service.model_id != items[0].model or now >= deadline:
+                return []
+            call = mixed.question(service, list(batch), within=deadline - now)
+        questions = call.result() if call else None
+        if not questions:
+            return []
+        try:
+            with _ONE_RANKING:
+                matches = nearest([vectors], questions, SHOWN_AT_MOST)
+        except ValueError:
+            return []
+        # An item outside every batch's first 150 cannot enter the overall first 150.
+        for i, score in matches:
+            scores[i] = max(score, scores.get(i, -1.0))
+    first = sorted(scores, key=lambda i: (-scores[i], i))[:SHOWN_AT_MOST]
+    return [items[i].key for i in first]
+
+
+def choose(items: Sequence[StoredItem], messages: Sequence[Any], config: Any, *, now: datetime, label_senders: bool = False) -> Shown:
     """The items to show for *messages*, the whole conversation that was handed over with the new ones at its end.
 
     All of them if they are few, else those up for review and then the nearest, with
-    their old texts counted. They keep the order they were added in.
+    their old texts counted. The word-only path keeps insertion order.
     """
     review = _up_for_review([stored for stored in items if stored.of is None], config, now)
-    if len(items) > SHOWN_AT_MOST:
-        wanted, texts = set(review), _ranked_texts(messages)
+    meaning = _by_meaning(items, messages, config, label_senders)
+    if len(items) > SHOWN_AT_MOST or meaning:
+        texts = _ranked_texts(messages)
         with _ONE_RANKING:
             nearest = nearest_items([items], texts, limit=SHOWN_AT_MOST, also=_old_texts)
-        for near in nearest:
-            if len(wanted) == SHOWN_AT_MOST:
-                break
-            wanted.add(near.key)
-        items = [stored for stored in items if stored.key in wanted]
+        if meaning:
+            from .nearness import four_and_one
+
+            order = four_and_one(meaning, (item.key for item in nearest), SHOWN_AT_MOST)
+            by_key = {item.key: item for item in items}
+            # Keep unranked items when everything fits. Otherwise reserve the
+            # review slots, leaving the relative order of the other hits intact.
+            if len(items) <= SHOWN_AT_MOST:
+                keys = dict.fromkeys((*order, *by_key))
+            else:
+                keys = dict.fromkeys((*review, *order))
+            items = [by_key[key] for key in list(keys)[:SHOWN_AT_MOST]]
+        else:
+            wanted = set(review)
+            for near in nearest:
+                if len(wanted) == SHOWN_AT_MOST:
+                    break
+                wanted.add(near.key)
+            items = [stored for stored in items if stored.key in wanted]
     numbered = {number: stored.item for number, stored in enumerate(items, 1)}
     number_of = {item["id"]: number for number, item in numbered.items()}
     others = {number: stored.of for number, stored in enumerate(items, 1) if stored.of is not None}

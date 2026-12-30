@@ -206,10 +206,10 @@ def _search(runtime: Runtime, *, query: str, category: str | None, limit: int) -
 def look_up_tool(runtime: Runtime, query: str) -> str:
     """Search what you remember about the person, their work and earlier conversations.
 
-    The memory you were given at the start may not hold everything. The search goes by words, not by meaning.
+    The memory you were given at the start may not hold everything.
 
     Args:
-        query: Words that what you look for is likely to contain, such as names.
+        query: What you are looking for. Include names or other words likely to appear in the note.
     """
     return _kept_in_run(runtime, look_up_tool, _look_up, query=query)
 

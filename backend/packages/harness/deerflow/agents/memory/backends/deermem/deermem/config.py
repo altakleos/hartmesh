@@ -17,12 +17,16 @@ DeerMem default); tracing is via the base ``MemoryManager.callbacks`` field
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, SecretStr, field_validator, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +52,49 @@ class DeerMemModelConfig(BaseModel):
     temperature: float | None = Field(default=None, description="Sampling temperature.")
 
 
+class EmbeddingConfig(BaseModel):
+    """Optional service for comparing texts. The host resolves environment references."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    url: AnyHttpUrl
+    model: str = Field(min_length=1, max_length=246, pattern=r"\S")
+    dimensions: int = Field(gt=0, strict=True)
+    api_key: SecretStr | None = Field(default=None, repr=False)
+    before_question: str = ""
+    before_item: str = ""
+    max_chars: int = Field(default=2048, gt=0, strict=True)
+
+    @field_validator("url")
+    @classmethod
+    def _service_address(cls, url: AnyHttpUrl) -> AnyHttpUrl:
+        if url.username or url.password or url.query is not None or url.fragment is not None:
+            raise ValueError("Use a service address without credentials, query or fragment")
+        return url
+
+    @model_validator(mode="after")
+    def _room_for_text(self) -> EmbeddingConfig:
+        if max(len(self.before_question), len(self.before_item)) >= self.max_chars:
+            raise ValueError("max_chars must leave room for text after either prefix")
+        return self
+
+    @property
+    def model_id(self) -> str:
+        """The same model with different input conventions needs new vectors."""
+        inputs = json.dumps([self.dimensions, self.before_question, self.before_item, self.max_chars])
+        return self.model + ":" + hashlib.sha256(inputs.encode()).hexdigest()[:8]
+
+
 class DeerMemConfig(BaseModel):
     """DeerMem-private configuration (self-contained, host-agnostic)."""
 
+    # A missing nested setting would otherwise print the whole block, including its API key.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     prompt_prepend: str = Field(default="", strict=True, description="Literal operator instructions prepended to the memory-update system message")
     prompt_append: str = Field(default="", strict=True, description="Literal operator instructions appended to the memory-update system message")
+
+    embedding: EmbeddingConfig | None = None
 
     # ── Storage ──────────────────────────────────────────────────────────
     storage_path: str = Field(
@@ -333,6 +375,8 @@ class DeerMemConfig(BaseModel):
         ),
     )
 
+    embedding_submission: Any = Field(default=None, exclude=True, repr=False)
+    embedding_settings: Any = Field(default=None, exclude=True, repr=False)
     make_storage: Any = Field(default=None, exclude=True, description="Optional host hook ``(config) -> MemoryStorage``: the storage to use in place of what ``storage_class`` names.")
 
     extraction_callback: Any = Field(
@@ -458,6 +502,16 @@ class DeerMemConfig(BaseModel):
         # Not by assignment, which would count as naming it.
         self.__dict__["max_facts"] = min(self.max_facts, MOST_FACTS_IN_FILES)
         return self
+
+    def current_embedding(self) -> EmbeddingConfig | None:
+        """Resolve the destination at use time, also on a manager bound before a settings change."""
+        return self.embedding_settings() if self.embedding_settings is not None else self.embedding
+
+    @contextmanager
+    def submitting_embedding(self) -> Iterator[EmbeddingConfig | None]:
+        """Submit under the same settings. Release before reading storage or waiting for an answer."""
+        with self.embedding_submission() if self.embedding_submission is not None else nullcontext():
+            yield self.current_embedding()
 
     def in_rows(self) -> DeerMemConfig:
         """The settings of a memory whose facts are rows of the host's database: what somebody named, or else its own defaults."""

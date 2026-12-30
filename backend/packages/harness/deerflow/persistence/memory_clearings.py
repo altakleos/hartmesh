@@ -83,6 +83,8 @@ class MemoryClearingRow(Base):
     main_cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # What became of this memory's files: '', 'moved', 'kept', or 'cleared_all' on the main row for every memory.
     files: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    vectors_of: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    vectors_at: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class MemoryClearingPendingRow(Base):

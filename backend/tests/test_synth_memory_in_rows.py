@@ -104,7 +104,7 @@ async def test_a_change_of_one_item_writes_that_row_and_the_memorys_and_no_other
     def noted(_connection, cursor, statement, *_rest):
         verb = statement.split(None, 1)[0].upper()
         if verb in ("INSERT", "UPDATE", "DELETE") and "WHERE 0" not in statement:
-            written.append((verb, next(name for name in ("memory_items", "agent_instance_memory") if name in statement), cursor.rowcount))
+            written.append((verb, next(name for name in ("memory_item_vectors", "memory_items", "agent_instance_memory") if name in statement), cursor.rowcount))
 
     engine = memory.sf.kw["bind"].sync_engine
     before = await memory.items()
@@ -120,7 +120,8 @@ async def test_a_change_of_one_item_writes_that_row_and_the_memorys_and_no_other
             answer = await asyncio.to_thread(storage.apply_changes, change, expected_manifest_revision=revision, **SCOPE)
         finally:
             event.remove(engine, "after_cursor_execute", noted)
-        assert written == [(verb, "memory_items", 1), ("UPDATE", "agent_instance_memory", 1)]
+        invalidation = [("DELETE", "memory_item_vectors", 0)] if verb == "UPDATE" else []
+        assert written == [(verb, "memory_items", 1), *invalidation, ("UPDATE", "agent_instance_memory", 1)]
         # As the storage in files answers: what was applied, and never the whole memory.
         assert (answer["complete"], answer["revision"], len(answer["upsertedFacts"]), answer["deletedFactIds"]) == (False, revision + 1, verb != "DELETE", change.get("deletes", []))
     after = await memory.items()
