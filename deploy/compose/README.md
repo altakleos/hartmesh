@@ -25,7 +25,17 @@ If files are missing or damaged, check `docker compose logs embeddings`.
 The health check reports process availability even when the model is offline.
 Search uses words when the service is unavailable. Changing the configured
 address to an external server sends every indexed item's text and every search
-question to that server.
+question to that server. This includes messages used to update memory.
+
+The Gateway reads `memory.backend_config.embedding` in `config.yaml`.
+The local service uses `embeddinggemma-300m`, returns 768 numbers per text
+and reads up to 512 tokens. Keep the question and item prefixes in the
+profile when using this model. The Gateway's `max_chars` includes the prefix.
+If you replace the model with one that produces different vectors, give
+it a distinct model name even if it accepts the same input format.
+The Gateway indexes existing facts in the background. Searches use words
+until every memory in the search is ready. Removing the entire
+`embedding` setting stops submissions to the configured address.
 
 ## First upgrade to database memory
 
@@ -1527,7 +1537,11 @@ shows more listeners than nginx while sandboxes run, all on the bridge address.
 
 ## Network model
 
-Two compose networks:
+The profile uses three networks.
+
+- `embeddings` (`10.201.27.0/29`) connects the Gateway at `10.201.27.3`
+  to the local model at `10.201.27.2`. This internal bridge has no route
+  to the internet. Keep it separate from the application and sandbox subnets.
 
 - `app` (`${HARTMESH_APP_SUBNET:-10.201.26.0/24}`, pinned): the six services.
   PostgreSQL, Redis and SearXNG are reachable only here and are never
@@ -2115,7 +2129,8 @@ measurement that decides whether 120 can come down.
 The guest has 7 GiB and no swap. The target is at least 512 MiB
 `MemAvailable` during a burst of sandbox starts and a 1 GiB file operation.
 The six existing services and two sandbox slots retain their 5 GiB budget.
-Of the additional GiB, 704 MiB goes to local embeddings and 320 MiB stays free.
+Of the additional GiB, 832 MiB goes to local embeddings and 192 MiB stays
+outside the container limits.
 
 | Service | `mem_limit` = `memswap_limit` |
 | --- | --- |
@@ -2126,8 +2141,8 @@ Of the additional GiB, 704 MiB goes to local embeddings and 320 MiB stays free.
 | redis | 256 MiB (`maxmemory 128mb`, `volatile-lru`) |
 | searxng | 256 MiB |
 | **services on the app network** | **2880 MiB** |
-| embeddings | 704 MiB |
-| **all running services** | **3584 MiB** |
+| embeddings | 832 MiB |
+| **all running services** | **3712 MiB** |
 
 Equal `memswap_limit` is an assertion of intent: with no swap device it
 changes nothing measurable. The services were 3072 MiB (exactly 3.0 GiB) with
@@ -2161,7 +2176,8 @@ actual workload peak is a separate measurement.
 
 The original six services (2880 MiB), two 1024 MiB sandbox slots and
 their two 96 MiB relays use 5120 MiB of limits. With embeddings the total
-is 5824 MiB. The slot count stays at two.
+is 5952 MiB. The remaining 1216 MiB covers the guest operating system
+and free memory. The slot count stays at two.
 `storage-init`'s 256 MiB is outside that sum: the one-shot exits before the
 Gateway starts. Its separate startup `mount-all` helper retains 128 MiB and uses
 the remaining VM headroom.
@@ -2199,8 +2215,9 @@ the provider adopts survivors on restart by their labels and networks alone,
 with whatever environment and cgroup they were created with: four adopted
 512 MiB sandboxes from the 2026-09-15 profile, of which the two-slot ceiling
 evicts one per new acquisition, leave two of them and their relays beside
-the two 1 GiB slots this profile creates, **6336 MiB** with the services on
-this 6 GiB guest. Before bringing
+the two 1 GiB slots this profile creates. The limits then add up to
+**6336 MiB** before embeddings and **7168 MiB** with embeddings, leaving
+no room for the operating system on a 7 GiB guest. Before bringing
 up a new bundle on a guest whose Gateway did not stop cleanly, list and
 remove them:
 

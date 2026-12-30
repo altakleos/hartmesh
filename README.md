@@ -5543,7 +5543,18 @@ local EmbeddingGemma service needs a 7 GiB server and separately installed
 model files under the Gemma terms. On 6 GiB servers, or while the model is
 offline, searches use words. Set `HARTMESH_MEMORY_BY_MEANING=off` to keep
 word search alone. Configuring an external embedding endpoint sends it
-the text of every indexed fact and every search question.
+the text of every indexed fact, every search question and the messages
+compared with saved facts during memory updates.
+
+For database memory, set `memory.backend_config.embedding` in
+[`config.yaml`](config.example.yaml) to use an embedding service.
+Omit this block to keep searches local to the database. Existing facts
+are indexed in the background. Try a short question for a match by
+meaning, or enter a name or number exactly as it appears. While facts
+are being indexed or if the service takes more than a second to answer
+a search, HartMesh uses word matches. See the
+[Gemma terms](deploy/compose/embeddings/TERMS.txt) before installing
+the optional model files.
 
 With the usual SQLite or PostgreSQL setup, DeerMem keeps your facts in the
 application database. **Before upgrading**, stop every Gateway and back up

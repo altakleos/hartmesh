@@ -308,7 +308,7 @@ def test_local_embeddings_have_only_the_gateway_as_a_peer(compose: dict) -> None
     assert model["security_opt"] == ["no-new-privileges:true"]
     assert model["volumes"] == ["./embeddings:/opt/hartmesh/embeddings:ro"]
     assert not model.get("ports") and not model.get("env_file")
-    assert model["mem_limit"] == model["memswap_limit"] == "704m"
+    assert model["mem_limit"] == model["memswap_limit"] == "832m"
     assert model["pids_limit"] == 64 and model["cpus"] == 2
     assert model["cpu_shares"] == 128
     assert model["command"][-4:] == ["--minimum-mib", "6500", "--enabled", "${HARTMESH_MEMORY_BY_MEANING:-on}"]
@@ -383,7 +383,9 @@ def test_two_slim_sandboxes_at_one_gib_with_proxies_fit_the_five_gib_budget(comp
     sandbox = _mib(env["DEER_FLOW_SANDBOX_MEMORY"])
     proxy = _mib(env["DEER_FLOW_SANDBOX_PROXY_MEMORY"])
     services = sum(MEMORY_MIB.values())
-    assert services + SANDBOX_SLOTS * (sandbox + proxy) + _mib(compose["services"]["embeddings"]["mem_limit"]) == 5120 + 704
+    total = services + SANDBOX_SLOTS * (sandbox + proxy) + _mib(compose["services"]["embeddings"]["mem_limit"])
+    assert total == 5120 + 832
+    assert 7 * 1024 - total == 1216
     assert sandbox == 1024, "a slim sandbox holds 436 to 484 MiB right after boot and a 5,000-row report peaks at 713 MiB in it; 512 MiB thrashed for 289 s on the tenant class (README: Two 1 GiB slots)"
     assert env["DEER_FLOW_SANDBOX_CPUS"] == "2", "a render wants about 1.6 CPUs and the cold boot halves at two (README: Two 1 GiB slots)"
     assert int(env["DEER_FLOW_SANDBOX_PIDS_LIMIT"]) == 256, "host-side tasks: 58 idle, 62 rendering, 134 under a forty-way fan-out (README: Slim services profile)"
@@ -766,7 +768,7 @@ def test_readme_tells_the_operator_to_remove_orphaned_sandboxes_before_an_upgrad
     note = readme[readme.index("**Upgrading a guest that already runs sandboxes.**") :]
     assert "docker ps --filter name=hartmesh-space- --filter name=deer-flow-sandbox- --filter name=deer-flow-netproxy-" in note
     assert "docker rm -f $(docker ps -q --filter name=hartmesh-space- --filter name=deer-flow-sandbox- --filter name=deer-flow-netproxy-)" in note
-    assert "6336 MiB" in note, "two surviving 512 MiB sandboxes beside the two new 1 GiB slots on the 6 GiB guest"
+    assert "6336 MiB" in note and "7168 MiB" in note, "two surviving slots with their relays, before and after counting embeddings"
 
 
 def test_readme_carries_the_hold_file_lines():
