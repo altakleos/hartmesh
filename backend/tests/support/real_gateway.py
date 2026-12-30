@@ -93,6 +93,7 @@ def installed(kind, tmp_path, monkeypatch, settings=""):
     """Everything a Gateway starts from, with these ``settings`` more in its configuration. Gives the file of that."""
     from app.gateway import deps
     from app.gateway.auth import config as auth_config
+    from deerflow.agents.memory import manager
     from deerflow.config import app_config, paths
     from deerflow.persistence import engine
 
@@ -102,7 +103,11 @@ def installed(kind, tmp_path, monkeypatch, settings=""):
     (home / "skills" / "custom").mkdir()
     extensions = home / "extensions_config.json"
     extensions.write_text(json.dumps({"mcpServers": {}, "skills": {}}), encoding="utf-8")
-    with _database(kind, home) as database:
+    with _database(kind, home) as database, monkeypatch.context() as local:
+        # A cached memory manager keeps the address of the installation that built it.
+        local.setattr(manager, "_memory_manager", None)
+        local.setattr(manager, "_memory_judge_signature", None)
+        local.setattr(manager, "_failed_build", None)
         config = tmp_path / "config.yaml"
         config.write_text(
             f"""\
@@ -141,7 +146,12 @@ database:
         try:
             yield config
         finally:
-            app_config.reset_app_config()
+            try:
+                # Startup can warm a manager even when memory is disabled.
+                if manager._memory_manager is not None:
+                    manager._memory_manager.close()
+            finally:
+                app_config.reset_app_config()
 
 
 @contextmanager
