@@ -406,6 +406,12 @@ The rejection counter and high-rejection warning expose this condition.
 
 #### Searching several memories in one call
 
+DeerMem's optional `backend_config.embedding` describes a service. In
+`core/embedding.py`, `client(settings)` returns None when absent. Start a call
+with `questions` or `items`, then use `await call.wait()` on the loop or
+`call.result()` on a thread. The deadline includes other work done meanwhile.
+Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.
+
 `MemoryManager.search_memories` takes names, never a person and an agent apart: a missing
 agent name is the main chat's bucket, not all of a person's. Contract: `backends/README.md`
 (DeerMem, mem0; with names, the answer is refused if a memory was cleared or taken away
