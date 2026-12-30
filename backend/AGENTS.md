@@ -107,6 +107,8 @@ Follow the nearest subsystem guide, including [agent instances](packages/harness
 
 ## Architecture
 
+`app.embedding_service` is an independent process. Keep model imports behind the memory and file checks. Disable request logs and never log inputs, outputs or runtime exceptions.
+
 Read-only knowledge: [contract](docs/KNOWLEDGE.md) covers independent retrieval
 tools, scope intersection and extension-owned providers.
 HTTPX clients for several community providers, including RAGFlow, LightRAG,
