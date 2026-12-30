@@ -14,6 +14,9 @@ dependencies = [
     # app declares them rather than relying on the harness to keep supplying it.
     "deerflow-extension-api",
     "fastapi>=0.115.0",
+    "numpy>=2.0",
+    "onnxruntime>=1.20.1",
+    "tokenizers>=0.21,<2",
     "httpx>=0.28.0",
     "websockets>=16.0,<17",
     "python-multipart>=0.0.31",
