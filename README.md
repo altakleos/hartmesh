@@ -608,6 +608,8 @@ whether it is back.
 The server keeps the model and thinking time a person picks for a chat, so both are
 the same on all their devices and in chat apps. In a shared chat everybody has
 their own. A checkbox in the picker makes them the start of new chats, too.
+Screen readers describe the current choice when the checkbox gets focus and
+announce changes as you make them.
 
 If the selected model disappears, chat
 selects the agent's available default or the first available model; an empty list
