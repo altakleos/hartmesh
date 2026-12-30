@@ -261,7 +261,7 @@ class DeerMem(MemoryManager):
         ``model_post_init`` (shared with direct construction).
         """
         config_dict = dict(backend_config or {})
-        for key in ("should_keep_hidden_message", "trace_context_manager", "extraction_callback", "judge", "project_memory", "merge_queue_messages", "may_write", "still_to_learn", "make_storage"):
+        for key in ("should_keep_hidden_message", "trace_context_manager", "extraction_callback", "judge", "project_memory", "merge_queue_messages", "may_write", "still_to_learn", "make_storage", "embedding_settings"):
             if key not in config_dict and key in host_hooks:
                 config_dict[key] = host_hooks[key]
         if "host_llm" not in config_dict:
@@ -484,7 +484,7 @@ class DeerMem(MemoryManager):
         if self.mode == "tool" and self._synth:
             return "", Note(()).to_json()
         old, now = Note.from_json(note), datetime.now(UTC)
-        config = self._config.embedding
+        config = self._config.current_embedding()
         with mixed.reading(config, _question(query or "")) as call:
             if call:
                 storage["model"] = config.model_id
@@ -597,10 +597,14 @@ class DeerMem(MemoryManager):
         return results
 
     def _search_rows(self, query: str, *, top_k: int, user_id: str | None, agent_name: str, category: str | None, only_matching: bool) -> list[dict[str, Any]]:
-        config = self._config.embedding
+        config = self._config.current_embedding()
         with mixed.reading(config, query) as call:
             options = {"model": config.model_id} if call else {}
-            rows = [row for row in self._storage.to_rank(agent_name=agent_name, user_id=user_id, **options) if category is None or row.category == category]
+            rows = self._storage.to_rank(agent_name=agent_name, user_id=user_id, **options)
+        if category is not None:
+            if call and any(row.vector is None for row in rows):
+                call = None
+            rows = [row for row in rows if row.category == category]
         candidates = rows
         if self._config.retrieval_relevance_enabled:
             if only_matching:
@@ -636,21 +640,32 @@ class DeerMem(MemoryManager):
         named: dict[tuple[Any, ...], MemoryName] = {}
         for name in memories:
             named.setdefault(_memory_key(name), name)
-        config = self._config.embedding
+        config = self._config.current_embedding()
         if config and (not named or any(isinstance(name, PersonMemoryName) and not self._storage.keeps_items_of(name.user_id) for name in named.values())):
             config = None
         with mixed.reading(config, query) as call:
             options = {"model": config.model_id} if call else {}
-            parts = (self._facts_to_rank(key, named[key], category, instance_readers, **options) for key in sorted(named))
+            parts = (self._facts_to_rank(key, named[key], None if call else category, instance_readers, **options) for key in sorted(named))
             if call:
-                rows = [fact for part in parts for fact in part]
+                rows = []
+                ready = True
+                for part in parts:
+                    seen = False
+                    for fact in part:
+                        seen = True
+                        if fact.vector is None:
+                            ready = False
+                        if category is None or fact.row.category == category:
+                            rows.append(fact)
+                    if not seen:
+                        ready = False
             else:
                 best = [fact for _, fact in rank_items(parts, query, limit=top_k)]
                 # A question without a word reads nothing, but a memory that cannot be read must still be told.
                 deque(map(list, parts), maxlen=0)
         if call:
             chosen = [fact for _, fact in rank_items([rows], query, limit=top_k)]
-            best = mixed.ranked(call, rows, chosen, top_k)
+            best = mixed.ranked(call, rows, chosen, top_k) if ready else chosen
         return [{**fact.found([fact.row])[0], "memory": fact.memory} for fact in best]
 
     def _facts_to_rank(self, key: tuple[Any, ...], name: MemoryName, category: str | None, readers: Mapping[str, Any] | None, **options) -> Iterator[_Fact]:

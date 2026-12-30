@@ -614,7 +614,7 @@ class SqlMemoryStorage(ItemStorage):
     def look_up_with_person(self, query, limit):
         """One snapshot, including the person's facts only while the conversation is theirs alone."""
         execution = self.scope.execution
-        config = self._config.embedding if self._config else None
+        config = self._config.current_embedding() if self._config else None
 
         async def read(session, held):
             allowed = await session.run_sync(person_memory.state_in, execution)

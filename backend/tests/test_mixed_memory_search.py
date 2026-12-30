@@ -108,7 +108,9 @@ def test_only_the_first_ten_given_count_as_used(db, process, asked, weighted):
 @pytest.mark.asyncio
 async def test_private_hit_requires_the_person_to_still_be_alone(pottery, asked, monkeypatch):
     await both_know_something(pottery, DEFAULT)
-    monkeypatch.setattr(manager._memory_manager._config, "embedding", EmbeddingConfig(**SERVICE))
+    setting = EmbeddingConfig(**SERVICE)
+    monkeypatch.setattr(manager._memory_manager._config, "embedding", setting)
+    monkeypatch.setattr(manager._memory_manager._config, "embedding_settings", lambda: setting)
     async with pottery.sf.begin() as s:
         for table in (MemoryClearingRow, AgentMemoryRow):
             await s.execute(sa.update(table).values(vectors_of=MODEL))
@@ -121,6 +123,10 @@ async def test_private_hit_requires_the_person_to_still_be_alone(pottery, asked,
     runtime = asking(pottery, await pottery.run())
     hits = (await search(runtime, "oranges"))["results"]
     assert WITHOUT_VAT in hits[0]["text"] and CLAY in hits[1]["text"]
+    setting = None
+    assert not (await search(runtime, "oranges"))["results"]
+    assert asked == [(["oranges"], 1)] * 2
+    setting = EmbeddingConfig(**SERVICE)
     await _joined(pottery, runtime.context["thread_id"])
     [hit] = (await search(runtime, "oranges"))["results"]
     assert CLAY in hit["text"]
@@ -135,8 +141,10 @@ def test_the_prompt_follows_settings_even_before_the_service_answers(tool, monke
     monkeypatch.setattr(database_storage, "storage_hook", lambda config: {"make_storage": object()})
     config = MemoryConfig(enabled=True, mode="tool" if tool else "middleware")
 
+    database = SimpleNamespace(backend="sqlite")
+
     def read():
-        return prompt._build_memory_tool_section(app_config=SimpleNamespace(memory=config)) if tool else prompt._lookup_guidance(config)
+        return prompt._build_memory_tool_section(app_config=SimpleNamespace(memory=config, database=database)) if tool else prompt._lookup_guidance(config, database)
 
     assert "meaning" not in read()
     config.backend_config["embedding"] = SERVICE
@@ -144,6 +152,13 @@ def test_the_prompt_follows_settings_even_before_the_service_answers(tool, monke
     assert "meaning" in text and "short sentence" in text and "name or number" in text
     assert "other words" in text and "unrelated" in text and "every" in text
     assert "goes by words" not in text
+    config.manager_class = "deerflow.agents.memory.backends.deermem.deer_mem:DeerMem"
+    assert "meaning" in read()
+    database.backend = "memory"
+    assert "meaning" not in read()
+    database.backend = "sqlite"
+    config.backend_config["storage_class"] = "custom"
+    assert "meaning" not in read()
 
 
 def test_given_only_a_small_budget_the_nearest_answer_beats_recent_items(process, db, asked):
@@ -216,3 +231,55 @@ def test_start_reads_packed_bytes_in_one_statement_without_converting_to_hex(db,
     [selection] = [q for q in reads if "memory_item_vectors" in q]
     assert "hex(" not in selection.lower() and "encode(" not in selection.lower()
     assert {key for _, key, _, used in note["items"] if used} == {str(i) for i in range(9)} | {"w"}
+
+
+def test_filtering_categories_does_not_hide_an_unfinished_memory(db, process, asked):
+    m = process(embedding=SERVICE)
+    keep(m, MAIN, [fact("x", "Marble", category="goal")])
+    keep(m, OTHER, [fact("y", "Snow")])
+    with db.sf.begin() as s:
+        s.execute(sa.update(MemoryClearingRow).where(MemoryClearingRow.agent_name == "").values(vectors_of=MODEL))
+        s.add(Vector(n=s.scalar(sa.select(Item.n).where(Item.id == "x")), model=MODEL, vector=pack([1, 0])))
+    reader = m.read_by(MemoryReader(reads=(Readable(OWN, MAIN), Readable(OTHERS, MAIN))))
+    assert m.search_memories("agate", [MAIN, OTHER], category="goal") == []
+    assert reader.search("agate", user_id=ANN, category="goal") == []
+    assert ids(m.search("agate", user_id=ANN, category="goal")) == ["x"]
+
+
+def test_cached_manager_follows_operator_changes_without_reset(db, process, monkeypatch):
+    from deerflow.agents.memory import database_storage
+    from deerflow.config import app_config
+    from deerflow.config.memory_config import MemoryConfig
+
+    cfg = SimpleNamespace(memory=MemoryConfig(backend_config={"embedding": SERVICE}), database=SimpleNamespace(backend="sqlite"))
+
+    def installed(*, use_runtime_override=True):
+        assert not use_runtime_override
+        return cfg
+
+    monkeypatch.setattr(app_config, "peek_loaded_app_config", installed)
+    monkeypatch.setattr(manager, "get_memory_config", lambda: cfg.memory)
+    original = process(embedding=SERVICE)
+    fill(db, original)
+    monkeypatch.setattr(database_storage, "storage_hook", lambda m: {"make_storage": lambda _: original._storage})
+    for attr in ("_memory_manager", "_memory_judge_signature", "_failed_build", "_backends_cache"):
+        monkeypatch.setattr(manager, attr, None)
+    monkeypatch.setattr(manager, "resolve_deermem_storage_path", lambda _: original._config.storage_path)
+    monkeypatch.setattr(manager, "_host_default_llm", lambda: object())
+    calls = []
+
+    def ask(self, texts, within):
+        calls.append(str(self._config.url))
+        return SimpleNamespace(result=lambda: [[1, 0]])
+
+    monkeypatch.setattr(embedding.Client, "questions", ask)
+    m = manager.get_memory_manager()
+    try:
+        for options in (SERVICE, None, {**SERVICE, "url": "http://new.invalid"}):
+            cfg.memory = MemoryConfig(backend_config={"embedding": options} if options else {})
+            for answer in (m.search("wheel", user_id=ANN), m.search_memories("wheel", [MAIN])):
+                assert ids(answer)[0] == ("0" if options else "w")
+            m.context_with_note(ANN, query="wheel")
+        assert calls == ["http://model.invalid/"] * 3 + ["http://new.invalid/"] * 3
+    finally:
+        m.close()

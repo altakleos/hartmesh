@@ -89,6 +89,32 @@ def kept_in_database(memory: MemoryConfig, database: DatabaseConfig) -> bool:
     return database.backend in ("sqlite", "postgres") and _settings_keep_instance_memory(memory)
 
 
+def embedding_settings(memory: MemoryConfig, database: DatabaseConfig | None):
+    """Use only the installed database backend. Never discover plugins or open files for a prompt."""
+    if not memory.enabled or not (raw := memory.backend_config.get("embedding")):
+        return None
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+    from deerflow.agents.memory.backends.deermem.deermem.config import EmbeddingConfig
+    from deerflow.agents.memory.manager import _resolve_manager_class
+
+    if database is None or not kept_in_database(memory, database):
+        return None
+    try:
+        if memory.manager_class != "deermem" and _resolve_manager_class(memory.manager_class, allow_discovery=False) is not DeerMem:
+            return None
+        return EmbeddingConfig.model_validate(raw)
+    except ValueError:
+        # A bad replacement must never fall back to the previous address.
+        return None
+
+
+def live_embedding_settings():
+    from deerflow.config.app_config import peek_loaded_app_config
+
+    app = peek_loaded_app_config(use_runtime_override=False)
+    return embedding_settings(app.memory, app.database) if app is not None else None
+
+
 def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
     """The host hook that gives the default backend this storage; empty where people's memories are in files."""
     from deerflow.config.app_config import get_app_config

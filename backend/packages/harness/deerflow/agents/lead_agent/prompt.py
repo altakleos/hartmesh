@@ -1300,8 +1300,12 @@ _BY_MEANING = """- Search by meaning and by words. Use a short sentence, or ente
 - Try other words the note might contain before deciding that nothing is there."""
 
 
-def _uses_vectors(config) -> bool:
-    return getattr(config, "manager_class", None) in ("deermem", "deerflow.agents.memory.backends.deermem.deer_mem.DeerMem") and bool(config.backend_config.get("embedding"))
+def _uses_vectors(config, database) -> bool:
+    if not getattr(config, "backend_config", {}).get("embedding"):
+        return False
+    from deerflow.agents.memory.database_storage import embedding_settings
+
+    return embedding_settings(config, database) is not None
 
 
 def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_enabled: bool = True, of_synth: bool = False) -> str:
@@ -1311,9 +1315,11 @@ def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_en
 
     try:
         if app_config is None:
+            from deerflow.config.app_config import peek_loaded_app_config
             from deerflow.config.memory_config import get_memory_config
 
             memory_config = get_memory_config()
+            app_config = peek_loaded_app_config()
         else:
             memory_config = app_config.memory
 
@@ -1332,7 +1338,7 @@ def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_en
         logger.exception("Failed to build memory tool prompt section")
         return ""
 
-    search = "\n" + _BY_MEANING if _uses_vectors(memory_config) else ""
+    search = "\n" + _BY_MEANING if _uses_vectors(memory_config, getattr(app_config, "database", None)) else ""
     return f"""<memory_tool_system>
 Memory is running in tool mode. When present, the injected <memory> block {injected}. Use the memory tools to keep durable user memory accurate:
 - Call `memory_search` whenever prior preferences, constraints, corrections, or durable context may be relevant. Do not assume an absent fact does not exist until you have searched with an appropriate query.{search}
@@ -1349,8 +1355,8 @@ Memory is running in tool mode. When present, the injected <memory> block {injec
 _BY_WORDS = "- The search goes by words. Use words that the note you look for is likely to contain, and try other words before you conclude that there is nothing."
 
 
-def _lookup_guidance(config) -> str:
-    return _LOOK_IN_MEMORY.format(search=_BY_MEANING if _uses_vectors(config) else _BY_WORDS)
+def _lookup_guidance(config, database) -> str:
+    return _LOOK_IN_MEMORY.format(search=_BY_MEANING if _uses_vectors(config, database) else _BY_WORDS)
 
 
 #: For a run that is given memory in the usual mode and can search it.
@@ -1479,7 +1485,7 @@ def apply_prompt_template(
 
         app_config = get_app_config()
     if looks_in_memory:
-        memory_tool_section = _lookup_guidance(app_config.memory)
+        memory_tool_section = _lookup_guidance(app_config.memory, getattr(app_config, "database", None))
 
     # Build ACP agent section only if ACP agents are configured
     ordinary = runtime_scope is None or runtime_scope.mode == "conversation"
