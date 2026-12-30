@@ -865,11 +865,23 @@ class TestMemoryAccess:
 
         # The client can be running before the temporary Gateway starts.
         client_memory = object()
+        failed_build = (0.0, (), ValueError)
         monkeypatch.setattr(manager, "_memory_manager", client_memory)
+        monkeypatch.setattr(manager, "_memory_judge_signature", "client")
+        monkeypatch.setattr(manager, "_failed_build", failed_build)
         with installed("sqlite", tmp_path, monkeypatch):
             assert manager._memory_manager is None
-            assert manager.get_memory_manager() is not client_memory
+            assert manager._memory_judge_signature is None
+            assert manager._failed_build is None
+            temporary = manager.get_memory_manager()
+            assert temporary is not client_memory
+            try:
+                assert temporary is manager._memory_manager
+            finally:
+                temporary.close()
         assert manager._memory_manager is client_memory
+        assert manager._memory_judge_signature == "client"
+        assert manager._failed_build is failed_build
 
     def test_get_memory_returns_dict(self, e2e_env):
         """get_memory() returns a dict (may be empty initial state)."""
