@@ -249,9 +249,9 @@ class _Reader:
         document = manager.get_memory(**scope)
         return {**document, "facts": [for_run(fact) for fact in document["facts"]]}
 
-    def to_rank(self):
+    def to_rank(self, *, model=None):
         """All items as ``rank_items`` takes them, with their stored words."""
-        return self._storage.to_rank(agent_name=self._storage.scope.agent_name, user_id=self._storage.scope.actor.subject_id)
+        return self._storage.to_rank(model=model, agent_name=self._storage.scope.agent_name, user_id=self._storage.scope.actor.subject_id)
 
     def found(self, rows):
         return [for_run(fact) for fact in self._storage.found(rows)]

@@ -53,6 +53,7 @@ from sqlalchemy import (
     case,
     cast,
     delete,
+    event,
     exists,
     false,
     func,
@@ -409,10 +410,30 @@ def hold_accounts(session: Session, ids: Iterable[str]) -> dict[str, str | None]
     return {**{id_: None for id_ in ids if id_ == DEFAULT_USER_ID and id_ not in known}, **{account.id: (account.display_name or "").strip() or account.email for account in held if account.released_at is None}}
 
 
+_WAKES: set[Callable[[], None]] = set()
+
+
+@contextmanager
+def on_save(wake: Callable[[], None]) -> Iterator[None]:
+    """Wake background work after a commit here. The signal carries no data."""
+    _WAKES.add(wake)
+    try:
+        yield
+    finally:
+        _WAKES.discard(wake)
+
+
+def _saved(_session: Session) -> None:
+    for wake in tuple(_WAKES):
+        wake()
+
+
 def _changed(session: Session, row: MemoryClearingRow | AgentMemoryRow, at: datetime) -> None:
     row.revision += 1
     row.changed_at = at
     session.flush()
+    if _WAKES and not event.contains(session, "after_commit", _saved):
+        event.listen(session, "after_commit", _saved)
 
 
 # --- reading -------------------------------------------------------------------------------
@@ -535,6 +556,22 @@ def _all_as_json_postgresql(element: _AllAsJson, compiler: Any, **options: Any) 
     return f"CAST(json_agg(json_build_array({compiler.process(element.clauses, **options)})) AS TEXT)"
 
 
+def vector_for(model: str) -> ColumnElement:
+    """Project only the vector belonging to the admitted item, in the same snapshot.
+
+    NULL means the memory needs a full pass. A missing or refused individual
+    item contributes an empty byte string and can still match by words.
+    """
+    item, vector = MemoryItemRow, MemoryItemVectorRow
+    person, synth = MemoryClearingRow, AgentMemoryRow
+    name = case((item.instance_id != "", WITH_SYNTH + item.instance_id), else_=item.agent_name)
+    own = select(person.vectors_of).where(person.user_id == item.user_id, person.agent_name == name).correlate(item).scalar_subquery()
+    shared = select(synth.vectors_of).where(synth.instance_id == item.instance_id).correlate(item).scalar_subquery()
+    ready = case((item.user_id != "", own), else_=shared) == model
+    value = select(vector.vector).where(vector.n == item.n, vector.model == model).correlate(item).scalar_subquery()
+    return case((ready, func.coalesce(value, b""))).label("vector")
+
+
 class ToChoose(NamedTuple):
     """What the choice looks at of an item. The times are as the database writes them: ``clock.from_text``."""
 
@@ -553,10 +590,11 @@ class ToChoose(NamedTuple):
     # The old texts, as JSON text; only where they were asked for.
     earlier: str | None = None
     user_id: str | None = None
+    packed: bytes | None = None
 
 
-def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False, beside: Memory | None = None) -> Select:
-    """The items a run's choice is made from, in one statement and one value, which ``listed`` reads.
+def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False, beside: Memory | None = None, model: str | None = None) -> Select:
+    """The items a run's choice is made from, in one statement. With vectors keep the binary rows to avoid expanding them in JSON.
 
     Without those that have run out. With *earlier* the old texts too. *among_all*: of all
     memories of this person (``all_of``).
@@ -567,13 +605,21 @@ def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False,
     if beside is not None:
         this = or_(this, where(beside))
         old = [cast(row.earlier, Text) if earlier else null(), row.user_id]
+    if model:
+        old = cast(row.earlier, Text) if earlier else null()
+        return (
+            select(row.id, row.text, row.category, row.confidence, cast(row.used_at, Text), row.by_hand, cast(row.made_at, Text), row.words, row.cutter, _avoid(), row.agent_name, old, row.user_id, vector_for(model))
+            .where(this)
+            .order_by(row.n)
+        )
     fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), row.agent_name, *old)
     return select(_AllAsJson(*fields)).where(this)
 
 
-def listed(found: str | None) -> list[ToChoose]:
+def listed(found: str | Sequence[Any] | None) -> list[ToChoose]:
     """The items in the value of ``to_choose``. Not for an event loop: it takes some milliseconds."""
-    return [ToChoose(*fields) for fields in json.loads(found or "[]")]
+    fields = json.loads(found) if isinstance(found, str) else found
+    return [ToChoose(*row) for row in fields or ()]
 
 
 def _still_there(ids: Collection[str], now: datetime) -> ColumnElement[bool]:

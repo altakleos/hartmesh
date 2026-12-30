@@ -89,6 +89,32 @@ def kept_in_database(memory: MemoryConfig, database: DatabaseConfig) -> bool:
     return database.backend in ("sqlite", "postgres") and _settings_keep_instance_memory(memory)
 
 
+def embedding_settings(memory: MemoryConfig, database: DatabaseConfig | None):
+    """Use only the installed database backend. Never discover plugins or open files for a prompt."""
+    if not memory.enabled or not (raw := memory.backend_config.get("embedding")):
+        return None
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+    from deerflow.agents.memory.backends.deermem.deermem.config import EmbeddingConfig
+    from deerflow.agents.memory.manager import _resolve_manager_class
+
+    if database is None or not kept_in_database(memory, database):
+        return None
+    try:
+        if memory.manager_class != "deermem" and _resolve_manager_class(memory.manager_class, allow_discovery=False) is not DeerMem:
+            return None
+        return EmbeddingConfig.model_validate(raw)
+    except ValueError:
+        # A bad replacement must never fall back to the previous address.
+        return None
+
+
+def live_embedding_settings():
+    from deerflow.config.app_config import peek_loaded_app_config
+
+    app = peek_loaded_app_config(use_runtime_override=False)
+    return embedding_settings(app.memory, app.database) if app is not None else None
+
+
 def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
     """The host hook that gives the default backend this storage; empty where people's memories are in files."""
     from deerflow.config.app_config import get_app_config
@@ -371,7 +397,7 @@ class _Starts:
             if (error := batch.result.exception()) is not None:
                 raise copy.copy(error)
             result = batch.result.result()
-        return Stored(result.memory, result.items, result.cleared, dict(result.earlier), result.others, turn=batch.turn, by_use=batch.by_use)
+        return Stored(result.memory, result.items, result.cleared, dict(result.earlier), result.others, turn=batch.turn, by_use=batch.by_use, vectors=result.vectors)
 
 
 class DatabaseMemoryStorage(ItemStorage):
@@ -832,17 +858,22 @@ class DatabaseMemoryStorage(ItemStorage):
         """The id a run knows this row's item by, as ``_named_by`` gives it."""
         return row.id if self._own is None or row.agent_name == self._own.agent_name else f"{row.id}{_IN}{row.agent_name or DEFAULT_AGENT_BUCKET}"
 
-    def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False) -> Stored:
+    def to_choose(self, *, agent_name: str | None = None, user_id: str, earlier: bool = False, model: str | None = None) -> Stored:
         """The items a run's choice is made from: of all memories it reads, by one statement."""
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
         self._people._prepare()
 
+        def read(session: Session):
+            cleared = _cleared_mark(session, user_id, agent_name)
+            statement = memory_items.to_choose(memory, earlier=earlier, among_all=among_all, model=model)
+            return cleared, session.execute(statement).all() if model else session.scalar(statement)
+
         def load(seconds: float) -> Stored:
-            cleared, found = self._people.pool.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.scalar(memory_items.to_choose(memory, earlier=earlier, among_all=among_all))), seconds=seconds)
+            cleared, found = self._people.pool.read(read, seconds=seconds)
             key = (lambda row: (row.agent_name, self._known_by(row))) if among_all else None
             return self._stored(memory.agent_name, found, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=key)
 
-        return self._starts.read((user_id, memory, self._own, self._reader.reads, self._reader.person, self._reader.changes, earlier, memory_items._AS_OF.get()), load)
+        return self._starts.read((user_id, memory, self._own, self._reader.reads, self._reader.person, self._reader.changes, earlier, model, memory_items._AS_OF.get()), load)
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
         """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.

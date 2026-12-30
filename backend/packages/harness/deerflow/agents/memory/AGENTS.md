@@ -379,8 +379,11 @@ keep its watermark unchanged, and repeat the paid call. Reject batches with
 refers to the original `newFacts` positions.
 
 A storage with `keeps_items` (a synth's, and a person's in the database) learns through `core/learn.py` instead: at most
-150 facts, those nearest to the conversation, 20 of them for review. Facts and messages
-have numbers for one call; `read_answer` leaves out and counts what names a number that
+150 facts, those nearest to the conversation, 20 of them for review.
+For indexed memories, rank against each formatted message. Keep each item's best
+score and share 30 seconds across batches. Recheck the destination before each
+batch. Keep old wording in the word search and all items in duplicate checks.
+Facts and messages have numbers for one call; `read_answer` leaves out and counts what names a number that
 was not shown, names a fact in two ways, is unknown, or holds a text the storage would
 refuse. A refusal loses the whole answer and repeats the paid call, so whatever a storage
 starts to refuse must be left out there too. Never guess, and never take an origin, a time or
@@ -411,6 +414,13 @@ DeerMem's optional `backend_config.embedding` describes a service. In
 with `questions` or `items`, then use `await call.wait()` on the loop or
 `call.result()` on a thread. The deadline includes other work done meanwhile.
 Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.
+Only the Gateway starts `vectors.background`, after schema setup, for enabled
+DeerMem in the database. A save signals it after commit. No transaction spans
+a service call. On PostgreSQL the session holding the advisory lock writes
+the results. After a disconnect a new session must win the lock again.
+The Gateway observes operator memory settings through `watch_memory_settings`.
+Stop sending to the old destination before publishing a change. Join and
+replace the worker outside the configuration lock.
 
 `MemoryManager.search_memories` takes names, never a person and an agent apart: a missing
 agent name is the main chat's bucket, not all of a person's. Contract: `backends/README.md`
@@ -665,7 +675,16 @@ slices, over whole texts with accents folded. `rank_items`
 keeps the scores and order of `rank_matching_facts`. The words of
 `deermem/core/common_words.py` are always left out by `nearest_items`, and by
 `rank_items` only on request (never in a search).
-It is the one ranking for every search in rows (`DeerMem.search`, `search_memories`):
+With an embedding service, `core/mixed.py` combines these word matches with
+item vectors. Select the service and submit the question inside
+`config.submitting_embedding()`. Leave it before any database work or wait
+so the operator can change the service while a question is pending.
+Read vectors in the same statement as the allowed items and
+wait for the question only after the read has finished. A memory still
+being indexed sends the whole search back to words. Keep vectors out of
+conversation copies. Only the first ten mixed matches count as used when
+given, in addition to guaranteed items and previous use.
+For searches in rows (`DeerMem.search`, `search_memories`):
 `storage.to_rank` gives all rows with their words, `storage.found` makes facts of the
 few that were chosen. `search_memories` ranks memories in files with it too.
 A stored `words` value counts only with the `cutter` that made it: raise `relevance._CUT`

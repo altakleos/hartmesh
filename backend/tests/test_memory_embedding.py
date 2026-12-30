@@ -271,3 +271,22 @@ def test_a_timely_answer_can_be_read_after_the_words_finish(service, monkeypatch
     assert call.result() == [[1, 3]]
     monkeypatch.setattr(embedding, "monotonic", lambda: 105)
     assert call.result() == [[1, 3]]
+
+
+def test_shutdown_can_interrupt_an_item_request(service):
+    embedding, _, answers = service
+    started, stopped = threading.Event(), threading.Event()
+
+    async def pending():
+        started.set()
+        try:
+            await asyncio.sleep(5)
+        finally:
+            stopped.set()
+
+    answers.append(pending)
+    call = embedding.client(settings()).items(["a"])
+    assert started.wait(3)
+    call.cancel()
+    assert call.result() is None
+    assert stopped.wait(2)

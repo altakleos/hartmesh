@@ -21,6 +21,8 @@ import hashlib
 import json
 import logging
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Literal
 
@@ -373,6 +375,8 @@ class DeerMemConfig(BaseModel):
         ),
     )
 
+    embedding_submission: Any = Field(default=None, exclude=True, repr=False)
+    embedding_settings: Any = Field(default=None, exclude=True, repr=False)
     make_storage: Any = Field(default=None, exclude=True, description="Optional host hook ``(config) -> MemoryStorage``: the storage to use in place of what ``storage_class`` names.")
 
     extraction_callback: Any = Field(
@@ -498,6 +502,16 @@ class DeerMemConfig(BaseModel):
         # Not by assignment, which would count as naming it.
         self.__dict__["max_facts"] = min(self.max_facts, MOST_FACTS_IN_FILES)
         return self
+
+    def current_embedding(self) -> EmbeddingConfig | None:
+        """Resolve the destination at use time, also on a manager bound before a settings change."""
+        return self.embedding_settings() if self.embedding_settings is not None else self.embedding
+
+    @contextmanager
+    def submitting_embedding(self) -> Iterator[EmbeddingConfig | None]:
+        """Submit under the same settings. Release before reading storage or waiting for an answer."""
+        with self.embedding_submission() if self.embedding_submission is not None else nullcontext():
+            yield self.current_embedding()
 
     def in_rows(self) -> DeerMemConfig:
         """The settings of a memory whose facts are rows of the host's database: what somebody named, or else its own defaults."""

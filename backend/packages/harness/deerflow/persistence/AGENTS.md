@@ -55,6 +55,9 @@ item before writing its vector and check that its text still matches. A text
 change removes the vector in the same transaction. An item deletion cascades.
 Keep vectors out of logs, responses and downloads. The memory records the model
 and revision of its last completed pass in `vectors_of` and `vectors_at`.
+`memory_items.on_save` signals the Gateway worker after commit without handing
+it any data. Only the worker updates the progress of a pass. A clear or import
+resets progress in the transaction that changes the items.
 
 `agents/memory/database_storage.py` puts people's memories in those rows behind
 DeerMem's storage port. What it does with items as a synth's storage does is once in

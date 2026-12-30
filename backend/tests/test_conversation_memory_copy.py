@@ -1059,4 +1059,5 @@ async def test_a_full_memory_is_read_in_parts_beside_the_loop(shop, monkeypatch)
     monkeypatch.setattr(deer_mem, "rank_by_words", lambda *args, _rank=deer_mem.rank_by_words, **options: (seen.append(threading.get_ident()), _rank(*args, **options))[1])
     started = time.monotonic()
     chat = await Conversation(shop).turn("Which jar holds salt?")
-    assert parts == [{"earlier": False}] and seen and loop not in seen and chat.copy and time.monotonic() - started < 60
+    assert parts == [{"earlier": False, "beside": None, "model": None}]
+    assert seen and loop not in seen and chat.copy and time.monotonic() - started < 60
