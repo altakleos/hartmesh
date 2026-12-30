@@ -78,8 +78,13 @@ export function TaskWho({
   useEffect(() => {
     const was = before.current;
     before.current = { who, open };
-    if (who && was.who === who && was.open !== open) setHeard(opened);
-  }, [who, open, opened]);
+    if (who && was.who === who && was.open !== open) {
+      // The focused switch already announces its updated description.
+      const described =
+        document.activeElement?.getAttribute("aria-describedby");
+      setHeard(described === `${id}-said` ? "" : opened);
+    }
+  }, [id, who, open, opened]);
   // Read out as one, and only after somebody else was chosen.
   const settled = (uses: string[]) => {
     if (!chosen.current) return;
