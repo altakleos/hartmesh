@@ -912,10 +912,10 @@ def test_a_person_who_stops_waiting_stops_neither_the_record_nor_the_clearing(at
         await chat.run(TEA)
         renew, begun, go = MemoryClearings.renew, asyncio.Event(), asyncio.Event()
 
-        async def slowly(*args):
+        async def slowly(*args, **options):
             begun.set()
             await go.wait()
-            await renew(*args)
+            await renew(*args, **options)
 
         with patch.object(MemoryClearings, "renew", slowly):
             waiting = asyncio.create_task(home.clear())

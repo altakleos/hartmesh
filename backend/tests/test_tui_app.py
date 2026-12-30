@@ -346,6 +346,17 @@ async def test_memory_command_can_retry_after_a_read_failure(monkeypatch, transp
 
 
 @pytest.mark.asyncio
+async def test_memory_command_displays_the_count_without_loading_a_document(monkeypatch):
+    session = _FakeSession()
+    monkeypatch.setattr(session.client, "get_memory", lambda: pytest.fail("whole memory"), raising=False)
+    monkeypatch.setattr(session.client, "memory_for_display", lambda: 3, raising=False)
+    app = DeerFlowTUI(session, LaunchPlan(mode="tui"))
+    async with app.run_test() as pilot:
+        await pilot.press(*"/memory", "enter")
+        assert app.state.rows[-1].text == "Memory: 3 facts"
+
+
+@pytest.mark.asyncio
 async def test_memory_command_reads_off_the_event_loop(monkeypatch):
     def read_memory():
         with pytest.raises(RuntimeError):

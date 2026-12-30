@@ -228,14 +228,16 @@ def _page_mark(before: str | None) -> PageMark | None:
 
 def page_answer(page: MemoryPage, items: list[dict[str, Any]], agent_name: str | None, *, summary: list[str] | None = None) -> Response:
     """*items* are those of *page*, as their reader may see them."""
+    agents = page.agents or [agent_name] * len(items)
+    full = page.full_agents or ([(agent_name, page.only_by_hand)] if page.full else [])
     return written_json(
         {
             **({"summary": summary} if summary else {}),
-            "items": [{**item, "agent_name": agent_name} for item in items],
+            "items": [{**item, "agent_name": agent} for item, agent in zip(items, agents, strict=True)],
             "found": page.found,
             "total": page.total,
             "limit": page.limit,
-            "full": [{"agent_name": agent_name, "only_by_hand": page.only_by_hand}] if page.full else [],
+            "full": [{"agent_name": agent, "only_by_hand": only} for agent, only in full],
             "next": page.next,
         }
     )
@@ -745,7 +747,7 @@ async def _read_of_person(user_id: str, agent_name: str | None, label: str, read
 @router.get("/memory/items", summary="List Memory Facts", description="A page of the saved facts, the newest first; with `search`, those whose text holds it.")
 @require_permission("memory", "read")
 async def list_memory_items(request: Request, before: str | None = None, limit: int = Query(default=100, ge=1, le=100), search: str | None = None, agent_name: str | None = None) -> Response:
-    """The memories a person's page shows. Today that is one: the main chat's, or the named agent's."""
+    """The person's items across their memories, or a named agent's alone."""
     mark = _page_mark(before)
 
     def read(manager, names):

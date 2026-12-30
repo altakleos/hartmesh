@@ -26,8 +26,9 @@ the tests.
   never committed.
 - **Sandbox benchmarks use the production lifecycle** and fail on a cleanup
   error.
-- **The memory comparison reports original-thread and fresh-thread results
-  separately.**
+- **The memory comparison** checks sharing within one account and isolation
+  between accounts. Report earlier versions separately from current facts and
+  original-thread results separately from fresh-thread results.
 - **The DeerMem eviction benchmark compares the `confidence` policy with
   `hybrid-v1` only.** Do not add another strategy to it.
 - **The concurrency benchmark uses separate OS processes** and a disposable

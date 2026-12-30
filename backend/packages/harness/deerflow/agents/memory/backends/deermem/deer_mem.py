@@ -975,6 +975,11 @@ class DeerMem(MemoryManager):
     def item_limit(self) -> int | None:
         return (self._config.in_rows() if self._storage.keeps_items else self._config).max_facts
 
+    def agent_memories(self, user_id: str) -> list[str]:
+        """Agent names with personal items, including agents without a definition."""
+        names = getattr(self._storage, "agent_memories", None)
+        return _call_backend(lambda: names(user_id)) if names else []
+
     def page(self, *, before=None, search=None, limit=100, agent_name=None, user_id=None):
         if not self._storage.keeps_items_of(user_id):
             found = super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)

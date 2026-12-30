@@ -556,8 +556,8 @@ def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Se
     return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at, _avoid()).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
 
 
-def count_items(session: Session, memory: Memory) -> int:
-    return session.scalar(select(func.count()).select_from(MemoryItemRow).where(where(memory)))
+def count_items(session: Session, memory: Memory, *, among_all: bool = False) -> int:
+    return session.scalar(select(func.count()).select_from(MemoryItemRow).where(all_of(memory) if among_all else where(memory)))
 
 
 def document_without_items(state: Any) -> dict[str, Any]:
@@ -1399,15 +1399,17 @@ def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:
 
 
 def agents_with_items(session: Session, user_id: str, agent_names: Collection[str]) -> list[str]:
-    row = MemoryItemRow
-    return list(session.scalars(select(row.agent_name).where(row.user_id == make_safe_user_id(user_id), row.instance_id == "", row.agent_name.in_(agent_names)).distinct().order_by(row.agent_name)))
+    row, clearing, user = MemoryItemRow, MemoryClearingRow, make_safe_user_id(user_id)
+    items = select(row.agent_name).where(row.user_id == user, row.instance_id == "", row.agent_name.in_(agent_names))
+    kept = select(clearing.agent_name).where(clearing.user_id == user, clearing.agent_name.in_(agent_names), clearing.files == "kept")
+    return list(session.scalars(items.union(kept).order_by("agent_name")))
 
 
 # How many of a person's runs a deletion looks at.
 _LAST_RUNS = 100
 
 
-def forget_agent(session: Session, user_id: str, agent_name: str, deleted_at: datetime | None = None) -> None:
+def forget_agent(session: Session, user_id: str, agent_name: str, deleted_at: datetime | None = None, *, discard_files: bool = False) -> None:
     """A custom agent was deleted, now or at *deleted_at*: its items go. What was said before may not bring them back into another memory of the person's.
 
     For ``memory_clearings``, which holds the main chat's row and has set the time and the number of this one.
@@ -1422,7 +1424,10 @@ def forget_agent(session: Session, user_id: str, agent_name: str, deleted_at: da
         latest = session.scalar(select(type_coerce(func.max(last.c.created_at), UtcDateTime)))
         at = max(at, latest or at)
     later = or_(row.one_cleared_at.is_(None), row.one_cleared_at < at)
-    session.execute(update(row).where(row.user_id == memory.user_id, row.agent_name == memory.agent_name, later).values(one_cleared_at=at))
+    change = update(row).where(row.user_id == memory.user_id, row.agent_name == memory.agent_name)
+    if discard_files:
+        change = change.values(files="moved")
+    session.execute(change.values(one_cleared_at=case((later, at), else_=row.one_cleared_at)))
     if forget_before(session, user_id, agent_name, deleted_at):
         main = session.get_one(row, (memory.user_id, WHOLE))
         main.one_cleared_at = max(main.one_cleared_at or at, at)
@@ -1523,6 +1528,31 @@ _AS_TEXT = (cast(MemoryItemRow.data, Text).label("data"), cast(MemoryItemRow.ear
 
 def _listed_after(memory: Memory, at: datetime, n: Any) -> ColumnElement[bool]:
     return or_(MemoryItemRow.made_at < at, and_(MemoryItemRow.made_at == at, MemoryItemRow.n < n))
+
+
+def person_page_rows(session: Session, memory: Memory, *, before: tuple[datetime, str] | None, limit: int, numbers: Collection[int] | None = None) -> Sequence[Any]:
+    """A page over the main chat and custom agents. An id is unique only within its agent."""
+    row = MemoryItemRow
+    asked = select(row.n, row.agent_name, row.made_at, *row_columns(whole=True))
+    if numbers is not None:
+        asked = asked.where(all_of(memory), row.n.in_(numbers))
+    else:
+        # Across several agents the index cannot answer in order. Sort just the keys, then fetch the page's texts.
+        keys = select(row.n).where(all_of(memory))
+        if before is not None:
+            at, address = before
+            item_id, _, agent = address.partition("@")
+            last = select(row.n).where(all_of(memory), row.agent_name == agent, row.id == item_id).correlate(None).scalar_subquery()
+            keys = keys.where(_listed_after(memory, at, func.coalesce(last, 2**63 - 1)))
+        asked = asked.where(row.n.in_(keys.order_by(*_LISTED).limit(limit)))
+    return session.execute(asked.order_by(*_LISTED).limit(limit)).all()
+
+
+def person_page_counts(session: Session, memory: Memory) -> Sequence[Any]:
+    """One count for each of this person's memories with items on the page."""
+    row = MemoryItemRow
+    lasting = row.expires_at.is_(None)
+    return session.execute(select(row.agent_name, func.count(), func.count().filter(lasting), func.count().filter(lasting, row.by_hand)).where(all_of(memory)).group_by(row.agent_name).order_by(row.agent_name)).all()
 
 
 def page_rows(session: Session, memory: Memory, *, before: tuple[datetime, str] | None = None, limit: int) -> Sequence[Any]:
