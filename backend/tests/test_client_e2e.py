@@ -861,9 +861,10 @@ class TestMemoryAccess:
     def test_a_temporary_gateway_keeps_its_memory_to_itself(self, tmp_path, monkeypatch):
         from support.real_gateway import installed
 
-        from deerflow.agents.memory import manager
+        from deerflow.agents.memory import database_pool, manager
 
         # The client can be running before the temporary Gateway starts.
+        original_pools = dict(database_pool._pools)
         client_memory = object()
         failed_build = (0.0, (), ValueError)
         monkeypatch.setattr(manager, "_memory_manager", client_memory)
@@ -875,10 +876,9 @@ class TestMemoryAccess:
             assert manager._failed_build is None
             temporary = manager.get_memory_manager()
             assert temporary is not client_memory
-            try:
-                assert temporary is manager._memory_manager
-            finally:
-                temporary.close()
+            assert temporary is manager._memory_manager
+            assert database_pool._pools.keys() - original_pools.keys()
+        assert database_pool._pools == original_pools
         assert manager._memory_manager is client_memory
         assert manager._memory_judge_signature == "client"
         assert manager._failed_build is failed_build

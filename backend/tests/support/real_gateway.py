@@ -146,7 +146,12 @@ database:
         try:
             yield config
         finally:
-            app_config.reset_app_config()
+            try:
+                # Startup can warm a manager even when memory is disabled.
+                if manager._memory_manager is not None:
+                    manager._memory_manager.close()
+            finally:
+                app_config.reset_app_config()
 
 
 @contextmanager
