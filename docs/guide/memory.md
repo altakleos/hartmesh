@@ -234,8 +234,8 @@ requires an explicit local-development opt-in. See the
 
 With mem0 a synth has a memory there too, one for everybody who works with it. mem0 gets
 each conversation with the synth, with the name of the person before every message. What
-it keeps is up to mem0, which is not told the synth's brief. The owner reads and clears
-that memory in the synth's settings. Changing one entry and importing are not
+it keeps is up to mem0, which does not receive the synth's instructions. The owner reads
+and clears that memory in the synth's settings. Changing one entry and importing are not
 available. What the default backend remembered for a synth is not copied to mem0. If mem0
 does not delete what was cleared, the owner is told that clearing failed; the memory is
 empty all the same, and clearing again asks for everything once more.
