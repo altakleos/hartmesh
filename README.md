@@ -166,7 +166,10 @@ In synth Settings, heavier labels distinguish rows from their values.
 A synth card opens the synth from anywhere on the card. Open **Share several**
 under **Mine** to add or remove people on several shared synths at once.
 Open **New synth** from the Synths list and describe what it should do, pick a job
-from the list, or write its instructions yourself. Then choose its name and who
+from the list, or write its instructions yourself. If the assistant needs more
+detail, focus returns to your description with the question. If writing fails,
+focus moves to **Try again** when a retry is available.
+Then choose its name and who
 can use it. The form keeps what you entered if creation fails and opens the
 first conversation when it succeeds. That conversation says what the synth needs,
 such as a file or a service. The owner of a private synth can make a shared copy

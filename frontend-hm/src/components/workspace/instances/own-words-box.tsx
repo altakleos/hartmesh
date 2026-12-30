@@ -84,7 +84,8 @@ export function OwnWordsBox({
   const request = useRef<AbortController>(null);
   const goesTo = useRef<"box" | "progress" | "button" | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const progress = useRef<HTMLParagraphElement>(null);
+  const progress = useRef<HTMLDivElement>(null);
+  const showedProgress = useRef(false);
   const stopButton = useRef<HTMLButtonElement>(null);
   const firstButton = useRef<HTMLButtonElement>(null);
   /** Where the button that was pressed last ended, in the window. */
@@ -92,11 +93,27 @@ export function OwnWordsBox({
 
   // What is said is tied to the part that takes the focus, so that a screen reader says it once.
   useLayoutEffect(() => {
+    const waited = showedProgress.current;
+    showedProgress.current = writing;
     const next = goesTo.current;
     if (!next) return;
     goesTo.current = null;
-    ({ box, progress, button: firstButton })[next].current?.focus();
-  });
+    const target = { box, progress, button: firstButton }[next].current;
+    if (!target) return;
+    if (!writing && (!waited || !said)) {
+      target.focus();
+      return;
+    }
+    // Give the browser a paint to retire the old control and publish the
+    // new description before focus announces it. Respect a move elsewhere.
+    const previous = document.activeElement;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (document.activeElement === previous) target.focus();
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [said, writing]);
   // Who presses twice must not end what the first press began. The focus goes to the line above Stop,
   // and Stop begins below the place of the button that was pressed.
   useLayoutEffect(() => {
@@ -235,13 +252,15 @@ export function OwnWordsBox({
             />
             <div className="min-w-0 flex-1 space-y-2">
               {/* Marked at its words: a frame around the stretched line would look like an empty field. */}
-              <p
+              <div
                 ref={progress}
+                role="group"
+                aria-label={copy.writing}
                 tabIndex={-1}
                 className="decoration-primary wrap-anywhere underline-offset-4 focus-visible:underline focus-visible:outline-none!"
               >
                 {copy.writing}
-              </p>
+              </div>
               <Button
                 ref={stopButton}
                 type="button"

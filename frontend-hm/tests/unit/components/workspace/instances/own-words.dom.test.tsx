@@ -140,10 +140,16 @@ const field = (name: string) =>
 const box = () => field(own.question);
 const button = (name: string | RegExp) =>
   screen.getByRole<HTMLButtonElement>("button", { name });
+// A result can return focus on the frame after its description appears.
+const afterPaint = () =>
+  new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
 const press = async (name: string | RegExp) => {
   await act(async () => {
     fireEvent.click(button(name));
   });
+  await afterPaint();
 };
 const type = (target: HTMLElement, value: string) =>
   fireEvent.change(target, { target: { value } });
@@ -644,4 +650,49 @@ test("says it in Chinese", async () => {
   await press(zh.goOn);
   expect(described()).toContain("是哪一种种子？");
   expect(button(zh.asTheyAre)).toBeDefined();
+});
+
+test("the wait has one name even when its text wraps", async () => {
+  later();
+  await show();
+  await say(WORDS);
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: own.writing }),
+  );
+});
+
+test("the answer is described before focus returns from the wait", async () => {
+  const give = later();
+  await show();
+  await say(WORDS);
+  await give({ kind: "question", text: "Which plots?" });
+  expect(screen.getByText("Which plots?")).toBeDefined();
+  expect(document.activeElement).not.toBe(box());
+  await waitFor(() => expect(document.activeElement).toBe(box()));
+  expect(described()).toContain("Which plots?");
+});
+
+test("a person who moved to a different control keeps focus", async () => {
+  const give = later();
+  await show();
+  await say(WORDS);
+  await give({ kind: "question", text: "Which plots?" });
+  const other = button(own.asTheyAre);
+  other.focus();
+  await afterPaint();
+  expect(document.activeElement).toBe(other);
+});
+
+test("the wait takes focus after the focused retry button has gone", async () => {
+  fails("not-written");
+  later();
+  await show();
+  await say(WORDS);
+  const retry = button(own.again);
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  const waiting = screen.getByText(own.writing);
+  expect(document.activeElement).not.toBe(waiting);
+  await afterPaint();
+  expect(document.activeElement).toBe(waiting);
 });
