@@ -4,6 +4,7 @@ Gateway snapshots `connections/` at startup, including [operation files](../../.
 and pictures by service ID. Renderer and `cn` read separately. Missing or unreadable packs give an empty
 catalogue. Keep connection fields strict and display or operation faults local.
 Only verification compares tool names with operation files. Matching grants no access.
+Use [observe_calls](../../../../docs/MCP_CALL_CHECKPOINT.md) for private remote result observations.
 
 Catalogue credential writes persist the issued host and port set with each
 token or key and each provided client secret. Startup binds legacy rows to the
