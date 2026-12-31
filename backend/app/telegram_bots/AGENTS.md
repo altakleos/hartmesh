@@ -139,6 +139,11 @@ Service approvals link to web chat without callbacks.
 Instance site prompts use the publication scope to explain that temporary access
 covers all conversations and assignments. Planning, the SDK limiter and the action
 writer check the current owner. See [network admission](../../docs/TELEGRAM_TURN_EXECUTION.md#instance-network-cards).
+Recheck staged choices at startup and witnessed busy refusals at timeout.
+A confirmed unapplied Allow takes precedence over a stopped preview. Never
+offer or accept a retry for an interrupted Allow. After source verification,
+render old queued synth receipts with choice-only wording while retaining
+the original saved presentation.
 `network_denials.py` qualifies dropped denials from exact-run artifacts and complete
 inventory. `network_notices.py` saves button-free V8 trailers with their primary;
 delivery requires its acknowledgement and fresh scope/owner wording checks.
@@ -175,9 +180,11 @@ option identities, required-checkbox truth, field-by-field prompts and the final
 review/Send determine the exact response; caller labels never select an action.
 Prompt/group/plan changes share one guarded writer. Staging a response retains
 the source control until actual enqueue/bind confirmation, so interrupted handoff
-can repair delivery without applying a second gesture. A network Act records the
-saved choice and completes only with that same confirmation; it grants no access
-directly. The next run's existing network middleware applies policy. A tick keeps
+can repair delivery without applying a second gesture. Network Acts record a
+selection. Confirmed expiry before enqueue refuses the Act and closes its
+controls in the outcome writer. Enqueue never proves application. Only the
+Gateway's matched submission refusal or the original run's typed outcome can
+settle expiry after dispatch. A tick keeps
 its keyboard, because each redraw lands under the next press: a press on a list is
 good at any revision while that list is the current field, a button remembers
 whether it showed a tick so a repeat is not a change of mind, and leaving the list

@@ -182,6 +182,22 @@ async def test_waiting_peers_see_start_until_probe_settles(tmp_path, monkeypatch
 
 
 @pytest.mark.anyio
+async def test_hold_after_resume_does_not_begin_preparation(tmp_path, monkeypatch):
+    from deerflow.agent_instances import resident_preparation
+    from deerflow.agent_instances.contract import ResidentRestarting
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, environment, registry, mounts, *_ = parts
+    monkeypatch.setattr(resident_preparation, "_check_hold", AsyncMock(side_effect=[None, ResidentRestarting(execution.instance.name)]))
+    with pytest.raises(ResidentRestarting):
+        await prepare(parts)
+    mounts.resume.assert_awaited_once()
+    mounts.attach.assert_not_awaited()
+    assert registry.entry(execution.instance).preparation is None
+    assert not environment.recycle_required
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("failure", ["layout", "copy", "uncertain"])
 async def test_on_demand_setup_failure_keeps_peer_and_retries_only_if_safe(tmp_path, monkeypatch, failure):
     import httpx
@@ -503,6 +519,27 @@ async def test_stop_ends_the_wait_for_a_place_and_leaves_the_home_free(tmp_path,
     provider.destroy(held[0])
     assert await asyncio.wait_for(prepare(parts), 15) is parts[-1]
     assert registry.slots == {execution.instance.home_id}
+
+
+@pytest.mark.anyio
+async def test_hold_appearing_during_slot_wait_prevents_resume_and_attach(tmp_path, monkeypatch):
+    from deerflow.agent_instances.contract import ExecutionUnavailable
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, _, registry, mounts, *_ = parts
+    take_slot = registry.take_slot
+
+    async def hold(*args, **kwargs):
+        await take_slot(*args, **kwargs)
+        mounts.resume.reset_mock()
+        execution.authority.instances.operator_hold = lambda: True
+
+    monkeypatch.setattr(registry, "take_slot", hold)
+    with pytest.raises(ExecutionUnavailable) as refused:
+        await prepare(parts)
+    assert refused.value.extra["execution_reason"] == "operator-hold"
+    mounts.attach.assert_not_awaited()
+    mounts.resume.assert_not_awaited()
 
 
 @pytest.mark.anyio

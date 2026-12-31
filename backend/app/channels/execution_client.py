@@ -141,7 +141,7 @@ class _FacadeStream:
             return part
         except ChannelHttpError as error:
             await self.aclose()
-            self._facade._creating_status(error.response)
+            self._facade._creating_status(error.response, scope=self._facade.scope)
             _refuse()
         except BaseException:
             await await_drained(self.aclose())
@@ -441,11 +441,23 @@ class ChannelExecutionFacade:
             _refuse()
 
     @staticmethod
-    def _creating_status(response):
+    def _creating_status(response, *, scope=None):
         if response.status_code == 409 and type(response.body) is dict:
             from app.channels.execution import ChannelExecutionNoModelError
 
             detail = response.body.get("detail")
+            if type(detail) is dict and detail.get("code") == "network-request-expired":
+                from app.channels.execution import ChannelNetworkExpired
+
+                if type(scope) is not ChannelExecutionScope or scope.instance_id is None or set(response.body) != {"detail"} or set(detail) != {"code", "submission", "instance_id"} or detail["instance_id"] != scope.instance_id:
+                    _refuse()
+                try:
+                    receipt = ChannelExecutionReceipt.model_validate(detail["submission"])
+                except ValueError:
+                    _refuse()
+                if (receipt.owner_user_id, receipt.thread_id, receipt.publication_id, receipt.assistant_id, receipt.agent_name) != (scope.owner_user_id, scope.thread_id, scope.publication_id, scope.assistant_id, scope.agent_name):
+                    _refuse()
+                raise ChannelNetworkExpired(scope)
             if type(detail) is dict and detail.get("code") == "no_model" and isinstance(detail.get("message"), str):
                 raise ChannelExecutionNoModelError()
         if response.status_code == 409 and response.body == {"detail": {"code": CHANNEL_EXECUTION_BUSY_CODE}}:

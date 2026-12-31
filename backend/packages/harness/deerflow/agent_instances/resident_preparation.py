@@ -22,6 +22,14 @@ RESUME_RETRIES = 3
 RESUME_RETRY_SECONDS = 2
 
 
+async def _check_hold(execution):
+    from deerflow.agent_instances.contract import ExecutionUnavailable
+
+    probe = getattr(execution.authority.instances, "operator_hold", None)
+    if probe is not None and await run_file_io(probe):
+        raise ExecutionUnavailable("operator-hold")
+
+
 async def _validate(execution, environment):
     try:
         if environment.run_record is not None and execution.work is None:
@@ -117,6 +125,9 @@ async def _resume(execution, residents, mounts, resources, run_id):
 
     instance = execution.instance
     for retry in range(RESUME_RETRIES + 1):
+        await _check_hold(execution)
+        if acquisition_stopped():
+            raise asyncio.CancelledError
         try:
             # resume's filesystem offload is not itself shielded. The entire
             # preparation is owned, and this boundary also drains inner cancel.
@@ -238,6 +249,26 @@ async def _attachment(execution, environment, residents, mounts, run_id, startup
         # A workspace that an older release left open is not used again either.
         await require_moved(execution.authority.instances.files, instance)
         try:
+            if environment.network_answer is not None:
+                from deerflow.agent_instances.network_answers import require_original
+
+                original = await require_original(execution, environment.network_answer.sandbox_id)
+                await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
+                await _check_hold(execution)
+                if acquisition_stopped():
+                    raise asyncio.CancelledError
+                residents.claim_use(instance, run_id)
+                try:
+                    attached = await await_drained(mounts.resume(actor=instance.principal, resources=resources, incarnation=original.incarnation))
+                except AttachmentPending:
+                    await require_original(execution, original.id)
+                    raise
+                if attached is None or (attached.id, attached.container_id) != (original.id, original.container_id):
+                    await require_original(execution, original.id)
+                    raise AttachmentPending("The original relay is unavailable")
+                environment.attachment_id = attached.id
+                await _claim_existing(execution, residents, mounts, attached)
+                return attached
             await _refresh_closed(execution, residents, mounts)
             if entry.preparation is not None:
                 raise ResidentStartingElsewhere(instance.name)
@@ -245,6 +276,10 @@ async def _attachment(execution, environment, residents, mounts, run_id, startup
             raise
         except Exception as exc:
             raise ResidentStartFailed(instance.name) from exc
+
+    if environment.network_answer is not None:
+        async with entry.lock:
+            return await preflight()
 
     deadline = time.monotonic() + residents.provider.sandbox_capacity_wait_timeout()
     await residents.wait_for_use(instance, run_id, attempt_id=getattr(execution.work, "attempt_id", None), deadline=deadline, validate=preflight)
@@ -291,6 +326,7 @@ async def _attachment(execution, environment, residents, mounts, run_id, startup
                     raise
                 raise ResidentStartFailed(instance.name) from exc
             return attached
+        await _check_hold(execution)
         if acquisition_stopped():
             raise asyncio.CancelledError
         claim = residents.preparing(instance, incarnation=uuid4().hex, generation=execution.home_generation, host_id=mounts.provider.host_id)

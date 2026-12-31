@@ -543,6 +543,14 @@ Bash close quarantines further session creation until sandbox recycle.
 
 On cancellation, interrupt every marked process group before terminating children so the shell cannot continue to the next command. Bound egress denial history, preserve surfaced undecided requests, and deny when the policy database cannot be read. Record a denial best effort. A failed journal write must still return a denial.
 
+Resident network decisions use the prepared record's relay CID and policy digest.
+Keep the control command in `resident_network.py` compatible with running relays.
+Proxy source participates in chat and resident policy identity. Take the SQLite
+write lock before reading a surfaced request and commit its grant in that transaction.
+Only `inspect` is for replay. A matching receipt survives grant expiry, and a
+missing receipt proves neither retirement nor closure. The caller verifies the
+original card, authority and interruption before requesting retirement.
+
 AIO text reads stream the download endpoint under the 100 MB cap to preserve
 stored line endings. Unreadable data carries a typed failure through the tool
 boundary. Avoid printing remote errors or treating their display text as file
