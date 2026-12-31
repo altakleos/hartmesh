@@ -3,6 +3,19 @@
 from deerflow.spaces.contract import HostActor, Permission
 
 
+def in_audience(permissions):
+    return bool(permissions & (Permission.READ | Permission.EXPORT))
+
+
+def can_mutate(permissions):
+    return bool(permissions & (Permission.WRITE | Permission.OPERATE))
+
+
+def resident_ready(permissions):
+    required = Permission.READ | Permission.WRITE
+    return permissions & required == required
+
+
 def human_grant(row, user_id):
     return row.principal_kind == "human", row.subject_id == user_id
 

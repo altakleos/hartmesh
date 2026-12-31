@@ -807,7 +807,7 @@ class SpaceFiles:
             if permission != (Permission.READ | Permission.EXPORT):
                 raise ValueError("A host write requires destination READ and EXPORT")
             request = {**request, "by": "host"}
-        elif not permission & (Permission.WRITE | Permission.OPERATE):
+        elif not files_access.can_mutate(permission):
             raise SpaceDenied("A writing workflow requires mutation authority")
         self._operation_id(operation_id)
         generation = requests[destination_id][1]
@@ -1154,7 +1154,7 @@ class SpaceFiles:
         audiences = {}
         for row in (source, destination):
             grants = (await session.execute(select(SpaceGrantRow).where(SpaceGrantRow.space_id == row.id))).scalars().all()
-            audiences[row.id] = {(grant.principal_kind, grant.subject_id) for grant in grants if _stored_permissions(grant.permissions, MutationMode(row.mode)) & (Permission.READ | Permission.EXPORT)}
+            audiences[row.id] = {(grant.principal_kind, grant.subject_id) for grant in grants if files_access.in_audience(_stored_permissions(grant.permissions, MutationMode(row.mode)))}
         if not files_access.may_copy(audiences[source.id], audiences[destination.id], source_grant.permissions, request):
             raise SpaceDenied("Broader destination audience requires source disclosure authority and acknowledgement")
 

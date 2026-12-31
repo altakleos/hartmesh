@@ -2388,8 +2388,8 @@ _WorkFileExport.actor: access.synths.area <- agent_access.area(self.instance, pe
 _WorkFileExport.authorize.perform: self.files.registry.admitted(actor=self.actor, requests={self.source['space_id']: (Permission.READ | Permission.EXPORT, self.generation)})
 _WorkFileExport.read.perform: export_file | export_file(actor=self.actor, controller_admission=admitted) | files.export_file
 _WorkFileExport.read.perform.admitted: access.synths.access <- agent_access.access(writer, self.instance.id, self.link.owner_user_id) | access.synths.manages <- agent_access.manages(await agent_access.access(writer, self.instance.id, self.link.owner_user_id))
-_WorkFileProjection._check_source: registry._view | value.files.registry._view(space, permission).permissions
-_WorkFileProjection.extend: ?grant.subject_id == value.link.owner_user_id | access.synths.file_rights <- agent_access.file_rights(space.id, value.link.owner_user_id, grant.permissions) | access.tasks.may_read_now <- task_access.may_read_now(task, value.link.owner_user_id) | agent_work | grant.permissions | storage_space_grants | storage_spaces
+_WorkFileProjection._check_source: access.files.role_allows <- files_access.role_allows(value.files.registry._view(space, permission), Permission.READ | Permission.EXPORT) | registry._view
+_WorkFileProjection.extend: access.files.human_grant <- files_access.human_grant(grant, value.link.owner_user_id) | access.synths.file_rights <- agent_access.file_rights(space.id, value.link.owner_user_id, grant.permissions) | access.tasks.may_read_now <- task_access.may_read_now(task, value.link.owner_user_id) | agent_work | grant.permissions | storage_space_grants | storage_spaces
 authorize_work_file_batch: ?value.reader is not first.reader
 authorize_work_file_batch.perform: registry.admit_in_session(writer, actor=actors[identity], requests={identity: requests[identity]}) | registry.admitted(actor=actors[head], requests={head: requests[head]})
 prepare_work_file_export.perform: SpaceFiles | access.synths.area <- agent_access.area(instance, person) | admission() | admission(projection=_WorkFileProjection(export)) | get(actor=PrincipalRef('human', link.owner_user_id)) | get(actor=actor, permission=Permission.READ | Permission.EXPORT) | get(actor=person) | registry.get
@@ -2659,8 +2659,8 @@ SavedCommandStopProof.prepare: agent_work_attempts
 SavedStopProof.check_original: ?(original.id, original.work_id, original.requester_id, work.instance_id) != (self.original_id, self.work_id, self.stop_requester, self.link.agent_ref) | ?email != self.metadata.values['person']
 SavedStopProof.extend: ?requester.id == native.requester_id | agent_work | agent_work_attempts
 [app/telegram_bots/work_source_spaces.py]
-ReferencedSpaces.check: registry._view | self.reader.work.agents.files.registry._view(space, space.permissions).permissions | space.permissions x2
-ReferencedSpaces.expression: ?grant.subject_id == bot.owner_user_id | access.synths.file_rights <- agent_access.file_rights(space.id, bot.owner_user_id, grant.permissions) | grant.permissions | storage_space_grants | storage_spaces
+ReferencedSpaces.check: access.files.readable <- files_access.readable(self.reader.work.agents.files.registry._view(space, space.permissions)) | registry._view | space.permissions x2
+ReferencedSpaces.expression: access.files.human_grant <- files_access.human_grant(grant, bot.owner_user_id) | access.synths.file_rights <- agent_access.file_rights(space.id, bot.owner_user_id, grant.permissions) | grant.permissions | storage_space_grants | storage_spaces
 [app/telegram_bots/work_stale_recovery.py]
 WorkStaleRecovery.refresh.perform: ?(saved.link_id, saved.owner_user_id, saved.binding_generation, saved.chat_id, saved.instance_id, saved.work_id, saved.request_id, saved.kind) != (link.id, link.owner_user_id, link.binding_generation, link.chat_id, link.agent_ref, source.work['id'], request_id, kind) | _publish | telegram_outbox x4
 [app/telegram_bots/work_start_actions.py]
@@ -3084,7 +3084,7 @@ save: agent_files x2 | agent_files.apply x2 | apply(admission=admission) x2 | en
 [packages/harness/deerflow/agent_instances/lifecycle.py]
 InstanceLifecycle._match: SpaceFiles | SpaceFiles._operation_id
 InstanceLifecycle._parent: self.agents.owned(session, actor, instance_id)
-InstanceLifecycle._restore_ready: _stored_definition | files._volume | grant.permissions | storage_space_grants | storage_spaces
+InstanceLifecycle._restore_ready: _stored_definition | access.files.resident_ready <- files_access.resident_ready(_stored_permissions(grant.permissions, MutationMode.NATIVE)) | files._volume | grant.permissions | storage_space_grants | storage_spaces
 InstanceLifecycle.abandon: access.synths.area <- agent_access.area(view, actor) | agent_lifecycle_operations | files._operation_id | target(actor=actor)
 InstanceLifecycle.abandon.perform: access.synths.area <- agent_access.area(view, actor, admitted=agent_access.home_rights(agent_access.OWNER)) | access.synths.home_rights <- agent_access.home_rights(agent_access.OWNER) | agent_lifecycle_operations | get(actor=host, permission=Permission.ADMIN) | registry.get | self._parent(session, actor, instance_id) | self.agents.files.registry.admitted(actor=agent_access.area(view, actor, admitted=agent_access.home_rights(agent_access.OWNER)), requests={view.home_id: (Permission.ADMIN, None)})
 InstanceLifecycle.change: files._operation_id
@@ -4916,7 +4916,7 @@ LocalSkillStorage._skill_projection_mutation: ?getattr(self, 'user_id', None) is
 [packages/harness/deerflow/skills/storage/skill_storage.py]
 validate_injected_skill_storage: ?storage_owner != make_safe_user_id(user_id)
 [packages/harness/deerflow/spaces/attachments.py]
-SpaceAttachments._audience: access.files.may_disclose <- files_access.may_disclose(grant, destination_readers - audiences[key], acknowledgement) | access.files.may_mount_with <- files_access.may_mount_with(resource, rows, destinations) | g.permissions | storage_space_grants x2
+SpaceAttachments._audience: access.files.in_audience <- files_access.in_audience(_stored_permissions(g.permissions, MutationMode(row.mode))) | access.files.may_disclose <- files_access.may_disclose(grant, destination_readers - audiences[key], acknowledgement) | access.files.may_mount_with <- files_access.may_mount_with(resource, rows, destinations) | g.permissions | storage_space_grants x2
 SpaceAttachments._contain_host.perform: admission(session, ((record.id, record.container_id),)) | native.admit(session, records) x2 | registry._sf | registry.host_locked x2
 SpaceAttachments._resume: ?SpaceAttachmentRow.actor_id == actor.subject_id | files._volume | registry._sf | self.registry.admitted(actor=actor, requests=requests, confirmation_pending=confirmation_pending) | self.registry.admitted(actor=actor, requests={r.space_id: (Permission.READ, r.generation) for r in resources}, confirmation_pending=confirmation_pending)
 SpaceAttachments.attach.perform: admit(session) x3 | files._volume x3 | self.registry.admitted(actor=actor, requests=requests) x3
@@ -5108,7 +5108,7 @@ SpaceFiles._mutate.record_refusal: registry.host_locked | self.registry.admitted
 SpaceFiles._prove_bound_volumes: registry._sf
 SpaceFiles._read.perform: controller_admission(session, rows) x2 | self.registry.admitted(actor=actor, requests={space_id: (permission, None)})
 SpaceFiles._same_operation: ?(operation.actor_kind, operation.actor_id, operation.generation, operation.request) != (actor.kind, actor.subject_id, generation, request)
-SpaceFiles._transfer_audience: access.files.may_copy <- files_access.may_copy(audiences[source.id], audiences[destination.id], source_grant.permissions, request) | grant.permissions | source_grant.permissions | storage_space_grants x2
+SpaceFiles._transfer_audience: access.files.in_audience <- files_access.in_audience(_stored_permissions(grant.permissions, MutationMode(row.mode))) | access.files.may_copy <- files_access.may_copy(audiences[source.id], audiences[destination.id], source_grant.permissions, request) | grant.permissions | source_grant.permissions | storage_space_grants x2
 SpaceFiles.assign: ?kind == 'user'
 SpaceFiles.assign.perform: ?kind == 'user' | hm_storage_feature_links | provisioning(actor=actor, admission=admission)
 SpaceFiles.backfill_binding_markers: backfill_binding_markers
@@ -5133,6 +5133,7 @@ SpaceFiles.remove: _mutate(actor=actor, controller_admission=controller_admissio
 SpaceFiles.remove_tree: _mutate(actor=actor, controller_admission=controller_admission)
 SpaceFiles.rename: _mutate(actor=actor, controller_admission=controller_admission)
 SpaceFiles.run_read_workflow.perform: controller_admission(session, rows) x3 | self.registry.admitted(actor=actor, requests=requests) x3
+SpaceFiles.run_workflow: access.files.can_mutate <- files_access.can_mutate(permission)
 SpaceFiles.run_workflow.perform: ?(existing.phase, existing.actor_kind, existing.actor_id, existing.generation, existing.request) != ('complete', actor.kind, actor.subject_id, generation, request) | controller_admission(session, rows) x3 | self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id) if reconcile else None) | self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id)) x3 | storage_space_file_operations x5
 SpaceFiles.write: _mutate(actor=actor, controller_admission=controller_admission)
 [packages/harness/deerflow/spaces/trees.py]
