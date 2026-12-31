@@ -597,7 +597,7 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
                 pop_current_app_config()
 
 
-async def native_prepare(runtime, actor, thread_id):
+async def native_prepare(runtime, actor, thread_id, run_id):
     from deerflow.agent_instances.runtime import execution_scope, prepare_environment
     from deerflow.config.app_config import pop_current_app_config, push_current_app_config
 
@@ -607,14 +607,24 @@ async def native_prepare(runtime, actor, thread_id):
     try:
         with execution_scope(execution) as environment:
             try:
-                provider = await prepare_environment(execution, baseline_provider=runtime.baseline, app_config=runtime.app_config)
+                provider = await prepare_environment(execution, baseline_provider=runtime.baseline, app_config=runtime.app_config, run_id=run_id)
                 assert environment.provider is provider and environment.attachment_id == provider.sandbox.id
             finally:
                 if environment.provider is not None:
                     runtime.clients.append(environment.provider)
     finally:
         pop_current_app_config()
+    assert run_id in runtime.residents.entry(execution.instance).users
     return provider
+
+
+async def finish_native_run(runtime, provider, run_id):
+    from deerflow.utils.file_io import await_drained, run_file_io
+
+    instance = provider.execution.instance
+    await await_drained(run_file_io(provider.close))
+    await runtime.residents.run_ended(instance.id, instance.home_id, run_id, provider.sandbox.id, recycle=False)
+    assert run_id not in runtime.residents.entry(instance).users
 
 
 @pytest.mark.asyncio
@@ -630,7 +640,7 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
     containment["confirmed"] = False
     try:
         one = await authority.create(actor=alice, instance_id=instance.id, thread_id=uuid.uuid4().hex)
-        first = await native_prepare(runtime, alice, one["thread_id"])
+        first = await native_prepare(runtime, alice, one["thread_id"], "first")
         await await_drained(
             run_file_io(
                 first.sandbox.execute_command,
@@ -704,9 +714,9 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
             receipt = next(json.loads(line) for line in output.splitlines() if line.startswith('{"'))
             assert receipt[key][field] == value
             consumer_revisions[consumer] = receipt["revision"]
-        await await_drained(run_file_io(first.close))
+        await finish_native_run(runtime, first, "first")
         two = await authority.create(actor=bob, instance_id=instance.id, thread_id=uuid.uuid4().hex)
-        second = await native_prepare(runtime, bob, two["thread_id"])
+        second = await native_prepare(runtime, bob, two["thread_id"], "second")
         assert first.sandbox.id == second.sandbox.id
         for consumer, _, field, value, key in consumer_settings:
             output = await await_drained(run_file_io(second.sandbox.execute_command, f"python3 /mnt/spaces/home/qualification/{consumer}.py read /mnt/spaces/home/workflow-data/{consumer}/settings.json"))
@@ -720,14 +730,14 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         assert (await agents.get(actor=bob, instance_id=instance.id)).home_id == instance.home_id
         assert "# Team wiki" in await await_drained(run_file_io(second.sandbox.read_file, "/mnt/spaces/home/wiki/home.md"))
         # Storage owns containment; SDK closure and chat deletion leave home intact.
-        await await_drained(run_file_io(second.close))
+        await finish_native_run(runtime, second, "second")
         lifecycle = InstanceLifecycle(agents)
         stopped = await lifecycle.change(actor=alice, instance_id=instance.id, expected_generation=instance.generation, operation_id=uuid.uuid4().hex, action="suspend")
         assert stopped["complete"] and stopped["instance"].status == "suspended"
         assert await files.read(actor=host(instance, alice), space_id=instance.home_id, path="wiki/home.md", max_bytes=1024) == b"# Team wiki\n"
         restored = await lifecycle.change(actor=alice, instance_id=instance.id, expected_generation=stopped["instance"].generation, operation_id=uuid.uuid4().hex, action="restore")
         assert restored["complete"] and restored["instance"].home_id == instance.home_id
-        third = await native_prepare(runtime, bob, two["thread_id"])
+        third = await native_prepare(runtime, bob, two["thread_id"], "third")
         assert third.sandbox.id != second.sandbox.id
         for consumer, _, _, _, key in consumer_settings:
             command = f"python3 /mnt/spaces/home/qualification/{consumer}.py reset /mnt/spaces/home/workflow-data/{consumer}/settings.json --expected {shlex.quote(consumer_revisions[consumer])} --operation reset-after-replacement"
@@ -736,7 +746,7 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
             assert receipt[key] == {"version": 1} and receipt["revision"] != consumer_revisions[consumer]
         assert await await_drained(run_file_io(third.sandbox.read_file, "/mnt/spaces/home/wiki/home.md")) == "# Team wiki\n"
         assert "retained" in await await_drained(run_file_io(third.sandbox.execute_command, "python3 -c \"import sqlite3; print(sqlite3.connect('/mnt/spaces/home/catalog.sqlite').execute('select value from work').fetchone()[0])\""))
-        await await_drained(run_file_io(third.close))
+        await finish_native_run(runtime, third, "third")
         home = await files.registry.get(actor=host(instance, alice), space_id=instance.home_id)
         await files.attachments.retire(reason="storage-recovery", actor=host(instance, alice), space_id=home.id, expected_generation=home.generation)
         containment["confirmed"] = True
@@ -760,14 +770,15 @@ async def test_host_containment_removes_the_real_container_and_the_next_run_atta
 
     runtime = resident_runtime
     conversation = await runtime.authority.create(actor=runtime.alice, instance_id=runtime.instance.id, thread_id=uuid.uuid4().hex)
-    first = await native_prepare(runtime, runtime.alice, conversation["thread_id"])
+    first = await native_prepare(runtime, runtime.alice, conversation["thread_id"], "original")
     runtime.containment["confirmed"] = False
     attachments = runtime.files.attachments
     identity = await attachments.retained_attachment(first.sandbox.id)
     assert identity is not None and identity.container_id is not None
     retained = first.execution.thread_paths["outputs_path"] + "/retained.txt"
     await await_drained(run_file_io(first.sandbox.write_file, retained, "retained through host containment"))
-    await await_drained(run_file_io(first.close))
+    await finish_native_run(runtime, first, "original")
+    assert runtime.residents.external_slots() == 1
     assert await attachments.contain_host(identity.id, "operator")
     # SQL liveness reads only active attachments. After fencing, prove physical
     # absence by the captured immutable Docker identity instead.
@@ -779,10 +790,11 @@ async def test_host_containment_removes_the_real_container_and_the_next_run_atta
         assert row.phase == "fenced" and row.fenced_by_kind == "host" and row.fenced_by_id == attachments.provider.host_id
         assert row.fence_reason == "operator" and row.fenced_at is not None
     assert identity.id not in runtime.residents.retained and runtime.residents.external_slots() == 0
-    second = await native_prepare(runtime, runtime.alice, conversation["thread_id"])
+    second = await native_prepare(runtime, runtime.alice, conversation["thread_id"], "replacement")
     replacement = await attachments.retained_attachment(second.sandbox.id)
     assert replacement.id != identity.id and replacement.container_id != identity.container_id
     assert await await_drained(run_file_io(second.sandbox.read_file, retained)) == "retained through host containment"
+    await finish_native_run(runtime, second, "replacement")
 
 
 @pytest.mark.asyncio

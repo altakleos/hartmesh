@@ -566,7 +566,7 @@ class RunSetupFailed(AgentDenied):
     """This run's layout or copy failed verification with a clean client."""
 
 
-async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True, on_ready=None):
+async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True, on_ready=None, check_order=None):
     from deerflow.agent_instances.docker_transport import DockerControlTransport
     from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
     from deerflow.spaces.docker import StorageAdapterUnsupported
@@ -603,6 +603,8 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
         # The run's folder, by its real path: no link in the container leads to
         # it, because a link would lead every run of the workspace to one place.
         wanted = " ".join(shlex.quote(paths[key]) for key in ("workspace_path", "uploads_path", "outputs_path"))
+        if check_order is not None:
+            await check_order()
         layout = await await_drained(
             run_file_io(
                 sandbox.execute_command,
@@ -617,10 +619,14 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
         package_root = "/mnt/spaces/home/.agent-skill-packages/" + capture.revision
         for relative, content in capture.files:
             destination = package_root + "/" + relative
+            if check_order is not None:
+                await check_order()
             await await_drained(run_file_io(sandbox.execute_command, "mkdir -p " + shlex.quote(str(PurePosixPath(destination).parent))))
             await await_drained(run_file_io(sandbox.update_file, destination, content))
             if await await_drained(run_file_io(sandbox.download_file, destination)) != content:
                 raise RunSetupFailed("The admitted public package copy is unconfirmed")
+        if check_order is not None:
+            await check_order()
         scoped_skills = app_config.skills.model_copy(update={"container_path": package_root})
         scoped_config = app_config.model_copy(update={"skills": scoped_skills})
         if validate:

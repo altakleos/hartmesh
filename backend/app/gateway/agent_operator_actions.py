@@ -102,16 +102,15 @@ class OperatorActions:
             raise CommandRefused(f"no synth has id {instance_id}")
         return row
 
-    async def _open_workspace(self, instance):
-        async with self.files.registry._sf() as session:
-            query = (
-                select(SpaceAttachmentRow)
-                .join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id)
-                .where(SpaceMountRow.space_id == instance.home_id, SpaceAttachmentRow.phase != "fenced")
-                .order_by(SpaceAttachmentRow.created_at, SpaceAttachmentRow.id)
-            )
-            rows = list((await session.scalars(query)).all())
-            replacements = set((await session.execute(select(StorageHostReplacementRow.old_host_id, StorageHostReplacementRow.new_host_id))).all())
+    async def _open_workspace(self, session, instance):
+        query = (
+            select(SpaceAttachmentRow)
+            .join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id)
+            .where(SpaceMountRow.space_id == instance.home_id, SpaceAttachmentRow.phase != "fenced")
+            .order_by(SpaceAttachmentRow.created_at, SpaceAttachmentRow.id)
+        )
+        rows = list((await session.scalars(query)).all())
+        replacements = set((await session.execute(select(StorageHostReplacementRow.old_host_id, StorageHostReplacementRow.new_host_id))).all())
         for row in rows:
             if row.host_id != self.adapter.host_id and (row.host_id, self.adapter.host_id) not in replacements:
                 raise CommandRefused(f"attachment {row.id} was started by Docker host {row.host_id}, not this one; see adopt-host")
@@ -181,8 +180,8 @@ class OperatorActions:
         from app.gateway.agent_operator_services import utc_isoformat
 
         await self._require_daemon()
-        rows = await self._open_workspace(instance)
         async with self.files.registry._sf() as session:
+            rows = await self._open_workspace(session, instance)
             run_ids = await RunRepository.live_synth_run_ids(session, instance.id)
         if run_ids and end_running_work is not True:
             count = len(run_ids)
@@ -191,8 +190,6 @@ class OperatorActions:
 
         async def perform():
             result = empty_closure()
-            if rows and self.attachments is None:
-                await self._attachment_factory()
 
             async def admission(session, identities):
                 # Native proof can await filesystem/daemon I/O. Re-read the
@@ -226,7 +223,11 @@ class OperatorActions:
                     async with self.files.registry.host_locked([instance.home_id]) as (session, homes):
                         if instance.home_id not in homes:
                             raise CommandRefused("The synth's files are unavailable")
-                        await admission(session, ())
+                        # A mount may have committed while we waited for Home.
+                        # In that case let containment admit the stop as usual.
+                        rows.extend(await self._open_workspace(session, instance))
+                        if not rows:
+                            await admission(session, ())
                 except CommandRefused:
                     raise
                 except Exception as exc:
@@ -234,6 +235,8 @@ class OperatorActions:
                         raise CommandFailed("Could not confirm whether running work stopped") from exc
                     raise
 
+            if rows and self.attachments is None:
+                await self._attachment_factory()
             for original in rows:
                 reason = "host-replaced" if original.host_id != self.adapter.host_id else "operator"
                 confirmed = await self.attachments.contain_host(original.id, reason, admission=admission)
