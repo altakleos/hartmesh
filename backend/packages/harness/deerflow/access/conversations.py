@@ -5,6 +5,24 @@ from sqlalchemy import and_, or_, select
 READABLE = ("active", "suspended")
 
 
+def participant(row, user_id):
+    """Current participation in the conversation joined by the caller."""
+    return and_(row.user_id == user_id, row.left_at.is_(None))
+
+
+def history_of(history, owner):
+    return history.get("scope") == owner
+
+
+def request_for(request, user_id):
+    return request.get("requester_id") == user_id
+
+
+def started_by(binding, user_id):
+    """SQL for a channel conversation started by the linked account."""
+    return binding.requester_id == user_id
+
+
 def read_bound(user_id):
     """SQL for a bound conversation joined to its synth. The caller checks the reader's account."""
     from deerflow.access import synths as agent_access
@@ -12,7 +30,7 @@ def read_bound(user_id):
     from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 
     row = AgentConversationParticipantRow
-    here = select(row.user_id).where(row.thread_id == AgentConversationRow.thread_id, row.user_id == user_id, row.left_at.is_(None)).correlate(AgentConversationRow).exists()
+    here = select(row.user_id).where(row.thread_id == AgentConversationRow.thread_id, participant(row, user_id)).correlate(AgentConversationRow).exists()
     return and_(
         AgentInstanceRow.status.in_(READABLE),
         AgentInstanceRow.home_id.is_not(None),

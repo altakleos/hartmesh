@@ -93,3 +93,17 @@ def test_current_grant_for_notifications():
     grant = SimpleNamespace(user_id="reader")
     assert synths.granted_to(grant, "reader")
     assert not synths.granted_to(grant, "owner")
+
+
+def test_archive_and_channel_filters():
+    from deerflow.access import conversations
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow
+
+    assert conversations.history_of({"scope": "a"}, "a")
+    assert not conversations.history_of({}, "a")
+    assert not conversations.history_of({"scope": "b"}, "a")
+    assert not conversations.request_for({"requester_id": "b"}, "a")
+    assert conversations.request_for({"requester_id": "a"}, "a")
+    predicate = conversations.participant(AgentConversationParticipantRow, "a")
+    assert "left_at IS NULL" in str(predicate)
+    assert "a" in predicate.compile().params.values()
