@@ -215,7 +215,7 @@ test("a running assignment is named and the explicit stop-and-apply preserves th
   await screen.findByRole("dialog");
   expect(
     screen.getByText(
-      /Saving the instructions restarts Researcher's workspace.*the task “Check the totals”/,
+      /Saving the instructions now would stop Researcher's current work.*the task “Check the totals”.*Files already saved are kept/,
     ),
   ).toBeDefined();
   expect(document.body.textContent).not.toContain("Colleague");
@@ -263,7 +263,7 @@ test("work that the reader cannot open is not named when it is in the way", asyn
   // Naming one alone would say that it is all there is.
   expect(dialog.textContent).not.toMatch(/null|Check the totals/);
   expect(dialog.textContent).toContain(
-    "Saving the instructions restarts Researcher",
+    "Saving the instructions now would stop Researcher's current work. Files already saved are kept.",
   );
 });
 test("empty run_ids retries once without a needless interruption dialog", async () => {

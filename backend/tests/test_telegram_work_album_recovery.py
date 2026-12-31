@@ -180,10 +180,10 @@ async def test_album_send_new_preserves_all_actual_inputs_in_one_publication(wor
                     from app.telegram_bots.supervisor import TelegramSupervisor
                     from app.telegram_bots.turns import ChatTurns
 
-                    async def admit(view, *, work):
-                        assert view.id == e.link.agent_ref and work is False
+                    def eligible(view):
+                        assert view.id == e.link.agent_ref
 
-                    e.file_service.residents = SimpleNamespace(admit=admit)
+                    e.file_service.residents = SimpleNamespace(require_eligible=eligible)
 
                     async def receipts(link, *, current=None):
                         return await TelegramSupervisor.instance_file_receipts(services, link, current=current)

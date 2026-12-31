@@ -1065,7 +1065,7 @@ class ResidentRuntime:
                 if not await self.attachments.contain_host(claim.id, reason):
                     return unconfirmed("containment-unconfirmed")
                 if outdated:
-                    logger.warning("agents: workspace %s was started with settings this service no longer uses (%s); closed it, and the next turn starts a fresh one", claim.id, ", ".join(outdated))
+                    logger.warning("agents: sandbox %s was started with settings this service no longer uses (%s); closed it. A later reply starts a new sandbox only if needed.", claim.id, ", ".join(outdated))
                 self.app.state.agent_execution.attachments_fenced += 1
                 return True
 

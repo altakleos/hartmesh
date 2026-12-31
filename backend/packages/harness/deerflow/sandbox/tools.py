@@ -2422,6 +2422,11 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
         _validate_chat_tool_client(provider, sandbox.id, sandbox, thread_id=view.scope, user_id=view.user_id)
         return record_tool_client(runtime, provider, sandbox)
 
+    from deerflow.agent_instances.first_tool import deferred_provider
+
+    if (resident := deferred_provider()) is not None and resident.sandbox is None:
+        # Join before the lease manager serializes calls, including failures.
+        resident.acquire(_resolve_runtime_thread_id(runtime))
     # Check if sandbox already exists in state. A fork-restored execution keeps
     # the wrapper so after_agent cannot park the parent's sandbox, but it still
     # binds a non-releasing holder: parent cleanup cannot close the client under
@@ -2551,6 +2556,10 @@ async def _initialize_sandbox_async(runtime: Runtime, *, lazy_output: bool) -> S
         await _validate_chat_tool_client_async(provider, sandbox.id, sandbox, thread_id=view.scope, user_id=view.user_id)
         return record_tool_client(runtime, provider, sandbox)
 
+    from deerflow.agent_instances.first_tool import deferred_provider
+
+    if (resident := deferred_provider()) is not None and resident.sandbox is None:
+        await resident.acquire_async(_resolve_runtime_thread_id(runtime))
     # Same borrowed-holder rule as the sync path above: keep the fork wrapper
     # while counting the child as an active client user.
     sandbox_state, fork_restored = unwrap_sandbox(runtime.state.get("sandbox"))
@@ -3723,6 +3732,14 @@ def _read_file_from_sandbox(
     end_line: int | None = None,
 ) -> str:
     """Read through the sandbox while preserving provider-owned mount paths."""
+    from deerflow.agent_instances.first_tool import captured_file, is_capture_path
+
+    if is_capture_path(path):
+        with sandbox_authorization_scope(runtime):
+            content = captured_file(path).decode("utf-8")
+            if start_line is None and end_line is None:
+                return content
+            return "\n".join(content.splitlines()[(start_line or 1) - 1 : end_line])
     try:
         sandbox = ensure_sandbox_initialized(runtime)
         ensure_thread_directories_exist(runtime)
@@ -3929,6 +3946,11 @@ async def _read_file_tool_async(
     end_line: int | None = None,
     start_column: int | None = None,
 ) -> str | ToolMessage:
+    from deerflow.agent_instances.first_tool import is_capture_path
+
+    if is_capture_path(path):
+        async with sandbox_authorization_scope_async(runtime):
+            return await run_sync_lifecycle_operation(read_file_tool.func, runtime, path, description, start_line, end_line, start_column)
     return await _run_sync_tool_after_async_sandbox_init(read_file_tool.func, runtime, path, description, start_line, end_line, start_column, _error_result=partial(_read_file_failure, runtime))
 
 

@@ -216,8 +216,11 @@ a refused Stop preserves it. A guarded read failure holds the same publication
 and retries observation, never model dispatch. Callback-owned input retains its
 actual original-message snapshots across inbox collection. Reservation and the
 dispatch marker alone never consume the retry control.
-Acknowledged creating refusals are paired with a drained recheck of the exact
-conversation's execution authority and resident admission. Its opaque proof is
+For a synth reply, `authority.check_reply_resources` checks restart eligibility
+and file space. Only a saved network decision checks sandbox capacity before
+the run. Check the original card and sandbox for expiry first. Work keeps its
+own reservations. Acknowledged creating refusals are paired with a drained
+recheck of the same conversation's authority and resources. Its opaque proof is
 bound to the original refusal and publication; the saved closed outcome retains
 that scope. Retry creation continues to use the original host refusal.
 

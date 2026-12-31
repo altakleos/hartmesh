@@ -20,6 +20,14 @@ class AgentDenied(PermissionError):
         self.reason = reason
 
 
+class AgentLifecycleChanged(AgentDenied):
+    """A still-authorized reply observed a change to its instance."""
+
+    def __init__(self, workspace_identity: object):
+        super().__init__("Agent execution authority changed")
+        self.workspace_identity = workspace_identity
+
+
 class HumanIdentityUnavailable(AgentDenied):
     """The previously admitted person no longer resolves as an active caller."""
 

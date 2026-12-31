@@ -85,6 +85,18 @@ async def test_non_error_rows_do_not_read_or_classify_error_frames(status):
         await owner.stop()
 
 
+async def test_conflicting_command_outcomes_refuse_the_whole_replay():
+    refusal = {"name": "ExecutionUnavailable", "reason": "execution-unavailable", "status": 409}
+    frames = [("error", {**refusal, "execution_reason": reason}) for reason in ("space-unverified", "workspace-outcome-unverified")]
+    client, owner, _, _, stream, _ = setup(frames)
+    try:
+        with pytest.raises(ChannelExecutionProtocolError):
+            await client.get_run_error("run")
+        assert stream.closed
+    finally:
+        await owner.stop()
+
+
 @pytest.mark.parametrize("change", ["conflict", "gap", "status"])
 async def test_incomplete_or_conflicting_evidence_refuses(change):
     frames = [("error", {"name": "ResidentInterrupted", "reason": "lifecycle"})]

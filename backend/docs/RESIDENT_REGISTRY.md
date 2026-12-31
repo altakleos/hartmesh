@@ -246,6 +246,17 @@ full view. The sandbox limit counts distinct run IDs in `ResidentEntry.users`
 plus outstanding Work reservations. Reserve before requesting an installation
 slot. The worker exchanges its exact Work reservation for a run claim without
 yielding. The same claim protects a job's items and follow-up.
+
+An ordinary conversation reply starts without a use or installation slot.
+It captures its public skills and creates its authorized output folder on
+the host before the first inventory. Reading those skills uses the capture
+even after a tool has copied them into the workspace. Network choices need
+their original sandbox at admission. Other replies wait for capacity when
+a tool first needs the sandbox, including image inspection, large result
+storage and file verification. Concurrent tools and helpers share that
+attempt on the registry loop. A failed attempt releases its own claim.
+The installation and per-synth waits share the same deadline.
+
 Binding, cancellation and expiry use exact reservation
 identity; expired unowned admission cannot publish a late slot. Bound attempts and
 live launch promises do not expire before handoff or confirmed settlement.

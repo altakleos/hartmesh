@@ -23,9 +23,8 @@ from deerflow.runtime.user_context import reset_current_user, set_current_user
 
 
 @pytest.mark.asyncio
-async def test_resident_limit_refuses_before_checkpoint_or_durable_run(instances, registry, monkeypatch):
+async def test_plain_reply_reaches_checkpoint_with_all_sandbox_uses_taken(instances, registry, monkeypatch):
     from app.gateway import services
-    from deerflow.agent_instances.contract import ResidentRunLimit
 
     agents, authority, threads, _sf = await conversations(instances)
     agent = await create(agents, custody="company", shared_with=BOB)
@@ -46,15 +45,18 @@ async def test_resident_limit_refuses_before_checkpoint_or_durable_run(instances
         record.task = asyncio.create_task(asyncio.Event().wait())
         workers.append(record.task)
         residents.claim_use(agent, record.run_id)
-    seed = AsyncMock(side_effect=AssertionError("Capacity must precede checkpoint writes"))
+    users = set(residents.entry(agent).users)
+    seed = AsyncMock(side_effect=RuntimeError("Reached checkpoint"))
     monkeypatch.setattr(services, "ensure_checkpoint_history_seeded", seed)
     config = AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     set_app_config(config)
     token = set_current_user(request.state.user)
     try:
-        with pytest.raises(ResidentRunLimit):
+        with pytest.raises(RuntimeError, match="Reached checkpoint"):
             await services.start_run(RunCreateRequest(input={"messages": [{"role": "user", "content": "hello"}]}), chat["thread_id"], request)
-        seed.assert_not_awaited()
+        seed.assert_awaited_once()
+        assert residents.entry(agent).users == users
+        assert not residents.slots
         assert await run_store.list_by_thread(chat["thread_id"]) == []
     finally:
         for task in workers:
