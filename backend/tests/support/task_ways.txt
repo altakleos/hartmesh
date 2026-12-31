@@ -411,7 +411,7 @@ app/gateway/routers/scheduled_tasks.py: _with_words_beside
 app/gateway/routers/shared.py: private_snapshot_origins
 app/gateway/routers/shared_conversations.py: share
 app/gateway/routers/synth_tasks.py: withdraw_synth_task
-app/gateway/routers/thread_runs.py: _find_base_checkpoint_before_human _prepare_regenerate_payload _resend_source
+app/gateway/routers/thread_runs.py: _find_base_checkpoint_before_human _network_card_history _prepare_regenerate_payload _resend_source
 app/gateway/routers/threads.py: _create_thread_locked _delete_thread_data_impl
 app/gateway/run_inputs.py: thread_awaiting_reply
 app/gateway/scheduled_task_access.py: _SchedulerCapability._with_done_when

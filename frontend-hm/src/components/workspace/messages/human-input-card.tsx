@@ -247,17 +247,21 @@ export function HumanInputCard({
   const outcome =
     synth && conversation.networkOutcomes?.get(request.request_id);
   const networkRefused =
-    !!network &&
+    !!synth &&
     conversation.refusedNetworkRequests?.has(request.request_id) === true;
+  const networkChoice =
+    synth && answeredResponse?.response_kind === "option"
+      ? answeredResponse.option_id
+      : null;
   const networkAnswer =
-    network &&
-    answeredResponse?.response_kind === "option" &&
-    answeredResponse.option_id === "allow_temporary"
-      ? t.sandboxNetwork.choseAllow(network.host, network.minutes)
-      : network &&
-          answeredResponse?.response_kind === "option" &&
-          answeredResponse.option_id === "deny"
-        ? t.sandboxNetwork.choseDeny(network.host)
+    networkChoice === "allow_temporary"
+      ? network
+        ? t.sandboxNetwork.choseAllow(network.host, network.minutes)
+        : t.sandboxNetwork.selectedAllow
+      : networkChoice === "deny"
+        ? network
+          ? t.sandboxNetwork.choseDeny(network.host)
+          : t.sandboxNetwork.selectedDeny
         : null;
   const answerText = networkRefused
     ? null
@@ -500,7 +504,7 @@ export function HumanInputCard({
             ) : null}
           </div>
 
-          {(!networkAnswer || networkRefused || outcome) &&
+          {(!network || !networkAnswer || networkRefused || outcome) &&
             (!outcome || network) && (
               <div className="text-foreground text-sm leading-6">
                 {network ? (
@@ -532,8 +536,15 @@ export function HumanInputCard({
                 : t.sandboxNetwork.unapplied(synth.name)}
             </p>
           )}
-          {!outcome && networkRefused && network && (
-            <p role="alert">{t.sandboxNetwork.managersOnly(network.name)}</p>
+          {synth &&
+            !network &&
+            !outcome &&
+            !answeredResponse &&
+            options.some((option) => option.id === "deny") && (
+              <p className="text-sm leading-6">{t.sandboxNetwork.denyEffect}</p>
+            )}
+          {!outcome && networkRefused && synth && (
+            <p role="alert">{t.sandboxNetwork.managersOnly(synth.name)}</p>
           )}
           {isForm ? (
             <form className="space-y-4" onSubmit={handleFormSubmit}>
@@ -649,7 +660,7 @@ export function HumanInputCard({
                   }
                 >
                   <span className="min-w-0 wrap-break-word whitespace-pre-wrap">
-                    {network && option.id === "deny"
+                    {synth && option.id === "deny"
                       ? t.sandboxNetwork.denyRequest
                       : network && option.id === "allow_temporary"
                         ? t.sandboxNetwork.allow(network.minutes)

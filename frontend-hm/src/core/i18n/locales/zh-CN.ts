@@ -325,6 +325,9 @@ export function createZhCN(product: string): Translations {
       neverAllowed: "公司内部网络中的地址始终不能被允许。",
       allow: (minutes) => `允许 ${minutes} 分钟`,
       denyRequest: "拒绝此请求",
+      denyEffect: "拒绝此请求不会影响其他权限。",
+      selectedAllow: "当时为此请求选择了“允许”。",
+      selectedDeny: "当时选择了“拒绝此请求”。其他权限不受影响。",
       choseAllow: (host, minutes) =>
         `当时为 ${host} 选择了“允许 ${minutes} 分钟”。`,
       choseDeny: (host) =>

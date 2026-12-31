@@ -303,6 +303,9 @@ export interface Translations {
     neverAllowed: string;
     allow: (minutes: number) => string;
     denyRequest: string;
+    denyEffect: string;
+    selectedAllow: string;
+    selectedDeny: string;
     choseAllow: (host: string, minutes: number) => string;
     choseDeny: (host: string) => string;
     expired: string;

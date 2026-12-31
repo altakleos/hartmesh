@@ -2311,10 +2311,10 @@ async def _network_card_history(request, thread_id, data, records):
     from deerflow.sandbox.overwrite import unwrap_sandbox
 
     row, card = candidate
+    execution = await inspection_for_read(request, thread_id)
+    if execution is None:
+        return
     try:
-        execution = await inspection_for_read(request, thread_id)
-        if execution is None:
-            return
         accessor, head = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
         snapshot = await accessor.aget(head)
         messages = checkpoint_messages(snapshot)
@@ -2416,6 +2416,9 @@ async def list_thread_messages_page(
         user_id=user_id,
     )
     data = hide_context(request, thread_id, await _enrich_thread_message_page(thread_id, rows, request=request, user_id=user_id))
+    # Access can be revoked during checkpoint or relay inspection.
+    if getattr(request.state, "agent_conversation_thread_id", None) == thread_id and not await require_conversation(request, thread_id):
+        raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
     return ThreadMessagesPageResponse(
         data=data,
         has_more=has_more,

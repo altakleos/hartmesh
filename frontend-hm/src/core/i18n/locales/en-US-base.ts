@@ -329,6 +329,10 @@ export function createEnUS(product: string): Translations {
         "Addresses inside the company network can never be allowed.",
       allow: (minutes) => `Allow for ${minutes} minutes`,
       denyRequest: "Deny this request",
+      denyEffect: "Denying this request leaves other permissions in place.",
+      selectedAllow: "“Allow” was selected for this request.",
+      selectedDeny:
+        "“Deny this request” was selected. Other permissions are unchanged.",
       choseAllow: (host, minutes) =>
         `“Allow for ${minutes} minutes” was selected for ${host}.`,
       choseDeny: (host) =>

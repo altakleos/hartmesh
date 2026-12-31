@@ -181,13 +181,58 @@ test("an older card without host details also closes on proved expiry", () => {
   );
   expect(screen.queryByRole("button")).toBeNull();
 });
-test("a request without typed details keeps its server wording in an agent conversation", () => {
-  show({ body: { ...request, details: undefined } });
-  expect(screen.getByText("Server question")).toBeDefined();
-  expect(
-    screen.getByRole("button", { name: "Server temporary" }),
-  ).toBeDefined();
-});
+test.each(["en-US", "zh-CN"] as const)(
+  "a synth card without host details keeps its question and scopes denial in %s",
+  (locale) => {
+    const body = { ...request, details: undefined };
+    const deny = locale === "en-US" ? "Deny this request" : "拒绝此请求";
+    const permissions = locale === "en-US" ? /other permissions/i : /其他权限/;
+    const submit = show({ body, locale });
+    expect(screen.getByText("Server question")).toBeDefined();
+    expect(screen.getByText(permissions)).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Server temporary" }),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: deny }));
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        option_id: "deny",
+        value: "Deny network access",
+      }),
+    );
+    cleanup();
+    for (const option of body.options!) {
+      show({
+        body,
+        locale,
+        answered: {
+          version: 1,
+          kind: "human_input_response",
+          source: "sandbox_network",
+          request_id: body.request_id,
+          response_kind: "option",
+          option_id: option.id,
+          value: option.value,
+        },
+      });
+      expect(screen.getByText("Server question")).toBeDefined();
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.getByRole("region").textContent).not.toContain(
+        option.value,
+      );
+      if (option.id === "deny")
+        expect(screen.getByText(permissions).textContent).toContain(deny);
+      else
+        expect(screen.getByRole("region").textContent).toContain(
+          locale === "en-US" ? "Allow" : "允许",
+        );
+      cleanup();
+    }
+    show({ body, locale, agent: null });
+    expect(screen.getByRole("button", { name: "Server deny" })).toBeDefined();
+    expect(screen.queryByText(permissions)).toBeNull();
+  },
+);
 test.each(["allow_temporary", "deny"])(
   "answered agent network card describes %s without printing its wire value",
   (value) => {
