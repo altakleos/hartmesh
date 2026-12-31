@@ -473,9 +473,16 @@ class SqlMemoryStorage(ItemStorage):
     def __init__(self, service, scope):
         self.service, self.scope = service, scope
         self._config = None
+        self.synth_learning_prompt = None
 
     def configure(self, config):
         self._config = config
+        # Only an admitted run can learn into the synth's own rows.
+        if self.scope is not None and not self.scope.with_person and self.scope.execution is not None:
+            from deerflow.config.app_config import peek_loaded_app_config
+            from deerflow.config.prompt_pack import select_synth_prompt
+
+            self.synth_learning_prompt = select_synth_prompt(peek_loaded_app_config(use_runtime_override=False), legacy=config.prompts_dir is not None)
 
     def _scope_args(self, agent_name, user_id):
         # These compatibility parameters cannot select another storage domain.

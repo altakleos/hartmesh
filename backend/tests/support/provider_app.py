@@ -232,7 +232,7 @@ def read_answers(service, pack, monkeypatch, capsys):
     """What an administrator, a member and the operator are told, in that order.
 
     The folder and the digest of the pack are replaced: they name the files and
-    say nothing about the answer. The models and searches a release knows are
+    say nothing about the answer. The models, searches and prompts a release knows are
     left out, so that a new one does not ask for a new recording.
     """
     with _log_lines() as lines:
@@ -242,7 +242,7 @@ def read_answers(service, pack, monkeypatch, capsys):
         # The one word that the recording does not have: this pack sorts no tools, so there is nothing to choose.
         for person in ("administrator", "member"):
             assert {row.pop("choices") for row in answers[person]["list"]["services"]} == {None}
-    known = {line for name in ("model_providers", "searches") for line in answers["operator"]["cn pack"]["pack"].pop(name)}
+    known = {line for name in ("model_providers", "searches", "prompts") for line in answers["operator"]["cn pack"]["pack"].pop(name)}
     answers["operator"]["pack report"] = [line for line in answers["operator"]["pack report"] if line not in known]
     text = json.dumps(answers).replace(str(pack), "<pack>").replace(service.catalog.report.digest, "<digest>")
     return json.loads(text)

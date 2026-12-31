@@ -368,7 +368,9 @@ without an owner). `InstanceMemory.manager` binds a run's manager as a synth's
 (`with_storage(storage, synth=True, brief=...)`): the run is given no summary of anyone
 (`get_context`), the step that writes the memory labels each turn with its sender,
 writes no summary and is told the brief of the revision the run was admitted with;
-the owner's routes bind no brief. A fact's source reaches the owner only as
+the owner's routes bind no brief. Only a run bound to the synth's own rows can
+select work learning through `SqlMemoryStorage.synth_learning_prompt`.
+The separate binding with a person never opts in. A fact's source reaches the owner only as
 `conversation`, `assignment` or `manual`, never a thread id. The host alone sets where a
 fact comes from, its old texts and since when it is held (`persistence/memory_item_fields.py`);
 `apply_changes` drops them from what it is given; the learning step passes them apart
