@@ -1174,7 +1174,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             raise RuntimeError("Sandbox provider is shut down")
         self._require_runtime_admission()
 
-    async def admit_external_async(self, key: str, reserve: Callable[[], None], *, wait: bool, is_reserved: Callable[[], bool] | None = None) -> None:
+    async def admit_external_async(self, key: str, reserve: Callable[[], None], *, wait: bool, is_reserved: Callable[[], bool] | None = None, deadline: float | None = None) -> None:
         """Share the native/chat budget with a host-owned reservation.
 
         The predicate and reservation run under the provider metadata lock;
@@ -1185,7 +1185,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """
         self._require_runtime_admission()
         started = time.monotonic()
-        deadline = started + (self.sandbox_capacity_wait_timeout() if wait else 0.0)
+        if deadline is None or not wait:
+            deadline = started + (self.sandbox_capacity_wait_timeout() if wait else 0.0)
         waiting = False
 
         def try_reserve_locked() -> bool:

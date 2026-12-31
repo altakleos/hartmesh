@@ -257,7 +257,7 @@ async def execution_for_run(request, thread_id, *, require_ready=False, work=Non
 
 
 @asynccontextmanager
-async def resident_run_admission(execution, run_manager, *, idempotency_key):
+async def resident_run_admission(execution, run_manager, *, idempotency_key, run_id):
     """Serialize one Home's check through durable admission/task attachment."""
     residents = execution.authority.instances.residents if execution is not None else None
     if residents is None:
@@ -277,13 +277,16 @@ async def resident_run_admission(execution, run_manager, *, idempotency_key):
                     raise ExecutionUnavailable(state.reason)
                 await residents.admit(execution.instance, work=False)
                 await require_free_room(execution.authority.instances.files, execution.instance, execution.requester.subject_id)
-                await residents.take_slot(execution.instance, wait=True)
+                residents.claim_use(execution.instance, run_id)
             elif residents.reservation_for(execution.instance, execution.work.attempt_id) is None:
                 raise ResidentStartingElsewhere(execution.instance.name)
         try:
+            if record is None and execution.work is None:
+                await residents.take_slot(execution.instance, wait=True)
             yield record
         finally:
-            residents._drop_slot(execution.instance.home_id)
+            if record is None and execution.work is None and run_id not in residents.in_flight(execution.instance.id):
+                residents.release_use(execution.instance.home_id, run_id)
 
 
 async def evidence_user_id(request, thread_id, fallback):

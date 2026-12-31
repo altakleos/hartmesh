@@ -59,6 +59,95 @@ async def prepare(parts):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("failure", ["layout", "copy", "uncertain"])
+async def test_on_demand_setup_failure_keeps_peer_and_retries_only_if_safe(tmp_path, monkeypatch, failure):
+    import httpx
+
+    from deerflow.agent_instances import resident_preparation
+    from deerflow.agent_instances.contract import ResidentRestarting
+    from deerflow.config.app_config import AppConfig
+
+    prepare_client = runtime._prepare_client
+    execution, environment, registry, mounts, attached, *_ = setup(tmp_path, monkeypatch)
+    agent = execution.instance
+    registry.claim_use(agent, "peer")
+    registry.claimed(agent, attached.id)
+    mounts.resume.return_value = attached
+    monkeypatch.setattr(runtime, "_prepare_client", prepare_client)
+    monkeypatch.setattr("deerflow.agent_instances.docker_transport.DockerControlTransport", lambda _id: httpx.MockTransport(lambda _request: httpx.Response(200)))
+    sdk = SimpleNamespace(
+        id=attached.id,
+        execute_command=Mock(return_value="missing" if failure == "layout" else "HARTMESH_HOME_READY"),
+        update_file=Mock(),
+        download_file=Mock(return_value=b"changed"),
+        close=Mock(),
+        requires_container_recycle=False,
+        execution_outcome_uncertain=failure == "uncertain",
+    )
+    monkeypatch.setattr("deerflow.community.aio_sandbox.aio_sandbox.AioSandbox", lambda *args, **kwargs: sdk)
+    config = AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"})
+    capture = SimpleNamespace(revision="example", files=[("guide.txt", b"sample")])
+
+    async def acquire():
+        return await resident_preparation.acquire_resident(execution, environment, registry, baseline_provider=registry.provider, app_config=config, run_id="request", capture=capture)
+
+    with pytest.raises(ResidentStartFailed):
+        await acquire()
+    sdk.close.assert_called_once()
+    entry = registry.entry(agent)
+    assert entry.users == {"peer"}
+    assert environment.attachment_id is None and not environment.recycle_required
+    mounts.contain_host.assert_not_awaited()
+    if failure == "uncertain":
+        with pytest.raises(ResidentRestarting):
+            await acquire()
+        await registry.run_ended(agent.id, agent.home_id, "peer", attached.id, False)
+        mounts.contain_host.assert_awaited_once_with(attached.id, "start-failed")
+        return
+    assert entry.recycle_reason is None
+    sdk.execute_command.return_value = "HARTMESH_HOME_READY"
+    sdk.download_file.return_value = b"sample"
+    client = await acquire()
+    assert environment.attachment_id == attached.id and client.skill_revision == "example"
+    assert entry.users == {"peer", "request"}
+    await registry.run_ended(agent.id, agent.home_id, "peer", attached.id, False)
+    await registry.run_ended(agent.id, agent.home_id, "request", attached.id, False)
+    mounts.contain_host.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_use_wait_spends_the_same_deadline_as_external_capacity(tmp_path, monkeypatch):
+    from deerflow.agent_instances import resident_preparation
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, _, registry, _, _, _, client = parts
+    registry.max_runs_per_synth_sandbox = 1
+    registry.provider._config["capacity_wait_timeout"] = 5
+    registry.claim_use(execution.instance, "holder")
+    entry = registry.entry(execution.instance)
+    clock = [100.0]
+    monkeypatch.setattr(resident_preparation, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr("deerflow.agent_instances.residents.time", resident_preparation.time)
+    options = []
+    original = registry.provider.admit_external_async
+
+    async def record(*args, **kwargs):
+        options.append(kwargs["deadline"])
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(registry.provider, "admit_external_async", record)
+    task = asyncio.create_task(prepare(parts))
+    async with asyncio.timeout(3):
+        while not entry.waiters:
+            assert not task.done()
+            await asyncio.sleep(0.005)
+        clock[0] += 4
+        registry.release_use(entry.home_id, "holder")
+        assert await task is client
+    assert options == [105.0]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("managed", [False, True])
 @pytest.mark.parametrize("resume", [False, True])
 async def test_fresh_attach_marks_workspace_starting_before_the_container_is_created(tmp_path, monkeypatch, managed, resume):
@@ -211,11 +300,13 @@ async def test_stop_ends_the_wait_for_a_place_and_leaves_the_home_free(tmp_path,
     while not getattr(provider, "_capacity_async_waiters", None):
         assert asyncio.get_running_loop().time() < deadline and not task.done()
         await asyncio.sleep(0.005)
+    assert not registry.entry(execution.instance).lock.locked()
+    assert registry.entry(execution.instance).users == {"run"}
     task.cancel()
     done, _pending = await asyncio.wait({task}, timeout=15)
     assert done and task.cancelled(), "Stop did not end the wait"
     entry = registry.entry(execution.instance)
-    assert entry.preparation is None and not entry.lock.locked() and not registry.slots
+    assert entry.preparation is None and not entry.lock.locked() and not registry.slots and not entry.users
     assert provider._capacity_async_waiters == []
     mounts.attach.assert_not_awaited()
 
@@ -278,7 +369,7 @@ async def test_undersized_resident_does_not_close_over_a_peer(tmp_path, monkeypa
     parts = setup(tmp_path, monkeypatch)
     execution, _environment, registry, mounts, attached, *_ = parts
     monkeypatch.setattr(resident_preparation, "RESUME_RETRY_SECONDS", 0)
-    monkeypatch.setattr(registry, "in_flight", lambda _id: ("peer", "run"))
+    registry.claim_use(execution.instance, "peer")
     registry.claimed(execution.instance, attached.id)
     pending = AttachmentPending("refused")
     pending.__cause__ = ResidentSettingsChanged(("shell capacity",))
@@ -290,6 +381,63 @@ async def test_undersized_resident_does_not_close_over_a_peer(tmp_path, monkeypa
     mounts.contain_host.assert_not_awaited()
     mounts.attach.assert_not_awaited()
     assert registry.entry(execution.instance).attachment_id == attached.id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("outcome", ["stop", "timeout", "full", "success", "revoked", "restarting"])
+async def test_wait_for_use_without_home_lock_or_extra_place(tmp_path, monkeypatch, outcome):
+    from deerflow.agent_instances.contract import ResidentRestarting, ResidentRunLimit
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, _, registry, mounts, attached, _, client = parts
+    registry.provider._config["capacity_wait_timeout"] = 0 if outcome == "timeout" else 30
+    agent = execution.instance
+    entry = registry.entry(agent)
+    registry.claimed(agent, attached.id)
+    mounts.resume.return_value = attached
+    for run in ("one", "two"):
+        registry.claim_use(agent, run)
+    task = asyncio.create_task(prepare(parts))
+    if outcome == "timeout":
+        with pytest.raises(ResidentRunLimit):
+            await task
+        assert entry.users == {"one", "two"}
+        await registry.run_ended(agent.id, agent.home_id, "one", attached.id, False)
+        assert await prepare(parts) is client
+        return
+    async with asyncio.timeout(3):
+        while not entry.waiters:
+            assert not task.done()
+            await asyncio.sleep(0.005)
+        assert not entry.lock.locked() and entry.users == {"one", "two"}
+        assert registry.external_slots() == 1
+        if outcome == "stop":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert entry.users == {"one", "two"}
+        elif outcome == "restarting":
+            await registry.request_recycle(agent.id, agent.home_id, attached.id, "start-failed")
+            with pytest.raises(ResidentRestarting):
+                await task
+            assert entry.users == {"one", "two"}
+        else:
+            if outcome == "full":
+                execution.authority.instances.files.quota.return_value["available_bytes"] = 1
+            if outcome == "revoked":
+                execution.authority.validate.side_effect = AgentDenied("revoked")
+            await registry.run_ended(agent.id, agent.home_id, "one", attached.id, False)
+            if outcome in {"full", "revoked"}:
+                with pytest.raises(ResidentFilesFull if outcome == "full" else AgentDenied):
+                    await task
+                assert entry.users == {"two"}
+                mounts.resume.assert_not_called()
+            else:
+                assert await task is client
+                assert entry.users == {"two", "run"}
+        assert not entry.waiters
+        mounts.attach.assert_not_called()
+        mounts.contain_host.assert_not_called()
 
 
 @pytest.mark.anyio

@@ -116,14 +116,16 @@ async def test_synth_run_limit_includes_promises_and_rechecks_the_worker(registr
     residents, provider, records, _ = registry(max_runs_per_synth_sandbox=limit)
     agent = instance()
     for index in range(limit - 1):
-        await residents.admit(agent, work=False)
+        residents.claim_use(agent, str(index))
         running(records, str(index), agent)
     reserved = await residents.admit(agent, work=True)
     with pytest.raises(ResidentRunLimit):
         residents.require_room(agent, work=False)
     residents.bind(reserved, "attempt")
     running(records, "work", agent, attempt="attempt")
-    await residents.admit(agent, work=False, run_id="work")
+    residents.claim_use(agent, "work", attempt_id="attempt")
+    assert not residents.reservations
+    residents.claim_use(agent, "work")
     running(records, "excess", agent)
     with pytest.raises(ResidentRunLimit):
         await residents.admit(agent, work=False, run_id="excess")
@@ -132,16 +134,43 @@ async def test_synth_run_limit_includes_promises_and_rechecks_the_worker(registr
 
 
 @pytest.mark.anyio
-async def test_two_conversation_limit_preserves_admission_order(registry):
+async def test_claims_follow_demand_and_preserve_all_live_replies(registry):
     residents, _provider, records, _clock = registry()
     agent = instance()
     for run_id in ("first", "second", "third"):
         running(records, run_id, agent)
-    await residents.admit(agent, work=False, run_id="second")
+    residents.claim_use(agent, "third")
+    residents.claim_use(agent, "second")
     with pytest.raises(ResidentRunLimit):
-        await residents.admit(agent, work=False, run_id="third")
+        residents.claim_use(agent, "first")
     with pytest.raises(ResidentRunLimit):
         await residents.admit(agent, work=False)
+    residents.require_eligible(agent)
+    assert residents.in_flight(agent.id) == ("first", "second", "third")
+    residents.claimed(agent, "sandbox")
+    await residents.run_ended(agent.id, agent.home_id, "third", "sandbox", False)
+    await residents.run_ended(agent.id, agent.home_id, "third", "sandbox", False)
+    assert not await residents._evict_idle()
+    await residents.run_ended(agent.id, agent.home_id, "second", "sandbox", False)
+    assert await residents._evict_idle()
+    assert residents.in_flight(agent.id) == ("first",)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("reasons", [("outcome-uncertain", "start-failed"), ("start-failed", "outcome-uncertain")])
+async def test_immediate_recycle_wins_until_last_use_ends(registry, reasons):
+    residents, _, records, _ = registry()
+    agent = instance()
+    for run in ("plain", "using"):
+        running(records, run, agent)
+    residents.claim_use(agent, "using")
+    residents.claimed(agent, "sandbox")
+    for reason in reasons:
+        assert not await residents.request_recycle(agent.id, agent.home_id, "sandbox", reason)
+    with pytest.raises(ResidentRestarting):
+        residents.require_eligible(agent)
+    await residents.run_ended(agent.id, agent.home_id, "using", "sandbox", False)
+    residents.attachments.contain_host.assert_awaited_once_with("sandbox", "start-failed")
 
 
 @pytest.mark.anyio
@@ -156,10 +185,10 @@ async def test_expiry_and_cancel_preserve_another_reservation_or_live_run(regist
     assert first.id not in residents.reservations and second.id in residents.reservations
     assert residents.slots == {agent.home_id}
     running(records, "run", agent)
+    residents.claim_use(agent, "run")
     residents.cancel(second)
     assert residents.slots == {agent.home_id}
-    records.clear()
-    residents._drop_slot(agent.home_id)
+    await residents.run_ended(agent.id, agent.home_id, "run", None, False)
     assert not residents.slots
 
 
@@ -228,6 +257,7 @@ async def test_recycle_rechecks_live_run_after_waiting_for_home_lock(registry):
     try:
         await asyncio.sleep(0)
         running(records, "new-run", agent)
+        residents.claim_use(agent, "new-run")
     finally:
         entry.lock.release()
     assert not await task
@@ -373,6 +403,7 @@ async def test_run_end_wakes_chat_waiting_for_now_idle_resident(tmp_path, monkey
     residents.claimed(agent, "attachment")
     running(records, "run", agent)
     waiting = asyncio.Event()
+    residents.claim_use(agent, "run")
     monkeypatch.setattr(provider, "_open_capacity_wait_span", lambda *_args: waiting.set() or True)
 
     async def contain(attachment_id, reason):
@@ -438,6 +469,7 @@ async def test_uncertain_recycle_grace_refuses_new_runs_after_five_minutes(regis
     agent = instance()
     residents.claimed(agent, "attachment")
     running(records, "other", agent)
+    residents.claim_use(agent, "other")
     assert not await residents.request_recycle(agent.id, agent.home_id, "attachment", "outcome-uncertain")
     clock[0] += 299
     await residents.admit(agent, work=False)

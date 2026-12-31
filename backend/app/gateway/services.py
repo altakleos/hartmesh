@@ -4117,7 +4117,7 @@ async def _start_run(
         try:
             from app.gateway.agent_conversations import resident_run_admission
 
-            async with goal_thread_lock(thread_id), resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key) as admitted_record, run_mgr.starting(admission_run_id):
+            async with goal_thread_lock(thread_id), resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, run_id=admission_run_id) as admitted_record, run_mgr.starting(admission_run_id):
                 if require_existing_thread and not await thread_access_allowed():
                     raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
                 if instance_execution is not None:
@@ -4322,6 +4322,9 @@ async def _start_run(
                     # Keep the admission-to-task-attachment window await-free so
                     # cancellation cannot strand a pending row.
                     record.task = asyncio.create_task(worker)
+                    if instance_execution is not None and (residents := instance_execution.authority.instances.residents) is not None:
+                        # Cancellation can win before the first worker instruction.
+                        record.task.add_done_callback(lambda _: residents.release_use(instance_execution.instance.home_id, record.run_id))
                     if producer_lease_started:
                         transfer_producer_lease = _declared_bridge_method(
                             bridge,

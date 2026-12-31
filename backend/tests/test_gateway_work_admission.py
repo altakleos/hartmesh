@@ -129,6 +129,51 @@ async def test_cancellation_after_attempt_write_drains_launch_and_observation(ex
 
 
 @pytest.mark.asyncio
+async def test_lost_commit_acknowledgement_reuses_the_only_sandbox_use(execution, registry, monkeypatch):
+    from app.gateway.work_execution import activate_work_run
+    from deerflow.agent_instances.contract import ResidentRunLimit
+
+    service, admitted, row, _sf = execution
+    residents, provider, _, clock = registry(max_runs_per_synth_sandbox=1)
+    service.agents.residents = residents
+    body = activation(admitted, row)
+    reserve = service.reserve
+    lost = True
+    launches = []
+
+    async def lose_response(**options):
+        nonlocal lost
+        result = await reserve(**options)
+        if lost:
+            lost = False
+            raise OSError("lost acknowledgement")
+        return result
+
+    async def launch(_body, _thread, _request, **options):
+        scope = options["work_attempt"]
+        launches.append(scope.attempt_id)
+        assert residents.reservation_for(admitted.instance, scope.attempt_id) is promise
+        record = run_record(admitted, scope, status="running")
+        residents.claim_use(admitted.instance, record.run_id, attempt_id=scope.attempt_id)
+        return record
+
+    monkeypatch.setattr(service, "reserve", lose_response)
+    monkeypatch.setattr("app.gateway.services.start_run", launch)
+    with pytest.raises(OSError, match="lost acknowledgement"):
+        await activate_work_run(request_for(service), service, admitted, row["id"], body)
+    (promise,) = residents.reservations.values()
+    clock[0] = promise.expires_at + 1
+    with pytest.raises(ResidentRunLimit):
+        residents.claim_use(admitted.instance, "other")
+    assert residents.external_slots() == 1
+    scope = await activate_work_run(request_for(service), service, admitted, row["id"], body)
+    assert scope.attempt_id == promise.attempt_id and launches == [scope.attempt_id]
+    assert provider.calls == residents.external_slots() == 1 and not residents.reservations
+    with pytest.raises(ResidentRunLimit):
+        residents.claim_use(admitted.instance, "other")
+
+
+@pytest.mark.asyncio
 async def test_two_runless_retries_share_one_retained_capacity_promise(execution, registry, monkeypatch):
     from app.gateway.work_execution import activate_work_run
 

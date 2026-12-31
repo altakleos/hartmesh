@@ -146,12 +146,18 @@ async def complete_environment(execution, environment, run_manager, record):
         sandbox = getattr(provider, "sandbox", None)
         attachment_id = getattr(environment, "attachment_id", None) or getattr(sandbox, "id", None)
         attempt_status = None
+
+        def confirmed():
+            if sandbox is None:
+                return attachment_id is None
+            return not (getattr(sandbox, "requires_container_recycle", True) or getattr(sandbox, "execution_outcome_uncertain", True))
+
         try:
             if provider is not None:
                 try:
-                    cleanup_settled = cleanup_settled and not (getattr(sandbox, "requires_container_recycle", True) or getattr(sandbox, "execution_outcome_uncertain", True))
+                    cleanup_settled = cleanup_settled and confirmed()
                     await await_drained(run_file_io(provider.close))
-                    cleanup_settled = cleanup_settled and not (getattr(sandbox, "requires_container_recycle", True) or getattr(sandbox, "execution_outcome_uncertain", True))
+                    cleanup_settled = cleanup_settled and confirmed()
                 except (Exception, asyncio.CancelledError):
                     cleanup_settled = False
                     logger.warning("SDK cleanup remains unconfirmed for run %s", record.run_id, exc_info=True)
@@ -345,7 +351,8 @@ class InstanceSandboxProvider(SandboxProvider):
 
     def close(self):
         try:
-            self.sandbox.close()
+            if self.sandbox is not None:
+                self.sandbox.close()
         finally:
             # A run's provider is never reused. Its lease manager would otherwise
             # keep it, and a serializer thread, for the life of the process.
@@ -517,6 +524,10 @@ async def _prepare_environment_legacy(execution, *, baseline_provider=None, app_
     return await _prepare_client(execution, baseline_provider, attached, capture, app_config)
 
 
+class RunSetupFailed(AgentDenied):
+    """This run's layout or copy failed verification with a clean client."""
+
+
 async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True):
     from deerflow.agent_instances.docker_transport import DockerControlTransport
     from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
@@ -559,7 +570,7 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
             )
         )
         if "HARTMESH_HOME_READY" not in layout.splitlines():
-            raise AgentDenied("The admitted Home layout is unconfirmed")
+            raise RunSetupFailed("The admitted Home layout is unconfirmed")
         # Per-run references name a content-addressed home cache. This changes
         # no process-global alias or physical attachment; ordinary home edits
         # remain data and cannot change the host definition/tool authority.
@@ -569,14 +580,16 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
             await await_drained(run_file_io(sandbox.execute_command, "mkdir -p " + shlex.quote(str(PurePosixPath(destination).parent))))
             await await_drained(run_file_io(sandbox.update_file, destination, content))
             if await await_drained(run_file_io(sandbox.download_file, destination)) != content:
-                raise AgentDenied("The admitted public package copy is unconfirmed")
+                raise RunSetupFailed("The admitted public package copy is unconfirmed")
         scoped_skills = app_config.skills.model_copy(update={"container_path": package_root})
         scoped_config = app_config.model_copy(update={"skills": scoped_skills})
         if validate:
             await execution.authority.validate(execution)
         return InstanceSandboxProvider(execution, sandbox, app_config=scoped_config, skill_revision=capture.revision, baseline=baseline_provider)
-    except BaseException:
+    except BaseException as exc:
         await await_drained(run_file_io(sandbox.close))
+        if isinstance(exc, RunSetupFailed) and (sandbox.requires_container_recycle or sandbox.execution_outcome_uncertain):
+            raise StorageAdapterUnsupported("Setup command cleanup is unconfirmed") from exc
         raise
 
 
