@@ -19,7 +19,8 @@ from datetime import UTC, datetime
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, jobs, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import jobs, timed_tasks
 from deerflow.agent_instances.contract import PRIVATE, SHARED, AgentConflict, AgentDenied, IsOwner, PersonUnavailable, SynthOwnerLimit, SynthPrivate
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config import agents_api_config

@@ -100,6 +100,7 @@ from app.gateway.services import (
 )
 from app.gateway.sse_headers import sse_response_headers
 from app.gateway.utils import sanitize_log_param
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances import areas
 from deerflow.agent_instances.contract import AgentDenied, ResidentFilesBusy
 from deerflow.agent_instances.conversations import AgentExecution
@@ -859,7 +860,7 @@ def _event_message_id(row: dict[str, Any]) -> str | None:
 
 
 def _source_in_scope(record: RunRecord, thread_id: str, user_id: str | None) -> bool:
-    return record.thread_id == thread_id and (user_id is None or record.user_id == user_id)
+    return conversations_access.run_in(record, thread_id, user_id)
 
 
 async def _legacy_replay_source(run_mgr: RunManager, thread_id: str, user_id: str | None, hidden_ids: set[str], target_message: Any) -> str | None:
@@ -1822,8 +1823,7 @@ async def _require_run_visible_to_scope(run_id: str, thread_id: str, request: Re
     record = await get_run_manager(request).get(run_id)
     if record is None:
         return
-    record_owner = getattr(record, "user_id", None) or "default"
-    if record.thread_id != thread_id or record_owner != scope:
+    if not conversations_access.unclaimed_run(record, thread_id, scope):
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
 
@@ -1935,7 +1935,7 @@ async def _scoped_run_record(request: Request, run_mgr: RunManager, thread_id: s
     scope = await _run_scope_user_id(request, thread_id)
     record = await run_mgr.get(run_id, user_id=scope)
     # RunManager filters store reads only. A local cache hit needs the same owner check.
-    if record is None or record.thread_id != thread_id or (scope is not None and record.user_id != scope):
+    if record is None or not conversations_access.run_in(record, thread_id, scope):
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     if record.operation_kind != ThreadOperationKind.run:
         raise HTTPException(status_code=409, detail=f"Operation {run_id} is not a run")

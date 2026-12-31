@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from deerflow_extension_api.plugins import BackendAction, PluginContribution
 from deerflow_extension_api.storage import StorageUnsupported
 
+from deerflow.access import files as files_access
 from deerflow.extensions.loader import ExtensionSpec
 from deerflow.features.resources import FeatureResources
 from deerflow.spaces.facade import _current_actor
@@ -83,7 +84,7 @@ class FeatureService:
         files = self.resources().files
         owner = _owner.get()
         paths = get_paths()
-        if actor.kind != "human" or owner is None or owner[0] is not files or not isinstance(paths, FeaturePaths) or paths._feature_user != actor.subject_id or self.namespace not in paths._feature_volumes:
+        if actor.kind != "human" or owner is None or owner[0] is not files or not isinstance(paths, FeaturePaths) or not files_access.bound_owner(actor.subject_id, paths._feature_user) or self.namespace not in paths._feature_volumes:
             raise SpaceDenied("Feature workflows require their current admitted host resource view")
         return self.behavior, actor
 

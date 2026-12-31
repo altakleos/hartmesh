@@ -11,7 +11,8 @@ from uuid import uuid4
 from deerflow_extension_api.agent_runs import ExecutionFence
 from sqlalchemy import case, func, or_, select, text, update
 
-from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
+from deerflow.access import batches as batch_access
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.models.run_event import RunEventRow
@@ -90,29 +91,11 @@ async def matching_thread(session, batch, *, lock=False):
     scope = known_agent_batch_scope(batch.execution_spec)
     if scope is None or not isinstance(doc, dict) or not isinstance(doc.get("thread_incarnation"), str) or not doc["thread_incarnation"]:
         return False
-    query = (
-        select(ThreadMetaRow.thread_id)
-        .join(AgentConversationRow, AgentConversationRow.thread_id == ThreadMetaRow.thread_id)
-        .where(ThreadMetaRow.thread_id == batch.thread_id, ThreadMetaRow.incarnation == doc["thread_incarnation"], AgentConversationRow.instance_id == scope.instance_id)
-    )
+    query = select(ThreadMetaRow.thread_id).join(AgentConversationRow, AgentConversationRow.thread_id == ThreadMetaRow.thread_id)
+    query = query.where(*batch_access.thread_binding(ThreadMetaRow, AgentConversationRow, batch, doc["thread_incarnation"], scope))
     if lock:
         query = query.with_for_update()
     return (await session.scalar(query)) is not None
-
-
-def matching_grant(batch):
-    scope = known_agent_batch_scope(batch.execution_spec)
-    doc = batch.continuation_json
-    grant = doc.get("grant") if isinstance(doc, dict) else None
-    return (
-        isinstance(grant, dict)
-        and batch.execution_spec.get(THREAD_INCARNATION_CONTEXT_KEY) == doc.get("thread_incarnation")
-        and scope is not None
-        and grant.get("source") == "session"
-        and type(grant.get("token_version")) is int
-        and grant["token_version"] == scope.token_version
-        and grant.get("principal") == {"oauth_id": scope.oauth_id, "oauth_provider": scope.oauth_provider, "system_role": scope.system_role}
-    )
 
 
 async def matching_account(session, batch):
@@ -133,22 +116,14 @@ async def matching_account(session, batch):
 
 
 def check_submission_replay(existing, *, thread_id, run_id, execution_spec):
-    if is_ordinary_batch_spec(existing.execution_spec) and is_ordinary_batch_spec(execution_spec):
-        return
-    if (
-        existing.thread_id != thread_id
-        or existing.run_id != run_id
-        or known_agent_batch_scope(existing.execution_spec) is None
-        or known_agent_batch_scope(existing.execution_spec) != known_agent_batch_scope(execution_spec)
-        or existing.execution_spec.get(THREAD_INCARNATION_CONTEXT_KEY) != execution_spec.get(THREAD_INCARNATION_CONTEXT_KEY)
-    ):
+    if not batch_access.may_replay(existing, thread_id=thread_id, run_id=run_id, execution_spec=execution_spec):
         raise ValueError("Batch submission belongs to another source")
 
 
 def source_run(batch, run):
     return (
         run is not None
-        and run.user_id == batch.user_id
+        and conversations_access.requested_by(run, batch.user_id)
         and run.thread_id == batch.thread_id
         and run.operation_kind == "run"
         and run.origin_kind is None
@@ -161,7 +136,7 @@ def admitted_run(batch, run):
         run is not None
         and run.run_id == batch.continuation_run_id
         and run.thread_id == batch.thread_id
-        and run.user_id == batch.user_id
+        and conversations_access.requested_by(run, batch.user_id)
         and run.operation_kind == "run"
         and run.origin_kind == "subagent_batch"
         and carry(batch) is not None
@@ -193,9 +168,9 @@ async def reserve_submission(session, batch):
     """Serialize first submissions on the existing physical conversation, including across owners."""
     if session.get_bind().dialect.name == "sqlite":
         await session.execute(text("BEGIN IMMEDIATE"))
-    if not await matching_thread(session, batch, lock=True) or not matching_grant(batch) or not await matching_account(session, batch):
+    if not await matching_thread(session, batch, lock=True) or not batch_access.matching_grant(batch) or not await matching_account(session, batch):
         raise ValueError("Conversation job authority no longer matches")
-    existing = await session.scalar(select(Batch).where(Batch.user_id == batch.user_id, Batch.submission_key == batch.submission_key))
+    existing = await session.scalar(select(Batch).where(conversations_access.owned_by(Batch, batch.user_id), Batch.submission_key == batch.submission_key))
     if existing is not None:
         check_submission_replay(existing, thread_id=batch.thread_id, run_id=batch.run_id, execution_spec=batch.execution_spec)
         return existing
@@ -223,7 +198,13 @@ async def bind_run_admission(session, fence, *, run_id, thread_id, user_id, key,
         return
     if not trusted or batch is None or known_agent_batch_scope(batch.execution_spec) is None or carry(batch) is None:
         raise ConflictError("Unsupported conversation job admission")
-    if batch.user_id != user_id or batch.thread_id != thread_id or batch.execution_spec["scope"] != fence.scope or batch.continuation_json.get("thread_incarnation") != fence.thread_incarnation or not matching_grant(batch):
+    if (
+        not conversations_access.owned_by(batch, user_id)
+        or batch.thread_id != thread_id
+        or batch.execution_spec["scope"] != fence.scope
+        or batch.continuation_json.get("thread_incarnation") != fence.thread_incarnation
+        or not batch_access.matching_grant(batch)
+    ):
         raise ConflictError("Conversation job identity changed")
     if not isinstance(fence.thread_generation, str) or not fence.thread_generation or fence.thread_generation != carry(batch).get("thread_generation"):
         raise ConflictError("Conversation changed during job admission")
@@ -259,7 +240,7 @@ async def locked_job(session, batch_id):
 
 async def live_job(session, batch_id, run_id, user_id, thread_id):
     batch = await locked_job(session, batch_id)
-    if batch is None or batch.thread_id != thread_id or batch.user_id != user_id or batch.continuation_status != "dispatched" or not open_job(batch) or batch.continuation_run_id != run_id:
+    if batch is None or batch.thread_id != thread_id or not conversations_access.owned_by(batch, user_id) or batch.continuation_status != "dispatched" or not open_job(batch) or batch.continuation_run_id != run_id:
         return None
     run = await session.get(RunRow, run_id, with_for_update=True)
     if (
@@ -323,7 +304,7 @@ async def confirmed_reply(session, batch, run):
         .where(
             RunEventRow.thread_id == batch.thread_id,
             RunEventRow.run_id == run.run_id,
-            RunEventRow.user_id == batch.user_id,
+            conversations_access.requested_by(RunEventRow, batch.user_id),
             RunEventRow.category == "message",
             RunEventRow.event_type == "llm.ai.response",
             RunEventRow.event_metadata["caller"].as_string() == "lead_agent",
@@ -494,7 +475,7 @@ class BoundBatchDispatch:
     async def cancel_bound_batch(self, batch_id, *, user_id, reason="cancelled", only_open=False):
         async with job_writer(self._sf) as session:
             batch = await locked_job(session, batch_id)
-            if batch is None or batch.user_id != user_id:
+            if batch is None or not conversations_access.owned_by(batch, user_id):
                 return None
             if not open_job(batch):
                 return None if only_open else await self._with_counts(session, batch)

@@ -17,6 +17,7 @@ from app.gateway.conversation_file_import import ConversationSource, _SourceRole
 from app.gateway.conversation_file_upload import import_into_chat
 from app.gateway.deps import get_local_provider, get_run_store, get_thread_store
 from app.gateway.routers.thread_runs import _parse_run_page_created_at
+from deerflow.access import conversations as conversations_access
 from deerflow.runtime.runs.capture_io import current_capture_io_owner, run_capture_io
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.runtime.runs.store.base import format_run_cursor_created_at
@@ -69,7 +70,7 @@ async def _file_page(request, thread_id, scope, *, before_created_at, before_run
 
     for index, record in enumerate(rows[:3]):
         start = offset if index == 0 else 0
-        if record["thread_id"] != thread_id or (owner is not None and record["user_id"] != owner) or record.get("operation_kind", "run") != "run" or record["status"] not in _FINISHED:
+        if record["thread_id"] != thread_id or (owner is not None and not conversations_access.stamped_for(record, owner)) or record.get("operation_kind", "run") != "run" or record["status"] not in _FINISHED:
             if start:
                 raise _unavailable()
             continue
@@ -112,7 +113,7 @@ async def bind_conversation_files(*, request, source_ids, reader, destination, r
         or version < 0
         or not destination_incarnation
         or not owner_id
-        or destination.get("user_id") != owner_id
+        or not conversations_access.record_of(destination, owner_id)
         or destination.get("thread_id") != run.thread_id
         or source not in (AUTH_SOURCE_SESSION, AUTH_SOURCE_AUTH_DISABLED)
         or auth is None
@@ -174,7 +175,7 @@ async def bind_conversation_files(*, request, source_ids, reader, destination, r
                 if thread_id == destination_id:
                     continue
                 row = await get_thread_store(ctx).get(thread_id, user_id=owner_id)
-                if row and row.get("user_id") == owner_id and _incarnation(row):
+                if row and conversations_access.record_of(row, owner_id) and _incarnation(row):
                     try:
                         scope = await conversation_scope(ctx, thread_id)
                     except HTTPException:
@@ -192,7 +193,7 @@ async def bind_conversation_files(*, request, source_ids, reader, destination, r
             raise _unavailable()
         incarnation, scope = bound[thread_id]
         row = await get_thread_store(ctx).get(thread_id, user_id=owner_id)
-        if not row or row.get("user_id") != owner_id or _incarnation(row) != incarnation or await conversation_scope(ctx, thread_id) != scope:
+        if not row or not conversations_access.record_of(row, owner_id) or _incarnation(row) != incarnation or await conversation_scope(ctx, thread_id) != scope:
             raise _unavailable()
         return row, scope
 

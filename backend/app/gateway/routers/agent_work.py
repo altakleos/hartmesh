@@ -22,7 +22,8 @@ router = APIRouter(prefix="/api/agent-instances", tags=["agent-work"], route_cla
 async def _work_capacity(agents, actor):
     from sqlalchemy import case, or_, select
 
-    from deerflow.agent_instances import agent_access, task_access
+    from deerflow.access import synths as agent_access
+    from deerflow.access import tasks as task_access
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 

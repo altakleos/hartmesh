@@ -21,6 +21,25 @@ from deerflow.spaces.contract import HostActor, Permission
 OWNER, SHARED = "owner", "shared"
 
 
+def library_writer(writer, requester):
+    return writer.c.user_id == requester.subject_id, writer.c.access == OWNER
+
+
+def owner_matches(owner_id, user_id):
+    """Match the current owner, including a scalar query under the caller's lock."""
+    return owner_id == user_id
+
+
+def owned_by(instance, user_id):
+    """Owner-only actions on a row already fetched, or their SQL filter."""
+    return owner_matches(instance.owner_id, user_id)
+
+
+def granted_to(grant, user_id):
+    """Select the person's own grant, including when acknowledging notices."""
+    return grant.user_id == user_id
+
+
 def meets(held) -> bool:
     """Whether a relation read by these functions is access. One to a task of the synth, ``in-hand/shared`` say, includes it."""
     return held in (OWNER, SHARED) or _to_a_task(held)
@@ -61,7 +80,7 @@ def shared_with(user_id):
     """
     grant = AgentInstanceGrantRow
     others = and_(AgentInstanceRow.id == grant.instance_id, AgentInstanceRow.owner_id.is_distinct_from(grant.user_id))
-    return select(grant.instance_id, grant.shared_at).join(AgentInstanceRow, others).where(grant.user_id == user_id).subquery()
+    return select(grant.instance_id, grant.shared_at).join(AgentInstanceRow, others).where(granted_to(grant, user_id)).subquery()
 
 
 def has_access(user_id):
@@ -70,8 +89,8 @@ def has_access(user_id):
     ``user_id`` may be a column of that query, too.
     """
     grant = AgentInstanceGrantRow
-    row = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id, grant.user_id == user_id).correlate_except(grant).exists()
-    return and_(AgentInstanceRow.status != "deleted", or_(AgentInstanceRow.owner_id == user_id, row))
+    row = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id, granted_to(grant, user_id)).correlate_except(grant).exists()
+    return and_(AgentInstanceRow.status != "deleted", or_(owned_by(AgentInstanceRow, user_id), row))
 
 
 async def access(session, instance_id, user_id, *, deleted=False, lock=False):

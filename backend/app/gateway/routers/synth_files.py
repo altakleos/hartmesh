@@ -22,6 +22,7 @@ from app.gateway.routers.spaces import StrictRequest, _actor
 from app.gateway.storage_features import current_feature_service, storage_feature
 from app.gateway.storage_spaces import require_execution
 from app.gateway.synth_files import AreaFileResponse, authority_of, list_area, open_area, pinned_file, read_area, stat_area
+from deerflow.access import files as files_access
 from deerflow.agent_instances import areas, file_recovery, library, library_save
 from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.files import UserFileError, keep_file
@@ -152,7 +153,7 @@ async def remove_mine(instance_id: str, body: FileName, request: Request):
 
     async def mine(session):
         record = await library.own(session, area.instance.id, body.path)
-        if record is None or record.saved_by != area.person.subject_id:
+        if not files_access.saved_by(record, area.person.subject_id):
             raise areas.not_yours(body.path)
 
     result = await area.agents.agent_files.apply(instance=area.instance, requester=area.person, operation_id=receipt, action="remove", path=target, admission=area.admission(change=True), guard=mine)

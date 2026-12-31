@@ -12,6 +12,7 @@ from fastapi import HTTPException, Request
 from langchain_core.messages import BaseMessage, HumanMessage, RemoveMessage
 
 from app.gateway.conversation_people import not_your_message, person_name
+from deerflow.access import conversations as conversations_access
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.utils.messages import SENDER_ID_KEY, SENDER_NAME_KEY
 
@@ -24,7 +25,7 @@ _REPLAY_KEYS = ("regenerate_from_message_id", "regenerate_from_run_id", "edit_fr
 async def sender_stamp(request: Request, user_id: str) -> dict[str, str]:
     """The sender's id and the name the screens show for them now, stored with the message for good."""
     user = getattr(request.state, "user", None)
-    own = getattr(user, "email", None) if str(getattr(user, "id", "")) == user_id else None
+    own = getattr(user, "email", None) if conversations_access.owns(str(getattr(user, "id", "")), user_id) else None
     return {SENDER_ID_KEY: user_id, SENDER_NAME_KEY: await person_name(user_id, fallback=own or user_id)}
 
 
@@ -79,7 +80,7 @@ async def message_sender(request: Request, thread_id: str, message: Any) -> str 
 
 
 async def require_sent_by(request: Request, thread_id: str, message: Any, user_id: str) -> None:
-    if await message_sender(request, thread_id, message) != user_id:
+    if not conversations_access.owns(await message_sender(request, thread_id, message), user_id):
         raise not_your_message()
 
 

@@ -9,7 +9,7 @@ from app.telegram_bots.link_access import access_of
 from app.telegram_bots.policy import POLICIES, pending_discard
 from app.telegram_bots.publication import fixed_source
 from app.telegram_bots.turns import _Guard
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.persistence.agent_instances.model import AgentInstanceRow

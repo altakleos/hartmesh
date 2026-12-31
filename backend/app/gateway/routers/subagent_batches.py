@@ -17,6 +17,7 @@ from app.gateway.deps import (
     get_subagent_batch_service,
 )
 from app.gateway.hidden_context import administrator_session
+from deerflow.access import batches as batch_access
 from deerflow.models.call_failures import person_view_of_subagent_error
 from deerflow.utils.thinking import without_inline_thinking
 from deerflow.utils.thread_id import ThreadId
@@ -61,7 +62,7 @@ async def _owned_batch(request: Request, thread_id: str, batch_id: str, *, actio
     repo = get_subagent_batch_repo(request)
     user_id = await _user_id(request)
     batch = await repo.get_batch(batch_id, user_id=user_id)
-    if batch is None or batch["thread_id"] != thread_id:
+    if batch is None or not batch_access.in_thread(batch, thread_id):
         raise HTTPException(status_code=404, detail="Subagent batch not found")
     if action and batch.get("read_only") and not (action == "cancel" and "cancel" in batch.get("controls", [])):
         raise HTTPException(status_code=409, detail="This batch is read-only on this Gateway")

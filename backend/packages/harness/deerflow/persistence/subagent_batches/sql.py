@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased, defer
 from sqlalchemy.sql.expression import ColumnElement
 
+from deerflow.access import conversations as conversations_access
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.run.model import RunRow
@@ -242,7 +243,9 @@ def _item_usage_entries(model_name: str | None, token_usage: dict[str, Any], fal
 
 async def _cancel_locked_batch(session: AsyncSession, batch: SubagentBatchRow, *, reason: str | None, now: datetime) -> None:
     if batch.continuation_status is not None:
-        await session.execute(update(SubagentBatchRow).where(SubagentBatchRow.id == batch.id, SubagentBatchRow.user_id == batch.user_id).values(continuation_status="cancelled").execution_options(synchronize_session=False))
+        await session.execute(
+            update(SubagentBatchRow).where(SubagentBatchRow.id == batch.id, conversations_access.owned_by(SubagentBatchRow, batch.user_id)).values(continuation_status="cancelled").execution_options(synchronize_session=False)
+        )
         await session.refresh(batch)
         await session.execute(
             update(ExtensionExecutionLeaseRow).where(ExtensionExecutionLeaseRow.namespace == BATCH_CONTINUATION_NAMESPACE, ExtensionExecutionLeaseRow.resource_id == batch.id).values(expires_at=0, epoch=ExtensionExecutionLeaseRow.epoch + 1)
@@ -284,7 +287,7 @@ def _source_hard_stopped(*, masked=False) -> ColumnElement[bool]:
         SubagentBatchRow.continuation_status.in_(("pending", "dispatching")),
         RunRow.run_id == SubagentBatchRow.run_id,
         RunRow.thread_id == SubagentBatchRow.thread_id,
-        RunRow.user_id == SubagentBatchRow.user_id,
+        conversations_access.requested_by(RunRow, SubagentBatchRow.user_id),
         RunRow.operation_kind == "run",
         RunRow.status.in_(("success", "error", "timeout", "interrupted")),
     )
@@ -372,13 +375,13 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
     async def has_submission(self, *, user_id: str, thread_id: str, submission_key: str) -> bool:
         """Whether a batch exists for this submission key, without loading or verifying it."""
         async with self._sf() as session:
-            query = select(SubagentBatchRow.id).filter_by(user_id=user_id, thread_id=thread_id, submission_key=submission_key)
+            query = select(SubagentBatchRow.id).where(conversations_access.owned_by(SubagentBatchRow, user_id)).filter_by(thread_id=thread_id, submission_key=submission_key)
             return await session.scalar(query.limit(1)) is not None
 
     async def find_submission(self, *, user_id: str, thread_id: str, submission_key: str, digest: str) -> dict[str, Any] | None:
         """Return the receipt for an exact replay before applying new-batch limits."""
         async with self._sf() as session:
-            existing = await session.scalar(select(SubagentBatchRow).filter_by(user_id=user_id, thread_id=thread_id, submission_key=submission_key).where(ordinary_batch(session)))
+            existing = await session.scalar(select(SubagentBatchRow).where(conversations_access.owned_by(SubagentBatchRow, user_id)).filter_by(thread_id=thread_id, submission_key=submission_key).where(ordinary_batch(session)))
             if existing is None:
                 return None
             return await self._submission_receipt(session, existing, thread_id=thread_id, digest=digest)
@@ -392,7 +395,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         # The old key has no AI message ID. It can collide across runs when a
         # checkpoint replays a call, so the current run ID cannot rule it out.
         row_incarnation = SubagentBatchRow.execution_spec[THREAD_INCARNATION_CONTEXT_KEY].as_string()
-        query = select(SubagentBatchRow.id).filter_by(user_id=user_id, thread_id=thread_id, tool_call_id=tool_call_id)
+        query = select(SubagentBatchRow.id).where(conversations_access.owned_by(SubagentBatchRow, user_id)).filter_by(thread_id=thread_id, tool_call_id=tool_call_id)
         query = query.where(SubagentBatchRow.submission_key == func.coalesce(SubagentBatchRow.run_id, SubagentBatchRow.thread_id) + f":{tool_call_id}")
         if incarnation is not None:
             query = query.where(or_(row_incarnation.is_(None), row_incarnation == incarnation))
@@ -487,7 +490,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 existing = (
                     await session.execute(
                         select(SubagentBatchRow).where(
-                            SubagentBatchRow.user_id == user_id,
+                            conversations_access.owned_by(SubagentBatchRow, user_id),
                             SubagentBatchRow.submission_key == submission_key,
                         )
                     )
@@ -519,14 +522,14 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
     async def get_batch(self, batch_id: str, *, user_id: str) -> dict[str, Any] | None:
         async with self._sf() as session:
             batch = await session.get(SubagentBatchRow, batch_id)
-            if batch is None or batch.user_id != user_id:
+            if batch is None or not conversations_access.owned_by(batch, user_id):
                 return None
             return await self._with_counts(session, batch)
 
     async def list_active_by_user(self, user_id: str) -> list[dict[str, Any]]:
         """Every nonterminal batch, including paused work, for offboarding."""
         async with self._sf() as session:
-            rows = (await session.execute(select(SubagentBatchRow).where(SubagentBatchRow.user_id == user_id, SubagentBatchRow.status.in_(BATCH_ACTIVE_STATUSES)))).scalars()
+            rows = (await session.execute(select(SubagentBatchRow).where(conversations_access.owned_by(SubagentBatchRow, user_id), SubagentBatchRow.status.in_(BATCH_ACTIVE_STATUSES)))).scalars()
             return [self._batch_dict(row) for row in rows]
 
     async def list_unavailable_bound_batches(self, *, after: str | None, limit: int, legacy_only: bool = False) -> list[str]:
@@ -598,7 +601,9 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         string must not narrow the query.
         """
         async with self._sf() as session:
-            rows = await session.execute(select(SubagentBatchItemRow.id).join(SubagentBatchRow, SubagentBatchRow.id == SubagentBatchItemRow.batch_id).where(SubagentBatchRow.user_id == user_id, stop_unconfirmed(now or datetime.now(UTC))))
+            rows = await session.execute(
+                select(SubagentBatchItemRow.id).join(SubagentBatchRow, SubagentBatchRow.id == SubagentBatchItemRow.batch_id).where(conversations_access.owned_by(SubagentBatchRow, user_id), stop_unconfirmed(now or datetime.now(UTC)))
+            )
             return set(rows.scalars())
 
     @finish_before_cancelling
@@ -636,7 +641,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                         select(SubagentBatchRow)
                         .where(
                             SubagentBatchRow.thread_id == thread_id,
-                            SubagentBatchRow.user_id == user_id,
+                            conversations_access.owned_by(SubagentBatchRow, user_id),
                         )
                         .order_by(SubagentBatchRow.created_at.desc(), SubagentBatchRow.id.desc())
                         .limit(limit)
@@ -659,7 +664,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
     ) -> list[dict[str, Any]] | None:
         async with self._sf() as session:
             batch = await session.get(SubagentBatchRow, batch_id)
-            if batch is None or batch.user_id != user_id:
+            if batch is None or not conversations_access.owned_by(batch, user_id):
                 return None
             stmt = select(SubagentBatchItemRow).where(SubagentBatchItemRow.batch_id == batch_id)
             # Full reports and evidence reach max_result_chars each; the polled
@@ -716,7 +721,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             .where(SubagentBatchItemRow.token_usage.is_not(None))
         )
         if user_id is not None:
-            stmt = stmt.where(SubagentBatchRow.user_id == user_id)
+            stmt = stmt.where(conversations_access.owned_by(SubagentBatchRow, user_id))
         if thread_id is not None:
             stmt = stmt.where(SubagentBatchRow.thread_id == thread_id)
         if thread_visibility is not None:
@@ -877,7 +882,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
 
     async def continuation_run_id(self, batch_id: str, *, user_id: str) -> str | None:
         async with self._sf() as session:
-            return await session.scalar(select(RunRow.run_id).where(RunRow.user_id == user_id, RunRow.idempotency_key == batch_continuation_key(batch_id)))
+            return await session.scalar(select(RunRow.run_id).where(conversations_access.requested_by(RunRow, user_id), RunRow.idempotency_key == batch_continuation_key(batch_id)))
 
     async def suppress_thread_continuations(self, thread_id: str, *, goal_created_at: str | None = None, teardown: bool = False) -> None:
         """Called while the host owns the thread's Goal/deletion operation."""
@@ -921,7 +926,10 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             row = (
                 (
                     await session.execute(
-                        select(RunRow.status, RunRow.stop_reason).where(RunRow.thread_id == thread_id, RunRow.user_id == user_id, RunRow.operation_kind == "run").order_by(RunRow.created_at.desc(), RunRow.run_id.desc()).limit(1)
+                        select(RunRow.status, RunRow.stop_reason)
+                        .where(RunRow.thread_id == thread_id, conversations_access.requested_by(RunRow, user_id), RunRow.operation_kind == "run")
+                        .order_by(RunRow.created_at.desc(), RunRow.run_id.desc())
+                        .limit(1)
                     )
                 )
                 .mappings()
@@ -1352,7 +1360,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             if (only_open or action == "pause") and session.get_bind().dialect.name == "sqlite":
                 await session.execute(text("BEGIN IMMEDIATE"))
             batch = await session.get(SubagentBatchRow, batch_id, with_for_update=True)
-            if batch is None or batch.user_id != user_id:
+            if batch is None or not conversations_access.owned_by(batch, user_id):
                 return None
             if not teardown and not is_ordinary_batch_spec(batch.execution_spec):
                 return None
@@ -1360,7 +1368,13 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 live_id = (
                     await session.scalar(
                         select(RunRow.run_id)
-                        .where(RunRow.idempotency_key == batch_continuation_key(batch.id), RunRow.user_id == user_id, RunRow.thread_id == batch.thread_id, RunRow.origin_kind == "subagent_batch", RunRow.status.in_(("pending", "running")))
+                        .where(
+                            RunRow.idempotency_key == batch_continuation_key(batch.id),
+                            conversations_access.requested_by(RunRow, user_id),
+                            RunRow.thread_id == batch.thread_id,
+                            RunRow.origin_kind == "subagent_batch",
+                            RunRow.status.in_(("pending", "running")),
+                        )
                         .with_for_update()
                     )
                     if batch.continuation_status == "dispatched"
@@ -1387,7 +1401,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         async with self._sf() as session:
             on = await hold_account(session, user_id)
             batch = await session.get(SubagentBatchRow, batch_id, with_for_update=True)
-            if batch is None or batch.user_id != user_id:
+            if batch is None or not conversations_access.owned_by(batch, user_id):
                 return None
             if not is_ordinary_batch_spec(batch.execution_spec):
                 return None
@@ -1442,7 +1456,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             await session.refresh(item)
             # The write lock now protects the parent authority and cancellation checks.
             await session.refresh(batch)
-            if batch.user_id != user_id or batch.status == "cancelled" or not is_ordinary_batch_spec(batch.execution_spec):
+            if not conversations_access.owned_by(batch, user_id) or batch.status == "cancelled" or not is_ordinary_batch_spec(batch.execution_spec):
                 return None
             if batch.continuation_status in ("pending", "dispatching"):
                 batch.continuation_status = "pending"

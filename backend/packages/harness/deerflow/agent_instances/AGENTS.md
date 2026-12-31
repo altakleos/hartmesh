@@ -294,7 +294,10 @@ Each run gets its own `InstanceSandboxProvider`, and the sandbox middleware bind
 a lease on every agent turn, so `close()` discards that provider's lease manager. Children
 inherit the full Home mount; tool filtering is not a narrower filesystem boundary.
 An operator stop records an interrupt against live runs under the Home lock
-before closing any container. Check the run identity on the next step and
+before closing any container. Confirm an empty attachment set under that lock.
+Check the exact run's order and installation hold in each Home transaction
+before intent, preparation and start, and again before client setup commands.
+Check the run identity on the next step and
 honor the winning order at terminal commit, including an output inventory.
 Keep the uncertain command outcome ahead of an operator interruption.
 An external operator closure needs exact historical fenced SQL plus canonical host
@@ -377,7 +380,9 @@ without an owner). `InstanceMemory.manager` binds a run's manager as a synth's
 (`with_storage(storage, synth=True, brief=...)`): the run is given no summary of anyone
 (`get_context`), the step that writes the memory labels each turn with its sender,
 writes no summary and is told the brief of the revision the run was admitted with;
-the owner's routes bind no brief. A fact's source reaches the owner only as
+the owner's routes bind no brief. Only a run bound to the synth's own rows can
+select work learning through `SqlMemoryStorage.synth_learning_prompt`.
+The separate binding with a person never opts in. A fact's source reaches the owner only as
 `conversation`, `assignment` or `manual`, never a thread id. The host alone sets where a
 fact comes from, its old texts and since when it is held (`persistence/memory_item_fields.py`);
 `apply_changes` drops them from what it is given; the learning step passes them apart

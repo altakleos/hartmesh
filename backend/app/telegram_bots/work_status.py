@@ -21,6 +21,7 @@ from app.telegram_bots.work_status_events import question, report, snapshot
 from app.telegram_bots.work_status_text import STATUS_KEYS as STATUS_KEYS
 from app.telegram_bots.work_status_text import render_status as render_status
 from app.telegram_bots.work_stop_news import NewsClock
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow
@@ -165,7 +166,7 @@ class StatusProjection:
             or (activation.action, activation.instance_id, activation.work_id, activation.actor_kind, activation.actor_id) != ("activate", instance.id, work.id, "human", self.link.owner_user_id)
             or (command.operation_id, command.expected_revision + 1, command.expected_assignment_revision) != (attempt.activation_id, activation.revision, attempt.assignment_revision)
             or activation.assignment_revision != attempt.assignment_revision
-            or attempt.requester_id != self.link.owner_user_id
+            or not task_access.requested_by(attempt.requester_id, self.link.owner_user_id)
             or work.instance_id != instance.id
             or (event.instance_id, event.work_id, event.revision, event.assignment_revision) != (instance.id, work.id, intent["event_revision"], intent["assignment_revision"])
             or (delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_, delivery.silent)

@@ -12,7 +12,9 @@ from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import BESIDE
 from app.telegram_bots.work_capacity_text import Capacity
 from app.telegram_bots.work_result_identity import digest
-from deerflow.agent_instances import agent_access, task_access, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.user.model import UserRow

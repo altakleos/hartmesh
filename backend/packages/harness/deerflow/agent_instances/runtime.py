@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import httpx
 
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, SANDBOX_OUTCOME_UNVERIFIED, AgentDenied, AgentLifecycleChanged, ExecutionUnavailable, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.runtime.turn_phases import TurnPhase, phase_span
@@ -277,7 +277,7 @@ def check_network_decision(context: Mapping[str, object] | None, decision: str) 
     instance = execution.instance
     # The run began for its owner; a hand-over or a change of owner since then is read here.
     owner_id = execution.owner_now_sync() if allowed and decision != "allow_sandbox" else instance.owner_id
-    if decision == "allow_sandbox" or not allowed or owner_id != instance.owner_id:
+    if decision == "allow_sandbox" or not allowed or not agent_access.owner_matches(owner_id, instance.owner_id):
         raise Ownerless(instance.name) if owner_id is None else NotOwner(instance.name, owner_id)
 
 
@@ -597,7 +597,7 @@ class RunSetupFailed(AgentDenied):
     """This run's layout or copy failed verification with a clean client."""
 
 
-async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True, on_ready=None):
+async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True, on_ready=None, check_order=None):
     from deerflow.agent_instances.docker_transport import DockerControlTransport
     from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
     from deerflow.spaces.docker import StorageAdapterUnsupported
@@ -634,6 +634,8 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
         # The run's folder, by its real path: no link in the container leads to
         # it, because a link would lead every run of the sandbox to one place.
         wanted = " ".join(shlex.quote(paths[key]) for key in ("workspace_path", "uploads_path", "outputs_path"))
+        if check_order is not None:
+            await check_order()
         layout = await await_drained(
             run_file_io(
                 sandbox.execute_command,
@@ -648,10 +650,14 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
         package_root = "/mnt/spaces/home/.agent-skill-packages/" + capture.revision
         for relative, content in capture.files:
             destination = package_root + "/" + relative
+            if check_order is not None:
+                await check_order()
             await await_drained(run_file_io(sandbox.execute_command, "mkdir -p " + shlex.quote(str(PurePosixPath(destination).parent))))
             await await_drained(run_file_io(sandbox.update_file, destination, content))
             if await await_drained(run_file_io(sandbox.download_file, destination)) != content:
                 raise RunSetupFailed("The admitted public package copy is unconfirmed")
+        if check_order is not None:
+            await check_order()
         scoped_skills = app_config.skills.model_copy(update={"container_path": package_root})
         scoped_config = app_config.model_copy(update={"skills": scoped_skills})
         if validate:
@@ -665,6 +671,7 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
 
 
 def validate_bound_job(record, execution, bound):
+    from deerflow.access import conversations
     from deerflow.runtime.run_origin import origin_kind_of
 
     is_job = execution is not None and origin_kind_of(record.metadata) == "subagent_batch"
@@ -678,7 +685,7 @@ def validate_bound_job(record, execution, bound):
         or getattr(execution.connection_origin, "kind", None) != "batch_followup"
         or record.run_id != bound.run_id
         or record.thread_id != bound.thread_id
-        or record.user_id != bound.user_id
+        or not conversations.requested_by(record, bound.user_id)
         or execution.requester.subject_id != bound.user_id
         or execution.thread_id != bound.thread_id
         or execution.instance.id != bound.instance_id

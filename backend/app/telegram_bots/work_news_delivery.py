@@ -25,7 +25,7 @@ from app.telegram_bots.work_news_sources import WorkNewsProjection, WorkNewsRead
 from app.telegram_bots.work_request_source import cleanup_ready, require_show
 from app.telegram_bots.work_result_navigation import NavigationOrigin
 from app.telegram_bots.work_stop_news import NewsClock
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
 

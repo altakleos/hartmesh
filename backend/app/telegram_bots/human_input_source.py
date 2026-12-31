@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 
 from app.telegram_bots.terminal_source import MAX_SOURCE_MESSAGES, plain_source
 from app.telegram_bots.terminal_source import MAX_SOURCE_PAGES as MAX_SOURCE_PAGES
+from deerflow.access import conversations as conversations_access
 from deerflow.runtime.runs.output_inventory import content_items, is_output_path
 from deerflow.utils.file_io import await_drained
 
@@ -215,7 +216,7 @@ def validate_request_basis(record, basis):
                 or request["version"] != 1
                 or not _text(request.get("request_id"))
                 or tool.get("id") != "service-question:" + request["request_id"]
-                or request.get("requester_id") != scope.owner_user_id
+                or not conversations_access.request_for(request, scope.owner_user_id)
                 or not _text(request.get("vendor"))
                 or request.get("scope") not in ("address", "company", "personal")
                 or request.get("service_id") is not None

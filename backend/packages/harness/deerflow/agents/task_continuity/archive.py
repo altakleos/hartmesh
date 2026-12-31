@@ -18,6 +18,7 @@ from pathlib import Path
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.config import get_config
 
+from deerflow.access import conversations as conversations_access
 from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.task_continuity.state import normalize_task_history
 from deerflow.config.paths import get_paths
@@ -136,7 +137,7 @@ def _search_excerpt(text: str, keywords: list[str], *, substring: bool) -> dict:
 
 def reachable(state: dict, owner: str) -> list[str]:
     history = normalize_task_history(state.get("task_history"))
-    if history.get("scope") != owner:
+    if not conversations_access.history_of(history, owner):
         return []
     return history.get("batches", [])
 
@@ -257,7 +258,7 @@ def lookup(state: dict, runtime, *, query: str | None = None, source_id: str | N
                     found.update(canonical)
         except (OSError, sqlite3.Error):
             status = "unavailable"
-    elif history.get("scope") is not None and history["scope"] != owner:
+    elif history.get("scope") is not None and not conversations_access.history_of(history, owner):
         status = "scope_unavailable"
     archived_matches = list(found.values())
     active_by_id = {row["id"]: row for row in active}

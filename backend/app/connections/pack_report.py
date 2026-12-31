@@ -103,10 +103,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.notes and not args.previous:
         parser.error("--notes requires --previous")
     from deerflow.config.identity_pack import read_identity
+    from deerflow.config.prompt_pack import read_prompts
 
     lines, attention = read_identity(args.directory).report(args.name_today, args.tenant, new_name=args.new_name)
     for line in lines:
         print(line)
+    prompts = read_prompts(args.directory)
+    for line in prompts.lines():
+        print(line)
+    attention |= prompts.invalid
     catalogue = load_service_pack(args.directory)
     print(pack_summary(catalogue))
     for problem in catalogue.report.problems:

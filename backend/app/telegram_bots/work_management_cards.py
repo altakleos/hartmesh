@@ -8,7 +8,7 @@ from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.task_relations import owns_the_synth
 from app.telegram_bots.work_view_sources import present_view
 from app.telegram_bots.work_views import WorkViewPresentation
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
 
 MANAGEMENT_KEYS = frozenset({"management.edit", "management.withdraw"})

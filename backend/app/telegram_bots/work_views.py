@@ -7,7 +7,8 @@ from app.telegram_bots.questions import answerable
 from app.telegram_bots.render import _clip, render, render_plain
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.task_relations import has_in_hand, may_start, may_stop, waits_for_reader
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED
 
@@ -51,7 +52,7 @@ def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle
         elif request["purpose"] != "review":
             keyboard.append([_button("label.show_question", "digest_item", "request", request_id, payload)])
     if not closed and active:
-        if writable and "runs:cancel" in held and attempt["status"] in {"starting", "running"} and may_stop(permissions, started=attempt.get("requester_id") == owner_id):
+        if writable and "runs:cancel" in held and attempt["status"] in {"starting", "running"} and may_stop(permissions, started=task_access.requested_by(attempt.get("requester_id"), owner_id)):
             keyboard.append([_button("label.stop", "stop_attempt", "attempt", attempt["id"], {"work_id": work_id, "attempt_id": attempt["id"]})])
     elif (
         not waiting

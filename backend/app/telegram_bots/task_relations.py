@@ -12,11 +12,12 @@ Until scheduled tasks are ready no query changes, and the synth's owner has
 every task of it in hand.
 """
 
-from sqlalchemy import and_, case, func, inspect, or_, select
+from sqlalchemy import case, func, inspect, select
 
 from app.telegram_bots.producer import SourceEnded
 from app.telegram_bots.statement_aliases import aliased
-from deerflow.agent_instances import agent_access, task_access, timed_tasks
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -117,46 +118,11 @@ def name_shown(name: str | None) -> str | None:
     return name if name and not reads_as_address(name) else None
 
 
-# A message sent before scheduled tasks were ready keeps the relation to the synth it was made with.
-# Its text and buttons are checked against that one; what a button does is decided by the relation of now.
-
-
-def _to_the_task(held) -> str | None:
-    return held.partition("/")[0] if isinstance(held, str) and "/" in held else None
-
-
-def has_in_hand(held) -> bool:
-    """Whether the reader is whoever starts, changes and reviews the task, and hears how it went."""
-    task = _to_the_task(held)
-    return agent_access.manages(held) if task is None else task == task_access.IN_HAND
-
-
-def waits_for_reader(held, purpose) -> bool:
-    """Whether a question of the task waits for this reader: whoever has it in hand, and everybody else who reads it unless it is a review."""
-    return has_in_hand(held) or purpose != "review" and _to_the_task(held) == task_access.READS
-
-
-def waits_in_query(person, purpose):
-    """``waits_for_reader`` in SQL, for a query on ``AgentWorkRow`` and ``AgentInstanceRow`` once scheduled tasks are ready."""
-    held = task_access.relation(person)
-    return or_(held == task_access.IN_HAND, and_(held == task_access.READS, purpose != "review"))
-
-
-def is_told(held, person, before) -> bool:
-    """Whether this reader hears of a result, a failure or a change by somebody else: whoever has the task in hand. ``before``: who heard of it until then."""
-    return person in before if _to_the_task(held) is None else has_in_hand(held)
-
-
-def may_start(held) -> bool:
-    """Whether this reader starts work on the task, or resumes it."""
-    return _to_the_task(held) is None or has_in_hand(held)
-
-
-def may_stop(held, *, started: bool) -> bool:
-    """Whether this reader ends work on the task. ``started``, that they began it, counts until scheduled tasks are ready."""
-    return has_in_hand(held) or owns_the_synth(held) or started and _to_the_task(held) is None
-
-
-def owns_the_synth(held) -> bool:
-    """What stays with the synth's owner, whoever has the task: its files, its priority, its due date, and ending any work of it."""
-    return agent_access.manages(held.rpartition("/")[2] if isinstance(held, str) else held)
+# Existing callers import these questions alongside the query builders.
+has_in_hand = task_access.has_in_hand
+waits_for_reader = task_access.waits_for_reader
+waits_in_query = task_access.waits_in_query
+is_told = task_access.is_told
+may_start = task_access.may_start
+may_stop = task_access.may_stop
+owns_the_synth = task_access.owns_the_synth

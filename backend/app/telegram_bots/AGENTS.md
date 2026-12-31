@@ -61,9 +61,9 @@ outcome and original Act body, then serializes one attempt for that displayed
 attempt count. Delivery ACK and both kinds of shown controls share
 `acknowledged_parts`; keep full typed receipts before any control authority.
 Work outcomes fence controls, receipts, sources and claims. Receipt observation never retries actions. Decision edits follow confirmed callback ancestry and show the Work event time.
-A question waits for the synth's owner and is passed to nobody. `task_relations.py`
-alone says whom a message about a task waits for: ask it, never compare with the
-synth's owner. `attention_authority.py` adds the reader's relation to every task a
+`task_relations.py` exposes the message questions from `deerflow.access.tasks`.
+Use `waits_for_reader` or its SQL form `waits_in_query` for a question and
+`is_told` for news. `attention_authority.py` adds the reader's relation to every task a
 source reads to its one last query, once scheduled tasks are ready; a row named
 beside the subject is aliased `BESIDE`. `work_passed_on.py` closes
 unfinished actions and unsent notices of earlier releases that passed one on; their

@@ -3,6 +3,7 @@
 # A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
 
 [asks]
+h/access/conversations.py: read_bound
 # A person reads or acts through these: they ask the task's rule, or the conversation's, which asks it.
 app/gateway/agent_discovery.py: conversations detail
 app/gateway/authz.py: require_permission
@@ -114,13 +115,14 @@ h/agent_instances/earlier_files.py: for_everyone
 h/agent_instances/human_input.py: HumanInput._eligible
 
 [step]
+h/access/conversations.py: alone_since_creation
 # Part of something that has asked, or that only the host does. Everything that uses one is in this list, too.
 app/gateway/answer_starts.py: _next _start_as _still_theirs _went_on go_on go_on_after_a_restart
 app/gateway/routers/console.py: ConsoleRunItem
 app/gateway/work_execution.py: contain_orphaned_work
 app/scheduler/service.py: ScheduledTaskService._enqueue_notice ScheduledTaskService._record_chat_events _origin_thread_share_lock
 h/agent_instances/attention.py: Attention._questions _of_work
-h/agent_instances/conversations.py: AgentConversations._bound AgentConversations._legacy AgentConversations._nobody_elses AgentConversations._synth_by AgentConversations._words_of AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
+h/agent_instances/conversations.py: AgentConversations._bound AgentConversations._legacy AgentConversations._synth_by AgentConversations._words_of AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
 h/agent_instances/earlier_files.py: _began_before task_of
 h/agent_instances/human_input.py: HumanInput._answered_first HumanInput._event HumanInput._mutable_work HumanInput._require_first HumanInput._response_ids HumanInput.decision_sources HumanInput.require_may_answer HumanInput.work_transition
 h/agent_instances/timed_acts.py: TimedTasks._new_files TimedTasks._started TimedTasks._synth_of TimedTasks._tell_the_piece TimedTasks.runs_to_stop
@@ -238,6 +240,7 @@ h/agent_instances/conversation_folders.py: _deleted_among _guard remove_for_thre
 h/agent_instances/conversation_people.py: _locked _nobody_remains add delete_if_nobody_remains nobody_remains participants require_alone
 h/agent_instances/file_recovery.py: _synth
 h/agent_instances/jobs.py: _stands claim_conversation
+h/access/memory.py: require_audience
 h/agent_instances/memory.py: InstanceMemory._admitted execution_memory_enabled
 h/agent_instances/owner_gate.py: require_owner
 # Private facts require a conversation that has always been the requester's alone.
@@ -298,7 +301,7 @@ app/telegram_bots/retention.py: status_cleanup_anchors
 app/telegram_bots/router.py: _instance_target _policy_owner _policy_reader read_policy
 app/telegram_bots/summary_sources.py: selection_query
 app/telegram_bots/task_changes.py: TaskChanges._admission TaskChanges._finish TaskChanges._question TaskChanges._standing _known
-app/telegram_bots/task_relations.py: <module> _relation has_in_hand holder_name owns_the_synth relation_to with_relations
+app/telegram_bots/task_relations.py: <module> _relation holder_name relation_to with_relations
 app/telegram_bots/task_resumes.py: unfinished words
 app/telegram_bots/task_time_notices.py: _Time _enqueue _read may_speak still_told tells_of_pause
 app/telegram_bots/work_actions.py: WorkActionMethods._attempt_work WorkActionMethods._inactive_receipt_link

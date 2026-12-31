@@ -16,6 +16,7 @@ from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest, qualify_identity, result_identity
 from app.telegram_bots.work_result_navigation import NavigationOrigin, qualify_navigation, require_navigation
 from app.telegram_bots.work_source_spaces import ReferencedSpaces
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
@@ -126,8 +127,7 @@ class ResultNoticeProjection:
             or (event.instance_id, event.work_id, event.revision, event.assignment_revision, event.action) != (self.link.agent_ref, work.id, intent["event_revision"], intent["assignment_revision"], "attempt_settled")
             or event.request.get("status") != "succeeded"
             or event.result.get("status") != ("completed" if key == "result.done" else "submitted")
-            or event.actor_kind == "human"
-            and event.actor_id == self.link.owner_user_id
+            or task_access.own_event(event, self.link.owner_user_id)
             or delivery.dedupe_key != expected_key
             or event.request.get("attempt_id") != attempt.id
             or attempt.status != "succeeded"
@@ -142,7 +142,7 @@ class ResultNoticeProjection:
         ):
             raise ProductSourceRetired()
         heard = {attempt.requester_id, work.creator_id}
-        told = is_told(held, self.link.owner_user_id, heard) or self.any_owner and self.link.owner_user_id in heard
+        told = is_told(held, self.link.owner_user_id, heard, include_previous=self.any_owner)
         if key == "result.done":
             if work.status != "completed" or work.review_required or not told or request is not None:
                 raise ProductSourceRetired()
@@ -153,7 +153,7 @@ class ResultNoticeProjection:
             or request.purpose != "review"
             or request.state != "pending"
             or (request.instance_id, request.work_id, request.assignment_revision, request.basis_id, request.basis_revision) != (work.instance_id, work.id, work.assignment_revision, work.outcome_id, work.outcome["evidence_revision"])
-            or self.link.owner_user_id != attempt.requester_id
+            or not task_access.requested_by(attempt.requester_id, self.link.owner_user_id)
             or not self.any_owner
             and (waits_for_reader(held, "review") or not told)
         ):

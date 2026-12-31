@@ -2,7 +2,7 @@
 
 from app.telegram_bots.authority import ceilings
 from app.telegram_bots.work_views import START_PERMISSIONS
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow

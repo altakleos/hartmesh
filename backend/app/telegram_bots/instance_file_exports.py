@@ -10,7 +10,8 @@ from app.telegram_bots.instance_file_authority import _SCOPE
 from app.telegram_bots.link_access import access_of
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.policy import POLICIES, pending_discard
-from deerflow.agent_instances import agent_access, upgrade_move
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import upgrade_move
 from deerflow.agent_instances.areas import CONVERSATION, presented
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import READABLE

@@ -34,6 +34,7 @@ from app.gateway.deps import get_shared_publications_repo, get_thread_store, get
 from app.gateway.routers._file_http import DescriptorFileResponse, acting_user_id, existing_regular_file
 from app.gateway.routers.files import _keepable_source
 from app.gateway.storage_features import current_feature_service, storage_feature
+from deerflow.access.files import may_remove as _may_remove
 from deerflow.config.paths import USER_FILES_VIRTUAL_PREFIX, VIRTUAL_PATH_PREFIX
 from deerflow.files import SharedFile, SharedFileError, digest_of, list_shared_files, normalize_relative_path, publish_file, remove_shared_file, resolve_shared_file, resolve_user_file, shared_file_holding
 from deerflow.files.shared import shared_mutation_state
@@ -208,13 +209,6 @@ async def private_snapshot_origins(request, origins):
     # Bindings survive conversation deletion. Query the distinct sources once
     # per page and retain provenance for ordinary conversations.
     return set(await authority.bindings(sorted(possible)))
-
-
-def _may_remove(record: dict | None, *, user_id: str, admin: bool) -> bool:
-    """The publisher may take it back, and an admin may take anything back; a file with no record is an admin's."""
-    if admin:
-        return True
-    return record is not None and record.get("published_by") == user_id
 
 
 def _own_file_source(user_id: str, virtual_path: str) -> Path:

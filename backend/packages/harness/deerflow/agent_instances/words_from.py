@@ -9,7 +9,9 @@ from datetime import UTC, datetime
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from deerflow.agent_instances import task_access
+from deerflow.access import conversations as conversations_access
+from deerflow.access import schedules as schedules_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_contract import WordsFrom
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
@@ -53,7 +55,7 @@ def _aware(moment: datetime) -> datetime:
 
 async def _conversation(session, thread_id, user_id) -> datetime:
     """When it began, if this person may read it; otherwise old."""
-    own = and_(~AgentConversations._bound(ThreadMetaRow.thread_id), ThreadMetaRow.user_id == user_id)
+    own = and_(~AgentConversations._bound(ThreadMetaRow.thread_id), conversations_access.owned_by(ThreadMetaRow, user_id))
     return await conversation_began(session, thread_id, or_(own, ThreadMetaRow.thread_id.in_(AgentConversations.readable_threads(user_id))))
 
 
@@ -64,7 +66,7 @@ async def _task(session, task_id, user_id):
     if row.context_mode == SYNTH_CONTEXT_MODE:
         if not await task_access.may_read_task(session, task_id, user_id):
             return None
-    elif row.user_id != user_id:
+    elif not schedules_access.owned_by(row, user_id):
         return None
     details = await session.get(ScheduledTaskDetailsRow, task_id)
 

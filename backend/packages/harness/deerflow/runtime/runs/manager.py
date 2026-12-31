@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
+from deerflow.access import conversations as conversations_access
+from deerflow.access import run_scope
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, get_current_user, resolve_user_id
@@ -918,7 +920,7 @@ class RunManager:
         # same-status historical row read. Unsupported stores remain legacy.
         if self._store is None or getattr(self._store, "supports_event_producer_fencing", False) is not True:
             return
-        if row is None or row.get("run_id") != record.run_id or row.get("owner_worker_id") != self._worker_id or row.get("thread_id") != record.thread_id or row.get("user_id") != record.user_id:
+        if row is None or row.get("run_id") != record.run_id or row.get("owner_worker_id") != self._worker_id or row.get("thread_id") != record.thread_id or not conversations_access.record_of(row, record.user_id):
             raise RunStartupError("Run producer admission identity could not be bound")
         record.run_incarnation = row.get("run_incarnation")
         record.producer_epoch = row.get("producer_epoch")
@@ -1577,7 +1579,7 @@ class RunManager:
                 return None
             if not isinstance(row, Mapping) or any(type(row.get(key)) is not str or not row[key] for key in ("run_id", "thread_id", "user_id")):
                 raise OutputEvidenceError()
-            if row["run_id"] != run_id or row["user_id"] != user_id:
+            if row["run_id"] != run_id or not conversations_access.stamped_for(row, user_id):
                 raise OutputEvidenceScopeError()
             intent = capture_from_kwargs(row.get("kwargs"))
             if row.get("operation_kind", "run") != "run" or intent is None or require_inventory and intent.version != 2:
@@ -1598,20 +1600,20 @@ class RunManager:
                     if lease is None or lease <= datetime.now(UTC):
                         raise OutputEvidenceError()
             if saved is not None:
-                if saved.owner_user_id != user_id or saved.thread_id != row.get("thread_id") or saved.run_id != run_id:
+                if not run_scope.output_for(saved, user_id) or saved.thread_id != row.get("thread_id") or saved.run_id != run_id:
                     raise OutputEvidenceScopeError()
                 validate_receipt_status(saved, row["status"])
             async with self._lock:
                 local = self._runs.get(run_id)
-                finalizing = local is not None and local.user_id == user_id and local.thread_id == row.get("thread_id") and local.finalizing
+                finalizing = local is not None and conversations_access.requested_by(local, user_id) and local.thread_id == row.get("thread_id") and local.finalizing
                 original = local
                 if original is None:
-                    original = next((record for record, _lifetime in self._capture_records.values() if record.run_id == run_id and record.user_id == user_id and record.thread_id == row["thread_id"]), None)
+                    original = next((record for record, _lifetime in self._capture_records.values() if record.run_id == run_id and conversations_access.requested_by(record, user_id) and record.thread_id == row["thread_id"]), None)
                 lifetime = self._capture_lifetime(original) if original is not None else None
                 if (
                     row["status"] in {"pending", "running"}
                     and original is not None
-                    and original.user_id == user_id
+                    and conversations_access.requested_by(original, user_id)
                     and original.thread_id == row["thread_id"]
                     and row.get("owner_worker_id")
                     and row["owner_worker_id"] == original.owner_worker_id == self.worker_id
@@ -1643,7 +1645,7 @@ class RunManager:
         wanted = validate_receipt_status(output_receipt, status)
         async with self._lock:
             record = self._runs.get(run_id)
-            if record is None or record.store_only or record.run_id != wanted.run_id or record.thread_id != wanted.thread_id or record.user_id != wanted.owner_user_id:
+            if record is None or record.store_only or record.run_id != wanted.run_id or record.thread_id != wanted.thread_id or not conversations_access.requested_by(record, wanted.owner_user_id):
                 raise OutputEvidenceScopeError()
             intent = capture_from_kwargs(record.kwargs)
             if intent is not None and intent.version == 2:
@@ -1835,7 +1837,7 @@ class RunManager:
                 record
                 for record in self._thread_records_locked(thread_id)
                 if record.operation_kind == ThreadOperationKind.run
-                and (user_id is None or record.user_id == user_id)
+                and (user_id is None or conversations_access.requested_by(record, user_id))
                 and not record.evicted
                 and run_is_before_cursor(
                     record.created_at,
@@ -1908,7 +1910,11 @@ class RunManager:
         """
         resolved_user_id = resolve_user_id(user_id, method_name="RunManager.list_successful_regenerate_sources")
         async with self._thread_registry_lock(thread_id):
-            memory_records = [record for record in self._thread_records_locked(thread_id) if record.operation_kind == ThreadOperationKind.run and not record.evicted and (resolved_user_id is None or record.user_id == resolved_user_id)]
+            memory_records = [
+                record
+                for record in self._thread_records_locked(thread_id)
+                if record.operation_kind == ThreadOperationKind.run and not record.evicted and (resolved_user_id is None or conversations_access.requested_by(record, resolved_user_id))
+            ]
 
         sources = set(await run_capture_io(lambda: self._store.list_successful_regenerate_sources(thread_id, user_id=resolved_user_id))) if self._store is not None else set()
         # _thread_records_locked preserves the insertion order of the thread
@@ -1995,7 +2001,7 @@ class RunManager:
                 records_by_id[record.run_id] = record
 
         async with self._thread_registry_lock(thread_id):
-            memory_records = [record for record in self._thread_records_locked(thread_id) if not record.evicted and (resolved_user_id is None or record.user_id == resolved_user_id)]
+            memory_records = [record for record in self._thread_records_locked(thread_id) if not record.evicted and (resolved_user_id is None or conversations_access.requested_by(record, resolved_user_id))]
         for record in memory_records:
             records_by_id[record.run_id] = record
 
@@ -2212,7 +2218,7 @@ class RunManager:
             records_by_id = {
                 record.run_id: record
                 for record in self._thread_records_locked(thread_id)
-                if record.operation_kind == ThreadOperationKind.run and not record.evicted and record.run_id in run_ids and (resolved_user_id is None or record.user_id == resolved_user_id)
+                if record.operation_kind == ThreadOperationKind.run and not record.evicted and record.run_id in run_ids and (resolved_user_id is None or conversations_access.requested_by(record, resolved_user_id))
             }
         if self._store is None:
             return records_by_id
@@ -2582,10 +2588,15 @@ class RunManager:
         await self._persist_model_name(run_id, model_name)
         logger.info("Run %s model_name=%s", run_id, model_name)
 
-    async def check_operator_stop(self, record: RunRecord, instance_id: str) -> None:
+    async def check_operator_stop(self, record: RunRecord, instance_id: str, *, session=None) -> None:
         if not self._uses_durable_cancel():
             return
-        row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))
+        read = getattr(self._store, "get_in_session", None)
+        if session is not None and callable(read):
+            # The Home transaction owns both this connection and its loop.
+            row = await read(session, record.run_id, user_id=record.user_id)
+        else:
+            row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))
         if row and row.get("cancel_actor_kind") == "operator" and row.get("cancel_action") == "interrupt" and record.cancel_target().matches(row) and row.get("metadata", {}).get("agent_instance_id") == instance_id:
             record.abort_action = "interrupt"
             record.cancel_actor_kind = "operator"
@@ -2708,7 +2719,7 @@ class RunManager:
                 options.clear()
         # An old store can serve its original callers, but cannot safely
         # extend a member's stop authority to a different sender's row.
-        shared = target is not None and requested_by is not None and target.user_id != requested_by
+        shared = target is not None and requested_by is not None and not conversations_access.requested_by(target, requested_by)
         if (shared or shutdown) and "target" not in options:
             return CancelOutcome.unknown, None
         uncertain = False
@@ -2736,7 +2747,7 @@ class RunManager:
         # An interrupt changes nothing the owning worker cannot do by itself.
         # A failed write must not keep a reply running after someone stopped it.
         stops_locally = uncertain and local is not None and action == "interrupt" and not shutdown and not batch_shutdown
-        actor_kind = None if requested_by is None or local is None else "requester" if requested_by == local.user_id else "manager"
+        actor_kind = None if requested_by is None or local is None else "requester" if conversations_access.requested_by(local, requested_by) else "manager"
         try:
             fresh = await (self._owned_cancel_row(local) if local is not None else self._read_cancel_row(run_id, target=target))
         except CaptureIOClosed:
@@ -2957,7 +2968,7 @@ class RunManager:
                     action = winner.action
                     record.cancel_actor_kind = winner.actor_kind
                 elif not durable_owner and requested_by is not None:
-                    record.cancel_actor_kind = "requester" if requested_by == record.user_id else "manager"
+                    record.cancel_actor_kind = "requester" if conversations_access.requested_by(record, requested_by) else "manager"
                 record.abort_action = action
                 record.abort_event.set()
                 task_active = record.task is not None and not record.task.done()
@@ -3052,7 +3063,7 @@ class RunManager:
                 method = inspect.signature(self._store.claim_for_takeover).parameters
                 if "target" in method or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in method.values()):
                     scope["target"] = target
-            if requested_by is not None and requested_by != target.user_id and "target" not in scope:
+            if requested_by is not None and not conversations_access.requested_by(target, requested_by) and "target" not in scope:
                 return CancelOutcome.unknown
             taken = await self._call_store_with_retry(
                 "claim_for_takeover",
@@ -3139,7 +3150,7 @@ class RunManager:
             return None
         if not isinstance(row, Mapping) or row.get("idempotency_key") != key or any(type(row.get(name)) is not str or not row[name] for name in ("run_id", "thread_id", "user_id")):
             raise ValueError("Invalid run lookup result")
-        if row["thread_id"] != thread_id or row["user_id"] != user_id:
+        if row["thread_id"] != thread_id or not conversations_access.stamped_for(row, user_id):
             return None
         if row.get("operation_kind") != ThreadOperationKind.run.value or type(row.get("status")) is not str or not isinstance(row.get("metadata"), Mapping):
             raise ValueError("Invalid run lookup result")
@@ -3156,7 +3167,7 @@ class RunManager:
         user_id = _resolve_record_user_id(user_id)
 
         def validated(record):
-            if record.thread_id != thread_id or record.user_id != user_id:
+            if record.thread_id != thread_id or not conversations_access.requested_by(record, user_id):
                 raise RuntimeError("Run idempotency key resolved to a different thread or user")
             record.idempotency_reused = True
             return record
@@ -3486,7 +3497,7 @@ class RunManager:
                         and not finalizing_run.store_only
                         and finalizing_run.operation_kind is ThreadOperationKind.run
                         and finalizing_run.thread_id == thread_id
-                        and finalizing_run.user_id == user_id
+                        and conversations_access.requested_by(finalizing_run, user_id)
                         and finalizing_run.owner_worker_id == self.worker_id
                         and finalizing_run.status is RunStatus.success
                         and finalizing_run.finalizing
@@ -3505,7 +3516,7 @@ class RunManager:
                             validate_receipt_status(saved, finalizing_run.status)
                             if capture.version == 2:
                                 validate_inventory_pair(saved, inventory_evidence_from_kwargs(finalizing_run.kwargs), status=finalizing_run.status)
-                            valid = (saved.run_id, saved.thread_id, saved.owner_user_id) == (finalizing_run.run_id, thread_id, user_id)
+                            valid = (saved.run_id, saved.thread_id) == (finalizing_run.run_id, thread_id) and run_scope.output_for(saved, user_id)
                     except OutputEvidenceError:
                         valid = False
                     if not valid:
@@ -3514,7 +3525,7 @@ class RunManager:
                     for existing in self._runs.values():
                         if existing.idempotency_key != idempotency_key:
                             continue
-                        if existing.thread_id != thread_id or existing.user_id != user_id:
+                        if existing.thread_id != thread_id or not conversations_access.requested_by(existing, user_id):
                             raise RunIdempotencyKeyMismatch("Run idempotency key resolved to a different thread or user")
                         if _registration is not None:
                             _registration(existing, _AdmissionStage.reused)
@@ -3534,7 +3545,7 @@ class RunManager:
                     # later admissions for the thread, and shadow the durable row
                     # for get(), cancel(), and orphan reconciliation.
                     existing = self._record_from_store(conflict.existing)
-                    if existing.thread_id != thread_id or existing.user_id != user_id:
+                    if existing.thread_id != thread_id or not conversations_access.requested_by(existing, user_id):
                         raise RunIdempotencyKeyMismatch("Run idempotency key resolved to a different thread or user") from conflict
                     existing.idempotency_reused = True
                     if _registration is not None:
@@ -3558,7 +3569,7 @@ class RunManager:
                 if multitask_strategy in ("interrupt", "rollback") and any(record.operation_kind != ThreadOperationKind.run for record in local_inflight):
                     raise ConflictError(f"Thread {thread_id} has an active checkpoint write")
 
-                if self._store is None and multitask_strategy == "rollback" and any(record.user_id != user_id for record in local_inflight):
+                if self._store is None and multitask_strategy == "rollback" and any(not conversations_access.requested_by(record, user_id) for record in local_inflight):
                     raise ConflictError("Only the sender can roll back this run")
 
                 if multitask_strategy == "reject" and local_inflight:
@@ -4307,7 +4318,7 @@ class RunManager:
         if self._store is None:
             return True
         row = await self._store.get(record.run_id, user_id=record.user_id)
-        if row is None or row.get("thread_id") != record.thread_id or row.get("user_id") != record.user_id or row.get("status") not in ("pending", "running") or row.get("owner_worker_id") != record.owner_worker_id:
+        if row is None or row.get("thread_id") != record.thread_id or not conversations_access.record_of(row, record.user_id) or row.get("status") not in ("pending", "running") or row.get("owner_worker_id") != record.owner_worker_id:
             return False
         if self.heartbeat_enabled:
             deadline = self._parse_lease_deadline(row.get("lease_expires_at"))
@@ -4325,7 +4336,7 @@ class RunManager:
         rows = await self._store.list_by_thread_created_at(thread_id, user_id=user_id, created_at=created_at)
         matches = []
         for row in rows:
-            if row.get("thread_id") != thread_id or row.get("user_id") != user_id or canonical_run_created_at(row.get("created_at", "")) != canonical_run_created_at(created_at):
+            if row.get("thread_id") != thread_id or not conversations_access.record_of(row, user_id) or canonical_run_created_at(row.get("created_at", "")) != canonical_run_created_at(created_at):
                 continue
             metadata = row.get("metadata") or {}
             candidate = metadata.get("scheduled_goal_objective")

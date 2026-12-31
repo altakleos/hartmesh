@@ -25,6 +25,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_reads.model import ThreadReadMarkerRow, ThreadReadVersionRow
 
@@ -59,7 +60,7 @@ class ThreadReadRepository:
                 await session.scalar(
                     select(func.coalesce(func.max(RunRow.change_seq), 0)).where(
                         RunRow.thread_id == thread_id,
-                        RunRow.user_id == user_id,
+                        conversations_access.requested_by(RunRow, user_id),
                     )
                 )
                 or 0
@@ -116,7 +117,7 @@ class ThreadReadRepository:
             )
             .where(
                 RunRow.thread_id.in_(ids),
-                RunRow.user_id == user_id,
+                conversations_access.requested_by(RunRow, user_id),
                 RunRow.operation_kind == "run",
                 RunRow.origin_kind.is_not(None),
                 RunRow.change_seq > func.coalesce(ThreadReadMarkerRow.seen_change_seq, 0),

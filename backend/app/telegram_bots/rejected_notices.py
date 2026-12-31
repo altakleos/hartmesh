@@ -12,7 +12,7 @@ from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_navigation import _same_item
 from app.telegram_bots.work_result_navigation import NavigationOrigin
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.conversations import READABLE
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow, TelegramOutboxRow, TelegramPersonSettingsRow

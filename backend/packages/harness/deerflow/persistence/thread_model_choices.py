@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunRow
@@ -109,7 +110,7 @@ class ThreadModelChoices:
             if row is not None:
                 return _choice(row.model_name, row.mode)
             chat = await session.get(ThreadMetaRow, thread_id)
-        return _chosen_in_chat_app(chat.metadata_json) if chat is not None and chat.user_id in (None, user_id) else None
+        return _chosen_in_chat_app(chat.metadata_json) if conversations_access.inherits_chat_choice(chat, user_id) else None
 
     async def holding(self, thread_id: str, user_id: str) -> Holding:
         """What answers the person's next message in the chat, as far as they have a say in it.
@@ -126,9 +127,9 @@ class ThreadModelChoices:
                 if _of_chat_app(chat.metadata_json):
                     return Holding(None, False)
                 # What started for them by itself, such as a scheduled task, is no message of theirs.
-                wrote = and_(RunRow.user_id == user_id, RunRow.operation_kind == "run", RunRow.origin_kind.is_(None))
+                wrote = and_(conversations_access.requested_by(RunRow, user_id), RunRow.operation_kind == "run", RunRow.origin_kind.is_(None))
                 # Their own branch goes on with the history of another chat, and no run of it tells.
-                if chat.user_id == user_id and (chat.metadata_json or {}).get(BRANCH) is True:
+                if conversations_access.owned_by(chat, user_id) and (chat.metadata_json or {}).get(BRANCH) is True:
                     return Holding(None, False)
                 if await session.scalar(select(RunRow.run_id).where(RunRow.thread_id == thread_id, wrote).limit(1)) is not None:
                     return Holding(None, False)
@@ -169,7 +170,7 @@ class ThreadModelChoices:
     async def of(self, user_id: str) -> list[dict[str, Any]]:
         """All of the person's rows, for the download of their data."""
         async with self._sf() as session:
-            rows = (await session.execute(select(ThreadModelChoiceRow).where(ThreadModelChoiceRow.user_id == user_id).order_by(ThreadModelChoiceRow.thread_id))).scalars()
+            rows = (await session.execute(select(ThreadModelChoiceRow).where(conversations_access.owned_by(ThreadModelChoiceRow, user_id)).order_by(ThreadModelChoiceRow.thread_id))).scalars()
             return [
                 {
                     "thread_id": row.thread_id,
@@ -185,7 +186,7 @@ class ThreadModelChoices:
     async def for_new_chats(self, user_id: str) -> Choice | None:
         """What new chats start with; None: the person never said."""
         async with self._sf() as session:
-            rows = (await session.execute(select(UserPreferenceRow).where(UserPreferenceRow.user_id == user_id, UserPreferenceRow.key.in_(Choice._fields)))).scalars()
+            rows = (await session.execute(select(UserPreferenceRow).where(conversations_access.owned_by(UserPreferenceRow, user_id), UserPreferenceRow.key.in_(Choice._fields)))).scalars()
             found = {row.key: row.value for row in rows}
         return _choice(found.get("model_name"), found.get("mode")) if found else None
 
@@ -216,14 +217,14 @@ class ThreadModelChoices:
         """
         bound = exists().where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id)
         async with self._sf() as session:
-            found = (await session.execute(select(ThreadMetaRow.thread_id, bound).where(ThreadMetaRow.user_id == user_id))).all()
+            found = (await session.execute(select(ThreadMetaRow.thread_id, bound).where(conversations_access.owned_by(ThreadMetaRow, user_id)))).all()
             theirs = {thread_id for thread_id, synth in found if not synth}
             others = {thread_id for thread_id, synth in found if synth}
-            wrote = select(RunRow.thread_id).where(RunRow.user_id == user_id, RunRow.operation_kind == "run").distinct()
+            wrote = select(RunRow.thread_id).where(conversations_access.requested_by(RunRow, user_id), RunRow.operation_kind == "run").distinct()
             others.update((await session.scalars(select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id.in_(wrote)))).all())
             # Somebody was added there and has not written yet: their first answer is in this browser's word, too.
             people = AgentConversationParticipantRow
-            others.update((await session.scalars(select(people.thread_id).where(people.user_id == user_id, people.left_at.is_(None)))).all())
+            others.update((await session.scalars(select(people.thread_id).where(conversations_access.participant(people, user_id)))).all())
             # A name that no chat can have would stop the database, not only find nothing.
             for names in batched((name for name in dict.fromkeys(named) if name.isprintable()), _AT_ONCE):
                 others.update((await session.scalars(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(names)))).all())
@@ -256,6 +257,6 @@ class ThreadModelChoices:
                         new.append({"thread_id": thread_id, "user_id": user_id, **choice._asdict(), "changed_at": now})
                 if new:
                     await session.execute(_insert(session, ThreadModelChoiceRow).on_conflict_do_nothing(index_elements=["thread_id", "user_id"]), new)
-            said = select(UserPreferenceRow.key).where(UserPreferenceRow.user_id == user_id, UserPreferenceRow.key.in_(Choice._fields))
+            said = select(UserPreferenceRow.key).where(conversations_access.owned_by(UserPreferenceRow, user_id), UserPreferenceRow.key.in_(Choice._fields))
             if new_chats != NOTHING and await session.scalar(said.limit(1)) is None:
                 await self._write_setting(session, user_id, new_chats, replace=False)

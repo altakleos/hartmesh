@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request
 
 from app.gateway.conversation_reader import read_visible_message_page
 from app.gateway.csrf_middleware import _normalize_origin, _request_origin
+from deerflow.access import conversations as conversations_access
 from deerflow.constants import CONVERSATION_TOOL_NAME, CONVERSATION_TOOL_USE
 from deerflow.runtime.runs.capture_io import CaptureIOClosed, CaptureIOUnsupported, run_capture_io
 from deerflow.utils.llm_text import strip_think_blocks
@@ -239,7 +240,7 @@ def _prepare_owner_bound_conversation_reader(
 
     async def admitted_source(thread_id: str):
         source = await run_capture_io(lambda: thread_store.get(thread_id, user_id=user_id))
-        if source is None or source.get("user_id") != user_id:
+        if source is None or not conversations_access.record_of(source, user_id):
             return None
         # A synth's conversation is not read into another one, also not by the
         # person who started it.

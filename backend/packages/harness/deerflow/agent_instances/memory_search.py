@@ -14,10 +14,10 @@ import asyncio
 import atexit
 import contextvars
 import logging
-import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
+from deerflow.access import memory as permissions
 from deerflow.agent_instances.contract import AgentDenied, NotOwner, Ownerless
 from deerflow.agent_instances.memory import instance_memory_service
 from deerflow.agent_instances.owner_gate import require_owner
@@ -26,7 +26,6 @@ from deerflow.agents.memory import reach
 from deerflow.agents.memory.manager import QUESTION_CHARS, InstanceMemoryName, PersonInstanceMemoryName, PersonMemoryName
 from deerflow.agents.memory.removals import takes_names
 from deerflow.config.agents_api_config import get_agents_api_config
-from deerflow.config.agents_config import validate_agent_name
 from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.memory_clearings import numbers_with
 from deerflow.persistence.memory_item_fields import for_run
@@ -37,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 # What the host raises for an actor without a live account, or without a right to the memory.
 _REFUSALS = (AgentDenied, NotOwner, Ownerless, SpaceDenied, InvalidPrincipal)
-_INSTANCE_ID = re.compile(r"[0-9a-f]{32}")
+
 
 # A read of an instance's memory holds its thread until the host's loop has
 # admitted it, and that needs a thread of the file pool. So these threads are no
@@ -111,7 +110,7 @@ async def _on_a_search_thread(call):
 
 async def _by_name(agents, backend, query, names, top_k, category, actor, instance_ids):
     """Ask a backend that takes names; a result's ``memory`` is again what the caller named."""
-    agent_names = [_agent(name.agent_name) for name in names if isinstance(name, PersonMemoryName)]
+    agent_names = [permissions.agent_name_for(name.agent_name) for name in names if isinstance(name, PersonMemoryName)]
     with_synths = {name.instance_id for name in names if isinstance(name, PersonInstanceMemoryName)}
 
     async def now():
@@ -156,14 +155,14 @@ async def _admitted(agents, actor, names):
             failures.append(exc)
 
     instances = set()
-    if with_synths := {name.instance_id for name in names if isinstance(name, PersonInstanceMemoryName) and _is_theirs_with(name, actor)}:
+    if with_synths := {name.instance_id for name in names if isinstance(name, PersonInstanceMemoryName) and permissions.is_theirs_with(name, actor)}:
         await look(_exist(agents, actor, with_synths))
     for name in names:
-        if isinstance(name, InstanceMemoryName) and isinstance(name.instance_id, str) and _INSTANCE_ID.fullmatch(name.instance_id):
+        if isinstance(name, InstanceMemoryName) and permissions.valid_instance(name.instance_id):
             instances.add(name.instance_id)
-        elif isinstance(name, PersonInstanceMemoryName) and _is_theirs_with(name, actor):
+        elif isinstance(name, PersonInstanceMemoryName) and permissions.is_theirs_with(name, actor):
             continue
-        elif not _is_own(name, actor):
+        elif not permissions.is_own(name, actor):
             refusals.append(AgentDenied("Not a memory of this person"))
 
     base, owned, readers = None, [], {}
@@ -181,30 +180,6 @@ async def _admitted(agents, actor, names):
     if failures:
         raise failures[0]
     return base, readers
-
-
-def _agent(agent_name: str | None) -> str | None:
-    """A custom agent's one spelling, ``None`` for the main chat; ``ValueError`` for what can name neither."""
-    if agent_name is None:
-        return None
-    spelled = agent_name.lower()
-    return None if spelled == "__default__" else validate_agent_name(spelled)
-
-
-def _is_own(name, actor) -> bool:
-    """Whether this names a memory of the person who asks, by an agent name the backend accepts."""
-    if not isinstance(name, PersonMemoryName) or name.user_id != actor.subject_id or not isinstance(name.agent_name, str | None):
-        return False
-    try:
-        _agent(name.agent_name)
-    except ValueError:
-        return False
-    return True
-
-
-def _is_theirs_with(name, actor) -> bool:
-    """Whether this is what the person who asks has with a synth. Their access to it makes no difference, and nobody else is let in."""
-    return name.user_id == actor.subject_id and isinstance(name.instance_id, str) and _INSTANCE_ID.fullmatch(name.instance_id) is not None
 
 
 async def _numbers_with(agents, actor, instance_ids) -> dict[str, int]:

@@ -21,6 +21,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as SqlTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import conversations as conversations_access
+from deerflow.access import run_scope
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
@@ -261,7 +263,7 @@ class DbRunEventStore(RunEventStore):
             await self._admit_history_seed(session, events, authority)
             return
         for event in events:
-            if (event["thread_id"], event["run_id"], event.get("user_id", authority.user_id)) != (authority.thread_id, authority.run_id, authority.user_id):
+            if (event["thread_id"], event["run_id"]) != (authority.thread_id, authority.run_id) or not run_scope.producer_stamp(event, authority.user_id):
                 raise RunEventProducerRejected("Event batch must match one admitted Run and owner")
             reserved = event["event_type"] in {"run.terminal", "run.delivery"}
             if authority.source == "producer":
@@ -298,7 +300,7 @@ class DbRunEventStore(RunEventStore):
             != (authority.thread_id, authority.user_id, authority.reservation_incarnation, authority.producer_epoch, authority.owner_worker_id, authority.retention_revision)
             or (reservation.operation_kind, reservation.status, reservation.producer_state) != ("checkpoint_write", "pending", "open")
             or (thread.incarnation, thread.user_id) != (authority.thread_incarnation, authority.thread_user_id)
-            or (thread.user_id is not None and thread.user_id != authority.user_id)
+            or not run_scope.may_seed(thread.user_id, authority.user_id)
         ):
             raise RunEventProducerRejected("History seed reservation or thread was revoked or replaced")
         # Evaluate after every row-lock wait. NULL is the existing single-worker
@@ -485,7 +487,7 @@ class DbRunEventStore(RunEventStore):
         resolved_user_id = resolve_user_id(user_id, method_name="DbRunEventStore.list_messages")
         stmt = select(RunEventRow).where(RunEventRow.thread_id == thread_id, RunEventRow.category == "message")
         if resolved_user_id is not None:
-            stmt = stmt.where(RunEventRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunEventRow, resolved_user_id))
         if before_seq is not None:
             stmt = stmt.where(RunEventRow.seq < before_seq)
         if after_seq is not None:
@@ -520,7 +522,7 @@ class DbRunEventStore(RunEventStore):
                         select(func.max(RunEventRow.seq), func.count()).where(
                             RunEventRow.thread_id == thread_id,
                             RunEventRow.run_id == run_id,
-                            or_(RunEventRow.user_id == run.user_id, RunEventRow.user_id.is_(None)),
+                            run_scope.evidence_events(RunEventRow, run.user_id),
                         )
                     )
                     upper, count = bounds.one()
@@ -530,7 +532,7 @@ class DbRunEventStore(RunEventStore):
     async def _invalidate_evidence(session, thread_id: str, user_id: str | None, change_seq: int, run_id: str | None = None) -> None:
         conditions = [RunRow.thread_id == thread_id]
         if user_id is not None:
-            conditions.append(RunRow.user_id == user_id)
+            conditions.append(conversations_access.requested_by(RunRow, user_id))
         if run_id is not None:
             # Synthetic turns have no RunRow. Revoke outstanding history grants
             # on any per-run deletion so they cannot reinsert the deleted turn.
@@ -561,7 +563,7 @@ class DbRunEventStore(RunEventStore):
         resolved_user_id = resolve_user_id(user_id, method_name="DbRunEventStore.list_events")
         stmt = select(RunEventRow).where(RunEventRow.thread_id == thread_id, RunEventRow.run_id == run_id)
         if resolved_user_id is not None:
-            stmt = stmt.where(RunEventRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunEventRow, resolved_user_id))
         if event_types is not None:
             stmt = stmt.where(RunEventRow.event_type.in_(event_types))
         if task_id is not None:
@@ -600,7 +602,7 @@ class DbRunEventStore(RunEventStore):
             RunEventRow.category == "message",
         )
         if resolved_user_id is not None:
-            stmt = stmt.where(RunEventRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunEventRow, resolved_user_id))
         if before_seq is not None:
             stmt = stmt.where(RunEventRow.seq < before_seq)
         if after_seq is not None:
@@ -643,7 +645,7 @@ class DbRunEventStore(RunEventStore):
             .group_by(RunEventRow.run_id)
         )
         if resolved_user_id is not None:
-            stmt = stmt.where(RunEventRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunEventRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             return {run_id: seq for run_id, seq in result if isinstance(seq, int)}
@@ -657,7 +659,7 @@ class DbRunEventStore(RunEventStore):
         resolved_user_id = resolve_user_id(user_id, method_name="DbRunEventStore.count_messages")
         stmt = select(func.count()).select_from(RunEventRow).where(RunEventRow.thread_id == thread_id, RunEventRow.category == "message")
         if resolved_user_id is not None:
-            stmt = stmt.where(RunEventRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunEventRow, resolved_user_id))
         async with self._sf() as session:
             return await session.scalar(stmt) or 0
 
@@ -685,7 +687,7 @@ class DbRunEventStore(RunEventStore):
         # the full scan).
         stmt = select(RunEventRow.seq, RunEventRow.content).where(RunEventRow.thread_id == thread_id, RunEventRow.category == "message").order_by(RunEventRow.seq)
         if resolved_user_id is not None:
-            stmt = stmt.where(RunEventRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunEventRow, resolved_user_id))
         prefilter_ids = self._prefilter_substrings(wanted)
         if prefilter_ids is not None:
             stmt = stmt.where(or_(*[RunEventRow.content.like(f"%{i.replace('%', '\\%').replace('_', '\\_')}%", escape="\\") for i in prefilter_ids]))
@@ -747,12 +749,12 @@ class DbRunEventStore(RunEventStore):
                         # Lock and prove actual custody before removing rows attributed
                         # to collaborators, background runs or earlier unowned writes.
                         owner = await session.scalar(select(ThreadMetaRow.user_id).where(ThreadMetaRow.thread_id == thread_id).with_for_update())
-                        if owner == resolved_user_id:
+                        if conversations_access.owns(owner, resolved_user_id):
                             resolved_user_id = None
                     await self._invalidate_evidence(session, thread_id, resolved_user_id, change_seq)
                     count_conditions = [RunEventRow.thread_id == thread_id]
                     if resolved_user_id is not None:
-                        count_conditions.append(RunEventRow.user_id == resolved_user_id)
+                        count_conditions.append(conversations_access.requested_by(RunEventRow, resolved_user_id))
                     count_stmt = select(func.count()).select_from(RunEventRow).where(*count_conditions)
                     count = await session.scalar(count_stmt) or 0
                     if count > 0:
@@ -792,7 +794,7 @@ class DbRunEventStore(RunEventStore):
                     await self._invalidate_evidence(session, thread_id, resolved_user_id, change_seq, run_id)
                     count_conditions = [RunEventRow.thread_id == thread_id, RunEventRow.run_id == run_id]
                     if resolved_user_id is not None:
-                        count_conditions.append(RunEventRow.user_id == resolved_user_id)
+                        count_conditions.append(conversations_access.requested_by(RunEventRow, resolved_user_id))
                     count_stmt = select(func.count()).select_from(RunEventRow).where(*count_conditions)
                     count = await session.scalar(count_stmt) or 0
                     if count > 0:

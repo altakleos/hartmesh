@@ -15,6 +15,8 @@ from app.gateway.routers._file_http import acting_user_id
 from app.gateway.routers.shared import _may_remove, _shared_mutation
 from app.gateway.routers.spaces import _ERRORS, _actor, _http_error
 from app.gateway.storage_features import current_feature_service, storage_feature
+from deerflow.access import conversations as conversations_access
+from deerflow.access import files as files_access
 from deerflow.config.paths import get_paths
 from deerflow.files.shared_attribution import observed_descriptor, observed_file
 from deerflow.files.store import StoreError, open_regular_source, selected_revision
@@ -98,7 +100,7 @@ async def _presented_paths(request, thread_id, scope):
         except Exception:
             raise HTTPException(503, "Conversation files are temporarily unavailable") from None
         for run in records[:_PAGE]:
-            if run.thread_id != thread_id or (user_id is not None and run.user_id != user_id) or run.status not in _TERMINAL or getattr(run, "operation_kind", "run") != "run":
+            if not conversations_access.run_in(run, thread_id, user_id) or run.status not in _TERMINAL or getattr(run, "operation_kind", "run") != "run":
                 continue
             paths.update(dict.fromkeys(await receipt_paths(request, thread_id, run.run_id, scope)))
         if len(records) <= _PAGE:
@@ -117,7 +119,7 @@ async def verified_conversation_publications(request: Request, thread_id: str, p
     service = current_feature_service(request, "hm.shared")
     if service:
         space = await service.resource()
-        may_remove = space.status == "active" and bool(space.permissions & Permission.EXPORT)
+        may_remove = files_access.withdrawal_available(space)
     else:
         may_remove = True
     auth = get_auth_context(request)

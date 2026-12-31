@@ -19,6 +19,7 @@ from app.telegram_bots.work_execution_sources import act_facts
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -97,9 +98,9 @@ def action_requirements(source, act, owner_id, requester_id=None):
     if act.kind == "stop" or act.kind in {"edit", "cancel"} and act.stop_dispatch is not None:
         required.add("runs:cancel")
     if act.kind == "stop":
-        manage = (source["work"].get("original") or {}).get("requester_id") != owner_id
+        manage = not task_access.requested_by((source["work"].get("original") or {}).get("requester_id"), owner_id)
     if act.kind in {"edit", "cancel"} and act.state == "done":
-        manage = requester_id != owner_id
+        manage = not task_access.requested_by(requester_id, owner_id)
     return sorted(required), manage
 
 

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from deerflow.access import run_scope
 from deerflow.runtime.events.store.base import RunEventStore
 from deerflow.utils.file_io import await_drained
 
@@ -50,7 +51,7 @@ def audit_inventory_source_event(event: object, *, evidence: EventInventoryEvide
     try:
         output = validate_receipt(output_receipt)
         evidence = _evidence(evidence, output)
-        if not isinstance(event, Mapping) or any(event.get(key) != expected for key, expected in (("thread_id", output.thread_id), ("run_id", output.run_id), ("user_id", output.owner_user_id), ("category", INVENTORY_EVENT_CATEGORY))):
+        if not isinstance(event, Mapping) or not run_scope.output_event(event, output) or event.get("category") != INVENTORY_EVENT_CATEGORY:
             raise OutputEvidenceError()
         seq = event.get("seq")
         if type(seq) is not int or seq <= 0 or type(event.get("event_type")) is not str or not event["event_type"] or not isinstance(event.get("metadata"), Mapping) or type(event.get("created_at")) is not str:

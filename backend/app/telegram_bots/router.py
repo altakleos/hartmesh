@@ -404,7 +404,7 @@ async def _instance_target(request, owner, ref, *, writer=None, expected_service
     """Access precedes policy/readiness; the final writer asks for it again under the synth's row."""
     from app.gateway.storage_spaces import require_execution
     from app.telegram_bots.policy import POLICIES, InstancePolicy
-    from deerflow.agent_instances import agent_access
+    from deerflow.access import synths as agent_access
     from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable
     from deerflow.agent_instances.service import AgentInstances
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -535,7 +535,7 @@ async def disconnect_all(request: Request, owner: str = Depends(_caller)) -> dic
 
 async def _policy_reader(request: Request, owner: str, instance_id: str, *, writer=None):
     """The synth and this person's relation to it; without access it answers as an unknown one."""
-    from deerflow.agent_instances import agent_access
+    from deerflow.access import synths as agent_access
     from deerflow.agent_instances.contract import AgentDenied
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.spaces.contract import PrincipalRef
@@ -566,7 +566,7 @@ async def _policy_reader(request: Request, owner: str, instance_id: str, *, writ
 
 async def _policy_owner(request: Request, owner: str, instance_id: str, *, writer=None):
     from app.telegram_bots.authority import get_local_provider
-    from deerflow.agent_instances import agent_access
+    from deerflow.access import synths as agent_access
 
     view, held = await _policy_reader(request, owner, instance_id, writer=writer)
     if agent_access.manages(held):
@@ -587,7 +587,7 @@ async def _policy_response(policy, instance_id):
 @router.get("/instances/{instance_id}/policy")
 async def read_policy(instance_id: str, request: Request, owner: str = Depends(_caller)) -> dict:
     from app.telegram_bots.policy import InstancePolicy
-    from deerflow.agent_instances import agent_access
+    from deerflow.access import synths as agent_access
 
     await _require(request, "agents:read")
     _view, held = await _policy_reader(request, owner, instance_id)

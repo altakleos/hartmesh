@@ -10,7 +10,9 @@ from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access, task_access, upgrade_move
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import upgrade_move
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity, Refusal, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow

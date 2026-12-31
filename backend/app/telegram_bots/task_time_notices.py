@@ -28,6 +28,8 @@ from app.telegram_bots.settings import format_day
 from app.telegram_bots.token_pattern import TOKEN_IN_TEXT
 from app.telegram_bots.work_attempt_notices import next_time
 from app.telegram_bots.work_stop_news import NewsClock
+from deerflow.access import schedules as schedules_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.timed_task_views import state_of
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -121,8 +123,8 @@ def still_told():
     """The task of this time belongs to the person and to the synth of the chat it is sent to."""
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow as bot
 
-    task, details, synth = ScheduledTaskRow, ScheduledTaskDetailsRow, AgentInstanceRow
-    return and_(task.user_id == bot.owner_user_id, synth.owner_id == bot.owner_user_id, details.instance_id == bot.agent_ref, task.status != "cancelled")
+    task, details = ScheduledTaskRow, ScheduledTaskDetailsRow
+    return and_(schedules_access.owned_by(task, bot.owner_user_id), task_access.holds_task(bot.owner_user_id), details.instance_id == bot.agent_ref, task.status != "cancelled")
 
 
 async def _read(sessions, link, occurrence_id) -> _Time | None:

@@ -35,7 +35,8 @@ from app.telegram_bots.split import split_html
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_result_navigation import NavigationOrigin
 from app.telegram_bots.work_views import START_PERMISSIONS
-from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.agent_instances.work_execution_contract import ActivateWork

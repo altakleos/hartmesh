@@ -23,6 +23,7 @@ from deerflow_extension_api.storage import StorageOperationPending
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
+from deerflow.access import files as files_access
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces import directory_creation, trees, upgrade_record
@@ -1154,11 +1155,8 @@ class SpaceFiles:
         for row in (source, destination):
             grants = (await session.execute(select(SpaceGrantRow).where(SpaceGrantRow.space_id == row.id))).scalars().all()
             audiences[row.id] = {(grant.principal_kind, grant.subject_id) for grant in grants if _stored_permissions(grant.permissions, MutationMode(row.mode)) & (Permission.READ | Permission.EXPORT)}
-        if audiences[destination.id] - audiences[source.id]:
-            # ADMIN can admit additional readers to the existing source; this
-            # transfer is scoped explicit disclosure, not a new standing grant.
-            if not source_grant.permissions & Permission.ADMIN or request["acknowledge_disclosure"] is not True:
-                raise SpaceDenied("Broader destination audience requires source disclosure authority and acknowledgement")
+        if not files_access.may_copy(audiences[source.id], audiences[destination.id], source_grant.permissions, request):
+            raise SpaceDenied("Broader destination audience requires source disclosure authority and acknowledgement")
 
     async def copy(self, *, actor, source_id, destination_id, source_generation, destination_generation, source_path, destination_path, operation_id, acknowledge_disclosure=False):
         _path(source_path)

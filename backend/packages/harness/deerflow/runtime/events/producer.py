@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, replace
 from functools import wraps
 from typing import Literal
 
+from deerflow.access import run_scope
 from deerflow.runtime.events.store.base import RunEventStoreNotCommittedError
 
 
@@ -56,7 +57,7 @@ class HistorySeedAuthority:
         return (
             self.seed_kind in ("checkpoint", "branch")
             and event["thread_id"] == self.thread_id
-            and event.get("user_id", self.user_id) == self.user_id
+            and run_scope.producer_stamp(event, self.user_id)
             and re.fullmatch(re.escape(prefix) + r"(?:0|[1-9][0-9]*)", event["run_id"]) is not None
             and event.get("category") == "message"
             and event["event_type"] in ("llm.human.input", "llm.ai.response", "llm.tool.result")
@@ -74,7 +75,7 @@ def history_seed_authority(reservation, thread: dict, *, seed_kind: Literal["che
         or not getattr(reservation, "owner_worker_id", None)
         or thread.get("thread_id") != reservation.thread_id
         or "incarnation" not in thread
-        or (thread.get("user_id") is not None and thread["user_id"] != reservation.user_id)
+        or not run_scope.may_seed(thread.get("user_id"), reservation.user_id)
     ):
         raise RunEventProducerRejected("History seeding requires a host reservation and matching thread owner")
     return HistorySeedAuthority(

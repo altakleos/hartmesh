@@ -17,6 +17,7 @@ from app.gateway.routers.shared import SharedFileInfo, _may_remove, _publisher_n
 from app.gateway.routers.spaces import MAX_TEXT_BYTES, StorageRoute, StrictRequest, text_result
 from app.gateway.storage_features import current_feature_service, storage_feature
 from app.gateway.synth_files import AreaFileResponse, as_unavailable, list_area, open_area
+from deerflow.access import files as files_access
 from deerflow.agent_instances import areas, library
 from deerflow.config.paths import get_paths
 from deerflow.features.paths import FeaturePaths
@@ -26,7 +27,6 @@ from deerflow.files.manager import UserFile
 from deerflow.files.shared import SharedFile
 from deerflow.files.shared_attribution import observed_descriptor, visible_records
 from deerflow.files.store import SafeFileAccessUnavailable, normalize_relative_path, open_regular_source, selected_revision
-from deerflow.spaces.contract import Permission
 from deerflow.spaces.filesystem import _path
 from deerflow.utils.file_io import run_file_io
 
@@ -125,7 +125,7 @@ async def shared_folder(request: Request, response: Response, path: str = Query(
     may_remove = auth is not None and auth.has_permission("threads", "delete")
     if service and may_remove:
         space = await service.resource()
-        may_remove = space.status == "active" and bool(space.permissions & Permission.EXPORT)
+        may_remove = files_access.withdrawal_available(space)
     files = []
     for entry in page.files:
         record = records.get(entry.path)
@@ -238,12 +238,7 @@ async def select_shared(request: Request, response: Response, path: str = Query(
     space = await service.resource()
     auth = get_auth_context(request)
     can_remove = bool(
-        (raw is None or record is not None)
-        and space.status == "active"
-        and space.permissions & Permission.EXPORT
-        and auth
-        and auth.has_permission("threads", "delete")
-        and _may_remove(record, user_id=acting_user_id(request), admin=await is_admin_user(request))
+        (raw is None or record is not None) and files_access.withdrawal_available(space) and auth and auth.has_permission("threads", "delete") and _may_remove(record, user_id=acting_user_id(request), admin=await is_admin_user(request))
     )
     return SharedSelection.of(selected, record, can_remove=can_remove, publication_known=raw is None or record is not None)
 

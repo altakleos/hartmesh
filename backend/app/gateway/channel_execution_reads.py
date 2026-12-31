@@ -13,6 +13,7 @@ from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
 from app.gateway.channel_execution import CHANNEL_EXECUTION_REQUEST_HEADER, CHANNEL_EXECUTION_RESPONSE_HEADER, CHANNEL_EXECUTION_VERSION, ChannelExecutionProofError, receipt_from_run_kwargs
 from app.gateway.deps import get_local_provider, get_thread_store
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
+from deerflow.access import conversations as conversations_access
 from deerflow.runtime import ThreadOperationKind
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -68,7 +69,7 @@ async def _thread_scope(request, thread_id, owner):
         elif not (authority is None and type(memory) is OrdinaryMemoryThreads and not memory._retired and memory.store is store):
             raise channel_lookup_unavailable()
         row = await store.get(thread_id, user_id=None)
-        if not isinstance(row, Mapping) or row.get("thread_id") != thread_id or row.get("user_id") != owner:
+        if not isinstance(row, Mapping) or row.get("thread_id") != thread_id or not conversations_access.record_of(row, owner):
             raise ChannelReadDenied()
         binding = await authority.binding(thread_id) if authority is not None else None
         if binding is not None and not await authority.allowed(actor=PrincipalRef("human", owner), thread_id=thread_id):
@@ -159,7 +160,7 @@ async def channel_read_scope(request: Request, thread_id: str):
 def validate_channel_record(record, *, owner: str, thread_id: str) -> None:
     # A reservation can share the thread and owner. It proves neither a
     # channel run nor an acknowledged absence of one.
-    if record.thread_id != thread_id or record.user_id != owner or record.operation_kind != ThreadOperationKind.run:
+    if record.thread_id != thread_id or not conversations_access.requested_by(record, owner) or record.operation_kind != ThreadOperationKind.run:
         raise ChannelReadDenied()
     receipt = receipt_from_run_kwargs(record.kwargs)
     if receipt is None:
@@ -177,7 +178,7 @@ def validate_channel_run_errors(rows, *, owner: str, thread_id: str, run_id: str
         raise ChannelExecutionProofError()
     previous = 0
     for row in rows:
-        if not isinstance(row, Mapping) or row.get("thread_id") != thread_id or row.get("run_id") != run_id or ("user_id" in row and row["user_id"] != owner):
+        if not isinstance(row, Mapping) or not conversations_access.event_for(row, thread_id, run_id, owner):
             raise ChannelExecutionProofError()
         seq = row.get("seq")
         if type(seq) is not int or seq <= previous:
@@ -192,7 +193,7 @@ def validate_channel_messages(rows, *, owner: str, thread_id: str, run_id: str, 
         raise ChannelExecutionProofError()
     previous = 0
     for row in rows:
-        if not isinstance(row, Mapping) or row.get("thread_id") != thread_id or row.get("run_id") != run_id or ("user_id" in row and row["user_id"] != owner):
+        if not isinstance(row, Mapping) or not conversations_access.event_for(row, thread_id, run_id, owner):
             raise ChannelExecutionProofError()
         seq = row.get("seq")
         if type(seq) is not int or seq <= previous or (before_seq is not None and seq >= before_seq) or (after_seq is not None and seq <= after_seq):

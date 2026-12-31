@@ -556,6 +556,115 @@ async def test_close_cannot_claim_no_changes_after_losing_the_order_acknowledgem
 
 
 @pytest.mark.asyncio
+async def test_close_finds_sandbox_opened_while_waiting_for_home_lock(operator, monkeypatch):
+    from test_storage_spaces_attachments import ContainedProvider
+
+    from deerflow.spaces.attachments import ResourceMount, SpaceAttachments
+
+    agent = await create(operator)
+    operator.adapter = ContainedProvider()
+    operator.adapter._same_host = lambda: None
+    home = await operator.files.registry.get(actor=agent.principal, space_id=agent.home_id)
+    operator.attachments = SpaceAttachments(operator.files, operator.adapter)
+    locked = operator.files.registry.host_locked
+    waiting, release = asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def delayed(*args, **kwargs):
+        waiting.set()
+        await release.wait()
+        async with locked(*args, **kwargs) as result:
+            yield result
+
+    monkeypatch.setattr(operator.files.registry, "host_locked", delayed)
+    close = asyncio.create_task(operator.run("close-sandbox", instance_id=agent.id, end_running_work=True, wait_seconds=0))
+    try:
+        await asyncio.wait_for(waiting.wait(), 5)
+        attached = await operator.attachments.attach(actor=agent.principal, incarnation=operation(), resources=[ResourceMount(agent.home_id, home.generation, "home", writable=True)])
+    finally:
+        release.set()
+        result = await close
+    assert result["verdict"] == "closed"
+    assert result["attachments"][0]["attachment_id"] == attached.id
+    assert not operator.adapter.containers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", ["close", "hold", "hold-before-start"])
+async def test_order_blocks_late_attachment(operator, monkeypatch, order):
+    from unittest.mock import AsyncMock
+
+    from test_resident_preparation import setup
+    from test_storage_spaces_attachments import ContainedProvider
+
+    from app.gateway.storage_spaces import AGENTS_HOLD_PATH, hold_present
+    from deerflow.agent_instances import resident_preparation, runtime
+    from deerflow.agent_instances.contract import ExecutionUnavailable
+    from deerflow.runtime.runs.manager import RunManager
+    from deerflow.spaces.attachments import SpaceAttachments
+
+    agent = await create(operator)
+    await bind_chat(operator, agent, "chat")
+    await operator.runs.put("reply", thread_id="chat", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
+    _, _, residents, *_ = setup(operator.fixture.path, monkeypatch)
+    residents.run_manager = RunManager(operator.runs)
+    record = residents.run_manager._record_from_store(await operator.runs.get("reply", user_id=None))
+    provider = ContainedProvider()
+    provider._same_host = lambda: None
+    mounts = residents.attachments = SpaceAttachments(operator.files, provider)
+    waiting, release = asyncio.Event(), asyncio.Event()
+    held = order != "close"
+    refreshes = 0
+
+    async def roots():
+        nonlocal refreshes
+        refreshes += 1
+        if refreshes == 1:  # resume checks the same roots before reporting absence
+            return ()
+        waiting.set()
+        await release.wait()
+        return ()
+
+    provider.readonly_roots = roots
+    instances = SimpleNamespace(files=operator.files, residents=residents, operator_hold=hold_present)
+    home = await operator.files.registry.get(actor=agent.principal, space_id=agent.home_id)
+    execution = SimpleNamespace(instance=agent, home_generation=home.generation, work=None, requester=PrincipalRef("human", str(operator.fixture.owner.id)), authority=SimpleNamespace(instances=instances), validate=AsyncMock())
+    environment = runtime.ExecutionEnvironment(execution, run_record=record)
+    if order == "hold-before-start":
+        prepare = provider.prepare
+
+        def hold_after_prepare(plan):
+            container = prepare(plan)
+            AGENTS_HOLD_PATH.touch()
+            return container
+
+        provider.prepare = hold_after_prepare
+
+    pending = asyncio.create_task(resident_preparation._attachment(execution, environment, residents, mounts, "reply"))
+    try:
+        await asyncio.wait_for(waiting.wait(), 5)
+        if order == "hold":
+            AGENTS_HOLD_PATH.touch()
+        elif order == "close":
+            result = await operator.run("close-sandbox", instance_id=agent.id, end_running_work=True, wait_seconds=0)
+            assert result["runs_unconfirmed"] == ["reply"]
+    finally:
+        release.set()
+    with pytest.raises(ExecutionUnavailable if held else asyncio.CancelledError):
+        await pending
+    if not held:
+        assert record.abort_event.is_set() and record.cancel_actor_kind == "operator"
+    assert not provider.containers and not provider.started
+    assert residents.entry(agent).preparation is None
+    async with operator.fixture.sf() as session:
+        row = await session.scalar(select(SpaceAttachmentRow))
+        if order == "hold-before-start":
+            assert row.phase == "fenced" and row.container_id
+        else:
+            assert row is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("verb", ["close-sandbox", "close-workspace"])
 async def test_operator_stops_only_the_active_replies_even_without_a_container(verb, operator):
     from app.gateway.agent_operator_contract import CommandRefused

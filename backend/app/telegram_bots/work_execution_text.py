@@ -6,7 +6,7 @@ from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_view_sources import detail_read, present_view
 from app.telegram_bots.work_views import WorkViewPresentation
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 
 
 def present_execution(source, basis, link):

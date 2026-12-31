@@ -6,6 +6,8 @@ Check saved search errors for failure status and no retry guidance.
 
 ## Project Overview
 
+See [access checks](packages/harness/deerflow/access/AGENTS.md).
+
 LangGraph agents use sandbox execution, persistent memory, delegation and extensible tools in isolated threads.
 [Instance runtime and Work](packages/harness/deerflow/agent_instances/AGENTS.md).
 Only the sender can answer a service in a shared chat.

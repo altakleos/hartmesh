@@ -12,6 +12,7 @@ from typing import Any
 
 from langgraph.store.base import BaseStore
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.json_compat import json_value_matches
 from deerflow.persistence.thread_meta.base import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError, _ProjectFilterUnset
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
@@ -39,7 +40,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
         if item is None:
             return None
         record = dict(item.value)
-        if resolved is not None and record.get("user_id") != resolved:
+        if resolved is not None and not conversations_access.record_of(record, resolved):
             return None
         return record
 
@@ -67,7 +68,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
         resolved_user_id = resolve_user_id(user_id, method_name="MemoryThreadMetaStore.create")
         async with self._thread_locks.hold(thread_id):
             existing = await self._store.aget(THREADS_NS, thread_id)
-            if existing is not None and resolved_user_id is not None and existing.value.get("user_id") != resolved_user_id:
+            if existing is not None and resolved_user_id is not None and not conversations_access.record_of(existing.value, resolved_user_id):
                 raise ThreadOwnershipConflictError(thread_id)
             now = now_iso()
             record: dict[str, Any] = {
@@ -88,7 +89,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
     async def claim_unowned(self, thread_id: str, owner: str) -> bool:
         async with self._thread_locks.hold(thread_id):
             item = await self._store.aget(THREADS_NS, thread_id)
-            if item is None or item.value.get("user_id") is not None:
+            if item is None or not conversations_access.unclaimed_record(item.value):
                 return False
             record = dict(item.value)
             record["user_id"] = owner
@@ -128,8 +129,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
         filter_dict: dict[str, Any] = {}
         if status:
             filter_dict["status"] = status
-        if resolved_user_id is not None:
-            filter_dict["user_id"] = resolved_user_id
+        filter_dict.update(conversations_access.owner_filter(resolved_user_id))
 
         items = []
         search_offset = 0
@@ -163,7 +163,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
         if item is None:
             return not require_existing
         record_user_id = item.value.get("user_id")
-        return record_user_id is not None and record_user_id == user_id
+        return conversations_access.owns(record_user_id, user_id)
 
     async def update_display_name(
         self,

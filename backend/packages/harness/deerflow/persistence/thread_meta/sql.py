@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.json_compat import json_match
 from deerflow.persistence.thread_meta.base import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, InvalidMetadataFilterError, ThreadMetaStore, _ProjectFilterUnset
 from deerflow.persistence.thread_meta.beginning import OLD, Beginning, conversation_began, shared_source
@@ -32,7 +33,7 @@ class ThreadMetaRepository(ThreadMetaStore):
     async def _scope(self, user_id, *, assignments=True, include_synths=True):
         if self.instance_authority is not None:
             return await self.instance_authority.clause(user_id, assignments=assignments, include_synths=include_synths)
-        return ThreadMetaRow.user_id == user_id
+        return conversations_access.owned_by(ThreadMetaRow, user_id)
 
     def own_marks(self, user_id):
         """Pin and archive of a synth's thread are each person's own, on their participant row.
@@ -48,7 +49,7 @@ class ThreadMetaRepository(ThreadMetaStore):
 
         mine = AgentConversationParticipantRow
         bound = select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id).correlate(ThreadMetaRow).exists()
-        return SimpleNamespace(bound=bound, pinned=mine.pinned, archived=mine.archived, table=mine, on=and_(mine.thread_id == ThreadMetaRow.thread_id, mine.user_id == user_id))
+        return SimpleNamespace(bound=bound, pinned=mine.pinned, archived=mine.archived, table=mine, on=and_(mine.thread_id == ThreadMetaRow.thread_id, conversations_access.owned_by(mine, user_id)))
 
     @staticmethod
     def with_own_marks(record, bound, pinned, archived):
@@ -122,7 +123,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                     select(ProjectRow.id)
                     .where(
                         ProjectRow.id == project_id,
-                        ProjectRow.user_id == resolved_user_id,
+                        conversations_access.owned_by(ProjectRow, resolved_user_id),
                         ProjectRow.status == "active",
                     )
                     .with_for_update()
@@ -176,7 +177,7 @@ class ThreadMetaRepository(ThreadMetaStore):
         """The conversations this person may use, as one condition: what is not theirs reads as absent."""
         if self.instance_authority is not None:
             return self.instance_authority.usable_by(user_id)
-        return ThreadMetaRow.user_id == user_id
+        return conversations_access.owned_by(ThreadMetaRow, user_id)
 
     async def take_beginning(self, thread_id: str, beginning: Beginning, *, user_id: str | None = None) -> None:
         """Record ``beginning`` for a conversation that already has its row; it never moves it forward."""
@@ -226,7 +227,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                 update(claim_target)
                 .where(
                     claim_target.c.thread_id == thread_id,
-                    claim_target.c.user_id.is_(None),
+                    conversations_access.owned_by(claim_target.c, None),
                 )
                 .values(user_id=owner)
             )
@@ -262,7 +263,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                     select(ProjectRow.id)
                     .where(
                         ProjectRow.id == project_id,
-                        ProjectRow.user_id == resolved_user_id,
+                        conversations_access.owned_by(ProjectRow, resolved_user_id),
                         ProjectRow.status == "active",
                     )
                     .with_for_update()
@@ -320,7 +321,7 @@ class ThreadMetaRepository(ThreadMetaStore):
             row = await session.get(ThreadMetaRow, thread_id)
             if row is None:
                 return not require_existing
-            return row.user_id is not None and row.user_id == user_id
+            return conversations_access.owns(row.user_id, user_id)
 
     async def search(
         self,
@@ -486,7 +487,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                 return
             if not await self._check_ownership(session, thread_id, resolved_user_id, mutation=True):
                 return
-            await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id, ThreadMetaRow.user_id == row.user_id).values(status=status, updated_at=datetime.now(UTC)))
+            await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id, conversations_access.owned_by(ThreadMetaRow, row.user_id)).values(status=status, updated_at=datetime.now(UTC)))
             await session.commit()
 
     async def update_metadata(

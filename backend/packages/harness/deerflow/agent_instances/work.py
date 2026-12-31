@@ -7,7 +7,10 @@ from uuid import uuid4
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, task_access, timed_tasks, work_files
+from deerflow.access import files as files_access
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks, work_files
 from deerflow.agent_instances.contract import PRIVATE, AgentConflict, AgentDenied, NotGiver, Refusal, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.task_name import task_name
@@ -17,7 +20,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLi
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.thread_meta.beginning import conversation_began
-from deerflow.spaces.contract import Permission, PrincipalRef
+from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
 UNRESOLVED = ("starting", "running", "stopping", "uncertain")
@@ -65,7 +68,7 @@ class AgentWork:
 
     async def _require_may_stop(self, session, actor, view, attempt):
         """The synth's owner ends any work of it. Beside them whoever has the assignment in hand does, or until tasks are ready whoever started it."""
-        if agent_access.manages(view.access) or (not timed_tasks.SYNTH_TASKS_READY and attempt.requester_id == actor.subject_id):
+        if task_access.may_stop_without_holding(view.access, attempt, actor.subject_id, legacy=not timed_tasks.SYNTH_TASKS_READY):
             return
         await self._require_in_hand(session, actor, view, attempt.work_id)
 
@@ -135,7 +138,7 @@ class AgentWork:
         others = spaces.keys() - homes.keys()
         grants = {}
         if others:
-            query = select(SpaceGrantRow).where(SpaceGrantRow.space_id.in_(others), SpaceGrantRow.principal_kind == "human", SpaceGrantRow.subject_id == actor.subject_id)
+            query = select(SpaceGrantRow).where(SpaceGrantRow.space_id.in_(others), *files_access.human_grant(SpaceGrantRow, actor.subject_id))
             grants = {grant.space_id: grant for grant in await session.scalars(query)}
 
         def reads(ref):
@@ -147,7 +150,7 @@ class AgentWork:
             if ref.space_id not in grants:
                 return False
             try:
-                return bool(self.agents.files.registry._view(spaces[ref.space_id], grants[ref.space_id].permissions).permissions & Permission.READ)
+                return files_access.readable(self.agents.files.registry._view(spaces[ref.space_id], grants[ref.space_id].permissions))
             except ValueError:
                 return False
 
@@ -447,7 +450,7 @@ class AgentWork:
             parent, view = await self._parent(session, actor, instance_id)
             found = (await session.execute(self._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)))).one_or_none()
             row, attempt = found or (None, None)
-            theirs = started is not None and attempt is not None and (attempt.id, attempt.requester_id) == (started, actor.subject_id)
+            theirs = task_access.just_started(attempt, started, actor.subject_id)
             if row is None or not (theirs or await task_access.may_read(session, work_id, actor.subject_id)):
                 raise AgentDenied("Work is unavailable")
             record = await self._project(session, actor, parent, self._snapshot(row), attempt=attempt)
@@ -544,7 +547,7 @@ class AgentWork:
         event = (await session.execute(select(AgentWorkEventRow).where(AgentWorkEventRow.instance_id == parent.id, AgentWorkEventRow.operation_id == request.operation_id))).scalar_one_or_none()
         if event is None:
             return None
-        if event.actor_kind != "human" or event.actor_id != actor.subject_id or event.request != request.model_dump(mode="json", exclude_unset=True) or (work_id is not None and event.work_id != work_id):
+        if not task_access.own_event(event, actor.subject_id) or event.request != request.model_dump(mode="json", exclude_unset=True) or (work_id is not None and event.work_id != work_id):
             raise AgentConflict("Operation identity belongs to another actor, Work or request", reason="operation-mismatch")
         if not await task_access.may_read(session, event.work_id, actor.subject_id):
             raise AgentDenied("Work is unavailable")

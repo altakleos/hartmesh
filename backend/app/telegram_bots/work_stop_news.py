@@ -17,6 +17,7 @@ from app.telegram_bots.task_relations import is_told
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramPersonSettingsRow
@@ -83,7 +84,7 @@ class StopNews:
                 or cause.result["assignment_revision"] != cause.assignment_revision
                 or (cause.result.get("id"), cause.result.get("instance_id"), cause.result.get("creator_id")) != (work.id, work.instance_id, work.creator_id)
                 or cause.actor_kind != "human"
-                or cause.actor_id == self.link.owner_user_id
+                or task_access.acted_by(cause, self.link.owner_user_id)
                 or cause.action == "stop"
                 and command.attempt_id != attempt.id
                 or not same_body(event.request, {"attempt_id": attempt.id, "run_id": attempt.run_id, "status": "cancelled"})

@@ -21,6 +21,8 @@ from app.gateway.routers.shared import PublishRequest, _publisher_names, publish
 from app.gateway.snapshot_manifest import FILE_LIMIT, MANIFEST_SOURCE, TOTAL_LIMIT, TRANSCRIPT_SOURCE, Digest, SnapshotLimit, SnapshotMember, SnapshotModel, digest_of_bytes, freeze_manifest, generated_name
 from app.gateway.storage_features import storage_feature
 from app.gateway.transcript import read_conversation
+from deerflow.access import conversations as conversations_access
+from deerflow.access import files as files_access
 from deerflow.files.store import MAX_PATH_DEPTH, DescriptorSource
 from deerflow.runtime import ThreadOperationKind
 from deerflow.runtime.runs.manager import ConflictError
@@ -93,7 +95,7 @@ async def prepare(request, thread_id, scope):
     paths = set()
     for run in sorted(runs):
         row = await get_run_store(request).get(run, user_id=owner)
-        if not row or row.get("thread_id") != thread_id or row.get("user_id") != owner or row.get("operation_kind", "run") != "run" or row.get("status") not in {"success", "error", "timeout", "interrupted"}:
+        if not row or row.get("thread_id") != thread_id or not conversations_access.record_of(row, owner) or row.get("operation_kind", "run") != "run" or row.get("status") not in {"success", "error", "timeout", "interrupted"}:
             continue
         paths.update(await receipt_paths(request, thread_id, run, scope))
         if len(paths) > 64:
@@ -160,7 +162,7 @@ async def own_snapshots(request: Request, thread_id: ThreadId | None = None):
         if source in entries:
             continue
         record = await get_thread_store(request).get(source, user_id=owner)
-        if not record or record.get("user_id") != owner:
+        if not record or not conversations_access.record_of(record, owner):
             continue
         entries[source] = {
             "thread_id": source,
@@ -268,7 +270,7 @@ async def publish_snapshot(request, body):
 
 
 def _from_this_conversation(row, thread_id, owner):
-    return row and row["published_by"] == owner and row["from_thread_id"] == thread_id
+    return conversations_access.published_from(row, thread_id, owner)
 
 
 async def _retire_earlier_copies(request, thread_id, earlier, result):
@@ -388,7 +390,7 @@ async def remove_snapshot(request, publication_id, *, undo=None):
         row = await repo.live_publication(path)
         if not row or row["publication_id"] != identifier:
             continue
-        if row["published_by"] != manifest["published_by"]:
+        if not files_access.same_publisher(row, manifest):
             names = await _publisher_names([row])
             retained.append({"path": path, "publisher": names.get(row["published_by"]), "publisher_id": row["published_by"]})
             continue

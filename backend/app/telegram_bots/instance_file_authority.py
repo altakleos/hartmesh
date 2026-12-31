@@ -12,7 +12,7 @@ from app.telegram_bots.instance_conversation import conversation_for
 from app.telegram_bots.link_access import access_of
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.policy import POLICIES, pending_discard
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.agent_files import AgentFileRefusal, AgentFiles
 from deerflow.agent_instances.areas import CONVERSATION, root_of
 from deerflow.agent_instances.contract import AgentDenied

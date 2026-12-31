@@ -12,6 +12,7 @@ from app.gateway.conversation_file_upload import import_into_chat
 from app.gateway.conversation_shared_files import conversation_shared_files
 from app.gateway.deps import get_config, get_run_manager
 from app.gateway.routers.thread_runs import _parse_run_page_created_at
+from deerflow.access import conversations as conversations_access
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.runtime.runs.store.base import format_run_cursor_created_at
@@ -72,7 +73,7 @@ async def list_presented_files(
         raise HTTPException(503, "Conversation files are temporarily unavailable") from None
     files = []
     for run in records[:limit]:
-        if run.thread_id != thread_id or (user_id is not None and run.user_id != user_id) or run.status not in (RunStatus.success, RunStatus.error, RunStatus.timeout, RunStatus.interrupted) or getattr(run, "operation_kind", "run") != "run":
+        if not conversations_access.run_in(run, thread_id, user_id) or run.status not in (RunStatus.success, RunStatus.error, RunStatus.timeout, RunStatus.interrupted) or getattr(run, "operation_kind", "run") != "run":
             continue
         for path in await receipt_paths(request, thread_id, run.run_id, scope):
             try:

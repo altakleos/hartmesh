@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from deerflow.access import conversations as conversations_access
 from deerflow.utils.time import coerce_iso
 
 if TYPE_CHECKING:
@@ -52,7 +53,7 @@ class CancelTarget:
         return (
             row.get("operation_kind", "run") == "run"
             and row.get("thread_id") == self.thread_id
-            and row.get("user_id") == self.user_id
+            and conversations_access.record_of(row, self.user_id)
             and row.get("run_incarnation") == self.run_incarnation
             and row.get("owner_worker_id") == self.owner_worker_id
         )
