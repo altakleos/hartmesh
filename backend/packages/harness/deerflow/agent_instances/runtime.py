@@ -597,6 +597,36 @@ class RunSetupFailed(AgentDenied):
     """This run's layout or copy failed verification with a clean client."""
 
 
+async def _copy_skills(transport, sandbox, capture, package_root, check_order):
+    from deerflow.agent_instances import skill_transfer
+    from deerflow.sandbox.sandbox import Sandbox
+
+    if not capture.files:
+        return
+    container_id = getattr(transport, "container_id", None)
+    if container_id is not None and isinstance(sandbox, Sandbox):
+        batches = skill_transfer.batches(capture)
+        while (batch := await await_drained(run_file_io(next, batches, None))) is not None:
+            if check_order is not None:
+                await check_order()
+            try:
+                await await_drained(run_file_io(skill_transfer.install, container_id, batch))
+            except skill_transfer.CopyRejected as exc:
+                raise RunSetupFailed("The admitted public package copy is unconfirmed") from exc
+        return
+
+    # In-process clients without a native sandbox or Docker identity only have the file API.
+    # A failed Docker transfer never falls back to this path.
+    for relative, content in capture.files:
+        destination = package_root + "/" + relative
+        if check_order is not None:
+            await check_order()
+        await await_drained(run_file_io(sandbox.execute_command, "mkdir -p " + shlex.quote(str(PurePosixPath(destination).parent))))
+        await await_drained(run_file_io(sandbox.update_file, destination, content))
+        if await await_drained(run_file_io(sandbox.download_file, destination)) != content:
+            raise RunSetupFailed("The admitted public package copy is unconfirmed")
+
+
 async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True, on_ready=None, check_order=None):
     from deerflow.agent_instances.docker_transport import DockerControlTransport
     from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
@@ -648,14 +678,7 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
         # no process-global alias or physical attachment; ordinary home edits
         # remain data and cannot change the host definition/tool authority.
         package_root = "/mnt/spaces/home/.agent-skill-packages/" + capture.revision
-        for relative, content in capture.files:
-            destination = package_root + "/" + relative
-            if check_order is not None:
-                await check_order()
-            await await_drained(run_file_io(sandbox.execute_command, "mkdir -p " + shlex.quote(str(PurePosixPath(destination).parent))))
-            await await_drained(run_file_io(sandbox.update_file, destination, content))
-            if await await_drained(run_file_io(sandbox.download_file, destination)) != content:
-                raise RunSetupFailed("The admitted public package copy is unconfirmed")
+        await _copy_skills(transport, sandbox, capture, package_root, check_order)
         if check_order is not None:
             await check_order()
         scoped_skills = app_config.skills.model_copy(update={"container_path": package_root})
