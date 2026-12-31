@@ -952,7 +952,9 @@ class AioSandbox(Sandbox):
         marker = shlex.quote(f"{ABORT_TOKEN_ENV}={token}")
         command = f'printf \'DF_ABORT_SNAPSHOT \'; {_ABORT_SCAN_START}{_ABORT_MATCH_TOKEN}{marker}; then if read -r s < "$d/stat" 2>/dev/null; then s=${{s##*) }}; set -- $s; printf "%s:%s " "$p" "${{20}}"; fi; fi; done; printf "\\n"'
         try:
-            result = client.shell.exec_command(command=command, id=session_id, no_change_timeout=1, request_options=options)
+            # Concurrent /proc scans can stay quiet for several seconds. Leave
+            # one second for the result to arrive within the cleanup deadline.
+            result = client.shell.exec_command(command=command, id=session_id, no_change_timeout=options["timeout_in_seconds"] - 1, request_options=options)
             output, exit_code, status = self._format_shell_result(result)
             parts = output.split()
             if status not in (None, "completed") or exit_code not in (None, 0) or not parts or parts[0] != "DF_ABORT_SNAPSHOT":
