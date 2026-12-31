@@ -3951,6 +3951,9 @@ probe_lark_auth: ?user is None
 _current_binding: ?user_id not in binding.owners
 capture_agent_authority: ?user_id in binding.owners
 runtime_agent_authority: ?authority.user_id == resolve_runtime_user_id(runtime)
+[packages/harness/deerflow/mcp/draft_files.py]
+Drafts._check: self.host.admission(authority, files)
+Drafts.prepare: self.host.admission(authority, files)
 [packages/harness/deerflow/mcp/oauth_store.py]
 McpOAuthTokenKey.for_server: ?owner_user_id is None
 McpOAuthTokenStore.forget_unconfigured: ?owner_user_id is None

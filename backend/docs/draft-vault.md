@@ -1,0 +1,23 @@
+# Private draft storage
+
+The internal attachment preparation path can keep a private copy of an exact draft. Existing traffic does not invoke it. There is no scheduled cleaner, approval endpoint or sender. The host integrating this path must supply lifecycle callbacks and independently verify current permissions before every use and again after waits.
+
+## Ownership and lifetime
+
+Use one dedicated directory per owner under trusted server storage outside sandbox mounts, output scans and published files. All workers must use the same local POSIX filesystem with working directory locks and SQLite durability. The host controls the full path, its ancestors and their lifetime. Keep them stable while in use. The vault creates a missing directory with mode 0700 and the database with mode 0600. It refuses a symlink at the directory or database, linked database files and group or public permissions. Protect the volume and its backups as private data. Copies are plaintext. Exclude this directory from logs, diagnostics, shared caches and backups that could restore retired actions.
+
+Run synchronous `deerflow.mcp.draft_vault.Vault` calls through `run_file_io`. Supply the current server-derived binding as 64 lowercase hexadecimal SHA-256 characters. Include the owner, signed-in actor, work and applicable connection and action identity in that binding. The handle is random and private. Possession conveys no access. Keep both values and all draft bytes out of model messages, public responses and logs. Keep only evidence about a save in source records. No vault operation changes a shared file or extends a shared version's retention.
+
+- `create` takes opaque bytes and an absolute Unix deadline in seconds. The host determines the authorised lifetime. Keep duplicate preparations separate even when bytes match.
+- `read` checks binding, deadline, format, size and a checksum covering the handle, binding, deadline and bytes. The checksum detects corruption. The service account and storage remain trusted.
+- `replace` updates state under the same binding and deadline. Use it only for the same action. A stale writer cannot recreate a removed handle. Use `revise` before starting an edit. It retires the old handle and returns its deadline. Even a failed edit leaves the original retired. Create any replacement with fresh checks and the inherited deadline.
+- `take` compares the full expected state and removes it once in a single transaction. A failed comparison leaves the current state intact. Consumption alone never permits a send. A commit that crosses expiry cannot yield a successful check. On an ambiguous failure do not retry delivery or recreate a consumed action.
+- Call `retire` on cancellation or withdrawal. Expiry is checked on use and reclaimed on opening a transaction. Call `purge` for idle owners at expiry and on restart. After fencing new work and draining in-flight operations, call `erase` on owner deletion. This removes the dedicated database and SQLite side files even after corruption. Retry interrupted cleanup. The host can remove the empty directory after draining. Revoke access independently, including while cleanup is pending.
+
+## Limits and recovery
+
+Each owner has at most 128 records, 8 MiB per complete serialized body and 32 MiB of combined bodies. These code limits include metadata and encoding overhead inside each body. SQLite pages are capped at 48 MiB per database. Reserve additional space for a temporary rollback journal of roughly the database size plus page headers and filesystem overhead. A full or unhealthy store fails closed. A replacement counts only the new record against the logical quota. SQLite reuses freed pages and scrubs deleted data with `secure_delete`. Physical media, filesystem snapshots and external copies follow the storage operator's deletion procedures.
+
+A directory lock serializes writers, readers and deletion. SQLite uses full synchronization and a delete-mode rollback journal. After interruption reopen normally to recover the last committed transaction. Never remove an outstanding journal to force a read. Missing, expired, incomplete or damaged records are unavailable. A failed check yields a generic `ValueError`. If recovery fails, retire the affected preparations by deleting the owner's vault under the same lifecycle fence and require fresh preparation.
+
+Version 1 is local to this directory. No application database migration is required. Older builds without this path ignore the directory and cannot clean it. Before rollback, drain the path and erase remaining vaults or retain an authorised cleaner through expiry. A newer unrecognised format is refused. Never restore an old database snapshot to resume pending sends.
