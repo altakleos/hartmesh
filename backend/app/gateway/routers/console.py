@@ -30,6 +30,7 @@ from app.gateway.deps import get_current_user
 from app.gateway.hidden_context import administrator_session
 from app.gateway.model_usage import batch_rows
 from app.gateway.person_view_of_errors import person_view_of_run_error
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import get_app_config
 from deerflow.config.agents_config import list_custom_agents
@@ -153,7 +154,7 @@ async def _own_runs(request: Request, user_id: str | None) -> tuple:
         return ()
     authority = _authority(request)
     readable = (await authority.open_to(user_id, RunRow.thread_id),) if isinstance(authority, AgentConversations) else ()
-    return (RunRow.user_id == user_id, *readable)
+    return (conversations_access.requested_by(RunRow, user_id), *readable)
 
 
 async def _visible_batch_usage(request: Request, session_factory, user_id: str | None, *, updated_since: datetime | None = None):
@@ -167,7 +168,7 @@ async def _own_threads(request: Request, user_id: str | None) -> tuple:
         return ()
     authority = _authority(request)
     readable = (await authority.clause(user_id),) if isinstance(authority, AgentConversations) else ()
-    return (ThreadMetaRow.user_id == user_id, *readable)
+    return (conversations_access.owned_by(ThreadMetaRow, user_id), *readable)
 
 
 # ---------------------------------------------------------------------------

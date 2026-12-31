@@ -23,7 +23,7 @@ from functools import cache
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow

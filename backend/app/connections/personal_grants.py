@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app.connections.service import _iso
 from app.connections.store import ConnectionRefusal
 from app.gateway.authz import Permissions, resolve_route_permissions
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.ownership import hold_people
 from deerflow.config import app_config, synth_start

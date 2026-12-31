@@ -16,12 +16,12 @@ from app.gateway.large_json import checked, described, large_json
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.secret_masking import mask_secret_values, normalize_config_key
 from app.gateway.storable_text import storable_text
+from deerflow.access import memory as permissions
 from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryFull, MemoryManager, MemoryManagerError, MemoryReadError, MemoryTooLarge, reach
 from deerflow.agents.memory.clearings import clear_recorded, import_recorded
 from deerflow.agents.memory.pages import MemoryPage, PageMark, read_mark, seen_by
 from deerflow.config.agents_config import AGENT_NAME_PATTERN
 from deerflow.config.memory_config import get_memory_config
-from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.memory_item_fields import for_person
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.utils.host_paths import windows_incompatible_segment
@@ -47,10 +47,7 @@ def _resolve_memory_user_id(request: Request) -> str:
     memory bucket aligned with the owner's file/upload bucket and avoids a 500 when
     the raw id contains characters ``_validate_user_id`` would reject.
     """
-    raw_owner = get_trusted_internal_owner_user_id(request)
-    if raw_owner:
-        return make_safe_user_id(raw_owner)
-    return get_effective_user_id()
+    return permissions.request_owner(get_trusted_internal_owner_user_id(request), get_effective_user_id)
 
 
 class ContextSection(BaseModel):

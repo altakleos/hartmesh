@@ -25,7 +25,7 @@ from app.telegram_bots.work_digest_text import _identity
 from app.telegram_bots.work_digest_views import parent_proof
 from app.telegram_bots.work_request_source import require_show
 from app.telegram_bots.work_result_navigation import NavigationOrigin
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 

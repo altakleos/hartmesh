@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import files as files_access
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
 from deerflow.spaces.contract import Custody, FeatureBinding, HostActor, InvalidPrincipal, MutationMode, Permission, PrincipalRef, ResolvedPrincipal, Space, SpaceConflict, SpaceDenied, SpaceNotFound, validate_name, validate_permissions
 from deerflow.spaces.principals import PrincipalResolver
@@ -141,7 +142,7 @@ class SpaceRegistry:
             if grant is None:
                 raise SpaceNotFound("Space is unavailable")
             view = self._view(row, grant.permissions)
-            if view.permissions & required != required:
+            if not files_access.granted(view.permissions, required, row.status):
                 raise SpaceDenied("Space operation is not granted")
             if generation is not None and row.generation != generation:
                 raise SpaceConflict("Stale space generation")
@@ -329,13 +330,13 @@ class SpaceRegistry:
                     await session.execute(
                         select(SpaceRow, SpaceGrantRow.permissions)
                         .join(SpaceGrantRow, SpaceGrantRow.space_id == SpaceRow.id)
-                        .where(SpaceRow.id == space_id, SpaceRow.status.in_(("active", "archived")), SpaceGrantRow.principal_kind == actor.kind, SpaceGrantRow.subject_id == actor.subject_id)
+                        .where(SpaceRow.id == space_id, SpaceRow.status.in_(("active", "archived")), *files_access.grant_for(SpaceGrantRow, actor))
                     )
                 ).one_or_none()
             if result is None:
                 raise SpaceNotFound("Space is unavailable")
             row, permissions = result
-            if permissions & permission != permission or (row.status == "archived" and permission & (Permission.WRITE | Permission.OPERATE)):
+            if not files_access.granted(permissions, permission, row.status):
                 raise SpaceDenied("Space operation is not granted")
             if expected_generation is not None and row.generation != expected_generation:
                 raise SpaceConflict("Stale space generation")
@@ -349,7 +350,7 @@ class SpaceRegistry:
             rows = await session.execute(
                 select(SpaceRow, SpaceGrantRow.permissions)
                 .join(SpaceGrantRow, SpaceGrantRow.space_id == SpaceRow.id)
-                .where(SpaceGrantRow.principal_kind == actor.kind, SpaceGrantRow.subject_id == actor.subject_id, SpaceGrantRow.permissions.op("&")(int(Permission.READ)) != 0, SpaceRow.status.in_(("active", "archived")))
+                .where(*files_access.grant_for(SpaceGrantRow, actor), SpaceGrantRow.permissions.op("&")(int(Permission.READ)) != 0, SpaceRow.status.in_(("active", "archived")))
                 .order_by(SpaceRow.created_at, SpaceRow.id)
                 .limit(limit)
                 .offset(offset)

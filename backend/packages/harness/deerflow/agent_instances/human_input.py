@@ -8,7 +8,9 @@ from uuid import uuid4
 
 from sqlalchemy import and_, select
 
-from deerflow.agent_instances import agent_access, task_access, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AlreadyAnswered, NotGiver
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 from deerflow.agent_instances.work import UNRESOLVED, _date
@@ -125,7 +127,7 @@ class HumanInput:
     @staticmethod
     def _of_the_owner(actor, found) -> set[str]:
         """Until scheduled tasks are ready the synth's owner has them all in hand."""
-        return {work.id for _row, parent, work in found if parent.owner_id == actor.subject_id}
+        return {work.id for _row, parent, work in found if agent_access.owned_by(parent, actor.subject_id)}
 
     async def _unredacted(self, session, actor, found, *, can_write, whose, held) -> list[dict]:
         read = HumanInputReadRow
@@ -412,7 +414,7 @@ class HumanInput:
         """
         holds = await self._holds(session, actor, parent, work)
         if basis is None:
-            if not holds and parent.owner_id != actor.subject_id:
+            if not holds and not agent_access.owned_by(parent, actor.subject_id):
                 raise NotGiver
             return
         row = await session.get(HumanInputRequestRow, basis.id)

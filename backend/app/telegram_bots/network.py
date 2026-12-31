@@ -5,7 +5,7 @@ from sqlalchemy import and_, or_, select
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.link_access import access_of
 from app.telegram_bots.policy import POLICIES, pending_discard
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramInstancePolicyRow, TelegramOutboxRow
 from deerflow.persistence.user.access import DisabledIdentityRow

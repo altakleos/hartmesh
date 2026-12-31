@@ -16,7 +16,7 @@ from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
 from deerflow.spaces.attachments import HUMAN_FENCE_REASONS, ResourceMount, SpaceAttachments
-from deerflow.spaces.contract import Permission, SpaceConflict, SpaceDenied
+from deerflow.spaces.contract import Custody, MutationMode, Permission, SpaceConflict, SpaceDenied
 
 PATH = "/api/agent-instances/"
 
@@ -28,6 +28,18 @@ async def _grants(sf, agent):
 
 def _principal_alone(agent):
     return {("nonhuman", agent.principal.subject_id): 19}
+
+
+@pytest.mark.asyncio
+async def test_a_leftover_grant_still_occupies_its_place_in_a_page(instances):
+    agents, files, sf, _catalog = instances
+    agent = await create(agents)
+    async with sf() as session, session.begin():
+        session.add(SpaceGrantRow(space_id=agent.home_id, principal_kind=BOB.kind, subject_id=BOB.subject_id, permissions=27))
+    visible = await files.registry.create(actor=BOB, name="Reports", custody=Custody.personal(BOB), mode=MutationMode.NATIVE)
+    assert await files.registry.list(actor=BOB, limit=1) == []
+    assert [row.id for row in await files.registry.list(actor=BOB, offset=1, limit=1)] == [visible.id]
+    assert [row.id for row in await files.registry.list(actor=BOB, limit=2)] == [visible.id]
 
 
 @pytest.mark.asyncio

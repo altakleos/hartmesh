@@ -9,7 +9,9 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, conversation_people, jobs, task_access, upgrade_move
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import conversation_people, jobs, upgrade_move
 from deerflow.config import synth_start
 from deerflow.mcp.service_catalog import current_service_catalog
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_shares.model import ShareArtifactRow, ThreadShareRow
 from deerflow.utils.time import coerce_iso
@@ -72,7 +73,9 @@ class ThreadShareRepository:
         async with self._sf() as session:
             return (
                 await session.scalar(
-                    select(func.count()).select_from(ThreadShareRow).where(ThreadShareRow.thread_id == thread_id, ThreadShareRow.owner_id == owner_id, ThreadShareRow.revoked_at.is_(None), ThreadShareRow.expires_at > datetime.now(UTC))
+                    select(func.count())
+                    .select_from(ThreadShareRow)
+                    .where(ThreadShareRow.thread_id == thread_id, conversations_access.share_owned_by(ThreadShareRow, owner_id), ThreadShareRow.revoked_at.is_(None), ThreadShareRow.expires_at > datetime.now(UTC))
                 )
                 or 0
             )
@@ -83,7 +86,7 @@ class ThreadShareRepository:
             unrevoked = ThreadShareRow.revoked_at.is_(None)
             rows = await session.execute(
                 select(ThreadShareRow.share_id, ThreadShareRow.checkpoint_id, ThreadShareRow.seq, ThreadShareRow.created_at, ThreadShareRow.expires_at, ThreadShareRow.revoked_at)
-                .where(ThreadShareRow.thread_id == thread_id, ThreadShareRow.owner_id == owner_id)
+                .where(ThreadShareRow.thread_id == thread_id, conversations_access.share_owned_by(ThreadShareRow, owner_id))
                 .order_by(case((active, 0), (unrevoked, 1), else_=2), ThreadShareRow.created_at.desc())
                 .limit(100)
             )
@@ -109,7 +112,7 @@ class ThreadShareRepository:
         async with self._sf() as session:
             result = await session.execute(
                 update(ThreadShareRow)
-                .where(ThreadShareRow.share_id == share_id, ThreadShareRow.thread_id == thread_id, ThreadShareRow.owner_id == owner_id)
+                .where(ThreadShareRow.share_id == share_id, ThreadShareRow.thread_id == thread_id, conversations_access.share_owned_by(ThreadShareRow, owner_id))
                 .values(revoked_at=datetime.now(UTC), snapshot={})
                 .returning(ThreadShareRow.share_id)
             )

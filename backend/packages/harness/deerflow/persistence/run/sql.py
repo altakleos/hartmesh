@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunModelAnswerRow, RunRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import AccountIsOff, hold_account
@@ -92,7 +93,7 @@ class RunRepository(RunStore):
             if session.bind.dialect.name == "sqlite":
                 await session.execute(text("BEGIN IMMEDIATE"))
             row = (await session.execute(select(RunRow).where(RunRow.run_id == run_id).with_for_update())).scalar_one_or_none()
-            if row is None or (user_id is not None and row.user_id != user_id):
+            if row is None or (user_id is not None and not conversations_access.requested_by(row, user_id)):
                 raise InputConflict("Run not found")
             if owner_worker_id is not None:
                 lease = row.lease_expires_at
@@ -104,7 +105,7 @@ class RunRepository(RunStore):
                 # A completed receipt and the exact child message are one commit.
                 # A terminal, cancelled or reclaimed worker cannot publish either.
                 child = (await session.execute(select(RunRow).where(RunRow.run_id == delivery.run_id).with_for_update())).scalar_one_or_none()
-                if child is None or child.user_id != user_id or child.thread_id != row.thread_id:
+                if child is None or not conversations_access.requested_by(child, user_id) or child.thread_id != row.thread_id:
                     raise InputConflict("Attachment run not found")
                 changed = await session.execute(
                     update(RunRow)
@@ -131,7 +132,7 @@ class RunRepository(RunStore):
         async with self._sf() as session:
             query = select(RunRow).where(RunRow.thread_id == thread_id, RunRow.run_inputs_json["items"][0]["id"].as_string().is_not(None))
             if user_id is not None:
-                query = query.where(RunRow.user_id == user_id)
+                query = query.where(conversations_access.requested_by(RunRow, user_id))
             query = query.order_by(RunRow.created_at.desc(), RunRow.run_id.desc())
             recent = (await session.scalars(query.limit(limit))).all()
             result = [self._row_to_dict(row) for row in recent]
@@ -152,7 +153,7 @@ class RunRepository(RunStore):
         async with self._sf() as session:
             query = select(RunRow.run_id).where(RunRow.thread_id == thread_id, RunRow.status.in_(("pending", "running")), RunRow.cancel_action.is_(None), RunRow.run_inputs_json["closed"].as_boolean().is_(False))
             if user_id is not None:
-                query = query.where(RunRow.user_id == user_id)
+                query = query.where(conversations_access.requested_by(RunRow, user_id))
             return (await session.execute(query.order_by(RunRow.created_at.desc(), RunRow.run_id.desc()).limit(1))).scalar_one_or_none()
 
     def __init__(self, session_factory: async_sessionmaker[AsyncSession], *, on_thread_admission=None, on_run_admitted=None) -> None:
@@ -402,7 +403,7 @@ class RunRepository(RunStore):
             row = await session.get(RunRow, run_id)
             if row is None:
                 return None
-            if resolved_user_id is not None and row.user_id != resolved_user_id:
+            if resolved_user_id is not None and not conversations_access.requested_by(row, resolved_user_id):
                 return None
             return self._row_to_dict(row)
 
@@ -427,7 +428,7 @@ class RunRepository(RunStore):
             return await self.get(run_id, user_id=user_id)
         resolved_user_id = resolve_user_id(user_id, method_name="RunRepository.get")
         row = await session.get(RunRow, run_id)
-        if row is None or (resolved_user_id is not None and row.user_id != resolved_user_id):
+        if row is None or (resolved_user_id is not None and not conversations_access.requested_by(row, resolved_user_id)):
             return None
         return self._row_to_dict(row)
 
@@ -449,7 +450,7 @@ class RunRepository(RunStore):
             ),
         )
         if resolved_user_id is not None:
-            stmt = stmt.where(RunRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunRow, resolved_user_id))
         if visibility is not None:
             stmt = stmt.where(visibility)
         stmt = stmt.order_by(RunRow.change_seq.asc(), RunRow.run_id.asc()).limit(limit)
@@ -463,7 +464,7 @@ class RunRepository(RunStore):
         Seeds the activity feed cursor: one backward seek on
         ``ix_runs_user_change_seq``. ``user_id`` is always an explicit owner id.
         """
-        stmt = select(RunRow.change_seq, RunRow.run_id).where(RunRow.user_id == user_id).order_by(RunRow.change_seq.desc(), RunRow.run_id.desc()).limit(1)
+        stmt = select(RunRow.change_seq, RunRow.run_id).where(conversations_access.requested_by(RunRow, user_id)).order_by(RunRow.change_seq.desc(), RunRow.run_id.desc()).limit(1)
         if visibility is not None:
             stmt = stmt.where(visibility)
         async with self._sf() as session:
@@ -482,7 +483,7 @@ class RunRepository(RunStore):
         resolved_user_id = resolve_user_id(user_id, method_name="RunRepository.list_by_thread")
         stmt = select(RunRow).where(RunRow.thread_id == thread_id, RunRow.operation_kind == "run")
         if resolved_user_id is not None:
-            stmt = stmt.where(RunRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunRow, resolved_user_id))
         if before_created_at and before_run_id:
             cursor_dt = datetime.fromisoformat(normalize_run_created_at_iso(before_created_at))
             if cursor_dt.tzinfo is None:
@@ -507,7 +508,7 @@ class RunRepository(RunStore):
     async def list_by_thread_created_at(self, thread_id, *, user_id, created_at):
         timestamp = datetime.fromisoformat(canonical_run_created_at(created_at))
         async with self._sf() as session:
-            result = await session.execute(select(RunRow).where(RunRow.thread_id == thread_id, RunRow.user_id == user_id, RunRow.created_at == timestamp))
+            result = await session.execute(select(RunRow).where(RunRow.thread_id == thread_id, conversations_access.requested_by(RunRow, user_id), RunRow.created_at == timestamp))
             return [self._row_to_dict(row) for row in result.scalars()]
 
     async def list_successful_regenerate_sources(
@@ -526,7 +527,7 @@ class RunRepository(RunStore):
             source != "",
         )
         if resolved_user_id is not None:
-            stmt = stmt.where(RunRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             return {value for value in result.scalars() if isinstance(value, str) and value}
@@ -547,7 +548,7 @@ class RunRepository(RunStore):
             source != "",
         )
         if resolved_user_id is not None:
-            stmt = stmt.where(RunRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunRow, resolved_user_id))
         stmt = stmt.order_by(RunRow.created_at.asc())
         async with self._sf() as session:
             result = await session.execute(stmt)
@@ -565,7 +566,7 @@ class RunRepository(RunStore):
         resolved_user_id = resolve_user_id(user_id, method_name="RunRepository.get_many_by_thread")
         stmt = select(RunRow).where(RunRow.thread_id == thread_id, RunRow.operation_kind == "run", RunRow.run_id.in_(run_ids))
         if resolved_user_id is not None:
-            stmt = stmt.where(RunRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             return {row.run_id: self._row_to_dict(row) for row in result.scalars()}
@@ -870,7 +871,7 @@ class RunRepository(RunStore):
             row = await session.get(RunRow, run_id, with_for_update=True)
             if row is None:
                 return
-            if resolved_user_id is not None and row.user_id != resolved_user_id:
+            if resolved_user_id is not None and not conversations_access.requested_by(row, resolved_user_id):
                 return
             await session.execute(delete(CompletedRunSnapshotRow).where(CompletedRunSnapshotRow.run_id == run_id))
             if row.model_record is not None:
@@ -907,7 +908,7 @@ class RunRepository(RunStore):
             RunRow.operation_kind == "run",
         ]
         if resolved_user_id is not None:
-            conditions.append(RunRow.user_id == resolved_user_id)
+            conditions.append(conversations_access.requested_by(RunRow, resolved_user_id))
 
         async with self._sf() as session:
             if session.bind.dialect.name == "sqlite":
@@ -945,7 +946,7 @@ class RunRepository(RunStore):
             result = await session.execute(
                 delete(RunRow).where(
                     RunRow.run_id == run_id,
-                    RunRow.user_id == user_id,
+                    conversations_access.requested_by(RunRow, user_id),
                     RunRow.thread_id == thread_id,
                     RunRow.operation_kind == "checkpoint_write",
                     RunRow.owner_worker_id == owner_worker_id,
@@ -971,7 +972,7 @@ class RunRepository(RunStore):
 
     async def list_active_by_user(self, user_id: str) -> list[dict[str, Any]]:
         """Return this account's runs that are still ``pending`` or ``running``."""
-        stmt = select(RunRow).where(RunRow.operation_kind == "run", RunRow.user_id == user_id, RunRow.status.in_(("pending", "running"))).order_by(RunRow.created_at.asc())
+        stmt = select(RunRow).where(RunRow.operation_kind == "run", conversations_access.requested_by(RunRow, user_id), RunRow.status.in_(("pending", "running"))).order_by(RunRow.created_at.asc())
         async with self._sf() as session:
             result = await session.execute(stmt)
             return [self._row_to_dict(row) for row in result.scalars()]
@@ -1203,7 +1204,7 @@ class RunRepository(RunStore):
             RunRow.model_record.label("usage") if by_row else RunRow.token_usage_by_model.label("usage"),
         ).where(_thread, _run_operation, _completed)
         if resolved_user_id is not None:
-            stmt = stmt.where(RunRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.requested_by(RunRow, resolved_user_id))
 
         async with self._sf() as session:
             rows = (await session.execute(stmt)).all()
@@ -1336,7 +1337,7 @@ class RunRepository(RunStore):
                 await lock_execution_fence(session, execution_fence, user_id)
             conditions = [RunRow.run_id == run_id, RunRow.status.in_(("pending", "running")), *self._cancel_scope(target)]
             if execution_fence is not None:
-                conditions.append(RunRow.user_id == user_id)
+                conditions.append(conversations_access.requested_by(RunRow, user_id))
             if require_live_lease:
                 await self._lock_owned_row(session, run_id)
                 conditions.extend((RunRow.owner_worker_id.is_not(None), self._live_lease_predicate(session)))
@@ -1820,7 +1821,7 @@ class RunRepository(RunStore):
                     else:
                         row.status = "interrupted"
                         row.error = "Cancelled by newer run"
-                        if multitask_strategy == "rollback" and row.owner_worker_id == owner_worker_id and row.user_id != user_id:
+                        if multitask_strategy == "rollback" and row.owner_worker_id == owner_worker_id and not conversations_access.requested_by(row, user_id):
                             raise ConflictError("Only the sender can roll back this run")
                         if row.cancel_action is None:
                             # A foreign, expired executor cannot restore its checkpoint.

@@ -25,7 +25,7 @@ from app.telegram_bots.work_start_controls import displayed_start
 from app.telegram_bots.work_stop_controls import displayed_stop
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
 from app.telegram_bots.work_views import START_PERMISSIONS, work_management_permissions
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.model import UserRow

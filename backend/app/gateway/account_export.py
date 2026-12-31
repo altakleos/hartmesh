@@ -88,7 +88,7 @@ from sqlalchemy import select
 
 from app.gateway import transcript
 from app.gateway.artifact_archive import ArtifactArchiveError, copy_file, reserved_dir_names, unsafe_entry_parts
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import agents_config
 from deerflow.config.account_export_config import AccountExportConfig

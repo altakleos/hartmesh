@@ -11,7 +11,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy import and_, func, or_, select
 
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_states import _before, _sign
@@ -243,9 +245,9 @@ def _row(task, details, synth, newest, started, came, pieces, reader: str) -> di
         "ended_at": _end(shown[1], pieces) if over else None,
         # What Attention names for this task, so that opening the page ends that waiting.
         "key": ended["key"] if ended is not None else None,
-        "new_result": synth.owner_id == reader and ended is not None and is_result(ended, came[1], pieces) and unopened(details, ended, came[1], pieces),
+        "new_result": agent_access.owned_by(synth, reader) and ended is not None and is_result(ended, came[1], pieces) and unopened(details, ended, came[1], pieces),
         "work_id": started[1].work_id if started is not None else None,
-        "acts": _acts(task, synth, state) if synth.owner_id == reader else [],
+        "acts": _acts(task, synth, state) if agent_access.owned_by(synth, reader) else [],
         **task_access.standing_of_task(details, synth).seen_by(reader),
     }
 

@@ -21,6 +21,11 @@ from deerflow.spaces.contract import HostActor, Permission
 OWNER, SHARED = "owner", "shared"
 
 
+def owned_by(instance, user_id):
+    """Owner-only actions on a row already fetched, or their SQL filter."""
+    return instance.owner_id == user_id
+
+
 def meets(held) -> bool:
     """Whether a relation read by these functions is access. One to a task of the synth, ``in-hand/shared`` say, includes it."""
     return held in (OWNER, SHARED) or _to_a_task(held)

@@ -11,7 +11,8 @@ from datetime import UTC
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access, task_access
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.areas import ASSIGNMENT, BEFORE_UPGRADE, LIBRARY, Place, place
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.upgrade_move import is_file_change, unfinished

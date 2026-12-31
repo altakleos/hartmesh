@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver, WorkRefused
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date

@@ -22,7 +22,7 @@ from app.telegram_bots.work_execution_readiness import conclusive_refusal, readi
 from app.telegram_bots.work_execution_sources import act_facts, execution_origin_rows, qualify_execution_origin, require_execution_scope
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_conversations import context_plan
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow

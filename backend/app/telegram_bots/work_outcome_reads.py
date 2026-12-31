@@ -15,7 +15,8 @@ from app.telegram_bots.settings import format_work_dates
 from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_details import WorkDetailsReader
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow

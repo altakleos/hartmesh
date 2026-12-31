@@ -49,7 +49,9 @@ async def authorize_notification(host, captured, *, silent, now):
         agents = None
         if captured.link.agent_kind == "instance":
             from app.telegram_bots.link_access import access_of
-            from deerflow.agent_instances import agent_access, task_access, timed_tasks
+            from deerflow.access import synths as agent_access
+            from deerflow.access import tasks as task_access
+            from deerflow.agent_instances import timed_tasks
             from deerflow.persistence.agent_instances.model import AgentInstanceRow
             from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
 

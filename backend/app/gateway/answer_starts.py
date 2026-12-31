@@ -26,7 +26,8 @@ from sqlalchemy import and_, or_, select
 
 from app.gateway.work_execution import activate_work
 from app.telegram_bots.authority import AccessOff, CeilingRefused, internal_request, require
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver, Refusal
 from deerflow.agent_instances.work import ANSWERS, HELD_BY, UNRESOLVED, AgentWork
 from deerflow.agent_instances.work_execution_contract import ActivateWork

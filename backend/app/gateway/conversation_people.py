@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException, Request
 
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances import conversation_people
 from deerflow.agent_instances.contract import AgentDenied, Refusal
 from deerflow.agent_instances.conversation_people import DELETED, PeopleRefusal, ReservedElsewhere
@@ -127,7 +128,7 @@ async def admit_cancel(request: Request, authority, thread_id: str, record, acto
         return
     if conversation.kind == "assignment" and actor.subject_id not in (record.user_id, conversation.owner_id):
         raise await not_owner(conversation)
-    if rollback and record.user_id != actor.subject_id:
+    if rollback and not conversations_access.requested_by(record, actor.subject_id):
         raise not_your_message()
 
 

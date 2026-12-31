@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import httpx
 
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, AgentDenied, ExecutionUnavailable, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.runtime.turn_phases import TurnPhase, phase_span

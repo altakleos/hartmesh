@@ -25,7 +25,8 @@ from app.gateway.routers.agent_instances import _service
 from app.gateway.routers.spaces import StrictRequest, _actor
 from app.gateway.storage_spaces import require_execution
 from app.gateway.synth_files import open_area
-from deerflow.agent_instances import agent_access, areas, upgrade_move
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import areas, upgrade_move
 from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.spaces.contract import InvalidPrincipal, Permission, SpaceConflict, SpaceDenied, SpaceNotFound

@@ -17,7 +17,8 @@ from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_input_capture import _TEXT
 from app.telegram_bots.work_interaction_delivery import acknowledged_source
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import Respond

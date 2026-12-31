@@ -163,7 +163,7 @@ class TelegramAuthority:
 
     async def _instance_read(self, link: BotLink):
         """The synth's row and what this person holds of it. A deleted synth keeps the relations it had."""
-        from deerflow.agent_instances import agent_access
+        from deerflow.access import synths as agent_access
         from deerflow.agent_instances.contract import InstanceIdentity
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
@@ -254,7 +254,7 @@ class TelegramAuthority:
 
         from app.telegram_bots.link_access import access_of
         from app.telegram_bots.policy import POLICIES, pending_discard
-        from deerflow.agent_instances import agent_access
+        from deerflow.access import synths as agent_access
         from deerflow.agent_instances.contract import AgentDenied
         from deerflow.agent_instances.conversations import READABLE
         from deerflow.persistence.agent_instances.model import AgentInstanceRow

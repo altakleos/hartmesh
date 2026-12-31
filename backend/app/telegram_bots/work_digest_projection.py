@@ -11,7 +11,7 @@ from sqlalchemy.types import TypeDecorator
 from app.telegram_bots.link_access import access_of
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.task_relations import related, with_relations
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
 

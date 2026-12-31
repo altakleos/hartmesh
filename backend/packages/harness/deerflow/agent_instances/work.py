@@ -7,7 +7,9 @@ from uuid import uuid4
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, task_access, timed_tasks, work_files
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks, work_files
 from deerflow.agent_instances.contract import PRIVATE, AgentConflict, AgentDenied, NotGiver, Refusal, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.task_name import task_name

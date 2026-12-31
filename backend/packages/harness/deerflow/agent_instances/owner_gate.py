@@ -8,7 +8,7 @@ cannot be given and then outlived by a change of owner.
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import AgentDenied, NotOwner, Ownerless
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 

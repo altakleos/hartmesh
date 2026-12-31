@@ -18,7 +18,7 @@ from app.telegram_bots.work_closed_inputs import closed_parts
 from app.telegram_bots.work_outcome_delivery import acknowledged_parts
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_origins import anchor_signature
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 

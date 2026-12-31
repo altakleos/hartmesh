@@ -7,7 +7,7 @@ from sqlalchemy import and_, false, or_, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.persistence.user.access import DisabledIdentityRow

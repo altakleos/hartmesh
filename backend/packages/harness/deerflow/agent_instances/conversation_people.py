@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances import agent_access, areas
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import areas
 from deerflow.agent_instances.contract import PRIVATE, AgentDenied, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow

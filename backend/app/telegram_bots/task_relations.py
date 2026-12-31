@@ -16,7 +16,9 @@ from sqlalchemy import and_, case, func, inspect, or_, select
 
 from app.telegram_bots.producer import SourceEnded
 from app.telegram_bots.statement_aliases import aliased
-from deerflow.agent_instances import agent_access, task_access, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow

@@ -67,6 +67,7 @@ from app.gateway.services import (
 from app.gateway.storable_text import holds_unstorable, is_unstorable, refuse_unstorable, storable_text
 from app.gateway.utils import sanitize_log_param
 from app.gateway.written_back import keep_stored_marks
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import extract_unanswered_human_input_request
@@ -785,7 +786,7 @@ async def _ensure_thread_for_goal(thread_id: str, request: Request) -> None:
     if record is None and thread_owner_user_id:
         unscoped_record = await thread_store.get(thread_id, user_id=None)
         if unscoped_record is not None:
-            if unscoped_record.get("user_id") != thread_owner_user_id:
+            if not conversations_access.record_of(unscoped_record, thread_owner_user_id):
                 await thread_store.update_owner(thread_id, thread_owner_user_id, user_id=None)
             record = await thread_store.get(thread_id, **thread_owner_kwargs)
     root = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
@@ -1140,7 +1141,7 @@ async def _resolve_existing_thread(
     """
     if exact_owner is not None:
         row = await thread_store.get(thread_id, user_id=None)
-        if row is not None and row.get("user_id") != exact_owner:
+        if row is not None and not conversations_access.record_of(row, exact_owner):
             raise HTTPException(404, "Thread not found")
         return row
     existing_record = await thread_store.get(thread_id, **thread_owner_kwargs)

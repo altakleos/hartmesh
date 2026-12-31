@@ -716,7 +716,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
 
     try:
         from app.scheduler.notification_delivery import NotificationDeliveryWorker
-        from deerflow.agent_instances import task_access
+        from deerflow.access import tasks as task_access
         from deerflow.persistence.engine import get_session_factory
         from deerflow.persistence.run import RunRepository
         from deerflow.persistence.scheduled_task_runs.sql import run_reply_for_summary

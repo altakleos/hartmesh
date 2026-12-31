@@ -5,7 +5,7 @@ and as often as they like. It is no change of the task: its revision and its
 history stay as they are, and work that is going on goes on.
 """
 
-from deerflow.agent_instances import task_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import PRIVATE, AgentDenied, Refusal
 from deerflow.agent_instances.work import AgentWork
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow

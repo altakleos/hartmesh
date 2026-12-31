@@ -16,7 +16,7 @@ from app.channels.capabilities import supports_proactive_group_notifications, su
 from app.channels.notification_groups import is_notification_group
 from app.scheduler.notification_text import NOTIFICATION_LOCALES
 from app.scheduler.workers import CannotStart, RunWorker, Wait, Worker, is_overlap_conflict
-from deerflow.agent_instances import task_access
+from deerflow.access import tasks as task_access
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_events import ScheduledTaskEventRepository

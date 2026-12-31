@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import schedules as schedules_access
 from deerflow.persistence.scheduled_task_events.model import ScheduledTaskEventRow
 from deerflow.utils.time import coerce_iso
 
@@ -100,7 +101,12 @@ class ScheduledTaskEventRepository:
 
     async def list_for_thread(self, *, user_id: str, thread_id: str, limit: int = 50) -> list[dict[str, Any]]:
         """The caller's newest ``limit`` events of one chat, returned oldest first."""
-        stmt = select(ScheduledTaskEventRow).where(ScheduledTaskEventRow.thread_id == thread_id, ScheduledTaskEventRow.user_id == user_id).order_by(ScheduledTaskEventRow.created_at.desc(), ScheduledTaskEventRow.id.desc()).limit(limit)
+        stmt = (
+            select(ScheduledTaskEventRow)
+            .where(ScheduledTaskEventRow.thread_id == thread_id, schedules_access.owned_by(ScheduledTaskEventRow, user_id))
+            .order_by(ScheduledTaskEventRow.created_at.desc(), ScheduledTaskEventRow.id.desc())
+            .limit(limit)
+        )
         async with self._sf() as session:
             rows = list((await session.execute(stmt)).scalars())
         return [self.to_api_dict(row) for row in reversed(rows)]
@@ -112,7 +118,7 @@ class ScheduledTaskEventRepository:
         """
         conditions = [ScheduledTaskEventRow.thread_id == thread_id]
         if user_id is not None:
-            conditions.append(ScheduledTaskEventRow.user_id == user_id)
+            conditions.append(schedules_access.owned_by(ScheduledTaskEventRow, user_id))
         async with self._sf() as session:
             result = await session.execute(delete(ScheduledTaskEventRow).where(*conditions))
             await session.commit()

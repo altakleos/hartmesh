@@ -15,7 +15,8 @@ from itertools import islice
 from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import task_access, timed_tasks, work_news
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks, work_news
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.timed_task_views import _ORDERS, _came_last, _pieces, _time, _utc, is_result, unopened

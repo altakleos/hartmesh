@@ -33,7 +33,7 @@ from app.telegram_bots.settings import SettingsRepository
 from app.telegram_bots.sql_readers import reader_session
 from app.telegram_bots.sql_writers import writer_session
 from app.telegram_bots.token_pattern import TOKEN_BODY
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelConversationRow, ChannelCredentialRow, ChannelOAuthStateRow
 from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
 from deerflow.persistence.readers import lent_or_own

@@ -14,7 +14,8 @@ from app.telegram_bots.question_messages import MUTED, shows_nothing
 from app.telegram_bots.task_relations import is_told, may_start, relation_to, waits_for_reader
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_facts import event_attempt, event_request, event_response
-from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.timed_pieces import starts_again
 from deerflow.agent_instances.work import UNRESOLVED

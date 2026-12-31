@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from sqlalchemy import and_, false, func, select
 
 from app.telegram_bots.producer import ProductSourceRetired
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 from deerflow.spaces.contract import Permission

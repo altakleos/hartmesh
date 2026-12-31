@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from app.telegram_bots.config import TelegramBotsConfig
 from app.telegram_bots.settings import PersonSettings
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.chat_tools import ProposeAssignment
 from deerflow.agent_instances.work_contract import FinishLine
 from deerflow.config.app_config import get_app_config
