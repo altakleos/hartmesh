@@ -431,7 +431,7 @@ class ChannelExecutionFacade:
                     receipt = ChannelExecutionReceipt.model_validate(detail["submission"])
                 except ValueError:
                     _refuse()
-                if (receipt.owner_user_id, receipt.thread_id, receipt.publication_id, receipt.assistant_id, receipt.agent_name) != (scope.owner_user_id, scope.thread_id, scope.publication_id, scope.assistant_id, scope.agent_name):
+                if not channel_access.receipt_for(receipt, scope) or not channel_access.publication_for(receipt, scope):
                     _refuse()
                 raise ChannelNetworkExpired(scope)
             if type(detail) is dict and detail.get("code") == "no_model" and isinstance(detail.get("message"), str):

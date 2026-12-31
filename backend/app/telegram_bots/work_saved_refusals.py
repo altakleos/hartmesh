@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, false, or_, select
+from sqlalchemy import false, or_, select
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.authority import get_local_provider
@@ -187,7 +187,7 @@ class SavedStartProof:
             .outerjoin(disabled, or_(disabled.subject == user.id, disabled.subject == user.oauth_id))
             .outerjoin(limit, limit.subject == user.oauth_id)
             .join(connection, connection.id == self.link.connection_id)
-            .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id))
+            .outerjoin(grant, agent_access.for_person(grant, instance, self.link.owner_user_id))
             .outerjoin(delivery, delivery.id == self.captured.item.id if self.captured is not None else false())
         )
 

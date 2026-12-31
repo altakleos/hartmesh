@@ -23,6 +23,18 @@ def run_stamps(row, scope):
     return all(key not in row or row[key] == scope.owner_user_id for key in ("owner_user_id", "user_id"))
 
 
+def same_reader(current, admitted):
+    return current == admitted
+
+
+def snapshot_for(snapshot, owner, thread_id, run_id):
+    return (snapshot.owner_user_id, snapshot.thread_id, snapshot.run_id) == (owner, thread_id, run_id)
+
+
+def lead_receipt(receipt, owner, thread_id, alias):
+    return (receipt.owner_user_id, receipt.thread_id, receipt.assistant_id) == (owner, thread_id, "lead_agent") and accepts_alias(receipt, alias)
+
+
 def receipt_for(receipt, scope):
     return receipt.thread_id == scope.thread_id and run_scope.output_for(receipt, scope.owner_user_id)
 

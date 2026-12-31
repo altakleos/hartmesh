@@ -13,6 +13,7 @@ from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
 from app.gateway.channel_execution import CHANNEL_EXECUTION_REQUEST_HEADER, CHANNEL_EXECUTION_RESPONSE_HEADER, CHANNEL_EXECUTION_VERSION, ChannelExecutionProofError, receipt_from_run_kwargs
 from app.gateway.deps import get_local_provider, get_thread_store
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
+from deerflow.access import channel_execution as channel_access
 from deerflow.access import conversations as conversations_access
 from deerflow.runtime import ThreadOperationKind
 from deerflow.runtime.user_context import reset_current_user, set_current_user
@@ -165,10 +166,7 @@ def validate_channel_record(record, *, owner: str, thread_id: str) -> None:
     receipt = receipt_from_run_kwargs(record.kwargs)
     if receipt is None:
         return
-    if receipt.owner_user_id != owner or receipt.thread_id != thread_id or receipt.assistant_id != "lead_agent":
-        raise ChannelExecutionProofError()
-    alias = record.assistant_id
-    if alias not in (None, "lead_agent") and (type(alias) is not str or alias.strip().lower().replace("_", "-") != receipt.agent_name):
+    if not channel_access.lead_receipt(receipt, owner, thread_id, record.assistant_id):
         raise ChannelExecutionProofError()
 
 

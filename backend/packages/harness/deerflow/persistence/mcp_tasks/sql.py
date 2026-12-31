@@ -11,6 +11,7 @@ from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import conversations
 from deerflow.mcp.tasks import ATTENTION_TASK_STATUSES, POLLABLE_TASK_STATUSES, TERMINAL_TASK_STATUSES
 from deerflow.mcp.tasks.models import TaskStatus
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
@@ -117,7 +118,7 @@ def _matches_current_thread_incarnation(
             McpTaskRow.thread_incarnation.is_not_distinct_from(thread_incarnation),
             ThreadMetaRow.thread_id == thread_id,
             ThreadMetaRow.incarnation.is_not_distinct_from(thread_incarnation),
-            or_(ThreadMetaRow.user_id == user_id, ThreadMetaRow.user_id.is_(None)),
+            conversations.background_task_thread(ThreadMetaRow.user_id, user_id),
         )
         .exists()
     )
@@ -134,7 +135,7 @@ async def _lock_current_thread_incarnation(
     conditions = (
         ThreadMetaRow.thread_id == thread_id,
         ThreadMetaRow.incarnation.is_not_distinct_from(thread_incarnation),
-        or_(ThreadMetaRow.user_id == user_id, ThreadMetaRow.user_id.is_(None)),
+        conversations.background_task_thread(ThreadMetaRow.user_id, user_id),
     )
     if session.get_bind().dialect.name == "sqlite":
         # SQLite has no row-level SELECT lock. A no-op UPDATE acquires its
@@ -142,12 +143,12 @@ async def _lock_current_thread_incarnation(
         # Raw SQL avoids firing ThreadMetaRow.updated_at's ORM onupdate hook.
         result = await session.execute(
             text(
-                """
+                f"""
                 UPDATE threads_meta
                 SET incarnation = incarnation
                 WHERE thread_id = :thread_id
                   AND incarnation IS :thread_incarnation
-                  AND (user_id = :user_id OR user_id IS NULL)
+                  AND ({conversations.BACKGROUND_TASK_THREAD_SQL})
                 """
             ),
             {
@@ -329,7 +330,7 @@ class McpTaskRepository:
         async with self._sf() as session:
             stmt = select(McpTaskRow).where(
                 McpTaskRow.id == task_id,
-                McpTaskRow.user_id == user_id,
+                conversations.owned_by(McpTaskRow, user_id),
                 McpTaskRow.thread_id == thread_id,
                 McpTaskRow.thread_incarnation.is_not_distinct_from(thread_incarnation),
                 _matches_current_thread_incarnation(
@@ -353,7 +354,7 @@ class McpTaskRepository:
     ) -> list[dict[str, Any]]:
         stmt = select(McpTaskRow).where(
             McpTaskRow.thread_id == thread_id,
-            McpTaskRow.user_id == user_id,
+            conversations.owned_by(McpTaskRow, user_id),
             McpTaskRow.thread_incarnation.is_not_distinct_from(thread_incarnation),
             _matches_current_thread_incarnation(
                 user_id=user_id,
@@ -601,7 +602,7 @@ class McpTaskRepository:
     async def list_active_by_user(self, user_id: str) -> list[str]:
         """The ids of this person's tasks that have not ended, in any conversation, also one that is gone."""
         async with self._sf() as session:
-            return list(await session.scalars(select(McpTaskRow.id).where(McpTaskRow.user_id == user_id, McpTaskRow.status.not_in(_TERMINAL_STATUS_VALUES)).order_by(McpTaskRow.id)))
+            return list(await session.scalars(select(McpTaskRow.id).where(conversations.owned_by(McpTaskRow, user_id), McpTaskRow.status.not_in(_TERMINAL_STATUS_VALUES)).order_by(McpTaskRow.id)))
 
     async def request_cancel_for_owner(self, user_id: str, task_ids: list[str], *, requested_at: datetime) -> int:
         """Ask these tasks of the person to end, as ``request_cancel`` does for one; returns how many were not asked before."""
@@ -610,7 +611,7 @@ class McpTaskRepository:
             async with self._sf() as session:
                 result = await session.execute(
                     update(McpTaskRow)
-                    .where(McpTaskRow.id == task_id, McpTaskRow.user_id == user_id, McpTaskRow.status.not_in(_TERMINAL_STATUS_VALUES), McpTaskRow.cancel_requested_at.is_(None))
+                    .where(McpTaskRow.id == task_id, conversations.owned_by(McpTaskRow, user_id), McpTaskRow.status.not_in(_TERMINAL_STATUS_VALUES), McpTaskRow.cancel_requested_at.is_(None))
                     # The poll that may be under way loses its claim to the cancellation.
                     .values(cancel_requested_at=requested_at, next_cancel_at=func.coalesce(McpTaskRow.next_cancel_at, requested_at), lease_owner=None, lease_expires_at=None, lease_token=None, updated_at=requested_at)
                 )
@@ -641,7 +642,7 @@ class McpTaskRepository:
                 select(McpTaskRow)
                 .where(
                     McpTaskRow.id == task_id,
-                    McpTaskRow.user_id == user_id,
+                    conversations.owned_by(McpTaskRow, user_id),
                     McpTaskRow.thread_id == thread_id,
                     McpTaskRow.thread_incarnation.is_not_distinct_from(thread_incarnation),
                     _matches_current_thread_incarnation(

@@ -24,6 +24,12 @@ def test_access_sites():
     [
         "from x import MemoryItemRow as Note\nreturn select(Note)",
         "return session.get(models.AgentInstanceRow, key)",
+        "return select(McpTaskRow)",
+        "return text('SELECT * FROM mcp_tasks')",
+        "return app.state.mcp_task_repo.get(key)",
+        "return select(ThreadModelChoiceRow)",
+        "return text('SELECT * FROM thread_model_choices')",
+        "return home.permissions & (Permission.READ | Permission.WRITE) != Permission.READ | Permission.WRITE",
         "from deerflow.access import may_read as visible\nreturn visible(session, key, user)",
         "from deerflow import access as questions\nreturn questions.allowed(actor=user, thread_id=key)",
         "return store.execute('SELECT * FROM public.\"THREADS_META\"')",

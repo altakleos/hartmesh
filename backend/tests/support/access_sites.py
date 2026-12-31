@@ -44,6 +44,8 @@ ROWS = {
     "ScheduledTaskRunRow": "scheduled_task_runs",
     "ScheduledTaskEventRow": "scheduled_task_events",
     "ThreadReadMarkerRow": "thread_read_markers",
+    "ThreadModelChoiceRow": "thread_model_choices",
+    "McpTaskRow": "mcp_tasks",
     "ThreadReadVersionRow": "thread_read_versions",
     "HumanInputReadRow": "human_input_reads",
     "ShareArtifactRow": "share_artifacts",
@@ -62,6 +64,7 @@ STORES = KEEPERS | frozenset(
     shared_publications_repo thread_share_repo thread_shares_repo thread_meta_store
     thread_reads_repo thread_read_repo scheduled_task_service scheduled_task_store
     memory_manager memory_service instance_memory_service memory_store
+    mcp_task_repo McpTaskRepository
     space_files space_registry agent_instances agent_conversations agent_files instance_authority
     SpaceFiles SpaceRegistry ThreadShareRepository SharedPublicationRepository
     AgentInstances AgentConversations InstanceMemory SqlMemoryStorage
@@ -207,7 +210,9 @@ class _Sites(ast.NodeVisitor):
             self.record(name)
 
     def visit_Attribute(self, node):
-        if node.attr in ROWS:
+        if node.attr == "permissions":
+            self.record(ast.unparse(node))
+        elif node.attr in ROWS:
             self.record(ROWS[node.attr])
         elif _store(node.attr) or node.attr in OPERATIONS:
             self.record(node.attr)

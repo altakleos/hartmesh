@@ -41,6 +41,12 @@ def join_alone(grant, instance, bot, _link):
     return and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id)
 
 
+def test_grant_join_uses_the_same_person_and_synth():
+    grant = agent_access.people()
+    expected = join_alone(grant, AgentInstanceRow, TelegramBotLinkRow, None)
+    assert agent_access.for_person(grant, AgentInstanceRow, TelegramBotLinkRow.owner_user_id).compare(expected)
+
+
 async def rows_of(session, table, where):
     return dict((await session.execute(select(table.__table__).where(where))).mappings().one())
 
@@ -121,9 +127,13 @@ async def test_the_decision_is_the_one_of_the_join_alone_for_every_combination(c
 def test_every_query_that_joins_the_people_to_a_link_names_its_two_ids():
     """A caller that has no link at hand compares with an id already, or joins another link's row."""
     folder = Path(link_access.__file__).parent
-    alone = [path.name for path in sorted(folder.glob("*.py")) if ".c.user_id == bot.owner_user_id" in path.read_text(encoding="utf-8")]
+    join = "agent_access.for_person(grant, instance, bot.owner_user_id)"
+    sources = {path.name: path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.py"))}
+    assert not any(".c.user_id == bot.owner_user_id" in source for source in sources.values())
+    alone = [name for name, source in sources.items() if join in source]
     assert alone == ["agent_list_authority.py", "link_access.py"]  # The list asks about many synths of one person.
-    assert "grant.c.user_id == bot.owner_user_id, grant.c.user_id == link.owner_user_id" in (folder / "agent_list_authority.py").read_text(encoding="utf-8")
+    assert f"{join}, grant.c.user_id == link.owner_user_id" in sources["agent_list_authority.py"]
+    assert f"{join}, grant.c.instance_id == link.agent_ref, grant.c.user_id == link.owner_user_id" in sources["link_access.py"]
 
 
 @pytest.mark.asyncio
