@@ -7,7 +7,7 @@ from app.channels.execution import ChannelExecutionProtocolError
 from app.telegram_bots.callbacks import canonical_keyboard
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.render import render, render_plain
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.spaces.contract import validate_name
 
 AGENT_LIST_LINES = 20

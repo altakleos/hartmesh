@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunRow
@@ -109,7 +110,7 @@ class ThreadModelChoices:
             if row is not None:
                 return _choice(row.model_name, row.mode)
             chat = await session.get(ThreadMetaRow, thread_id)
-        return _chosen_in_chat_app(chat.metadata_json) if chat is not None and chat.user_id in (None, user_id) else None
+        return _chosen_in_chat_app(chat.metadata_json) if conversations_access.inherits_chat_choice(chat, user_id) else None
 
     async def holding(self, thread_id: str, user_id: str) -> Holding:
         """What answers the person's next message in the chat, as far as they have a say in it.
@@ -126,9 +127,9 @@ class ThreadModelChoices:
                 if _of_chat_app(chat.metadata_json):
                     return Holding(None, False)
                 # What started for them by itself, such as a scheduled task, is no message of theirs.
-                wrote = and_(RunRow.user_id == user_id, RunRow.operation_kind == "run", RunRow.origin_kind.is_(None))
+                wrote = and_(conversations_access.requested_by(RunRow, user_id), RunRow.operation_kind == "run", RunRow.origin_kind.is_(None))
                 # Their own branch goes on with the history of another chat, and no run of it tells.
-                if chat.user_id == user_id and (chat.metadata_json or {}).get(BRANCH) is True:
+                if conversations_access.owned_by(chat, user_id) and (chat.metadata_json or {}).get(BRANCH) is True:
                     return Holding(None, False)
                 if await session.scalar(select(RunRow.run_id).where(RunRow.thread_id == thread_id, wrote).limit(1)) is not None:
                     return Holding(None, False)
@@ -216,10 +217,10 @@ class ThreadModelChoices:
         """
         bound = exists().where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id)
         async with self._sf() as session:
-            found = (await session.execute(select(ThreadMetaRow.thread_id, bound).where(ThreadMetaRow.user_id == user_id))).all()
+            found = (await session.execute(select(ThreadMetaRow.thread_id, bound).where(conversations_access.owned_by(ThreadMetaRow, user_id)))).all()
             theirs = {thread_id for thread_id, synth in found if not synth}
             others = {thread_id for thread_id, synth in found if synth}
-            wrote = select(RunRow.thread_id).where(RunRow.user_id == user_id, RunRow.operation_kind == "run").distinct()
+            wrote = select(RunRow.thread_id).where(conversations_access.requested_by(RunRow, user_id), RunRow.operation_kind == "run").distinct()
             others.update((await session.scalars(select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id.in_(wrote)))).all())
             # Somebody was added there and has not written yet: their first answer is in this browser's word, too.
             people = AgentConversationParticipantRow

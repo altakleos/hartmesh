@@ -10,6 +10,7 @@ from app.gateway.channel_execution import CHANNEL_TURN_ID_KEY, receipt_from_run_
 from app.gateway.channel_execution_reads import ChannelReadDenied, ChannelReadMissing, channel_read_headers, channel_read_scope, strict_channel_read
 from app.gateway.deps import get_run_event_store, get_run_manager
 from app.gateway.run_output import OUTPUT_INVENTORY_REQUIRE_HEADER, OUTPUT_INVENTORY_VERSION, OUTPUT_INVENTORY_VERSION_2, OUTPUT_INVENTORY_VERSION_HEADER, RunOutputProjection, RunOutputProjectionV2
+from deerflow.access import conversations as conversations_access
 from deerflow.runtime.runs.output import OutputEvidenceError, OutputEvidenceScopeError, TextOutputReceipt, capture_from_kwargs, receipt_from_kwargs, validate_receipt_status
 from deerflow.runtime.runs.output_inventory import EventInventoryEvidence, inventory_evidence_from_kwargs, validate_inventory_pair
 from deerflow.runtime.runs.output_inventory_source import read_durable_inventory_source
@@ -137,7 +138,7 @@ async def _read_owned(thread_id: str, run_id: str, request: Request, *, require_
 
                     async def read(params):
                         rows = await await_drained(events.list_events(thread_id, run_id, event_types=["llm.stand_in"], user_id=owner, **params))
-                        if any(row.get("thread_id") != thread_id or row.get("run_id") != run_id or row.get("user_id", owner) != owner for row in rows):
+                        if any(not conversations_access.event_for(row, thread_id, run_id, owner) for row in rows):
                             raise OutputEvidenceScopeError()
                         return rows
 

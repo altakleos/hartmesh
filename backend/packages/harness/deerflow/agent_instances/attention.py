@@ -15,7 +15,9 @@ from itertools import islice
 from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import task_access, timed_tasks, work_news
+from deerflow.access import schedules as schedules_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks, work_news
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.timed_task_views import _ORDERS, _came_last, _pieces, _time, _utc, is_result, unopened
@@ -121,7 +123,7 @@ def _of_work(news: work_news.News) -> _Entry:
 def _owned(user_id: str, *columns):
     task, details, synth = ScheduledTaskRow, ScheduledTaskDetailsRow, AgentInstanceRow
     query = select(task, details, synth, *columns).join(details, details.task_id == task.id).join(synth, synth.id == details.instance_id)
-    return query.where(task.context_mode == SYNTH_CONTEXT_MODE, task.user_id == user_id, task_access.holds_task(user_id), synth.status.not_in(("provisioning", "deleted")))
+    return query.where(task.context_mode == SYNTH_CONTEXT_MODE, schedules_access.owned_by(task, user_id), task_access.holds_task(user_id), synth.status.not_in(("provisioning", "deleted")))
 
 
 async def _waiting_times(session, user_id: str, *where) -> list[_Entry]:
@@ -184,7 +186,7 @@ class Attention:
         query = self.requests.visible(actor).with_only_columns(question.id, work.id, event.actor_id).order_by(None)
         query = query.join(receipt, receipt.request_id == question.id).join(event, and_(event.instance_id == receipt.instance_id, event.operation_id == receipt.operation_id))
         # The giver starts it with their own answer. Whoever took the task over may have given theirs before that.
-        theirs = and_(event.actor_id == actor.subject_id, task_access._given_by == actor.subject_id)
+        theirs = task_access.giver_answered(event, actor.subject_id)
         query = query.where(work.status.in_(("open", "blocked")), ~theirs, or_(answered, decided), ~since, ~working)
         found = (await session.execute(query.where(task_access.who_else(actor.subject_id).is_(None)))).tuples().all()
         gone = await timed_tasks.gone_on(session, {work_id for _request_id, work_id, _person in found})

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from app.telegram_bots.config import load_config
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.config.app_config import get_app_config
 
 if TYPE_CHECKING:

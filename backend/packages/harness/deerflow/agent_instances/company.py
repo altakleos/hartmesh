@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances import ownership
 from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, LifecyclePending, PersonUnavailable, Refusal
 from deerflow.config.agents_api_config import company_synth_limit, per_person_synth_limit
@@ -140,8 +141,8 @@ async def notices(agents, actor):
     """How many of a person's synths they have not seen yet, and for an administrator how many have no owner."""
     await agents._human(actor)
     grant, row = AgentInstanceGrantRow, AgentInstanceRow
-    unseen = select(grant.instance_id).where(grant.instance_id == row.id, grant.user_id == actor.subject_id, grant.seen_at.is_(None)).correlate(row).exists()
-    mine = (row.owner_id == actor.subject_id) & row.owner_seen_at.is_(None)
+    unseen = select(grant.instance_id).where(grant.instance_id == row.id, agent_access.granted_to(grant, actor.subject_id), grant.seen_at.is_(None)).correlate(row).exists()
+    mine = (agent_access.owned_by(row, actor.subject_id)) & row.owner_seen_at.is_(None)
     new = select(func.count()).select_from(row).where(row.status != "deleted", mine | (row.owner_id.is_distinct_from(actor.subject_id) & unseen))
     administrator = await administers(agents, actor)
     async with agents._sf() as session:
@@ -159,9 +160,9 @@ async def mark_seen(agents, actor, *, loaded_at):
         async with agents._sf() as session, session.begin():
             await agents._reserve_writer(session)
             row, grant = AgentInstanceRow, AgentInstanceGrantRow
-            for owned in await session.scalars(select(row).where(row.owner_id == actor.subject_id, row.owner_seen_at.is_(None), row.owner_since <= until).order_by(row.id).with_for_update()):
+            for owned in await session.scalars(select(row).where(agent_access.owned_by(row, actor.subject_id), row.owner_seen_at.is_(None), row.owner_since <= until).order_by(row.id).with_for_update()):
                 owned.owner_seen_at = now
-            for shared in await session.scalars(select(grant).where(grant.user_id == actor.subject_id, grant.seen_at.is_(None), grant.shared_at <= until).order_by(grant.instance_id).with_for_update()):
+            for shared in await session.scalars(select(grant).where(agent_access.granted_to(grant, actor.subject_id), grant.seen_at.is_(None), grant.shared_at <= until).order_by(grant.instance_id).with_for_update()):
                 shared.seen_at = now
 
     await await_drained(perform())

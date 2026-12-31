@@ -21,7 +21,7 @@ from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_sources import WorkViewReader, detail_read
 from app.telegram_bots.work_views import WorkViewPresentation
-from deerflow.agent_instances import task_access
+from deerflow.access import tasks as task_access
 from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
 

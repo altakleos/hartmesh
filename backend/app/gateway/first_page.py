@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects import postgresql, sqlite
 
 from app.gateway.conversation_people import person_name
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances.agent_access import shared_with
 from deerflow.config.app_config import AppConfig
 from deerflow.config.starter_catalog import StarterList, StarterRow, load_starters
@@ -155,7 +156,7 @@ async def synth_rows(agents, user_id: str, day: date) -> list[dict]:
             await session.scalars(
                 select(AgentConversationRow.instance_id)
                 .join(RunRow, RunRow.thread_id == AgentConversationRow.thread_id)
-                .where(RunRow.user_id == user_id, RunRow.operation_kind == "run", AgentConversationRow.instance_id.in_([row.id for row in found]))
+                .where(conversations_access.requested_by(RunRow, user_id), RunRow.operation_kind == "run", AgentConversationRow.instance_id.in_([row.id for row in found]))
                 .distinct()
             )
         )

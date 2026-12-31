@@ -23,7 +23,7 @@ from functools import cache
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
@@ -141,7 +141,49 @@ def reads_task(user_id):
 
 def holds_task(user_id):
     """In whose hands a scheduled task is, for a query on ``AgentInstanceRow``."""
-    return AgentInstanceRow.owner_id == user_id
+    return agent_access.owned_by(AgentInstanceRow, user_id)
+
+
+def requested_by(requester_id, user_id):
+    """Attempt identity, independent of the current holder of the task."""
+    return requester_id == user_id
+
+
+def just_started(attempt, started, user_id):
+    """An attempt just started by this request is acknowledged even if the task closed meanwhile."""
+    return started is not None and attempt is not None and (attempt.id, attempt.requester_id) == (started, user_id)
+
+
+def may_stop_without_holding(access, attempt, user_id, *, legacy):
+    """Otherwise the caller must require the holder under the same lock."""
+    return agent_access.manages(access) or (legacy and requested_by(attempt.requester_id, user_id))
+
+
+def may_answer_first(user_id, holds, first):
+    """After the first answer only a holder adding to their own answer qualifies."""
+    return first is None or (holds and first == user_id)
+
+
+def question_actions(row, user_id, *, current, holds, first, legacy):
+    """Answer and decision buttons for a reader, after checking the state of the work."""
+    if holds:
+        allowed = current and may_answer_first(user_id, holds, first)
+        return allowed, allowed
+    asked = current and not legacy and row.state == "pending"
+    return asked and row.purpose == "information", asked and row.purpose == "decision"
+
+
+def may_respond(holds, purpose, disposition):
+    return holds or (purpose == "information" and disposition == "supplied")
+
+
+def may_answer_legacy(holds, parent, user_id):
+    return holds or agent_access.owned_by(parent, user_id)
+
+
+def giver_answered(event, user_id):
+    """Exclude one's own answer as giver from Attention's reminders to resume."""
+    return and_(event.actor_id == user_id, _given_by == user_id)
 
 
 def reads_of(work_id, user_id):
@@ -211,9 +253,12 @@ class Standing:
     # The scheduled task it was made for, which has the switch.
     task_id: str | None = None
 
+    def held_by(self, user_id):
+        return self.holder_id == user_id
+
     def seen_by(self, user_id) -> dict:
         """What an answer says of it to somebody who reads it. Without a holder it waits for nobody."""
-        return {"open_to_everyone": self.open, "giver_id": self.giver_id, "holder_id": self.holder_id, "mine": self.why if self.holder_id == user_id else None}
+        return {"open_to_everyone": self.open, "giver_id": self.giver_id, "holder_id": self.holder_id, "mine": self.why if self.held_by(user_id) else None}
 
 
 async def standing(session, work_id) -> Standing | None:
@@ -269,3 +314,68 @@ def standing_of_task(details, synth) -> Standing:
     """``standing`` of a scheduled task, from its rows."""
     opened = None if synth.sharing == "private" else bool(details.open_to_everyone)
     return Standing(opened, synth.owner_id, synth.owner_id, GIVER if synth.owner_id else None, details.task_id)
+
+
+# A message sent before scheduled tasks were ready keeps the relation to the synth it was made with.
+# Its text and buttons are checked against that one; what a button does is decided by the relation of now.
+
+
+def _to_the_task(held) -> str | None:
+    return held.partition("/")[0] if isinstance(held, str) and "/" in held else None
+
+
+def has_in_hand(held) -> bool:
+    """Whether the reader is whoever starts, changes and reviews the task, and hears how it went."""
+    task = _to_the_task(held)
+    return agent_access.manages(held) if task is None else task == IN_HAND
+
+
+def waits_for_reader(held, purpose) -> bool:
+    """Whether a question of the task waits for this reader: whoever has it in hand, and everybody else who reads it unless it is a review."""
+    return has_in_hand(held) or purpose != "review" and _to_the_task(held) == READS
+
+
+def waits_in_query(person, purpose):
+    """``waits_for_reader`` in SQL, for a query on ``AgentWorkRow`` and ``AgentInstanceRow`` once scheduled tasks are ready."""
+    held = relation(person)
+    return or_(held == IN_HAND, and_(held == READS, purpose != "review"))
+
+
+def own_event(event, user_id):
+    return event.actor_kind == "human" and acted_by(event, user_id)
+
+
+def acted_by(event, user_id):
+    """A reminder or an edit about the reader's own answer."""
+    return event.actor_id == user_id
+
+
+def may_show_attempt_output(binding, thread, instance_id, user_id):
+    """The chat link and excerpt in an attempt notice require both original requester stamps."""
+    return (binding.instance_id, binding.requester_id, thread.user_id) == (instance_id, user_id, user_id)
+
+
+def may_notify(event, user_id, recipient, *, include_actor):
+    return recipient == user_id and (include_actor or not own_event(event, user_id))
+
+
+def is_told(held, person, before, *, include_previous=False) -> bool:
+    """The holder hears of a result, failure or change. Some older result messages also allow the original recipients."""
+    if _to_the_task(held) is None:
+        return person in before
+    return has_in_hand(held) or include_previous and person in before
+
+
+def may_start(held) -> bool:
+    """Whether this reader starts work on the task, or resumes it."""
+    return _to_the_task(held) is None or has_in_hand(held)
+
+
+def may_stop(held, *, started: bool) -> bool:
+    """Whether this reader ends work on the task. ``started``, that they began it, counts until scheduled tasks are ready."""
+    return has_in_hand(held) or owns_the_synth(held) or started and _to_the_task(held) is None
+
+
+def owns_the_synth(held) -> bool:
+    """What stays with the synth's owner, whoever has the task: its files, its priority, its due date, and ending any work of it."""
+    return agent_access.manages(held.rpartition("/")[2] if isinstance(held, str) else held)

@@ -128,7 +128,7 @@ async def return_grants(session: AsyncSession, user_ids: Sequence[str]) -> dict[
     The accounts are on, and the synths' rows are locked. A connection made
     anew is another one, and access to the synth is asked as when switching on.
     """
-    from deerflow.agent_instances import agent_access
+    from deerflow.access import synths as agent_access
     from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
 
     waiting = HeldConnectionGrantRow

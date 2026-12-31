@@ -25,7 +25,7 @@ from app.telegram_bots.arrivals import arrived_at
 from app.telegram_bots.inbox import InboxRepository, InboxRow, PublicationRecord, PublicationScope, chat_input_parts, validate_chat_file
 from app.telegram_bots.links import BotLink, prepare_publication_guard
 from app.telegram_bots.producer import Outbox, freeze_reply_presentation
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.runtime.runs.output_inventory import delivery_items
 from deerflow.utils.file_io import await_drained
 

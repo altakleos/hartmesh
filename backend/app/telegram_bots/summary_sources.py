@@ -15,7 +15,8 @@ from app.telegram_bots.summary import sections
 from app.telegram_bots.task_relations import has_in_hand, waits_for_reader
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_projection import _EntityArray
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow

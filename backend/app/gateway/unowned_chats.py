@@ -20,6 +20,7 @@ from fastapi import HTTPException
 
 from app.gateway.account_data.chats import Proof, _folders, whose
 from app.gateway.auth_disabled import is_auth_disabled
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.thread_meta.beginning import EARLIER
 from deerflow.runtime.checkpointer.thread_spans import root_checkpoint_exists
@@ -109,7 +110,7 @@ async def _wrote_it(app, person: str, thread_id: str) -> bool:
         return await whose(app, sf, person, thread_id) is Proof.THEIRS
     # Without a database only this process knows of replies, and nobody came past this rule into one of them.
     runs = await app.state.run_store.list_by_thread(thread_id, user_id=None, limit=1000)
-    return bool(runs) and all(run.get("user_id") == person for run in runs)
+    return conversations_access.wrote_all(runs, person)
 
 
 async def _enter(app, store, record, person: str, thread_id: str) -> bool:

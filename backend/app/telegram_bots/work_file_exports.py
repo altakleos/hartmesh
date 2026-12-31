@@ -10,7 +10,9 @@ from app.telegram_bots.instance_file_exports import require_moved
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
 from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
-from deerflow.agent_instances import agent_access, task_access, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.earlier_files import for_everyone, task_of
 from deerflow.agent_instances.work_contract import WorkOutcome, WorkSource
 from deerflow.persistence.agent_instances.work import AgentWorkRow

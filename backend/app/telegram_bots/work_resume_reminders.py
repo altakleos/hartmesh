@@ -9,7 +9,8 @@ from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_answer_news import AnswerNews
 from app.telegram_bots.work_result_identity import digest
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.user.model import UserRow

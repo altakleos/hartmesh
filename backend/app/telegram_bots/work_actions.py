@@ -24,7 +24,7 @@ from app.telegram_bots.work_delegate_actions import DelegateActionMethods
 from app.telegram_bots.work_management_actions import ManagementActionMethods
 from app.telegram_bots.work_start_actions import ActivationActionMethods
 from app.telegram_bots.work_stop_actions import StopActionMethods
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AlreadyAnswered, Refusal
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import Respond

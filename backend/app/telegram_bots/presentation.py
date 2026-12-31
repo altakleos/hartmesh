@@ -2,7 +2,7 @@
 
 from app.telegram_bots.authority import ceilings, get_local_provider
 from app.telegram_bots.roles import role_of
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 

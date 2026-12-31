@@ -6,7 +6,8 @@ from app.telegram_bots.attention_authority import _SCOPE
 from app.telegram_bots.producer import _item
 from app.telegram_bots.task_relations import TaskUnread, has_in_hand, relation_to
 from app.telegram_bots.work_status_text import STATUS_KEYS
-from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow

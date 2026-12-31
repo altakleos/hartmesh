@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import delete
 
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import SHARED, AgentDenied, IsOwner, NotOwner, Ownerless, PersonUnavailable, SynthPrivate
 from deerflow.agent_instances.ownership import hold_people
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow

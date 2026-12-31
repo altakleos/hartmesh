@@ -24,7 +24,8 @@ from app.gateway.routers.features import DescribedOnceOpen
 from app.gateway.routers.memory import FREE_TEXT, MemoryResponse, _page_mark, _unreadable_503, memory_full, memory_too_large, page_answer, written_json
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from app.gateway.storable_text import storable_text
-from deerflow.agent_instances import agent_access, jobs
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import jobs
 from deerflow.agent_instances.brief import BRIEF_MAX, brief_revision, document_of, validated_settings
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.memory import run_memory_call

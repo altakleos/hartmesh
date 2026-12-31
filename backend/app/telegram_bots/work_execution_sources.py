@@ -25,6 +25,7 @@ from app.telegram_bots.work_stop_controls import displayed_stop
 from app.telegram_bots.work_stop_retries import parent_of, validate_child
 from app.telegram_bots.work_view_origins import anchor_signature
 from app.telegram_bots.work_view_sources import WorkViewReader, detail_read
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.work import _date
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -474,7 +475,7 @@ class WorkExecutionProjection:
                 raise ProductSourceRetired()
             if not {"agents:write", "runs:cancel"}.issubset(held):
                 notice = ExecutionNotice("denied.permission")
-            elif not may_stop(detail.permissions, started=original.requester_id == self.link.owner_user_id):
+            elif not may_stop(detail.permissions, started=task_access.requested_by(original.requester_id, self.link.owner_user_id)):
                 if person is None:
                     raise ProductSourceRetired()
                 notice = ExecutionNotice("stop.not_yours")

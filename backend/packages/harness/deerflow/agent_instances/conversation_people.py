@@ -11,7 +11,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances import agent_access, areas
+from deerflow.access import conversations as conversations_access
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import areas
 from deerflow.agent_instances.contract import PRIVATE, AgentDenied, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -135,7 +137,7 @@ async def leave(authority, *, actor, instance_id, thread_id, reserved):
         thread, binding, _synth = await _locked(authority, session, thread_id, actor=actor, instance_id=instance_id)
         if binding.kind != "conversation":
             raise PeopleRefusal(f"{binding.kind}-conversation", **({"work_id": binding.work_id} if binding.kind == "assignment" else {}))
-        if any(row.user_id != actor.subject_id for row in await current(session, thread_id)):
+        if conversations_access.has_others((row.user_id for row in await current(session, thread_id)), actor.subject_id):
             row = await session.get(AgentConversationParticipantRow, (thread_id, actor.subject_id), populate_existing=True)
             row.left_at = datetime.now(UTC)
             return LEFT
@@ -164,7 +166,7 @@ async def require_alone(authority, session, thread_id, user_id):
     if binding.kind == "assignment":
         raise PeopleRefusal("assignment-conversation", work_id=binding.work_id)
     people = [row.user_id for row in await current(session, thread_id)]
-    if any(person != user_id for person in people):
+    if conversations_access.has_others(people, user_id):
         raise PeopleRefusal("not-alone", participant_count=len(people))
 
 

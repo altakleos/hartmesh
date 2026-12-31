@@ -14,6 +14,7 @@ from starlette.responses import FileResponse
 from app.gateway.native_file_sources import feature_input_scope, prepare_feature_source
 from app.gateway.routers.spaces import _ERRORS, SpaceFileResponse, _actor, _http_error
 from app.gateway.storage_spaces import STORAGE_REASONS, supports_storage_credentials
+from deerflow.access import files as files_access
 from deerflow.config.paths import USER_FILES_VIRTUAL_PREFIX, get_paths, paths_scope
 from deerflow.extensions.plugin_tools import plugin_settings
 from deerflow.features.paths import FeaturePaths
@@ -99,7 +100,7 @@ def storage_feature(namespace, *, write=False, selected_remove=False, workflow_n
                                 shared_service, shared_entry = _installed(request, "hm.shared")
                                 if (await asyncio.to_thread(plugin_settings, *shared_entry))["enabled"]:
                                     shared_space = await shared_service.resource()
-                                    if shared_space.status == "active" and shared_space.permissions & Permission.READ:
+                                    if shared_space.status == "active" and files_access.role_allows(shared_space, Permission.READ):
                                         requests[shared_space.id] = (Permission.READ, shared_space.generation)
                                         associations["hm.shared"] = shared_space.id
                             except (HTTPException, SpaceDenied, MissingFeatureResource, BackingUnavailable):
@@ -144,7 +145,7 @@ def storage_feature(namespace, *, write=False, selected_remove=False, workflow_n
                             if await is_admin_user(request):
                                 return
                             publication = await session.get(SharedPublicationRow, body.expected_publication_id) if body.expected_publication_id else None
-                            if publication is None or publication.path != body.path or publication.published_by != actor.subject_id:
+                            if publication is None or publication.path != body.path or not files_access.published_by(publication, actor.subject_id):
                                 raise SpaceDenied("Only the publisher or an administrator can remove this publication")
 
                         @asynccontextmanager

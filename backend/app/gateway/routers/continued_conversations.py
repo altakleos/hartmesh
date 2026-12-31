@@ -21,6 +21,7 @@ from app.gateway.routers.conversation_files import ImportedAttachment
 from app.gateway.routers.spaces import _actor
 from app.gateway.routers.threads import _CHECKPOINT_MODE_ERRORS, ThreadCreateRequest, _checkpoint_mode_http_error, _create_thread_locked
 from app.gateway.services import build_checkpoint_state_mutation_accessor
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances import upgrade_move
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable, Refusal, ResidentFilesBusy, ResidentUnavailable
 from deerflow.config.app_config import AppConfig
@@ -181,9 +182,9 @@ async def _owned_destination_exists(request, requested, thread_id):
             # The bound marker survives private chat deletion and Home copies
             # can outlive that chat. Only consider this caller's original agent.
             bound = (await authority.bindings([thread_id])).get(thread_id)
-            return bool(bound and bound["requester_id"] == owner and bound["id"] == requested.id)
+            return conversations_access.started_with(bound, owner, requested.id)
     record = await get_thread_store(request).get(thread_id, user_id=owner)
-    return bool(record and record["user_id"] == owner)
+    return bool(record and conversations_access.stamped_for(record, owner))
 
 
 async def _check_choice(request, requested, current, thread_id):
@@ -207,7 +208,7 @@ async def _agent_destination(request, body, snapshot, answerer, thread_id, publi
         raise HTTPException(409, detail={"code": "conversation_changed"}) from None
     # A caller can submit a creation ID through the ordinary instance API.
     # Only our exact target, requester, incarnation and binding may be seeded.
-    if record["thread_id"] != thread_id or record["user_id"] != actor.subject_id:
+    if record["thread_id"] != thread_id or not conversations_access.stamped_for(record, actor.subject_id):
         raise HTTPException(409, detail={"code": "conversation_changed"})
     execution = await authority.execution(actor=actor, thread_id=thread_id, require_ready=True)
     if execution.instance.id != answerer.id or execution.thread_incarnation != record["incarnation"]:

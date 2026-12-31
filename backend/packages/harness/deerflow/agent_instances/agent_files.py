@@ -7,6 +7,7 @@ from typing import BinaryIO, Literal
 
 from sqlalchemy import select
 
+from deerflow.access import synths as agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
@@ -18,7 +19,7 @@ from deerflow.spaces.provision import HOST_WRITE_MARGIN_BYTES, HOST_WRITE_MIN_IN
 from deerflow.spaces.service import MAX_TRANSFER_BYTES, SpaceOperationPending
 from deerflow.utils.file_io import await_drained, run_file_io
 
-from . import agent_access, upgrade_move
+from . import upgrade_move
 from .areas import BEFORE_UPGRADE, CONVERSATION, HOME_ROOT, LIBRARY, files_full, paused, place, root_of
 from .contract import InstanceIdentity, Refusal, ResidentFilesBusy
 from .library import MAX_PATH, UPLOAD, LibraryFile

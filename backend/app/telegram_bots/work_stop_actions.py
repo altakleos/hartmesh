@@ -9,6 +9,7 @@ from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import may_stop
 from app.telegram_bots.work_stop_retries import STOP_REPEATS as STOP_REPEATS
 from app.telegram_bots.work_stop_retries import StopRetryMethods, capture_stop_scope
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, MayNotDecide, Refusal
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
@@ -457,7 +458,7 @@ class StopDispatchProjection(StopProjection):
             or saved.cancel_requested_at is not None
             and saved.kind not in {"edit", "cancel"}
             or (attempt.id, attempt.thread_id, attempt.run_id, attempt.status, attempt.requester_id) != (original["id"], original["thread_id"], original["run_id"], original["status"], original["requester_id"])
-            or not may_stop(permissions, started=attempt.requester_id == self.act.owner_user_id)
+            or not may_stop(permissions, started=task_access.requested_by(attempt.requester_id, self.act.owner_user_id))
             or (event.action, event.actor_kind, event.actor_id) != (self.act.kind, "human", self.act.owner_user_id)
             or not same_body(event.request, self.act.body)
         ):

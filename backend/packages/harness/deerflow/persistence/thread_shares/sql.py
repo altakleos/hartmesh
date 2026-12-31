@@ -5,9 +5,10 @@ import secrets
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_shares.model import ShareArtifactRow, ThreadShareRow
 from deerflow.utils.time import coerce_iso
@@ -36,13 +37,7 @@ class ThreadShareRepository:
         return (
             select(ThreadShareRow)
             .join(ThreadMetaRow, ThreadMetaRow.thread_id == ThreadShareRow.thread_id)
-            .where(
-                ThreadShareRow.token_hash == hashlib.sha256(token.encode()).hexdigest(),
-                ThreadShareRow.revoked_at.is_(None),
-                ThreadShareRow.expires_at > datetime.now(UTC),
-                ThreadMetaRow.user_id == ThreadShareRow.owner_id,
-                or_(ThreadMetaRow.incarnation == ThreadShareRow.incarnation, ThreadMetaRow.incarnation.is_(None) & ThreadShareRow.incarnation.is_(None)),
-            )
+            .where(*conversations_access.live_share(ThreadShareRow, ThreadMetaRow, hashlib.sha256(token.encode()).hexdigest(), datetime.now(UTC)))
         )
 
     async def create(self, *, thread_id: str, owner_id: str, incarnation: str | None, checkpoint_id: str, seq: int, snapshot: dict, artifacts: list[dict], expires_at: datetime) -> dict:
@@ -72,7 +67,9 @@ class ThreadShareRepository:
         async with self._sf() as session:
             return (
                 await session.scalar(
-                    select(func.count()).select_from(ThreadShareRow).where(ThreadShareRow.thread_id == thread_id, ThreadShareRow.owner_id == owner_id, ThreadShareRow.revoked_at.is_(None), ThreadShareRow.expires_at > datetime.now(UTC))
+                    select(func.count())
+                    .select_from(ThreadShareRow)
+                    .where(ThreadShareRow.thread_id == thread_id, conversations_access.share_owned_by(ThreadShareRow, owner_id), ThreadShareRow.revoked_at.is_(None), ThreadShareRow.expires_at > datetime.now(UTC))
                 )
                 or 0
             )
@@ -83,7 +80,7 @@ class ThreadShareRepository:
             unrevoked = ThreadShareRow.revoked_at.is_(None)
             rows = await session.execute(
                 select(ThreadShareRow.share_id, ThreadShareRow.checkpoint_id, ThreadShareRow.seq, ThreadShareRow.created_at, ThreadShareRow.expires_at, ThreadShareRow.revoked_at)
-                .where(ThreadShareRow.thread_id == thread_id, ThreadShareRow.owner_id == owner_id)
+                .where(ThreadShareRow.thread_id == thread_id, conversations_access.share_owned_by(ThreadShareRow, owner_id))
                 .order_by(case((active, 0), (unrevoked, 1), else_=2), ThreadShareRow.created_at.desc())
                 .limit(100)
             )
@@ -109,7 +106,7 @@ class ThreadShareRepository:
         async with self._sf() as session:
             result = await session.execute(
                 update(ThreadShareRow)
-                .where(ThreadShareRow.share_id == share_id, ThreadShareRow.thread_id == thread_id, ThreadShareRow.owner_id == owner_id)
+                .where(ThreadShareRow.share_id == share_id, ThreadShareRow.thread_id == thread_id, conversations_access.share_owned_by(ThreadShareRow, owner_id))
                 .values(revoked_at=datetime.now(UTC), snapshot={})
                 .returning(ThreadShareRow.share_id)
             )

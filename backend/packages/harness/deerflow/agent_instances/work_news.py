@@ -14,7 +14,8 @@ from datetime import datetime
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, task_access
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.timed_task_views import _Piece, _utc, _what_decides
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork
 from deerflow.agent_instances.work_execution import TIME_LIMIT

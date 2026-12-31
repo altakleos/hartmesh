@@ -21,7 +21,8 @@ from app.telegram_bots.question_messages import never_sent
 from app.telegram_bots.retention import OUTBOX_RETENTION_DAYS
 from app.telegram_bots.task_relations import waits_in_query
 from app.telegram_bots.work_event_facts import event_request
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow

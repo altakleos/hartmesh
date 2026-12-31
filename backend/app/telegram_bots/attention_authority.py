@@ -9,7 +9,7 @@ from app.telegram_bots.policy import POLICIES, pending_discard
 from app.telegram_bots.route_permissions import prepare_routes
 from app.telegram_bots.statement_aliases import one_statement
 from app.telegram_bots.task_relations import related, with_relations
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow

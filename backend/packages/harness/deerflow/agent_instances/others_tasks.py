@@ -12,7 +12,8 @@ one never reaches work that began afterwards.
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import func, not_, select
 
-from deerflow.agent_instances import agent_access, task_access
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.timed_task_views import _ORDERS, _pieces
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date

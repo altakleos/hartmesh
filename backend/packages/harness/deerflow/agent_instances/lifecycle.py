@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.brief import settings_of
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, Refusal
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentLifecycleRow

@@ -5,7 +5,7 @@ and as often as they like. It is no change of the task: its revision and its
 history stay as they are, and work that is going on goes on.
 """
 
-from deerflow.agent_instances import task_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import PRIVATE, AgentDenied, Refusal
 from deerflow.agent_instances.work import AgentWork
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow
@@ -52,7 +52,7 @@ class TaskSwitch:
 
     @staticmethod
     def _require_own(parent, standing, actor) -> None:
-        if standing.holder_id != actor.subject_id:
+        if not standing.held_by(actor.subject_id):
             raise Refusal("Only whoever gave the task decides who sees it.", status=403, reason="not-giver")
         if parent.sharing == PRIVATE:
             raise Refusal("Nobody else can use this synth, so its tasks have no switch.", reason="private-synth")

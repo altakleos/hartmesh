@@ -14,7 +14,8 @@ from uuid import uuid4
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from deerflow.agent_instances import agent_access, jobs, ownership
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import jobs, ownership
 from deerflow.agent_instances.brief import first_revision
 from deerflow.agent_instances.contract import (
     PRIVATE,
@@ -412,7 +413,7 @@ class AgentInstances:
                 async def admission(session):
                     await self._human(actor, session=session)
                     row = await session.get(AgentInstanceRow, instance.id, populate_existing=True)
-                    if row is None or row.status not in {"provisioning", "active"} or row.creator_id != actor.subject_id or row.owner_id != actor.subject_id:
+                    if row is None or row.status not in {"provisioning", "active"} or row.creator_id != actor.subject_id or not agent_access.owned_by(row, actor.subject_id):
                         raise AgentDenied("Home binding requires the current owner")
                     if row.home_id is not None:
                         raise _BoundHome()
@@ -480,7 +481,7 @@ class AgentInstances:
     async def _creation_admission(self, session, actor, instance):
         """Caller holds the storage parent; only pending enrollment may grant."""
         row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance.id).with_for_update())).scalar_one_or_none()
-        if row is None or row.owner_id != actor.subject_id or row.creator_id != actor.subject_id or row.home_id != instance.home_id:
+        if row is None or not agent_access.owned_by(row, actor.subject_id) or row.creator_id != actor.subject_id or row.home_id != instance.home_id:
             raise AgentDenied("Creation requires the current owner")
         view = self._view(row, agent_access.OWNER)
         await self._human(actor, session=session)

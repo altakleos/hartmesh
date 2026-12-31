@@ -17,6 +17,8 @@ from typing import Any
 from sqlalchemy import and_, delete, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import schedules as schedules_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, InstanceIdentity, ResidentFilesBusy
 from deerflow.agent_instances.service import AgentInstances
@@ -124,7 +126,7 @@ class TimedPieces:
         details = await session.get(ScheduledTaskDetailsRow, task.id, populate_existing=True)
         synth_owner = await session.scalar(select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == details.instance_id))
         # A start by hand is its presser's, also when it is made again.
-        if not task.user_id == owner_id == synth_owner or (time.trigger == "manual" and piece.pressed_by != owner_id):
+        if not schedules_access.may_launch(task, owner_id, synth_owner, time.trigger, piece.pressed_by):
             raise AgentDenied("The task has another owner now", reason="not-owner")
         if task.status == "cancelled" or (task.status == "paused" and time.trigger != "manual"):
             unschedulable = task.status == "paused" and (task.last_error or "").startswith(UNSCHEDULABLE_ERROR_PREFIX)
@@ -395,7 +397,7 @@ class TimedPieces:
         time.lease_owner = time.lease_expires_at = None
         given_up = storage_off and attempt is not None and (attempt.run_id is None or attempt.status in UNRESOLVED)
         if (time.status == "launching") if attempt is None else (attempt.contained_reason == "run-never-started" and not given_up):
-            if attempt is not None and attempt.requester_id != task.user_id:
+            if attempt is not None and not task_access.requested_by(attempt.requester_id, task.user_id):
                 # Lost for an owner who gave the synth away since: as what waited then, it ends.
                 piece.outcome, time.status, time.error, time.finished_at = "stopped", "interrupted", "owner-changed", now
                 return None

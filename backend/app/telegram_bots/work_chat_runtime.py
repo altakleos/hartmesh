@@ -35,7 +35,8 @@ from app.telegram_bots.work_stop_controls import WorkStopAdmissions
 from app.telegram_bots.work_view_delivery import WorkViewPlans
 from app.telegram_bots.work_view_reviews import WorkViewReviews
 from app.telegram_bots.work_view_sources import WorkViewReader
-from deerflow.agent_instances import agent_access, task_access
+from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, MayNotDecide
 from deerflow.utils.file_io import await_drained
 

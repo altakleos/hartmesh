@@ -6,7 +6,7 @@ from app.channels.execution import ChannelExecutionProtocolError
 from app.telegram_bots.agent_lists import AgentList, AgentListDetails, select_agents
 from app.telegram_bots.authority import AuthorityUnavailable, ceilings
 from app.telegram_bots.roles import role_of
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
 from deerflow.spaces.contract import PrincipalRef

@@ -11,7 +11,9 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.access import conversations as conversation_access
+from deerflow.access import tasks as task_access
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver, WorkRefused
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
@@ -182,7 +184,7 @@ class WorkExecution:
                     raise AgentDenied("Work is unavailable")
                 attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.activation_id == request.operation_id))
                 if attempt is not None:
-                    if attempt.requester_id != execution.requester.subject_id or attempt.request != request.model_dump(mode="json"):
+                    if not task_access.requested_by(attempt.requester_id, execution.requester.subject_id) or attempt.request != request.model_dump(mode="json"):
                         raise AgentConflict("Activation identity belongs to another request", reason="operation-mismatch")
                     if admission is not None and attempt.run_id is None and attempt.status in UNRESOLVED:
                         # A saved launch promise can still create a run. Its
@@ -237,7 +239,7 @@ class WorkExecution:
             or attempt.assignment_revision != row.assignment_revision
             or attempt.instance_generation != parent.generation
             or attempt.definition_revision != parent.definition_revision
-            or attempt.requester_id != execution.requester.subject_id
+            or not task_access.requested_by(attempt.requester_id, execution.requester.subject_id)
             or attempt.thread_id != execution.thread_id
             or attempt.incarnation != execution.thread_incarnation
             or attempt.status not in (("starting", "running") if starting else ("running",))
@@ -271,7 +273,7 @@ class WorkExecution:
             if receipt is None:
                 return None
             attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == work_id, AgentWorkAttemptRow.activation_id == request.operation_id))
-            if attempt is None or attempt.requester_id != actor.subject_id or attempt.request != request.model_dump(mode="json"):
+            if attempt is None or not task_access.requested_by(attempt.requester_id, actor.subject_id) or attempt.request != request.model_dump(mode="json"):
                 raise AgentConflict("Activation receipt binding changed", reason="operation-mismatch")
             if attempt.run_id is None and attempt.status in UNRESOLVED:
                 return None
@@ -408,7 +410,7 @@ class WorkExecution:
         return await await_drained(perform())
 
     async def bind(self, execution, scope, record, incarnation):
-        if record.thread_id != execution.thread_id or record.user_id != execution.requester.subject_id or incarnation != execution.thread_incarnation:
+        if record.thread_id != execution.thread_id or not conversation_access.requested_by(record, execution.requester.subject_id) or incarnation != execution.thread_incarnation:
             raise AgentDenied("The admitted run does not match the Work attempt")
         # Record the host identity even if a concurrent cancellation/revocation
         # prevents dispatch. The worker can then settle that exact failed launch.
@@ -427,7 +429,7 @@ class WorkExecution:
     async def observe_run(self, execution, scope, record):
         if (
             record.thread_id != execution.thread_id
-            or record.user_id != execution.requester.subject_id
+            or not conversation_access.requested_by(record, execution.requester.subject_id)
             or record.idempotency_key != "agent-work:" + scope.attempt_id
             or (record.metadata or {}).get("agent_work_attempt_id") != scope.attempt_id
             or (record.metadata or {}).get("agent_work_id") != scope.work_id
@@ -446,7 +448,7 @@ class WorkExecution:
                     attempt is None
                     or attempt.work_id != row.id
                     or attempt.thread_id != record.thread_id
-                    or attempt.requester_id != record.user_id
+                    or not task_access.requested_by(attempt.requester_id, record.user_id)
                     or attempt.incarnation != execution.thread_incarnation
                     or attempt.run_id not in (None, record.run_id)
                 ):

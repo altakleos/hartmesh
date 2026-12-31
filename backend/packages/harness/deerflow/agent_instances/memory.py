@@ -27,7 +27,9 @@ from functools import partial
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access, person_memory
+from deerflow.access import memory as permissions
+from deerflow.access import synths as agent_access
+from deerflow.agent_instances import person_memory
 from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
@@ -177,11 +179,8 @@ class InstanceMemory:
 
         *with_person* binds what that person and the synth have between them instead, for a run only (``person_memory.py``).
         """
-        if with_person and execution is None:
-            raise AgentDenied("What a person has with a synth is used by their runs")
+        permissions.require_binding(actor, instance_id, execution, with_person=with_person)
         if execution is not None:
-            if not isinstance(execution, AgentExecution) or execution.requester != actor or execution.instance.id != instance_id:
-                raise AgentDenied("Memory requires its admitted instance execution")
             await execution.validate()
         view = await self.agents.get(actor=actor, instance_id=instance_id, owner=execution is None or management_write)
         home = await self.agents.files.registry.get(actor=agent_access.area(view, actor), space_id=view.home_id)
@@ -226,8 +225,7 @@ class InstanceMemory:
                     raise AgentDenied("Instance memory is unavailable") from None
                 if identity != scope.instance or identity.status not in {"active", "suspended"}:
                     raise AgentDenied("Instance memory generation changed")
-                if held is None or (scope.execution is None and not agent_access.manages(held)):
-                    raise AgentDenied("Instance memory audience changed")
+                permissions.require_audience(scope, held)
                 # On the connection this transaction holds: callers that each hold one and ask for another can use up the pool, and then none of them ends.
                 await agents._human(scope.actor, session=session)
                 if await agents.directory.owner_gone(identity, session):

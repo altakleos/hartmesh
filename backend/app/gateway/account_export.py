@@ -88,7 +88,7 @@ from sqlalchemy import select
 
 from app.gateway import transcript
 from app.gateway.artifact_archive import ArtifactArchiveError, copy_file, reserved_dir_names, unsafe_entry_parts
-from deerflow.agent_instances import agent_access
+from deerflow.access import synths as agent_access
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import agents_config
 from deerflow.config.account_export_config import AccountExportConfig
@@ -283,7 +283,7 @@ async def synth_jobs_export_document(user_id: str) -> list[dict[str, Any]] | Non
     query = (
         select(AgentInstanceRow.name, AgentInstanceJobRow)
         .join(AgentInstanceJobRow, AgentInstanceJobRow.instance_id == AgentInstanceRow.id)
-        .where(AgentInstanceRow.owner_id == user_id, AgentInstanceRow.status != "deleted")
+        .where(agent_access.owned_by(AgentInstanceRow, user_id), AgentInstanceRow.status != "deleted")
         .order_by(AgentInstanceRow.created_at, AgentInstanceRow.id)
     )
     async with sessions() as session:

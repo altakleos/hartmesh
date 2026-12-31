@@ -11,6 +11,7 @@ from app.gateway.chat_files import QualifiedUploadStage, _revision, files_unavai
 from app.gateway.chat_storage import _snapshot_in_session, _verified_role
 from app.gateway.native_directory_changes import NativeDirectoryChanges
 from app.gateway.storage_spaces import supports_storage_credentials
+from deerflow.access import files as files_access
 from deerflow.files.store import DescriptorSource, StoredFile, StoreError, normalize_relative_path
 from deerflow.spaces.backings import BackingUnavailable, VerifiedVolume
 from deerflow.spaces.chat_paths import ChatFilesFull
@@ -176,7 +177,7 @@ class NativeFileSources:
         row, grant = rows[self.space_id]
         required = self.permissions
         view = self.files.registry._view(row, grant.permissions)
-        if (row.id, row.generation, grant.principal_kind, grant.subject_id) != (self.space_id, self.generation, self.actor.kind, self.actor.subject_id) or view.permissions & required != required:
+        if not files_access.matches_source(row, grant, self.space_id, self.generation, self.actor) or not files_access.role_allows(view, required):
             raise SpaceDenied("The admitted source no longer matches its owner and permissions")
         try:
             current = await _snapshot_in_session(session, self.files, self.actor, "hm.user-space", "human:" + self.actor.subject_id, required=required)

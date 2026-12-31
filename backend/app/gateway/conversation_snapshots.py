@@ -18,6 +18,7 @@ from app.gateway.routers.agent_instances import _actor, _require_ready, _service
 from app.gateway.snapshot_manifest import MANIFEST_LIMIT, MANIFEST_SOURCE, SnapshotAgent, SnapshotManifest, SnapshotMember, SnapshotMessage, SnapshotModel, digest_of_bytes, member_record, parse_manifest
 from app.gateway.storage_features import current_feature_service, storage_feature
 from app.gateway.transcript import transcript_stem
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable
 from deerflow.config.paths import get_paths
 from deerflow.features.paths import FeaturePaths
@@ -25,7 +26,6 @@ from deerflow.files import resolve_shared_file
 from deerflow.files.folders import read_folder
 from deerflow.files.store import SafeFileAccessUnavailable, StoreError, open_regular_source
 from deerflow.persistence.shared_publications.model import SharedPublicationRow
-from deerflow.spaces.contract import Permission
 from deerflow.spaces.filesystem import UnsafeSpacePath
 from deerflow.utils.file_io import run_file_io
 
@@ -239,12 +239,7 @@ async def _reader(request, publication_id, *, allow_folder):
 
 
 async def may_remove_snapshot(request: Request, publisher: str) -> bool:
-    auth = get_auth_context(request)
-    may_remove = bool(auth and auth.has_permission("threads", "delete")) and (acting_user_id(request) == publisher or await is_admin_user(request))
-    if may_remove and (service := current_feature_service(request, "hm.shared")):
-        space = await service.resource()
-        may_remove = space.status == "active" and bool(space.permissions & Permission.EXPORT)
-    return may_remove
+    return await conversations_access.may_withdraw(auth=get_auth_context(request), request=request, actor=acting_user_id, publisher=publisher, administrator=is_admin_user, service_for=current_feature_service)
 
 
 @require_permission("threads", "read")

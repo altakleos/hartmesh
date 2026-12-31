@@ -27,6 +27,8 @@ from app.gateway.deps import get_config, get_local_provider, get_scheduled_task_
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE
 from app.gateway.scheduled_task_errors import active_occurrence_error, repository_error, scheduler_error, tool_error_payload
 from app.gateway.scheduled_task_validation import expected_schedule_for_update, prepare_resume_updates, validate_scheduled_task_create, validate_scheduled_task_update
+from deerflow.access import conversations as conversation_access
+from deerflow.access import schedules as schedules_access
 from deerflow.agent_instances import timed_tasks
 from deerflow.agents.interaction_policy import RunInteractionMode, RunInteractionPolicy
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict
@@ -261,7 +263,7 @@ class _SchedulerCapability:
             raise scheduler_error(403, "permission_denied", "Permission denied for this scheduled task action")
         if check_origin:
             origin = await self._thread_store.get(self._origin_thread_id, user_id=self._owner_id) if self._origin_thread_id else None
-            if origin is None or origin.get("user_id") != self._owner_id:
+            if origin is None or not conversation_access.record_of(origin, self._owner_id):
                 raise scheduler_error(404, "conversation_not_found", "Originating conversation not found")
 
     async def _task(self, task_id: Any) -> dict[str, Any]:
@@ -269,13 +271,10 @@ class _SchedulerCapability:
         if not isinstance(task_id, str) or not task_id:
             raise scheduler_error(422, "task_id_required", "task_id is required")
         task = await self._task_repo.get(task_id, user_id=self._owner_id)
-        if task is None or task.get("user_id") != self._owner_id:
+        if task is None or not schedules_access.record_of(task, self._owner_id):
             raise scheduler_error(404, "task_not_found", "Scheduled task not found")
-        if task.get("origin_thread_id") != self._origin_thread_id:
-            # Re-queried on every call, never cached in the grant.
-            run_task_ids = await self._task_run_repo.task_ids_for_thread(self._origin_thread_id, user_id=self._owner_id) if self._origin_thread_id else []
-            if task_id not in run_task_ids:
-                raise scheduler_error(404, "task_not_found", "Scheduled task not found")
+        if not await schedules_access.may_manage_from(task, task_id, self._origin_thread_id, self._owner_id, self._task_run_repo):
+            raise scheduler_error(404, "task_not_found", "Scheduled task not found")
         return task
 
     async def _with_done_when(self, tasks: list[Any]) -> list[Any]:
@@ -344,7 +343,7 @@ class _SchedulerCapability:
             return tool_error_payload(repository_error(exc))
 
     async def _list(self) -> dict[str, Any]:
-        tasks = [task for task in await self._task_repo.list_manageable_from_thread(self._owner_id, self._origin_thread_id) if task.get("user_id") == self._owner_id]
+        tasks = [task for task in await self._task_repo.list_manageable_from_thread(self._owner_id, self._origin_thread_id) if schedules_access.record_of(task, self._owner_id)]
         tasks = await self._with_done_when(tasks)
         await self._takes_their_age(tasks)
         ids = [task["id"] for task in tasks]
@@ -524,7 +523,7 @@ class _SchedulerCapability:
             # Own-stop is bound to this occurrence's task, whether a chat or
             # the tasks page created it; it never reaches another task.
             task = await self._task_repo.get(self._task_id, user_id=self._owner_id)
-            if task is None or task.get("user_id") != self._owner_id or task.get("id") != self._task_id:
+            if task is None or not schedules_access.record_of(task, self._owner_id) or task.get("id") != self._task_id:
                 raise scheduler_error(404, "task_not_found", "Scheduled task not found")
             requested = await self._task_run_repo.request_stop(self._occurrence_id, task_id=self._task_id, run_id=self._run_id, user_id=self._owner_id)
             if not requested:
@@ -586,15 +585,15 @@ async def prepare_scheduler_capability(
     if mode is RunInteractionMode.INTERACTIVE:
         origin_thread_id = thread_id
         origin = await threads.get(origin_thread_id, user_id=owner_id)
-        if origin is None or origin.get("user_id") != owner_id:
+        if origin is None or not conversation_access.record_of(origin, owner_id):
             return None
     elif mode is RunInteractionMode.SCHEDULED and source == AUTH_SOURCE_INTERNAL and isinstance(scheduled_task_runtime, Mapping):
         task_id = scheduled_task_runtime.get("task_id")
         occurrence_id = scheduled_task_runtime.get("occurrence_id")
-        if scheduled_task_runtime.get("user_id") != owner_id or not isinstance(task_id, str) or not isinstance(occurrence_id, str):
+        if not schedules_access.record_of(scheduled_task_runtime, owner_id) or not isinstance(task_id, str) or not isinstance(occurrence_id, str):
             return None
         task = await repo.get(task_id, user_id=owner_id)
-        if task is None or task.get("user_id") != owner_id:
+        if task is None or not schedules_access.record_of(task, owner_id):
             return None
         # Bind the task and occurrence only: page-created tasks (no origin
         # conversation) get the same own-schedule stop as chat-created ones.

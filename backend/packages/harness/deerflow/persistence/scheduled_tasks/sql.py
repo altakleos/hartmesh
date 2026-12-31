@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import and_, case, delete, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import schedules as schedules_access
 from deerflow.agent_instances.task_name import task_name
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -273,7 +274,7 @@ class ScheduledTaskRepository:
         return on
 
     async def _check_owner_quota(self, session: AsyncSession, user_id: str) -> None:
-        count = await session.scalar(select(func.count()).select_from(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id, ScheduledTaskRow.status.in_(ACTIVE_TASK_STATUSES)))
+        count = await session.scalar(select(func.count()).select_from(ScheduledTaskRow).where(schedules_access.owned_by(ScheduledTaskRow, user_id), ScheduledTaskRow.status.in_(ACTIVE_TASK_STATUSES)))
         if int(count or 0) >= self.max_active_tasks_per_user:
             raise ScheduledTaskQuotaExceeded(self.max_active_tasks_per_user)
 
@@ -413,7 +414,7 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def _is_theirs(task: ScheduledTaskRow | None, user_id: str, kinds: Collection[str] = RUN_CONTEXT_MODES) -> bool:
-        return task is not None and task.user_id == user_id and shown_to(kinds, task.context_mode)
+        return task is not None and schedules_access.owned_by(task, user_id) and shown_to(kinds, task.context_mode)
 
     async def get(self, task_id: str, *, user_id: str, kinds: Collection[str] = RUN_CONTEXT_MODES) -> dict[str, Any] | None:
         async with self._sf() as session:
@@ -427,7 +428,7 @@ class ScheduledTaskRepository:
             return self._row_to_dict(row) if row is not None else None
 
     async def list_by_user(self, user_id: str, *, kinds: Collection[str] = RUN_CONTEXT_MODES) -> list[dict[str, Any]]:
-        stmt = select(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id, task_shown_to(kinds)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
+        stmt = select(ScheduledTaskRow).where(schedules_access.owned_by(ScheduledTaskRow, user_id), task_shown_to(kinds)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
         async with self._sf() as session:
             result = await session.execute(stmt)
             return [self._row_to_dict(row) for row in result.scalars()]
@@ -797,14 +798,14 @@ class ScheduledTaskRepository:
     async def list_web_notices(self, user_id: str) -> list[dict[str, Any]]:
         task = ScheduledTaskRow
         async with self._sf() as session:
-            rows = (await session.execute(select(task.id, task.title, task.timezone, task.web_notice).where(task.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES), task.web_notice.is_not(None)).order_by(task.id))).all()
+            rows = (await session.execute(select(task.id, task.title, task.timezone, task.web_notice).where(schedules_access.owned_by(task, user_id), task_shown_to(RUN_CONTEXT_MODES), task.web_notice.is_not(None)).order_by(task.id))).all()
         return [{**notice, "task_id": task_id, "title": title, "timezone": timezone} for task_id, title, timezone, notice in rows if notice]
 
     async def acknowledge_web_notice(self, user_id: str, task_id: str, notice_id: str) -> bool:
         """Clear only the version the owner saw, even if another run just ended."""
         task = ScheduledTaskRow
         async with self._sf() as session:
-            theirs = task.id == task_id, task.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES)
+            theirs = task.id == task_id, schedules_access.owned_by(task, user_id), task_shown_to(RUN_CONTEXT_MODES)
             result = await session.execute(update(task).where(*theirs, task.web_notice["id"].as_string() == notice_id).values(web_notice=None, updated_at=task.updated_at))
             await session.commit()
             return result.rowcount == 1
@@ -1093,7 +1094,7 @@ class ScheduledTaskRepository:
             async with self._sf() as own, own.begin():
                 return await self.restore_held(task_id, user_id=user_id, now=now, session=own)
         task = await self._lock_task(session, task_id)
-        if task is None or task.user_id != user_id:
+        if task is None or not schedules_access.owned_by(task, user_id):
             return "gone"
         passed_on = task.context_mode == SYNTH_CONTEXT_MODE and await session.scalar(select(ScheduledTaskDetailsRow.off_reason).where(ScheduledTaskDetailsRow.task_id == task_id)) == NEW_OWNER
         if task.status != "paused" or passed_on:
@@ -1137,7 +1138,7 @@ class ScheduledTaskRepository:
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
             occurrence = await session.get(ScheduledTaskRunRow, task_run_id, with_for_update=True)
-            if occurrence is None or occurrence.task_id != task_id or occurrence.run_id not in (None, run_id) or (task is not None and task.user_id != user_id):
+            if occurrence is None or occurrence.task_id != task_id or occurrence.run_id not in (None, run_id) or (task is not None and not schedules_access.owned_by(task, user_id)):
                 await session.rollback()
                 return False
             if occurrence.lease_owner == EXECUTION_RETIREMENT_PENDING or (only_if_active and occurrence.status not in ACTIVE_RUN_STATUSES):
@@ -1286,7 +1287,7 @@ class ScheduledTaskRepository:
         stmt = (
             select(ScheduledTaskRow)
             .where(
-                ScheduledTaskRow.user_id == user_id,
+                schedules_access.owned_by(ScheduledTaskRow, user_id),
                 task_shown_to(RUN_CONTEXT_MODES),
                 or_(ScheduledTaskRow.thread_id == thread_id, ScheduledTaskRow.origin_thread_id == thread_id, ran_in_thread),
             )
@@ -1325,16 +1326,16 @@ class ScheduledTaskRepository:
         return {"run_number": int(run_number) if run_number is not None else None, "trigger": trigger, "scheduled_for": coerce_iso(utc(scheduled_for)), "status": status}
 
     async def list_by_origin_thread(self, user_id: str, origin_thread_id: str) -> list[dict[str, Any]]:
-        theirs = ScheduledTaskRow.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES)
+        theirs = schedules_access.owned_by(ScheduledTaskRow, user_id), task_shown_to(RUN_CONTEXT_MODES)
         async with self._sf() as session:
-            rows = await session.execute(select(ScheduledTaskRow).where(*theirs, ScheduledTaskRow.origin_thread_id == origin_thread_id).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc()))
+            rows = await session.execute(select(ScheduledTaskRow).where(*theirs, schedules_access.created_in(ScheduledTaskRow, origin_thread_id)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc()))
             return [self._row_to_dict(row) for row in rows.scalars()]
 
     async def list_manageable_from_thread(self, user_id: str, thread_id: str) -> list[dict[str, Any]]:
         """Tasks a conversation may manage: created in it, or whose run it is."""
         ran_in_thread = exists(select(ScheduledTaskRunRow.id).where(ScheduledTaskRunRow.task_id == ScheduledTaskRow.id, ScheduledTaskRunRow.thread_id == thread_id))
-        theirs = ScheduledTaskRow.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES)
-        stmt = select(ScheduledTaskRow).where(*theirs, or_(ScheduledTaskRow.origin_thread_id == thread_id, ran_in_thread)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
+        theirs = schedules_access.owned_by(ScheduledTaskRow, user_id), task_shown_to(RUN_CONTEXT_MODES)
+        stmt = select(ScheduledTaskRow).where(*theirs, schedules_access.manageable_from(ScheduledTaskRow, thread_id, ran_in_thread)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
         async with self._sf() as session:
             return [self._row_to_dict(row) for row in (await session.execute(stmt)).scalars()]
 
@@ -1358,7 +1359,7 @@ class ScheduledTaskRepository:
             raise ValueError("a standing note must contain 1 to 500 characters")
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
-            if not self._is_theirs(task, user_id) or (origin_thread_id is not None and task.origin_thread_id != origin_thread_id):
+            if not self._is_theirs(task, user_id) or (origin_thread_id is not None and not schedules_access.created_in(task, origin_thread_id)):
                 return None
             active = await session.scalar(select(ScheduledTaskRunRow.status).where(ScheduledTaskRunRow.task_id == task_id, ScheduledTaskRunRow.status.in_(ACTIVE_RUN_STATUSES)).limit(1))
             if active is not None or task.status == "running":
@@ -1395,7 +1396,7 @@ class ScheduledTaskRepository:
             return False
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
-            if task is None or (user_id is not None and task.user_id != user_id):
+            if task is None or (user_id is not None and not schedules_access.owned_by(task, user_id)):
                 return False
             if not await end_condition_reached(session, task, now=now):
                 return False
