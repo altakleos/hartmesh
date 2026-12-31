@@ -145,7 +145,7 @@ def test_the_gate_that_reads_before_a_write_reads_the_same_file():
     assert client.sent == [f"{WORK}/outputs/a.txt"]
 
 
-def test_two_runs_of_one_workspace_each_resolve_their_own_folder_on_every_interleaved_call():
+def test_two_runs_of_one_sandbox_each_resolve_their_own_folder_on_every_interleaved_call():
     clients = {name: Client() for name in FOLDERS}
     runtimes = {name: _runtime(_execution(name), clients[name]) for name in FOLDERS}
     for _ in range(2):

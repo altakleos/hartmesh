@@ -275,16 +275,16 @@ async def test_a_turn_whose_later_call_got_a_sandbox_is_not_recorded_as_refused(
     held = slots_held_by_people
 
     @tool
-    async def check_workspace(runtime: ToolRuntime) -> str:
-        """Look at the workspace after a person's turn has finished."""
+    async def check_sandbox(runtime: ToolRuntime) -> str:
+        """Look at the sandbox after a person's turn has finished."""
         held.provider.release(held.held[0])
         await ensure_sandbox_initialized_async(runtime)
-        return "The workspace is ready."
+        return "The sandbox is ready."
 
-    retry = AIMessage(content="", tool_calls=[{"id": "check-1", "name": "check_workspace", "args": {}}])
+    retry = AIMessage(content="", tool_calls=[{"id": "check-1", "name": "check_sandbox", "args": {}}])
     model = _bash_then("The report is ready.", retry)
 
-    record, stored, outcome = await _turn(stores, _graph(model, [bash_tool, check_workspace]), scheduled=True, monkeypatch=monkeypatch)
+    record, stored, outcome = await _turn(stores, _graph(model, [bash_tool, check_sandbox]), scheduled=True, monkeypatch=monkeypatch)
 
     assert (stored["status"], stored["stop_reason"]) == ("success", None)
     assert (outcome.status, outcome.error, outcome.last_error) == ("success", None, None)

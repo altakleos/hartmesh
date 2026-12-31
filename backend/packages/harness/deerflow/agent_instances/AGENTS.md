@@ -666,4 +666,4 @@ on error so recovery cannot repeat the helper. Cancellation and loss of ownershi
 still take precedence.
 Pass the bounded deadline summary to the lead per model call. Only trusted
 counts and item positions enter the summary, and it stays out of checkpoints.
-The helper's environment receives its own restricted authority and workspace.
+The helper shares the lead’s sandbox and attachment under its own restricted authority.

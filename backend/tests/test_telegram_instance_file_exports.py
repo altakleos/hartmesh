@@ -58,7 +58,7 @@ async def exports(file_admission, monkeypatch):
         return read(filesystem, path, **kwargs)
 
     async def no_execution(*args, **kwargs):
-        raise AssertionError("File export must not require execution readiness or a workspace")
+        raise AssertionError("File export must not require execution readiness or a sandbox")
 
     monkeypatch.setattr(e.files, "export_file", exported)
     monkeypatch.setattr(ConfinedFilesystem, "read_bytes", reading)
@@ -66,7 +66,7 @@ async def exports(file_admission, monkeypatch):
     return e
 
 
-async def test_exports_as_the_human_without_execution_or_workspace(exports):
+async def test_exports_as_the_human_without_execution_or_sandbox(exports):
     from app.telegram_bots.instance_file_exports import prepare_file_export
 
     e = exports

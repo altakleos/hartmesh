@@ -85,7 +85,7 @@ async def test_retained_instance_reads_require_current_use_without_execution_rea
     e.host.close_creation()
 
     async def unavailable(*args, **kwargs):
-        raise AssertionError("Retained reads cannot require a workspace")
+        raise AssertionError("Retained reads cannot require a sandbox")
 
     monkeypatch.setattr(storage_spaces, "require_execution", unavailable)
     await attempt.admission.authorize("source_read")
