@@ -45,6 +45,7 @@ async def test_resident_limit_refuses_before_checkpoint_or_durable_run(instances
         record = await residents.run_manager.create("other-" + str(index), metadata={"agent_instance_id": agent.id})
         record.task = asyncio.create_task(asyncio.Event().wait())
         workers.append(record.task)
+        residents.claim_use(agent, record.run_id)
     seed = AsyncMock(side_effect=AssertionError("Capacity must precede checkpoint writes"))
     monkeypatch.setattr(services, "ensure_checkpoint_history_seeded", seed)
     config = AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})

@@ -14,7 +14,8 @@ def question(config: EmbeddingConfig | None, texts: Sequence[str], within: float
     return embedding.client(config).questions(texts, within=within)
 
 
-_reads = BoundedSemaphore(2)
+# Leave one of the four transport slots available for background work.
+_reads = BoundedSemaphore(3)
 
 
 @contextmanager
