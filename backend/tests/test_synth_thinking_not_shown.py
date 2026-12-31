@@ -154,6 +154,8 @@ def test_messages_and_events_of_a_run_show_no_thinking_of_a_synth(monkeypatch, s
             request.state.agent_conversation_thread_id = thread_id
         return synth
 
+    # The page rechecks membership after enriching its messages.
+    monkeypatch.setattr(thread_runs, "require_conversation", gate)
     headers = {"x-synth-thread": THREAD} if synth else {}
     with TestClient(app) as client:
         for path in ("messages/page?limit=20", "messages?limit=20", "runs/run-1/messages"):
