@@ -7,6 +7,7 @@ from uuid import uuid4
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
+from deerflow.access import files as files_access
 from deerflow.access import synths as agent_access
 from deerflow.access import tasks as task_access
 from deerflow.agent_instances import timed_tasks, work_files
@@ -19,7 +20,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLi
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.thread_meta.beginning import conversation_began
-from deerflow.spaces.contract import Permission, PrincipalRef
+from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
 UNRESOLVED = ("starting", "running", "stopping", "uncertain")
@@ -149,7 +150,7 @@ class AgentWork:
             if ref.space_id not in grants:
                 return False
             try:
-                return bool(self.agents.files.registry._view(spaces[ref.space_id], grants[ref.space_id].permissions).permissions & Permission.READ)
+                return files_access.readable(self.agents.files.registry._view(spaces[ref.space_id], grants[ref.space_id].permissions))
             except ValueError:
                 return False
 

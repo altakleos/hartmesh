@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
 
+from deerflow.access import synths as synths_access
 from deerflow.agent_instances.contract import PRIVATE, AgentDenied, JobChanged, NotPrivate, Refusal
 from deerflow.agent_instances.roles import listed_job, public_skills
 from deerflow.config.job_catalog import digest_of
@@ -96,7 +97,7 @@ async def lines(session, instance_id) -> tuple[dict, dict] | None:
 async def _owned(session, instance_id, person_id) -> AgentInstanceJobRow | None:
     """Asks for the owner in the same query: a synth may change hands after a check that came before."""
     owner = select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == AgentInstanceJobRow.instance_id, AgentInstanceRow.status != "deleted").scalar_subquery()
-    return await session.scalar(select(AgentInstanceJobRow).where(AgentInstanceJobRow.instance_id == instance_id, owner == person_id))
+    return await session.scalar(select(AgentInstanceJobRow).where(AgentInstanceJobRow.instance_id == instance_id, synths_access.owner_matches(owner, person_id)))
 
 
 async def _stands(session, thread_id) -> bool:

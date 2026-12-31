@@ -248,7 +248,7 @@ def check_network_decision(context: Mapping[str, object] | None, decision: str) 
     instance = execution.instance
     # The run began for its owner; a hand-over or a change of owner since then is read here.
     owner_id = execution.owner_now_sync() if allowed and decision != "allow_sandbox" else instance.owner_id
-    if decision == "allow_sandbox" or not allowed or owner_id != instance.owner_id:
+    if decision == "allow_sandbox" or not allowed or not agent_access.owner_matches(owner_id, instance.owner_id):
         raise Ownerless(instance.name) if owner_id is None else NotOwner(instance.name, owner_id)
 
 

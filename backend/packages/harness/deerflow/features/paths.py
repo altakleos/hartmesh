@@ -1,5 +1,6 @@
 """Host-only admitted compatibility paths, never browser-selected roots."""
 
+from deerflow.access import files as files_access
 from deerflow.config.paths import Paths
 from deerflow.spaces.filesystem import _path
 
@@ -13,7 +14,7 @@ class FeaturePaths(Paths):
         self._feature_volumes = dict(volumes)
 
     def _volume(self, namespace, user_id=None):
-        if user_id is not None and user_id != self._feature_user:
+        if user_id is not None and not files_access.bound_owner(user_id, self._feature_user):
             raise PermissionError("Feature paths cannot select another owner")
         if namespace not in self._feature_volumes:
             raise PermissionError("This operation has no admitted feature resource")

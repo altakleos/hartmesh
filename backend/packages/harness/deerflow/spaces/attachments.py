@@ -20,6 +20,7 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from deerflow.access import files as files_access
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceGrantRow
 from deerflow.spaces.contract import MutationMode, Permission, PrincipalRef, SpaceConflict, SpaceDenied, validate_generation
@@ -573,7 +574,7 @@ class SpaceAttachments:
         if not destinations:
             return
         for resource in resources:
-            if any(key != resource.space_id for key in destinations) and not rows[resource.space_id][1].permissions & Permission.EXPORT:
+            if not files_access.may_mount_with(resource, rows, destinations):
                 raise SpaceDenied("Joint views require source EXPORT for cross-resource copying")
         audiences = {}
         for key, (row, _) in rows.items():
@@ -581,7 +582,7 @@ class SpaceAttachments:
             audiences[key] = {(g.principal_kind, g.subject_id) for g in grants if _stored_permissions(g.permissions, MutationMode(row.mode)) & (Permission.READ | Permission.EXPORT)}
         destination_readers = set().union(*(audiences[key] for key in destinations))
         for key, (_, grant) in rows.items():
-            if destination_readers - audiences[key] and (not grant.permissions & Permission.ADMIN or acknowledgement is not True):
+            if not files_access.may_disclose(grant, destination_readers - audiences[key], acknowledgement):
                 raise SpaceDenied("Joint mount audience requires source disclosure authority and acknowledgement")
 
     async def confirm_resident(self, *, actor, home, incarnation):

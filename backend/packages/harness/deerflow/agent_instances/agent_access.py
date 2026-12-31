@@ -21,9 +21,14 @@ from deerflow.spaces.contract import HostActor, Permission
 OWNER, SHARED = "owner", "shared"
 
 
+def owner_matches(owner_id, user_id):
+    """Match the current owner, including a scalar query under the caller's lock."""
+    return owner_id == user_id
+
+
 def owned_by(instance, user_id):
     """Owner-only actions on a row already fetched, or their SQL filter."""
-    return instance.owner_id == user_id
+    return owner_matches(instance.owner_id, user_id)
 
 
 def granted_to(grant, user_id):

@@ -20,6 +20,8 @@ ROWS = {
     "AgentInstanceGrantRow": "agent_instance_grants",
     "AgentDefinitionRevisionRow": "agent_definition_revisions",
     "AgentRow": "agents",
+    "ProjectRow": "projects",
+    "ProjectDocumentRow": "project_documents",
     "AgentInstanceJobRow": "agent_instance_jobs",
     "AgentLifecycleRow": "agent_lifecycle_operations",
     "SynthConnectionGrantRow": "synth_connection_grants",
@@ -66,6 +68,7 @@ RULES = {"agent_access", "task_access", "person_memory", "reach", "unowned_chats
 CHECKS = frozenset(
     """
     _reads _readable _read_rule _may_go_on _validate_authority inspection open_threads open_to readable_threads
+    _nobody_elses in_it_alone
     clause allowed mutation_allowed require_owner creator_or_owner owned _require_administrator administers
     _may_change _may_save _saving _resolve_memory_user_id memory_of_person _check_agent_name
     storage_feature member_record _live_publication _snapshot_in_session _hold_owner _scope

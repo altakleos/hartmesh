@@ -68,7 +68,8 @@ async def in_it_alone(authority, thread_id, user_id) -> bool:
     """Whether nobody else was ever in this conversation."""
     row = AgentConversationParticipantRow
     async with authority._sf() as session:
-        return (await session.scalars(select(row.user_id).where(row.thread_id == thread_id))).all() == [user_id]
+        people = (await session.scalars(select(row.user_id).where(row.thread_id == thread_id))).all()
+        return conversations_access.only_participant(people, user_id)
 
 
 async def _locked(authority, session, thread_id, *, actor=None, instance_id=None):

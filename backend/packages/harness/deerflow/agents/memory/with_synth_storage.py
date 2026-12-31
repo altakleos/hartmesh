@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.orm import Session
 
+from deerflow.access import memory as memory_access
 from deerflow.agents.memory.database_storage import require_account
 from deerflow.agents.memory.item_storage import ItemStorage
 from deerflow.agents.memory.manager import MemoryNotTheirs
@@ -55,7 +56,7 @@ class WithSynthStorage(ItemStorage):
         return {"userId": self._user_id, "instanceId": self._instance_id}
 
     def _require_theirs(self, user_id: str | None) -> None:
-        if user_id not in (None, self._user_id):
+        if not memory_access.matches_owner(user_id, self._user_id):
             raise MemoryNotTheirs("This memory is another person's.")
 
     def _admitted(self, work: Callable[[Session, Held], Any], agent_name: str | None, user_id: str | None, *, write: bool, accounts: Collection[str] = ()) -> Any:

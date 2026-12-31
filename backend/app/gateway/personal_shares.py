@@ -5,12 +5,12 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from app.gateway.authz import get_auth_context
+from deerflow.access import files as files_access
 from deerflow.config.paths import USER_FILES_VIRTUAL_PREFIX, get_paths
 from deerflow.features.paths import FeaturePaths
 from deerflow.files import resolve_shared_file, resolve_user_file
 from deerflow.files.shared_attribution import observed_file
 from deerflow.files.store import StoreError, selected_revision
-from deerflow.spaces.contract import Permission
 from deerflow.utils.file_io import run_file_io
 
 
@@ -36,7 +36,7 @@ async def personal_shares(request, owner, entries) -> dict[str, PersonalShare]:
         except PermissionError:
             return {}
         share_space = await current_feature_service(request, "hm.shared").resource()
-        removal_available = share_space.status == "active" and bool(share_space.permissions & Permission.EXPORT)
+        removal_available = files_access.withdrawal_available(share_space)
     else:
         removal_available = True
     auth = get_auth_context(request)

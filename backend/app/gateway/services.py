@@ -60,6 +60,7 @@ from app.gateway.utils import sanitize_log_param
 from app.gateway.who_can_see_here import bind_for_the_ai
 from app.gateway.written_back import keep_stored_marks
 from app.mcp_tasks.errors import PermanentNotificationError
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
@@ -2512,7 +2513,7 @@ async def _network_answer_was_admitted(request, thread_id, reply, messages, own_
     records = await get_run_manager(request).list_by_thread(thread_id, user_id=scope, limit=101, require_store=True, raise_on_store_error=True)
     for record in records:
         # The manager also merges live records from the thread's local cache.
-        if scope is not None and record.user_id != scope:
+        if scope is not None and not conversations_access.requested_by(record, scope):
             continue
         if record.run_id == issuer:
             return False

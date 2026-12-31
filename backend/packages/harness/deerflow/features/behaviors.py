@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 
+from deerflow.access import files as files_access
 from deerflow.features.publications import PublicationUnavailable, publish_copy, recover_removals
 from deerflow.files import manager, shared
 from deerflow.files.shared_attribution import observed_file, stage_observed, visible_records
@@ -87,7 +88,7 @@ class SharedBehavior:
                 expected = values.get("expected_publication_id")
                 if expected is not None and expected != publication_id:
                     raise SpaceConflict("The sharing details for this file in Company shared changed. Refresh before removing it.")
-                if not values.get("admin", False) and (record is None or record.get("published_by") != user_id):
+                if not files_access.may_remove(record, user_id=user_id, admin=values.get("admin", False)):
                     raise SpaceDenied("Only the publisher or an administrator can remove this publication")
                 stage_admission = values.get("stage_admission")
                 if stage_admission is None:

@@ -3,6 +3,27 @@
 from deerflow.spaces.contract import HostActor, Permission
 
 
+def bound_owner(user_id, owner):
+    """A prepared path may only serve the person it was prepared for."""
+    return user_id == owner
+
+
+def withdrawal_available(space):
+    return space.status == "active" and bool(space.permissions & Permission.EXPORT)
+
+
+def readable(view):
+    return bool(view.permissions & Permission.READ)
+
+
+def may_mount_with(resource, rows, destinations):
+    return not any(key != resource.space_id for key in destinations) or bool(rows[resource.space_id][1].permissions & Permission.EXPORT)
+
+
+def may_disclose(grant, new_readers, acknowledgement):
+    return not new_readers or (bool(grant.permissions & Permission.ADMIN) and acknowledgement is True)
+
+
 async def closed_homes(session, space_ids, actor, lookup):
     """A stored human grant cannot open a synth Home. The host uses the area rule."""
     if lookup is None or actor.kind != "human" or isinstance(actor, HostActor):

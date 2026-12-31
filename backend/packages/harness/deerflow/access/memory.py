@@ -10,6 +10,14 @@ from deerflow.config.paths import make_safe_user_id
 _INSTANCE_ID = re.compile(r"[0-9a-f]{32}")
 
 
+def matches_owner(user_id, owner):
+    return user_id in (None, owner)
+
+
+def matches_scope(scope, agent_name, user_id):
+    return matches_owner(user_id, scope.actor.subject_id) and agent_name in (None, scope.agent_name)
+
+
 def request_owner(trusted_owner, fallback):
     """Use the authenticated channel binding, otherwise the effective person."""
     return make_safe_user_id(trusted_owner) if trusted_owner else fallback()

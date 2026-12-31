@@ -49,6 +49,11 @@ def owned_by(row, user_id):
     return row.user_id == user_id
 
 
+def only_participant(people, user_id):
+    """History includes former participants. An empty history is insufficient."""
+    return people == [user_id]
+
+
 def has_others(people, user_id):
     """Only the last person leaving a conversation can remove it for everyone."""
     return any(person != user_id for person in people)
@@ -143,12 +148,24 @@ def published_from(row, thread_id, publisher):
     return row and row["published_by"] == publisher and row["from_thread_id"] == thread_id
 
 
+async def alone_since_creation(session, thread_id, user_id):
+    """Branching requires that no other person ever participated or contributed a run."""
+    from sqlalchemy import exists
+
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow as person
+    from deerflow.persistence.run.model import RunRow
+
+    another = exists().where(person.thread_id == thread_id, person.user_id != user_id)
+    others_run = exists().where(RunRow.thread_id == thread_id, or_(RunRow.user_id.is_(None), RunRow.user_id != user_id))
+    return bool(await session.scalar(select(and_(~another, ~others_run))))
+
+
 async def may_withdraw(*, auth, request, actor, publisher, administrator, service_for):
     """Withdrawing a copy checks its publisher and shared storage, independent of the original."""
-    from deerflow.spaces.contract import Permission
+    from deerflow.access.files import withdrawal_available
 
     allowed = bool(auth and auth.has_permission("threads", "delete")) and (actor(request) == publisher or await administrator(request))
     if allowed and (service := service_for(request, "hm.shared")):
         space = await service.resource()
-        allowed = space.status == "active" and bool(space.permissions & Permission.EXPORT)
+        allowed = withdrawal_available(space)
     return allowed
