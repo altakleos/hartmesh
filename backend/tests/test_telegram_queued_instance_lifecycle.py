@@ -6,8 +6,11 @@ import pytest
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select, update
 from test_telegram_instance_admission import admission as admission
+from test_telegram_instance_admission import network_admission as network_admission
 from test_telegram_instance_lifecycle import lifecycle as lifecycle
+from test_telegram_instance_network_cards import network as network
 from test_telegram_instance_publication import publication as publication
+from test_telegram_network_settlement import staged as staged
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.render import render_plain
@@ -97,10 +100,12 @@ async def test_lost_reservation_response_cannot_close_a_publication(admission):
         assert row.turn_id is not None and not row.route_complete
 
 
-async def test_capacity_wait_rechecks_lifecycle_before_retry(admission):
+async def test_capacity_wait_rechecks_lifecycle_before_retry(network_admission):
+    from app.telegram_bots.inbox import CALLBACK_PUBLICATION_KEY
     from deerflow.agent_instances.contract import ResidentRunLimit
+    from deerflow.persistence.telegram_bots.model import TelegramCallbackRow
 
-    e = admission
+    e = network_admission
     calls, notices = [], []
 
     async def admit(view, *, work):
@@ -123,7 +128,10 @@ async def test_capacity_wait_rechecks_lifecycle_before_retry(admission):
         e.channel._services.outbox.clock.__self__.advance(10)
         e.turn.wake.set()
         assert await asyncio.wait_for(task, 5) is False
-        await closed(e)
+        async with e.db.sessions() as reader:
+            selected = await reader.get(TelegramCallbackRow, e.turn.callback_id)
+            assert selected.payload[CALLBACK_PUBLICATION_KEY]["route_complete"] and selected.consumed_at is not None
+        assert e.turn.input_closed and e.turn.record is None and e.bus.inbound_queue.empty()
         assert len(calls) == 1 and notices == [e.link.id]
     finally:
         task.cancel()

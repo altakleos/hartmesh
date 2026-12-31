@@ -6,7 +6,9 @@ import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select
+from test_telegram_instance_network_cards import network as network
 from test_telegram_instance_publication import publication as publication
+from test_telegram_network_settlement import staged as staged
 
 from app.telegram_bots.callbacks import CallbackRepository
 from app.telegram_bots.turns import ChatTurns, _Turn
@@ -44,6 +46,70 @@ async def admission(publication):
     finally:
         e.turns._turns.clear()
         await e.turns.stop()
+
+
+@pytest_asyncio.fixture
+async def network_admission(staged, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    e = staged
+    e.services.threads = e.threads
+    e.services._app = e.http_app
+    e.services._app_config = e.live.config
+    incoming = e.turns._inbound(e.link, e.stage.origins)
+    assert e.turns.queue.admit_callback(e.link, incoming, callback_id=e.stage.callback_id) == "run"
+    e.turn = _Turn(e.channel, e.link, incoming, e.stage.origins, callback_id=e.stage.callback_id)
+    e.turns._turns[(e.link.id, None)] = e.turn
+    e.closed_choice = AsyncMock(return_value=False)
+    monkeypatch.setattr("app.telegram_bots.network.expired_choice", e.closed_choice)
+    try:
+        yield e
+    finally:
+        e.turns._turns.clear()
+        await e.turns.stop()
+
+
+async def test_plain_conversation_reaches_the_bus_without_checking_capacity(admission):
+    e = admission
+    e.admissions.clear()
+
+    async def full(*args, **kwargs):
+        raise AssertionError("A full sandbox must not hold a plain message")
+
+    e.http_app.state.agent_instances.residents.admit = full
+    assert await e.turns._prepare(e.turn)
+    assert ("eligible", e.link.agent_ref) in e.admissions
+    assert e.bus.inbound_queue.qsize() == 1
+    assert not e.turn.capacity_waiting
+
+
+async def test_full_sandbox_allows_a_clarification_but_not_a_network_decision(admission):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from deerflow.agent_instances.residents import ResidentRegistry
+
+    e = admission
+    registry = ResidentRegistry(
+        attachments=SimpleNamespace(), provider=SimpleNamespace(), run_manager=SimpleNamespace(task_runs=lambda _: {}), settle=AsyncMock(), owner_of=AsyncMock(), replicas=1, idle_timeout=60, max_runs_per_synth_sandbox=1
+    )
+    e.http_app.state.agent_instances.residents = registry
+    view = await e.live.authority.instance_view(e.link)
+    registry.claim_use(view, "other-run")
+    choice = {"version": 1, "kind": "human_input_response", "request_id": "card", "source": "ask_clarification", "response_kind": "option", "option_id": "deny", "value": "deny"}
+    assert await e.live.authority.admit_instance(e.link, message_kwargs={"human_input_response": choice}) == view
+    with pytest.raises(ResidentRunLimit):
+        await e.live.authority.admit_instance(e.link, message_kwargs={"human_input_response": {**choice, "source": "sandbox_network"}})
+    assert registry.entry(view).users == {"other-run"} and not registry.reservations and not registry.slots
+
+
+async def test_expired_network_answer_closes_before_preliminary_admission(network_admission):
+    e = network_admission
+    e.closed_choice.return_value = True
+    e.admissions.clear()
+    assert not await e.turns._prepare(e.turn)
+    assert e.turn.input_closed and e.turn.record is None and e.bus.inbound_queue.empty()
+    assert not e.admissions
 
 
 @pytest.mark.parametrize(
@@ -87,13 +153,13 @@ async def test_manual_send_refusal_is_not_retried(admission, error, key):
     e = admission
     calls = []
 
-    async def refuse(view, *, work):
-        calls.append((view.id, work))
+    def refuse(view):
+        calls.append(view.id)
         raise error(view.name, cause="lifecycle")
 
-    e.http_app.state.agent_instances.residents.admit = refuse
+    e.http_app.state.agent_instances.residents.require_eligible = refuse
     assert await e.turns._prepare(e.turn) is False
-    assert calls == [(e.link.agent_ref, False)] and e.bus.inbound_queue.empty()
+    assert calls == [e.link.agent_ref] and e.bus.inbound_queue.empty()
     async with e.db.sessions() as reader:
         rows = list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == e.link.id)))
         assert any(row.parts[0]["source_ref"]["key"] == key for row in rows)
@@ -118,8 +184,8 @@ async def test_a_message_to_an_agent_without_room_is_answered_and_starts_nothing
 
 
 @pytest.mark.parametrize("cancel", ["stop", "button"])
-async def test_run_limit_wait_is_cancelled_before_any_publication(admission, cancel):
-    e = admission
+async def test_run_limit_wait_is_cancelled_before_any_publication(network_admission, cancel):
+    e = network_admission
     entered = asyncio.Event()
 
     async def refuse(view, *, work):
@@ -155,11 +221,12 @@ async def test_run_limit_wait_is_cancelled_before_any_publication(admission, can
 
 
 @pytest.mark.parametrize("ending", ["ready", "gave_up"])
-async def test_run_limit_wait_obeys_retry_deadline_and_publishes_at_most_once(admission, ending):
-    e = admission
+async def test_run_limit_wait_obeys_retry_deadline_and_publishes_at_most_once(network_admission, ending):
+    e = network_admission
     allowed, entered = asyncio.Event(), asyncio.Event()
 
     async def admit(view, *, work):
+        assert not work and e.closed_choice.await_args.args[-1] == e.stage.human_message_kwargs
         entered.set()
         if not allowed.is_set():
             raise ResidentRunLimit(view.name)
@@ -262,15 +329,16 @@ async def test_refusal_after_thread_preparation_still_closes_input_before_reserv
     e = admission
     original = e.threads.ensure_thread
 
+    def restarting(view):
+        raise ResidentRestarting(view.name)
+
     async def refuse(*args, **kwargs):
-        if reason == "restarting":
-            raise ResidentRestarting("Fixture instance")
         raise ExecutionUnavailable("operator-hold")
 
     async def prepared(*args, **kwargs):
         thread = await original(*args, **kwargs)
         if reason == "restarting":
-            e.http_app.state.agent_instances.residents.admit = refuse
+            e.http_app.state.agent_instances.residents.require_eligible = restarting
         else:
             monkeypatch.setattr(storage_spaces, "require_execution", refuse)
         return thread
@@ -284,17 +352,19 @@ async def test_refusal_after_thread_preparation_still_closes_input_before_reserv
 
 
 @pytest.mark.parametrize("ending", ["alive", "ready", "cancelled", "limiter", "final_authority"])
-async def test_preparation_wait_notice_cannot_dispatch_after_wait_ends(admission, ending):
+async def test_preparation_wait_notice_cannot_dispatch_after_wait_ends(network_admission, ending):
     from test_telegram_bot_adapter import message
+    from test_telegram_callback_commands import drain
     from test_telegram_publication_primary import _primary
 
     from app.telegram_bots.producer import OutboxSender
 
-    e = admission
+    e = network_admission
     services = e.channel._services
+    message(e.request, "editMessageText", identity=701)
+    await drain(e)
     services.turns = e.turns
     services.eligibility = e.live.authority.delivery
-    await e.db.links.end_pending(e.link.id, skip_reason="superseded")
 
     async def refuse(view, *, work):
         raise ResidentRunLimit(view.name)
@@ -311,6 +381,9 @@ async def test_preparation_wait_notice_cannot_dispatch_after_wait_ends(admission
             identity = await reader.scalar(select(TelegramOutboxRow.id).where(TelegramOutboxRow.dedupe_key.startswith("notice:preparation-capacity:")))
         assert identity
         request = e.channel.bot.request
+        # The network card has already been delivered.
+        before_notice = len(request.calls)
+        e.clock.advance(2)
         message(request)
 
         async def finish_wait(delay=0):
@@ -355,7 +428,7 @@ async def test_preparation_wait_notice_cannot_dispatch_after_wait_ends(admission
             saved = await _primary(e.db, identity)
             if ending == "final_authority":
                 assert final_checks
-            assert bool([call for call in request.calls if call.endpoint == "sendMessage"]) is (ending == "alive"), (errors, saved.state, saved.payload, saved.parts)
+            assert any(call.endpoint == "sendMessage" for call in request.calls[before_notice:]) is (ending == "alive"), (errors, saved.state, saved.payload, saved.parts)
             assert (saved.state == "sent") is (ending == "alive")
         finally:
             await sender.stop()

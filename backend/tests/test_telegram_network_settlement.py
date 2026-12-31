@@ -198,3 +198,30 @@ async def test_old_interrupted_allow_button_is_neither_delivered_nor_accepted(di
     with pytest.raises(ValueError, match="interrupted-network-answer"):
         await e.inbox.stage_callback_input(e.link, callback_id=callback_id, update_id=1600, chat_id=e.link.chat_id, message_id=702, message_thread_id=None, callbacks=e.services.callbacks, guard=e.guard)
     assert e.bus.inbound_queue.empty()
+
+
+@pytest.mark.parametrize("staged", ["allow_temporary", "deny"], indirect=True)
+async def test_busy_recheck_reads_the_original_answer_before_sandbox_capacity(dispatched, monkeypatch):
+    from app.telegram_bots.instance_refusals import recheck_creation_refusal, validate_rechecked_refusal
+    from app.telegram_bots.publication import channel_execution_scope
+    from deerflow.agent_instances.contract import ResidentRunLimit
+
+    e = dispatched
+    refusal = capture_creation_refusal(e.incoming.execution_context, ChannelExecutionBusyError())
+    conversations = e.http_app.state.agent_conversations
+    monkeypatch.setattr(conversations, "execution", AsyncMock(return_value=SimpleNamespace(instance=await e.live.authority.instance_view(e.link))))
+    expired = AsyncMock(return_value=False)
+    monkeypatch.setattr("app.telegram_bots.network.expired_choice", expired)
+
+    async def full(view, *, work):
+        assert not work
+        expired.assert_awaited_once_with(e.services.authority, e.link, e.thread_id, e.stage.human_message_kwargs)
+        raise ResidentRunLimit(view.name)
+
+    conversations.instances.residents.admit = full
+    proof = await recheck_creation_refusal(e.services, e.link, e.turn.record, refusal)
+    failure = validate_rechecked_refusal(proof, channel_execution_scope(e.turn.record))
+    assert (failure.text_key, failure.retry_later) == ("busy.two_conversations", True)
+    identity = await e.turns._publication_outcome(e.turn, "busy.gave_up", refusal=proof)
+    outcome = validate_publication_outcome(_item(await _primary(e.db, identity)))
+    assert outcome.source_ref["key"] == "busy.gave_up" and outcome.run_id is None
