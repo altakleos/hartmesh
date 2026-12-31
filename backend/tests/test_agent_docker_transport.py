@@ -54,6 +54,35 @@ def test_snapshot_generations_match_only_the_original_shell_jobs(tmp_path):
         sandbox.close()
 
 
+@pytest.mark.parametrize("failure", ["tr", "grep", "stat"])
+def test_scan_failure_cannot_dispatch_over_an_older_job(tmp_path, failure):
+    from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
+    from deerflow.sandbox.sandbox import ABORT_TOKEN_ENV
+
+    row = tmp_path / "proc" / "13"
+    row.mkdir(parents=True)
+    (row / "environ").write_bytes(f"{ABORT_TOKEN_ENV}=job\0".encode())
+    if failure != "stat":
+        (row / "stat").write_text("13 (older) S " + "0 " * 18 + "120 0\n")
+
+    calls = []
+
+    def run(command, **options):
+        calls.append(command)
+        assert command[-2:] == ["/bin/sh", "-s"]
+        options["input"] = f"{failure}() {{ return 2; }}\n".encode() + options["input"].replace(b"/proc/", b"./proc/")
+        return subprocess.run(command[-2:], cwd=tmp_path, **options)
+
+    sandbox = AioSandbox("example", "http://127.0.0.1:8080", control_transport=DockerControlTransport("b" * 64, runner=run))
+    sandbox._session_abort_tokens["session"] = "job"
+    try:
+        with pytest.raises(RuntimeError, match="background jobs"):
+            sandbox._exec_shell(None, "do not dispatch", session_id="session", timeout=10)
+    finally:
+        sandbox.close()
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("status,reply", [(0, b""), (0, b"DF_ABORT_SNAPSHOT 2:3 \n"), (0, b"DF_ABORT_SNAPSHOT malformed \nDF_ABORT_DONE\n"), (1, b"DF_ABORT_SNAPSHOT \nDF_ABORT_DONE\n")])
 def test_incomplete_docker_snapshot_refuses_dispatch_without_fallback(status, reply):
     from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox

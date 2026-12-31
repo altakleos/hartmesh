@@ -90,6 +90,36 @@ def test_parallel_same_and_different_revisions(home):
     assert (root / other.revision / PATH).read_bytes() == b"second"
 
 
+def test_recovery_preserves_peer_files_and_rejects_linked_staging(home):
+    root, _ = home
+    root.mkdir()
+    peer = root / ".copy-other"
+    peer.write_bytes(b"peer")
+    pending = root / ".copy-pending"
+    pending.hardlink_to(peer)
+    with pytest.raises(skill_transfer.CopyRejected):
+        install(capture())
+    assert pending.samefile(peer)
+    pending.unlink()
+    pending.write_bytes(b"interrupted")
+    install(capture())
+    assert not pending.exists()
+    assert peer.read_bytes() == b"peer"
+
+
+def test_replaced_staging_file_is_neither_published_nor_unlinked(home, monkeypatch):
+    root, _ = home
+    peer = root / ".peer"
+    root.mkdir()
+    peer.write_bytes(b"peer")
+    change = f"os.replace({str(peer)!r}, {str(root / '.copy-pending')!r})"
+    monkeypatch.setattr(skill_transfer, "_COPY", skill_transfer._COPY.replace("stream.flush()", "stream.flush(); " + change))
+    with pytest.raises(skill_transfer.CopyRejected):
+        install(capture())
+    assert not (root / REV / PATH).exists()
+    assert (root / ".copy-pending").read_bytes() == b"peer"
+
+
 def test_missing_home_is_never_created_by_the_transfer(home):
     root, _ = home
     root.parent.rmdir()
@@ -119,11 +149,12 @@ def test_directory_swapped_during_readback_is_not_ready(home, monkeypatch):
     assert not list(outside.iterdir())
 
 
-def test_peer_publishing_the_same_file_during_readback(home, monkeypatch):
+@pytest.mark.parametrize("replacements", [1, 2, 8])
+def test_peer_publishing_the_same_file_during_readback(home, monkeypatch, replacements):
     original = "info = os.fstat(file)"
-    peer = """
-        if not globals().get("raced"):
-            globals()["raced"] = True
+    peer = f"""
+        if globals().get("raced", 0) < {replacements}:
+            globals()["raced"] = globals().get("raced", 0) + 1
             with open(parent + "/.peer", "wb") as other:
                 other.write(content)
             os.replace(parent + "/.peer", parent + "/" + name)
@@ -185,6 +216,7 @@ def test_failed_publication_never_accepts_partial_or_redirected_files(home, monk
     assert file.read_bytes() == b"earlier"
     install(capture())
     assert file.read_bytes() == DATA
+    assert not list(root.rglob(".copy-*"))
 
 
 @pytest.mark.asyncio

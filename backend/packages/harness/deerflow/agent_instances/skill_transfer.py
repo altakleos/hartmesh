@@ -53,7 +53,7 @@ def batches(capture: PublicSkillCapture):
 # A short-lived program supplied by the host, also for images predating this
 # transfer. No temporary script, imported user package, or persistent marker.
 _COPY = r"""
-import errno, os, stat, struct, sys
+import errno, fcntl, os, stat, struct, sys, time
 from contextlib import contextmanager
 from itertools import groupby
 
@@ -64,7 +64,8 @@ def require(ok):
 data = sys.stdin.buffer.read((9 << 20) + 1)
 require(64 < len(data) <= 9 << 20)
 home = "/mnt/spaces/home"
-root = home + "/.agent-skill-packages/" + data[:64].decode("ascii")
+packages = home + "/.agent-skill-packages"
+root = packages + "/" + data[:64].decode("ascii")
 entries = []
 offset = 64
 while offset < len(data):
@@ -100,7 +101,7 @@ def folder(path, create=False):
     finally:
         os.close(fd)
 
-def read(fd, name, size, retry=True):
+def read_once(fd, name, size):
     entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
     require(stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1)
     file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
@@ -110,14 +111,51 @@ def read(fd, name, size, retry=True):
         result = stream.read(size + 1)
         current = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if not os.path.samestat(info, current):
-            # A peer may have atomically published the same revision. Read
-            # the replacement once, never accept bytes from the old inode.
-            require(retry)
-            return read(fd, name, size, False)
+            return None
         require(current.st_nlink == 1)
         return result
 
-def publish(fd, parent, name, content):
+def read(fd, name, size):
+    # Multiple peers can replace this inode. Bound churn by time, independent
+    # of the configured number of writers. Only return a stable read.
+    deadline = time.monotonic() + 5
+    while True:
+        result = read_once(fd, name, size)
+        if result is not None:
+            return result
+        require(time.monotonic() < deadline)
+
+# One reserved sibling of revision directories. The directory lock survives
+# a rename and is automatically released even when the helper is killed.
+tmp = ".copy-pending"
+
+@contextmanager
+def staging():
+    with folder(packages, create=True) as base:
+        stage = os.open(".", os.O_DIRECTORY | os.O_RDONLY, dir_fd=base)
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    fcntl.flock(stage, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    require(time.monotonic() < deadline)
+                    time.sleep(0.01)
+            with folder(packages) as current:
+                require(os.path.samestat(os.fstat(current), os.fstat(stage)))
+            try:
+                pending = os.stat(tmp, dir_fd=stage, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                require(stat.S_ISREG(pending.st_mode) and pending.st_nlink == 1)
+                os.unlink(tmp, dir_fd=stage)
+            yield stage
+        finally:
+            os.close(stage)
+
+def publish(stage, fd, parent, name, content):
     try:
         if read(fd, name, len(content)) == content:
             return
@@ -125,8 +163,8 @@ def publish(fd, parent, name, content):
         pass
     # Never truncate an existing inode: a concurrent reader may still have
     # it open, or a second path may have been linked to it since the read.
-    tmp = ".copy-" + os.urandom(16).hex()
-    out = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+    out = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=stage)
+    created = os.fstat(out)
     try:
         with os.fdopen(out, "wb") as stream:
             require(stream.write(content) == len(content))
@@ -134,20 +172,22 @@ def publish(fd, parent, name, content):
             info = os.fstat(out)
             with folder(parent) as current:
                 require(os.path.samestat(os.fstat(current), os.fstat(fd)))
-                require(info.st_nlink == 1 and os.path.samestat(info, os.stat(tmp, dir_fd=fd, follow_symlinks=False)))
-                os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+                require(info.st_nlink == 1 and os.path.samestat(info, os.stat(tmp, dir_fd=stage, follow_symlinks=False)))
+                os.replace(tmp, name, src_dir_fd=stage, dst_dir_fd=fd)
     except BaseException:
         try:
-            os.unlink(tmp, dir_fd=fd)
+            if os.path.samestat(created, os.stat(tmp, dir_fd=stage, follow_symlinks=False)):
+                os.unlink(tmp, dir_fd=stage)
         except FileNotFoundError:
             pass
         raise
 
 try:
-    for parent, group in groupby(entries, key=lambda entry: entry[0]):
-        with folder(parent, create=True) as fd:
-            for _, name, content in group:
-                publish(fd, parent, name, content)
+    with staging() as stage:
+        for parent, group in groupby(entries, key=lambda entry: entry[0]):
+            with folder(parent, create=True) as fd:
+                for _, name, content in group:
+                    publish(stage, fd, parent, name, content)
 
     # Resolve each path anew. Send the actual file bytes for comparison on the host.
     sys.stdout.buffer.write(b"READBACK")
