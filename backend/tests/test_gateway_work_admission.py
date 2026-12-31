@@ -174,6 +174,42 @@ async def test_lost_commit_acknowledgement_reuses_the_only_sandbox_use(execution
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [1, 2])
+async def test_replay_waiting_for_home_sees_consumed_promise(execution, registry, monkeypatch, limit):
+    from app.gateway.work_execution import activate_work_run
+
+    service, admitted, row, _sf = execution
+    residents, provider, _, _ = registry(max_runs_per_synth_sandbox=limit)
+    service.agents.residents = residents
+    body = activation(admitted, row)
+    promise = await residents.admit(admitted.instance, work=True)
+    original = await service.reserve(execution=admitted, work_id=row["id"], request=body)
+    residents.bind(promise, original.attempt_id)
+    record = run_record(admitted, original, status="running")
+    reserve = service.reserve
+    runless = asyncio.Event()
+
+    async def observe(**options):
+        scope = await reserve(**options)
+        if scope.run_id is None:
+            runless.set()
+        return scope
+
+    monkeypatch.setattr(service, "reserve", observe)
+    monkeypatch.setattr("app.gateway.services.start_run", AsyncMock(return_value=record))
+    entry = residents.entry(admitted.instance)
+    async with entry.lock:
+        replay = asyncio.create_task(activate_work_run(request_for(service), service, admitted, row["id"], body))
+        await asyncio.wait_for(runless.wait(), 10)
+        await original.bind(admitted, record, admitted.thread_incarnation)
+        residents.claim_use(admitted.instance, record.run_id, attempt_id=original.attempt_id)
+    same = await replay
+    assert same.attempt_id == original.attempt_id and same.run_id == record.run_id
+    assert entry.users == {record.run_id} and not residents.reservations
+    assert provider.calls == 1
+
+
+@pytest.mark.asyncio
 async def test_two_runless_retries_share_one_retained_capacity_promise(execution, registry, monkeypatch):
     from app.gateway.work_execution import activate_work_run
 

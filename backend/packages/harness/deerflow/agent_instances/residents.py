@@ -7,7 +7,7 @@ import logging
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -361,14 +361,41 @@ class ResidentRegistry:
             del self.reservations[promise.id]
         entry.users.add(run_id)
 
+    @asynccontextmanager
+    async def _retry_lock(self, entry, instance, deadline):
+        """After a wake-up the Home can be busy again. Only wait out the remaining budget."""
+        pending = self.loop.create_task(entry.lock.acquire())
+        try:
+            await wait_unless_stopped(pending, max(0, deadline - time.monotonic()))
+            if acquisition_stopped():
+                raise asyncio.CancelledError
+            if not pending.done():
+                raise ResidentRunLimit(instance.name)
+            pending.result()
+            yield
+        finally:
+            if not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+            elif not pending.cancelled() and pending.exception() is None:
+                entry.lock.release()
+
     async def wait_for_use(self, instance, run_id, *, attempt_id, deadline, validate):
         """Register the waiter before dropping the Home lock to avoid a lost wakeup."""
         entry = self.entry(instance)
+        retry = False
+
+        def check_wait():
+            if acquisition_stopped():
+                raise asyncio.CancelledError
+            if retry and time.monotonic() >= deadline:
+                raise ResidentRunLimit(instance.name)
+
         while True:
-            async with entry.lock:
-                if acquisition_stopped():
-                    raise asyncio.CancelledError
+            async with self._retry_lock(entry, instance, deadline) if retry else entry.lock:
+                check_wait()
                 await validate()
+                check_wait()
                 try:
                     self.claim_use(instance, run_id, attempt_id=attempt_id)
                     return
@@ -382,6 +409,8 @@ class ResidentRegistry:
                 await wait_unless_stopped(waiter, remaining)
             finally:
                 entry.waiters.discard(waiter)
+            retry = True
+            check_wait()
 
     def release_use(self, home_id: str, run_id: str) -> None:
         self._owning_loop()

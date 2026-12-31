@@ -1188,9 +1188,18 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if deadline is None or not wait:
             deadline = started + (self.sandbox_capacity_wait_timeout() if wait else 0.0)
         waiting = False
+        # A zero budget still admits immediately and retains no-wait eviction.
+        # Once a timed attempt finds capacity full, no retry may cross its deadline.
+        attempted = False
+        expired = False
 
         def try_reserve_locked() -> bool:
+            nonlocal attempted, expired
             self._check_async_capacity_admission_locked()
+            if attempted and deadline > started and time.monotonic() >= deadline:
+                expired = True
+                return False
+            attempted = True
             if is_reserved is not None and is_reserved():
                 return True
             replicas, active, parked, reserved = self._counted_slots_locked()
@@ -1207,6 +1216,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 with self._lock:
                     if try_reserve_locked():
                         return
+                    if expired:
+                        break
                     seen = getattr(self, "_capacity_changes", 0)
                     if deadline > time.monotonic():
                         waiter = self._await_capacity_slot()
@@ -1216,6 +1227,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     with self._lock:
                         if try_reserve_locked():
                             return
+                        if expired:
+                            break
                     if await run_sync_lifecycle_operation(self.evict_external):
                         continue
                     # Even a no-wait caller must observe a reservation made
@@ -1225,8 +1238,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                             return
                     remaining = deadline - time.monotonic()
                     if waiter is None or remaining <= 0:
-                        record_capacity_refusal()
-                        raise self._capacity_refusal(key, waited=time.monotonic() - started)
+                        break
                     waiting = waiting or self._open_capacity_wait_span(measured, key)
                     if removal.removing and await run_sync_lifecycle_operation(self._evict_when_removed, removal, seen, _on_cancel=cancelled.set) is not None:
                         continue
@@ -1236,6 +1248,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 finally:
                     if waiter is not None:
                         self._forget_capacity_waiter(waiter)
+            record_capacity_refusal()
+            raise self._capacity_refusal(key, waited=time.monotonic() - started)
 
     def _open_capacity_wait_span(self, measured: ExitStack, sandbox_id: str) -> bool:
         """Open the wait's span and count it. Returns ``True``, the new flag.

@@ -116,6 +116,72 @@ async def test_on_demand_setup_failure_keeps_peer_and_retries_only_if_safe(tmp_p
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("stop", [True, False])
+@pytest.mark.parametrize("wake", [True, False])
+async def test_capacity_wait_ends_while_home_locked(tmp_path, monkeypatch, stop, wake):
+    from deerflow.agent_instances.contract import ResidentRunLimit
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, _, registry, *_ = parts
+    registry.provider._config["capacity_wait_timeout"] = 30 if stop else 0.15
+    registry.max_runs_per_synth_sandbox = 1
+    registry.claim_use(execution.instance, "other")
+    entry = registry.entry(execution.instance)
+    task = asyncio.create_task(prepare(parts))
+    try:
+        async with asyncio.timeout(3):
+            while not entry.waiters:
+                assert not task.done()
+                await asyncio.sleep(0)
+            async with entry.lock:
+                if wake:
+                    registry.release_use(entry.home_id, "other")
+                    while entry.waiters:
+                        assert not task.done()
+                        await asyncio.sleep(0)
+                if stop:
+                    task.cancel()
+                done, _ = await asyncio.wait({task}, timeout=1)
+                assert done
+                with pytest.raises(asyncio.CancelledError if stop else ResidentRunLimit):
+                    await task
+                assert not entry.waiters and "run" not in entry.users
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.anyio
+async def test_revalidation_cannot_claim_after_timeout(tmp_path, monkeypatch):
+    from deerflow.agent_instances import resident_preparation
+    from deerflow.agent_instances.contract import ResidentRunLimit
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, _, registry, *_ = parts
+    registry.max_runs_per_synth_sandbox = 1
+    registry.claim_use(execution.instance, "other")
+    entry = registry.entry(execution.instance)
+    clock = [0]
+    monkeypatch.setattr(resident_preparation, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr("deerflow.agent_instances.residents.time", resident_preparation.time)
+
+    async def validate(*args):
+        if execution.authority.validate.await_count == 2:
+            clock[0] += 60
+            registry.release_use(entry.home_id, "other")
+
+    execution.authority.validate.side_effect = validate
+    task = asyncio.create_task(prepare(parts))
+    while not entry.waiters:
+        assert not task.done()
+        await asyncio.sleep(0)
+    entry.wake_waiters()
+    with pytest.raises(ResidentRunLimit):
+        await task
+    assert not entry.users and not registry.slots
+
+
+@pytest.mark.anyio
 async def test_use_wait_spends_the_same_deadline_as_external_capacity(tmp_path, monkeypatch):
     from deerflow.agent_instances import resident_preparation
 
