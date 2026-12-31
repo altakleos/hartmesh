@@ -406,6 +406,8 @@ ROWS = (
     ("password_links", {"id": "2", "account_id": "ben", "made_by_id": "ann"}, False),
     ("administrator_sources", {"account_id": "ann", "source": "here", "by_id": "ben"}, True),
     ("administrator_sources", {"account_id": "ben", "source": "here", "by_id": "ann"}, False),
+    ("team_stays", {"team_id": "one", "user_id": "ann", "left_at": None}, True),
+    ("team_stays", {"team_id": "one", "user_id": "ben", "left_at": None}, False),
 )
 
 
@@ -434,7 +436,7 @@ def test_only_the_rows_nobody_else_uses_are_meant(database):
 # --- a deletion that is really carried out ----------------------------------------------
 
 # Filled by the products they belong to, not by people.
-NOT_FILLED = {"alembic_version", "checkpoint_migrations", "store_migrations"}
+NOT_FILLED = {"alembic_version", "checkpoint_migrations", "store_migrations", "team_policy"}
 
 
 def _company(connection) -> Company:

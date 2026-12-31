@@ -1,5 +1,8 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0107_teams` starts the team directory empty and seeds the provider rules
+once. Downgrade requires an empty directory and unchanged initial policy.
+
 `0106_memory_item_vectors` adds an empty table and two fields per memory.
 Downgrade drops the vectors and progress fields. All item rows stay in place.
 
