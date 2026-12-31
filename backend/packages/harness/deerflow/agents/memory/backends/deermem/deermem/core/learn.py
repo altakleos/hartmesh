@@ -26,6 +26,8 @@ from time import monotonic
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
+from langchain_core.messages import HumanMessage, SystemMessage
+
 from . import mixed
 from .message_processing import _said_by_a_person, extract_message_text, what_teaches
 from .prompt import format_conversation_for_update
@@ -39,6 +41,8 @@ from .updater import (
     _fact_content_key,
     _fact_scope_gate_reason,
     _find_dedup_merge_target,
+    _follows_imported_history,
+    _memory_locale,
     _normalize_gate_label,
     _normalize_memory_update_data,
     _normalize_memory_update_fact,
@@ -172,7 +176,7 @@ def _accepted_at(message: Any) -> str:
         return ""
 
 
-def number_messages(messages: Sequence[Any], *, thread_id: str | None, label_senders: bool, whose: str | None = None) -> Conversation:
+def number_messages(messages: Sequence[Any], *, thread_id: str | None, label_senders: bool, whose: str | None = None, label_by_origin: bool = False) -> Conversation:
     """The messages as ``format_conversation_for_update`` writes them, each behind its marker.
 
     A reply has no time of its own: it gets that of the message it follows. What the host, a
@@ -186,11 +190,11 @@ def number_messages(messages: Sequence[Any], *, thread_id: str | None, label_sen
         human = getattr(message, "type", None) == "human"
         if human:
             before = _accepted_at(message)
-        line = format_conversation_for_update([message], label_senders=label_senders)
+        spoken = human and _said_by_a_person(message)
+        line = format_conversation_for_update([message], label_senders=label_senders, as_reply=label_by_origin and not spoken)
         if not line:
             continue
         lines.append(line)
-        spoken = human and _said_by_a_person(message)
         sender = message.additional_kwargs.get(_SENDER_ID_KEY) if spoken else None
         by_id = sender if isinstance(sender, str) and sender else whose if spoken else None
         said[len(lines)] = Said(PERSON if spoken else REPLY, before, by_id, thread_id, getattr(message, "id", None))
@@ -336,25 +340,62 @@ def _shortened(text: str) -> str:
     return text if len(text) <= _OLD_TEXT_CHARS else f"{text[:half]} ... {text[-half:]}"
 
 
-def facts_text(shown: Shown) -> str:
-    """The shown items, one line of JSON each, with only what the step needs of them. Escaped, so that no text closes the block it stands in."""
-    lines = []
+def _facts(shown: Shown, *, flags: bool) -> Iterable[dict[str, Any]]:
     for number, item in shown.items.items():
         line: dict[str, Any] = {
             "id": number,
-            "content": ("[MANUAL] " if is_manual(item) else "") + item["content"],
+            "content": item["content"],
             "category": item.get("category", "context"),
             "confidence": item.get("confidence"),
             "date": str(item.get("createdAt") or "")[:10],
         }
+        if flags:
+            line.update(manual=is_manual(item), byHand=bool(item.get("byHand")))
+        elif is_manual(item):
+            line["content"] = "[MANUAL] " + line["content"]
         if item.get("expiresAt"):
             line["temporary"] = True
         if number in shown.others:
             line["memory_of"] = shown.others[number]
         if item.get("earlier"):
             line["no_longer_true"] = [_shortened(old["text"]) for old in item["earlier"]]
-        lines.append(html.escape(json.dumps(line, ensure_ascii=False), quote=False))
-    return "\n".join(lines) or "(no facts yet)"
+        yield line
+
+
+def facts_text(shown: Shown) -> str:
+    """One escaped JSON line per fact, with only what the step needs of it."""
+    return "\n".join(html.escape(json.dumps(line, ensure_ascii=False), quote=False) for line in _facts(shown, flags=False)) or "(no facts yet)"
+
+
+def synth_prompt(selected: str, brief: str | None, shown: Shown, conversation: Conversation, feed: list[Any], signals: frozenset[str], config: Any) -> list[Any]:
+    """Keep all guidance in the replaceable system text. The data format is independent of that text."""
+    saved = f"<memory_guidance>\n{html.escape(brief, quote=False)}\n</memory_guidance>" if brief and brief.strip() else ""
+    system = "\n\n".join(filter(None, (config.prompt_prepend, selected, config.prompt_append, saved)))
+    review = []
+    for number in shown.review:
+        item = shown.items[number]
+        since = _parse_fact_datetime(item.get("lastConfirmedAt", "")) or _parse_fact_datetime(item.get("createdAt", ""))
+        review.append({"id": number, "referenceDate": since.date().isoformat() if since else None, "windowDays": _effective_fact_staleness_age(item, config)})
+    data = {
+        "tag": conversation.tag,
+        "locale": _memory_locale(feed),
+        "followsImportedHistory": _follows_imported_history(feed),
+        "signals": sorted(signals),
+        "facts": list(_facts(shown, flags=True)),
+        "review": review,
+        "mergeGroups": shown.groups,
+        "limits": {
+            "confidenceThreshold": config.fact_confidence_threshold,
+            "maxReviewRemovals": config.staleness_max_removals_per_cycle,
+            "maxExtensionDays": config.staleness_max_extension_days,
+            "maxLifetimeDays": int(config.staleness_age_days * config.staleness_max_lifetime_multiplier),
+            "maxMergeGroups": config.consolidation_max_groups_per_cycle,
+            "maxMergeSources": config.consolidation_max_sources,
+        },
+    }
+    encoded = html.escape(json.dumps(data, ensure_ascii=False), quote=False)
+    human = f"<durable_context_data>\n{encoded}\n</durable_context_data>\n\n<conversation>\n{conversation.text}\n</conversation>"
+    return [SystemMessage(content=system), HumanMessage(content=human)]
 
 
 def sections(shown: Shown, config: Any, *, prompts_dir: str | None, agent_name: str | None) -> dict[str, str]:
@@ -776,9 +817,10 @@ def _cut(text: str, size: int) -> str:
 class _Judge:
     """Holds an answer against the installation's settings, and counts what they leave out."""
 
-    def __init__(self, answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, now: datetime, short_lived: bool):
+    def __init__(self, answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, now: datetime, short_lived: bool, allow_project: bool):
         self.answer, self.conversation, self.config, self.now = answer, conversation, config, now
         self.short_lived = short_lived
+        self.allow_project = allow_project
         self.review = [shown.items[number] for number in shown.review]
         self.items = {stored.key: stored.item for stored in items}
         # The limit is of one memory, and of its lasting items.
@@ -810,7 +852,7 @@ class _Judge:
                 self.sure += sure
                 # For a time is allowed where the memory keeps such facts; its other labels count as for any.
                 labels = {**entry.fact, "durability": "durable"} if self.short(entry) else entry.fact
-                if self.passes("facts", _fact_scope_gate_reason(labels)) and sure:
+                if self.passes("facts", _fact_scope_gate_reason(labels, allow_project=self.allow_project)) and sure:
                     found[place] = entry
         return found
 
@@ -818,7 +860,7 @@ class _Judge:
         accepted, removed = self.accepted(), []
         replaces: dict[int, list[Removed]] = {}
         for entry in self.answer.removed:
-            if not self.passes("removals", _removal_scope_gate_reason({"scope": entry.scope, "reason": entry.reason})):
+            if not self.passes("removals", _removal_scope_gate_reason({"scope": entry.scope, "reason": entry.reason}, allow_project=self.allow_project)):
                 continue
             if entry.replacement is None:
                 removed.append(Removal(entry.id, self.conversation.origin(entry.messages), entry.why == OVER))
@@ -878,7 +920,7 @@ class _Judge:
         for entry in self.answer.merged if self.config.consolidation_enabled else ():
             if len(found) == self.config.consolidation_max_groups_per_cycle:
                 break
-            if len(entry.ids) > self.config.consolidation_max_sources or not self.passes("consolidations", _fact_scope_gate_reason(entry.fact)):
+            if len(entry.ids) > self.config.consolidation_max_sources or not self.passes("consolidations", _fact_scope_gate_reason(entry.fact, allow_project=self.allow_project)):
                 continue
             sources = [self.items[item_id] for item_id in entry.ids]
             confidence = min(entry.fact["confidence"], max(map(_coerce_source_confidence, sources)))
@@ -902,9 +944,9 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat().removesuffix("+00:00") + "Z"
 
 
-def lesson_of(answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, *, metrics: dict[str, Any], now: datetime, short_lived: bool = False) -> Lesson:
+def lesson_of(answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, *, metrics: dict[str, Any], now: datetime, short_lived: bool = False, allow_project: bool = False) -> Lesson:
     """What the installation's settings leave of an answer to *items*."""
-    judge = _Judge(answer, shown, conversation, items, config, now, short_lived)
+    judge = _Judge(answer, shown, conversation, items, config, now, short_lived, allow_project)
     new, removed = judge.changes()
     named = {item["id"] for item in shown.items.values()} | {entry.near for entry in new if entry.near}
     lesson = Lesson(

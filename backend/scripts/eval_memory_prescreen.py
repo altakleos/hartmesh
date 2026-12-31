@@ -15,8 +15,10 @@ What one line must contain (the payload the host already emits)
   ``cached``/``digest``/``signals``/``message_count``/``batch_chars``/
   ``duration_ms``/``fallback_reason`` (the judge record, design §5);
 * ``success`` and ``token_usage`` — the extraction call's own record;
+* ``synth_memory_always_extract`` (optional) — when true, the pre-screen verdict
+  is advisory. Report these batches apart from scored calls in enforce and shadow modes.
 * ``mutations_accepted`` — the pre-screen's "worth remembering" signal, written
-  when the apply ran. ``> 0`` on a ``skip`` verdict means the skip would have lost
+  when the apply ran. ``> 0`` on a scored ``skip`` verdict means the skip would have lost
   a memory.
 
 Fields the collector must add (absent from the production payload today)
@@ -37,11 +39,13 @@ Fields the collector must add (absent from the production payload today)
   ``identity`` / ``preference`` / ``correction``. A human label, because L3 keeps
   signal-bearing batches out of the network population.
 * ``cost_usd`` (float, optional) — the record's billed cost, when known.
+  Estimates use the price per token configured for the extraction model. The pre-screen reports no usage in tokens.
 
 Method, and the things it deliberately refuses to do
 ----------------------------------------------------
 
-* Every record is classified into exactly one population: **network verdicts** (a
+* Every record is classified into exactly one population: **always_extract** (a
+  synth's advisory pre-screen record), **network verdicts** (a
   request was really sent), **cache hits** (the same ``digest`` reused), **local
   fallbacks** (L3 / L4 / L5 / L7 / L8 or a failure fallback) and **unjudged** (no
   ``prescreen`` record was emitted at all: no side was enabled, or the round was
@@ -101,8 +105,9 @@ NETWORK = "network"
 CACHE_HIT = "cache_hit"
 LOCAL_FALLBACK = "local_fallback"
 UNJUDGED = "unjudged"
+ALWAYS_EXTRACT = "always_extract"
 #: Every input record lands in exactly one of these.
-POPULATIONS: tuple[str, ...] = (NETWORK, CACHE_HIT, LOCAL_FALLBACK, UNJUDGED)
+POPULATIONS: tuple[str, ...] = (NETWORK, CACHE_HIT, LOCAL_FALLBACK, UNJUDGED, ALWAYS_EXTRACT)
 #: The three populations design §5 defines; ``UNJUDGED`` is the coverage remainder.
 DESIGN_POPULATIONS: tuple[str, ...] = (NETWORK, CACHE_HIT, LOCAL_FALLBACK)
 
@@ -279,7 +284,7 @@ class Record:
     @property
     def scorable(self) -> bool:
         """Whether "was this batch worth remembering?" has an answer at all."""
-        return self.mutations_accepted is not None or self.review_outcome is not None
+        return self.population != ALWAYS_EXTRACT and (self.mutations_accepted is not None or self.review_outcome is not None)
 
     @property
     def miss(self) -> bool | None:
@@ -310,6 +315,8 @@ def classify_population(record: Mapping[str, Any]) -> str:
     prescreen = record.get("prescreen")
     if not isinstance(prescreen, Mapping):
         return UNJUDGED
+    if record.get("synth_memory_always_extract") is True:
+        return ALWAYS_EXTRACT
     verdict = prescreen.get("verdict")
     if verdict not in (VERDICT_SKIP, VERDICT_EXTRACT):
         return LOCAL_FALLBACK
@@ -486,10 +493,13 @@ def _record_cost(record: Record, prices: Prices) -> float | None:
 def _cost_totals(rows: Sequence[Record], prices: Prices) -> dict[str, Any]:
     costs = [_record_cost(record, prices) for record in rows]
     priced = [cost for cost in costs if cost is not None]
-    if prices.configured:
-        pricing = "cli price per million tokens"
-    elif priced:
+    supplied = sum(record.cost_usd is not None for record in rows)
+    if supplied and supplied == len(priced):
         pricing = "record cost_usd"
+    elif supplied:
+        pricing = "record cost_usd and cli price per million tokens"
+    elif prices.configured:
+        pricing = "cli price per million tokens"
     else:
         pricing = "not configured"
     return {"total_usd": sum(priced) if priced else None, "priced_records": len(priced), "unpriced_records": len(costs) - len(priced), "pricing": pricing}
@@ -529,6 +539,9 @@ def summarize_population(records: Sequence[Record], population: str, prices: Pri
     if reason_rows:
         summary["fallback_reasons"] = dict(Counter(reason_rows))
         summary["fallback_locks"] = dict(Counter(FALLBACK_LOCKS.get(reason, "unknown") for reason in reason_rows))
+    if population == ALWAYS_EXTRACT:
+        summary["modes"] = dict(Counter(record.mode for record in rows if record.mode))
+        summary["extraction_failures"] = sum(record.success is False for record in rows)
     return summary
 
 
@@ -848,6 +861,9 @@ def build_report(
 ) -> dict[str, Any]:
     """Assemble the full report: populations, model, baseline, stratification, gates."""
     populations = {name: summarize_population(records, name, prices) for name in POPULATIONS}
+    input_count = len(records)
+    # Even coverage is gate evidence. Advisory verdicts cannot change its denominator.
+    records = [record for record in records if record.population != ALWAYS_EXTRACT]
     network = [record for record in records if record.population == NETWORK]
     scored_skips = [record for record in network if record.skip and record.scorable]
     sensitive_scored_skips = {label: sum(1 for record in scored_skips if label in record.sensitive_labels) for label in sorted(SENSITIVE_LABELS)}
@@ -877,18 +893,20 @@ def build_report(
     upper = clopper_pearson_upper(evidence.misses, evidence.scored_skips, thresholds.confidence)
     modes = Counter(record.mode for record in records if record.mode)
     notes = [
+        "always_extract records show advisory synth verdicts only. They contribute no savings, losses, baseline comparisons or gate evidence.",
+        "Estimates use the price per token configured for the extraction model. The pre-screen reports no usage in tokens. A supplied cost_usd takes precedence.",
         "One record is exactly one population: network verdicts are the only classifier samples; cache hits reuse another verdict and local fallbacks never asked.",
         "saved_call_rate and miss_rate share the scored-skip denominator (so they sum to 1); saved_call_rate_over_all_verdicts keeps the network-verdict denominator.",
         "The no-network baseline needs the collector's trivial_only field; its coverage is reported rather than assumed.",
         "This report embeds no raw record, no conversation text and no credential.",
     ]
     if modes.get("enforce"):
-        notes.append("Records with mode=enforce carry no extraction outcome for a skip (no call ran), so such a skip is censored unless the collector records a review_outcome; a miss rate is only meaningful over shadow records.")
+        notes.append("When enforce actually skips extraction, the verdict is censored unless the collector records a review_outcome. A miss rate is only meaningful over shadow records.")
     report: dict[str, Any] = {
         "script": "eval_memory_prescreen",
         "source": source,
         "input": {
-            "records": len(records),
+            "records": input_count,
             "read_lines": read_lines,
             "filtered_out": filtered_out,
             "malformed_lines": malformed_lines,
@@ -941,7 +959,9 @@ def build_report(
             "note": "A censored sample has no outcome to score; it is counted and reported, never dropped.",
         },
         "collector_contract": {
-            "from the DeerMem extraction_callback payload": "prescreen.{mode,verdict,probability,skip_threshold,model,cached,digest,signals,message_count,batch_chars,duration_ms,fallback_reason}, success, token_usage, mutations_accepted",
+            "from the DeerMem extraction_callback payload": (
+                "prescreen.{mode,verdict,probability,skip_threshold,model,cached,digest,signals,message_count,batch_chars,duration_ms,fallback_reason}, success, token_usage, mutations_accepted, synth_memory_always_extract"
+            ),
             "must be added by the collector": {
                 "trivial_only": "bool - external evaluation label that every turn is trivial under the collector's documented criteria; not emitted by DeerMem; required for the no-network baseline",
                 "reviewed": "bool - a human reviewed this skip verdict (design §5 gate 3)",
@@ -985,14 +1005,19 @@ def print_report(report: Mapping[str, Any]) -> None:
     input_summary = report["input"]
     filters = ", ".join(input_summary["label_filters"]) or "none"
     print(f"\nMemory pre-screen shadow evaluation: {report['source']}")
-    print(f"records: {input_summary['records']} scored; {input_summary['filtered_out']} filtered out; {input_summary['malformed_lines']} malformed line(s); {input_summary['blank_lines']} blank line(s); label filters: {filters}")
+    print(f"records: {input_summary['records']} included; {input_summary['filtered_out']} filtered out; {input_summary['malformed_lines']} malformed line(s); {input_summary['blank_lines']} blank line(s); label filters: {filters}")
     print("\nPopulations (mutually exclusive, design section 5; only network verdicts are classifier samples):")
     print(f"  {'population':<15}{'n':>5}{'skip':>6}{'extract':>8}{'cached':>7}{'censored':>9}{'p50':>10}{'p95':>10}")
     for name in POPULATIONS:
         summary = report["populations"][name]
         latency = summary["latency_ms"]
         print(f"  {name:<15}{summary['records']:>5}{summary['verdicts']['skip']:>6}{summary['verdicts']['extract']:>8}{summary['cached']['true']:>7}{summary['censored']:>9}{_format_ms(latency['p50']):>10}{_format_ms(latency['p95']):>10}")
-    for name in DESIGN_POPULATIONS:
+    advisory = report["populations"][ALWAYS_EXTRACT]
+    if advisory["records"]:
+        usage = advisory["tokens"]
+        print(f"  always_extract modes {advisory['modes']}, extraction failures {advisory['extraction_failures']}")
+        print(f"  extraction tokens in={usage['input']} out={usage['output']} total={usage['total']} (n={usage['records']}); cost {_format_cost(advisory['cost'])}")
+    for name in (*DESIGN_POPULATIONS, ALWAYS_EXTRACT):
         reasons = report["populations"][name].get("fallback_reasons")
         if reasons:
             rendered = ", ".join(f"{reason}={count} [{FALLBACK_LOCKS.get(reason, 'unknown')}]" for reason, count in sorted(reasons.items()))
@@ -1058,8 +1083,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--miss-target", type=float, default=DEFAULT_MISS_TARGET, help="miss-rate point estimate the gate accepts (default: %(default)s)")
     parser.add_argument("--confidence", type=float, default=DEFAULT_CONFIDENCE, help="confidence for the Clopper-Pearson upper bound (default: %(default)s)")
     parser.add_argument("--min-reviewed-skips", type=int, default=DEFAULT_MIN_REVIEWED_SKIPS, help="reviewed skip verdicts required before enforce (default: %(default)s)")
-    parser.add_argument("--price-in", type=float, default=None, help="Jev input price in USD per million tokens (optional; enables the cost estimate)")
-    parser.add_argument("--price-out", type=float, default=None, help="Jev output price in USD per million tokens (optional; enables the cost estimate)")
+    parser.add_argument("--price-in", type=float, default=None, help="extraction model input price in USD per million tokens (optional)")
+    parser.add_argument("--price-out", type=float, default=None, help="extraction model output price in USD per million tokens (optional)")
     return parser.parse_args(argv)
 
 
