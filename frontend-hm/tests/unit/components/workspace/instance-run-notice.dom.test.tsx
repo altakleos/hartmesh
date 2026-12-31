@@ -27,6 +27,8 @@ import type { SynthDetail } from "@/core/agent-instances/synths";
 import { I18nProvider } from "@/core/i18n/context";
 import { setLocaleInCookie } from "@/core/i18n/cookies";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { subagentBatchesTranslations } from "@/core/i18n/locales/subagent-batches";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 import { synthDetail } from "../../../fixtures/synth";
 
@@ -60,7 +62,7 @@ afterEach(cleanup);
 test.each([
   [
     { name: "ResidentRunLimit" },
-    "Researcher is already working on two things. Send your message again when one of them finishes.",
+    "Researcher is busy with other work. Send your message again shortly.",
   ],
   [
     { name: "ResidentFilesBusy" },
@@ -68,11 +70,15 @@ test.each([
   ],
   [
     { name: "ResidentInterrupted", reason: "lifecycle" },
-    "Researcher's owner changed Researcher's settings, which restarted Researcher's workspace and stopped this reply. Nothing saved in Researcher's files was lost. Send your message again to continue.",
+    "Researcher's reply stopped because its settings changed. Your saved files are safe. Send your message again to continue.",
+  ],
+  [
+    { reason: "orphan_recovered" },
+    "Researcher's reply stopped. Send your message again.",
   ],
   [
     { name: "BackingUnavailable" },
-    "Researcher's workspace was restarted, which stopped this reply. Send your message again.",
+    "Researcher's reply stopped. Send your message again.",
   ],
 ])("known frame selects fixed localized copy: %j", (refusal, sentence) => {
   show(refusal);
@@ -144,13 +150,10 @@ test("execution refusals use the execution notice, and owner-only refusals remai
 });
 
 test.each([
-  [
-    "en-US",
-    "Researcher's workspace closed during this reply. Check the files before continuing.",
-  ],
-  ["zh-CN", "这次回复期间，Researcher 的工作区已关闭。请先检查文件，再继续。"],
+  ["en-US", "Researcher's reply stopped. Check the files before continuing."],
+  ["zh-CN", "Researcher 的回复已停止。请先检查文件，再继续。"],
 ] as const)(
-  "reports the observed workspace closure in %s",
+  "reports a stopped reply during file recovery in %s",
   async (locale, message) => {
     await act(async () => {
       show(
@@ -160,5 +163,38 @@ test.each([
       );
     });
     expect(screen.getByRole("alert").textContent).toBe(message);
+  },
+);
+
+test.each(["en-US", "zh-CN"] as const)(
+  "uses the same busy reason across replies, tasks and jobs in %s",
+  (locale) => {
+    const copy = locale === "zh-CN" ? zhCN : enUS;
+    for (const message of [
+      copy.agentInstances.conversationLimit("Researcher"),
+      copy.agentWork.attempt.runLimit("Researcher", "Start"),
+      subagentBatchesTranslations(locale).jobReasons["run-limit"],
+    ]) {
+      expect(message).toContain(
+        locale === "zh-CN" ? "忙于其他工作" : "busy with other work",
+      );
+      expect(message).not.toMatch(/two|两/);
+    }
+  },
+);
+test.each(["en-US", "zh-CN"] as const)(
+  "explains only known causes of stopped replies in %s",
+  async (locale) => {
+    for (const reason of ["operator", "lifecycle"]) {
+      await act(async () => {
+        show({ name: "ResidentInterrupted", reason }, {}, locale);
+      });
+      const message = screen.getByRole("alert").textContent;
+      expect(message).toMatch(/reply stopped|回复已停止/);
+      expect(message).toMatch(/Send your message again|再次发送消息/);
+      expect(message).not.toMatch(/restart|workspace|重启|工作区/);
+      expect(/settings|设置/.test(message)).toBe(reason === "lifecycle");
+      cleanup();
+    }
   },
 );

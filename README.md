@@ -129,6 +129,10 @@ flow, then come back and add the colleague. Confirming the add gives them
 access to the whole conversation and its files. Owners can also resume a
 paused synth above its message box.
 
+If a synth’s reply stops, the web chat and Telegram tell you what to do next.
+When a command may already have taken effect, check the saved files or the
+service it used before trying again.
+
 An ordinary conversation’s owner can choose **Share conversation with everyone**
 to review the current messages and presented files before publishing a frozen
 copy. Find it in **Files → Company shared → Conversations**.

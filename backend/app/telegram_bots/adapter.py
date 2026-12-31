@@ -2269,7 +2269,17 @@ class TelegramBotChannel(TelegramChannel):
         elif work_part is not None:
             text = work_part[1] if part.get("plain_fallback", False) else work_part[0]
         elif model_part is None:
-            text = await self._render_source(saved.link, part["source_ref"], plain=part.get("plain_fallback", False))
+            source = part["source_ref"]
+            if source_key == "error.generic" and saved.link.agent_kind == "instance" and "turn_outcome_basis" in saved.item.payload:
+                from app.telegram_bots.producer import validate_publication_outcome
+
+                # Keep the stored key and controls readable by earlier clients.
+                outcome = await await_drained(asyncio.to_thread(validate_publication_outcome, saved.item))
+                if outcome.source_ref != source:
+                    raise PermanentDeliveryError("invalid-product-source")
+                if outcome.command_uncertain:
+                    source = {"key": "error.command_uncertain", "values": {}}
+            text = await self._render_source(saved.link, source, plain=part.get("plain_fallback", False))
             if uses_provider_copy(saved.link, source_key) or time_notice:
                 # Its words are read from the database, and read again before it goes out.
                 support_source = part["source_ref"]

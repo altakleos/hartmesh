@@ -281,13 +281,13 @@ async def test_a_running_workspace_started_with_older_settings_is_closed_at_star
     pending = await module.reconcile_residents(app, deadline=time.monotonic() + 10)
     async with sf() as session:
         row = await session.get(SpaceAttachmentRow, claim.id)
-    closed = f"agents: workspace {claim.id} was started with settings this service no longer uses (network policy); closed it"
+    closed = f"agents: sandbox {claim.id} was started with settings this service no longer uses (network policy); closed it"
     if case == "settings-changed":
         assert pending == []
         assert (row.phase, row.fence_reason) == ("fenced", "container-absent")
         assert claim.container_id not in adapter.containers and host.registry.external_slots() == 0
         assert app.state.agent_execution.attachments_fenced == 1
-        assert closed in caplog.text
+        assert closed + ". A later reply starts a new sandbox only if needed." in caplog.text
     else:
         assert pending == [claim.id] and row.phase == "active"
         assert claim.container_id in adapter.containers and host.workspace_qualified is False
