@@ -8,10 +8,10 @@ from ..config import DeerMemConfig, EmbeddingConfig
 from . import embedding
 
 
-def question(config: EmbeddingConfig | None, texts: Sequence[str], within: float = 1.0) -> embedding.Call | None:
+def question(config: EmbeddingConfig | None, texts: Sequence[str], within: float = 1.0, *, source: DeerMemConfig) -> embedding.Call | None:
     if config is None or not any(text.strip() for text in texts):
         return None
-    return embedding.client(config).questions(texts, within=within)
+    return embedding.client(config).questions(texts, within=within, source=source)
 
 
 # Leave one of the four transport slots available for background work.
@@ -26,7 +26,7 @@ def reading(config: DeerMemConfig | None, text: str) -> Iterator[tuple[embedding
         return
     try:
         with config.submitting_embedding() as service:
-            call = question(service, [text])
+            call = question(service, [text], source=config)
         yield call, service.model_id if call else None
     finally:
         _reads.release()
