@@ -15,6 +15,7 @@ from app.telegram_bots.task_relations import is_told, may_start, relation_to, wa
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_facts import event_attempt, event_request, event_response
 from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.timed_pieces import starts_again
@@ -127,7 +128,7 @@ class _Projection:
         return None
 
     async def save(self, key, class_, *, recipient=None, actor=False, edit=False, response=None, hold=False, edit_request_revision=None, decision_anchor=None):
-        if recipient != self.person or not actor and self.event.actor_kind == "human" and self.event.actor_id == self.person:
+        if not task_access.may_notify(self.event, self.person, recipient, include_actor=actor):
             return
         muted = not edit and (class_ in {"question", "reminder"} and self.settings.notify not in {"all", "questions"} or class_ in {"result", "interrupt", "info"} and self.settings.notify != "all")
         if muted and not self.keeps_muted:
@@ -182,7 +183,7 @@ class _Projection:
 
     async def decision_edit(self):
         """Follow the confirmed card back through choices, typed inputs and notes."""
-        if self.request is None or self.event.actor_id != self.person:
+        if self.request is None or not task_access.acted_by(self.event, self.person):
             return
         control = await self.writer.get(TelegramCallbackRow, self.event.operation_id)
         if control is None or control.kind not in {"decide_confirm", "decide_confirm_resume"} or type(control.payload) is not dict or control.payload.get("work_action_id") != control.id:
@@ -301,8 +302,9 @@ class _Projection:
             self.request.id,
             self.event.actor_id,
         )
-        if not own_telegram or self.event.actor_id != self.person:
-            await self.question_edit("request.answered_elsewhere" if self.event.actor_id == self.person else "request.answered_by")
+        mine = task_access.acted_by(self.event, self.person)
+        if not own_telegram or not mine:
+            await self.question_edit("request.answered_elsewhere" if mine else "request.answered_by")
         await self.save("request.answered", "info", recipient=self.told(self.requester), response=response)
         unresolved = await self.writer.scalar(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == self.event.work_id, AgentWorkAttemptRow.status.in_(UNRESOLVED)).limit(1))
         if unresolved is None and may_start(self.held) and await self.eligible(response.actor_id):
@@ -340,7 +342,7 @@ class _Projection:
                 .order_by(AgentWorkEventRow.revision.desc())
                 .limit(1)
             )
-            own_stop = cause is not None and cause.actor_kind == "human" and cause.actor_id == self.person
+            own_stop = cause is not None and task_access.own_event(cause, self.person)
             await self.progress("status.stopped" if own_stop and cause.action == "stop" else "status.ended")
             if cause is None:
                 await self.save("attempt.stopped_restart", "interrupt", recipient=self.told(self.requester))

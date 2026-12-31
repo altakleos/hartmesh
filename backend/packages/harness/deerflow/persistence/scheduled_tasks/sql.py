@@ -1328,14 +1328,14 @@ class ScheduledTaskRepository:
     async def list_by_origin_thread(self, user_id: str, origin_thread_id: str) -> list[dict[str, Any]]:
         theirs = schedules_access.owned_by(ScheduledTaskRow, user_id), task_shown_to(RUN_CONTEXT_MODES)
         async with self._sf() as session:
-            rows = await session.execute(select(ScheduledTaskRow).where(*theirs, ScheduledTaskRow.origin_thread_id == origin_thread_id).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc()))
+            rows = await session.execute(select(ScheduledTaskRow).where(*theirs, schedules_access.created_in(ScheduledTaskRow, origin_thread_id)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc()))
             return [self._row_to_dict(row) for row in rows.scalars()]
 
     async def list_manageable_from_thread(self, user_id: str, thread_id: str) -> list[dict[str, Any]]:
         """Tasks a conversation may manage: created in it, or whose run it is."""
         ran_in_thread = exists(select(ScheduledTaskRunRow.id).where(ScheduledTaskRunRow.task_id == ScheduledTaskRow.id, ScheduledTaskRunRow.thread_id == thread_id))
         theirs = schedules_access.owned_by(ScheduledTaskRow, user_id), task_shown_to(RUN_CONTEXT_MODES)
-        stmt = select(ScheduledTaskRow).where(*theirs, or_(ScheduledTaskRow.origin_thread_id == thread_id, ran_in_thread)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
+        stmt = select(ScheduledTaskRow).where(*theirs, schedules_access.manageable_from(ScheduledTaskRow, thread_id, ran_in_thread)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
         async with self._sf() as session:
             return [self._row_to_dict(row) for row in (await session.execute(stmt)).scalars()]
 
@@ -1359,7 +1359,7 @@ class ScheduledTaskRepository:
             raise ValueError("a standing note must contain 1 to 500 characters")
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
-            if not self._is_theirs(task, user_id) or (origin_thread_id is not None and task.origin_thread_id != origin_thread_id):
+            if not self._is_theirs(task, user_id) or (origin_thread_id is not None and not schedules_access.created_in(task, origin_thread_id)):
                 return None
             active = await session.scalar(select(ScheduledTaskRunRow.status).where(ScheduledTaskRunRow.task_id == task_id, ScheduledTaskRunRow.status.in_(ACTIVE_RUN_STATUSES)).limit(1))
             if active is not None or task.status == "running":

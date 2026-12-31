@@ -92,11 +92,7 @@ class HumanInput:
         """
         recovers = can_write and holds
         current = can_write and row.state != "closed" and self._source_current(row, work) and (row.purpose == "review" or work.id not in gone)
-        if holds:
-            answers = decides = current and first in {None, actor.subject_id}
-        else:
-            asked = current and timed_tasks.SYNTH_TASKS_READY and row.state == "pending"
-            answers, decides = asked and row.purpose == "information", asked and row.purpose == "decision"
+        answers, decides = task_access.question_actions(row, actor.subject_id, current=current, holds=holds, first=first, legacy=not timed_tasks.SYNTH_TASKS_READY)
         values = {c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if c.name != "recipient_id" and (v := getattr(row, c.name)) is not None}
         return {
             **values,
@@ -286,7 +282,7 @@ class HumanInput:
             if await session.scalar(select(AgentWorkEventRow.id).where(AgentWorkEventRow.instance_id == instance_id, AgentWorkEventRow.operation_id == request.operation_id)):
                 raise AgentConflict("Operation identity belongs to another Work command")
             return None
-        if event.actor_kind != "human" or event.actor_id != actor.subject_id or event.request != request.model_dump(mode="json", exclude_unset=True) or (request_id and event.request_id != request_id):
+        if not task_access.own_event(event, actor.subject_id) or event.request != request.model_dump(mode="json", exclude_unset=True) or (request_id and event.request_id != request_id):
             raise AgentConflict("Operation identity belongs to another actor or request")
         parent, work, row = await self._lookup(session, actor, event.request_id)
         if work_id is not None and work.id != work_id:
@@ -402,7 +398,7 @@ class HumanInput:
         holds = await self._holds(session, actor, parent, work)
         if row.request_revision == request.expected_request_revision and row.closed_reason != "withdrawn":
             self._refuse_later(actor, holds, (await self._answered_first(session, [row.id])).get(row.id))
-        if not holds and (row.purpose != "information" or request.disposition != "supplied"):
+        if not task_access.may_respond(holds, row.purpose, request.disposition):
             raise NotGiver
 
     async def require_may_answer(self, session, actor, parent, work, basis):
@@ -414,7 +410,7 @@ class HumanInput:
         """
         holds = await self._holds(session, actor, parent, work)
         if basis is None:
-            if not holds and not agent_access.owned_by(parent, actor.subject_id):
+            if not task_access.may_answer_legacy(holds, parent, actor.subject_id):
                 raise NotGiver
             return
         row = await session.get(HumanInputRequestRow, basis.id)
@@ -426,7 +422,7 @@ class HumanInput:
 
     @staticmethod
     def _refuse_later(actor, holds, first):
-        if first is not None and not (holds and first == actor.subject_id):
+        if not task_access.may_answer_first(actor.subject_id, holds, first):
             raise AlreadyAnswered(first)
 
     async def respond(self, *, actor, request_id, request: Respond, admission=None):

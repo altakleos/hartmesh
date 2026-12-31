@@ -12,6 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from deerflow.access import conversations as conversation_access
+from deerflow.access import schedules as schedules_access
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
@@ -372,7 +374,7 @@ class ScheduledTaskRunRepository:
             if not on:
                 raise ScheduledTaskAdmissionRejected(task_id, reason="stale") if coordinate_with_task else AccountIsOff("This account is off")
             if coordinate_with_task:
-                if task is None or (expected_task_user_id is not None and task.user_id != expected_task_user_id):
+                if task is None or (expected_task_user_id is not None and not schedules_access.owned_by(task, expected_task_user_id)):
                     await session.rollback()
                     raise ScheduledTaskAdmissionRejected(task_id, reason="not_found")
                 if expected_task_lease_owner is not None:
@@ -532,13 +534,21 @@ class ScheduledTaskRunRepository:
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
             row = await session.get(ScheduledTaskRunRow, task_run_id, with_for_update=True)
-            if task is None or task.user_id != user_id or not shown_to(RUN_CONTEXT_MODES, task.context_mode) or row is None or row.task_id != task_id or row.status not in {"launching", "running"} or row.run_id not in (None, run_id):
+            if (
+                task is None
+                or not schedules_access.owned_by(task, user_id)
+                or not shown_to(RUN_CONTEXT_MODES, task.context_mode)
+                or row is None
+                or row.task_id != task_id
+                or row.status not in {"launching", "running"}
+                or row.run_id not in (None, run_id)
+            ):
                 return False
             durable = await session.get(RunRow, run_id)
             metadata = durable.metadata_json if durable is not None else {}
             if (
                 durable is None
-                or durable.user_id != user_id
+                or not conversation_access.requested_by(durable, user_id)
                 or durable.thread_id != row.thread_id
                 or durable.status not in {"pending", "running"}
                 or metadata.get("scheduled_task_id") != task_id
@@ -633,7 +643,7 @@ class ScheduledTaskRunRepository:
         stmt = (
             select(ScheduledTaskRunRow.task_id)
             .join(ScheduledTaskRow, ScheduledTaskRow.id == ScheduledTaskRunRow.task_id)
-            .where(ScheduledTaskRunRow.thread_id == thread_id, ScheduledTaskRow.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES))
+            .where(ScheduledTaskRunRow.thread_id == thread_id, schedules_access.owned_by(ScheduledTaskRow, user_id), task_shown_to(RUN_CONTEXT_MODES))
             .distinct()
         )
         async with self._sf() as session:

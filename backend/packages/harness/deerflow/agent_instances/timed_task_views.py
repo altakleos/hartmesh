@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import and_, func, or_, select
 
+from deerflow.access import schedules as schedules_access
 from deerflow.access import synths as agent_access
 from deerflow.access import tasks as task_access
 from deerflow.agent_instances import timed_tasks
@@ -271,7 +272,7 @@ async def _rows(session, reader: str, *where) -> list[dict]:
 async def of_person(sessions, user_id: str) -> list[dict]:
     """The tasks of the synths a person owns."""
     async with one_moment(sessions) as session:
-        return await _rows(session, user_id, ScheduledTaskRow.user_id == user_id, task_access.holds_task(user_id))
+        return await _rows(session, user_id, schedules_access.owned_by(ScheduledTaskRow, user_id), task_access.holds_task(user_id))
 
 
 class TimedTaskViews:

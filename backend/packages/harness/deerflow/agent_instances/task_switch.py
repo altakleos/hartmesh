@@ -52,7 +52,7 @@ class TaskSwitch:
 
     @staticmethod
     def _require_own(parent, standing, actor) -> None:
-        if standing.holder_id != actor.subject_id:
+        if not standing.held_by(actor.subject_id):
             raise Refusal("Only whoever gave the task decides who sees it.", status=403, reason="not-giver")
         if parent.sharing == PRIVATE:
             raise Refusal("Nobody else can use this synth, so its tasks have no switch.", reason="private-synth")

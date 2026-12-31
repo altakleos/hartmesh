@@ -67,7 +67,7 @@ class AgentWork:
 
     async def _require_may_stop(self, session, actor, view, attempt):
         """The synth's owner ends any work of it. Beside them whoever has the assignment in hand does, or until tasks are ready whoever started it."""
-        if agent_access.manages(view.access) or (not timed_tasks.SYNTH_TASKS_READY and attempt.requester_id == actor.subject_id):
+        if task_access.may_stop_without_holding(view.access, attempt, actor.subject_id, legacy=not timed_tasks.SYNTH_TASKS_READY):
             return
         await self._require_in_hand(session, actor, view, attempt.work_id)
 
@@ -449,7 +449,7 @@ class AgentWork:
             parent, view = await self._parent(session, actor, instance_id)
             found = (await session.execute(self._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)))).one_or_none()
             row, attempt = found or (None, None)
-            theirs = started is not None and attempt is not None and (attempt.id, attempt.requester_id) == (started, actor.subject_id)
+            theirs = task_access.just_started(attempt, started, actor.subject_id)
             if row is None or not (theirs or await task_access.may_read(session, work_id, actor.subject_id)):
                 raise AgentDenied("Work is unavailable")
             record = await self._project(session, actor, parent, self._snapshot(row), attempt=attempt)
@@ -546,7 +546,7 @@ class AgentWork:
         event = (await session.execute(select(AgentWorkEventRow).where(AgentWorkEventRow.instance_id == parent.id, AgentWorkEventRow.operation_id == request.operation_id))).scalar_one_or_none()
         if event is None:
             return None
-        if event.actor_kind != "human" or event.actor_id != actor.subject_id or event.request != request.model_dump(mode="json", exclude_unset=True) or (work_id is not None and event.work_id != work_id):
+        if not task_access.own_event(event, actor.subject_id) or event.request != request.model_dump(mode="json", exclude_unset=True) or (work_id is not None and event.work_id != work_id):
             raise AgentConflict("Operation identity belongs to another actor, Work or request", reason="operation-mismatch")
         if not await task_access.may_read(session, event.work_id, actor.subject_id):
             raise AgentDenied("Work is unavailable")

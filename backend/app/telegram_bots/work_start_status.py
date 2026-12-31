@@ -5,6 +5,7 @@ from sqlalchemy import select
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_intents import WorkEventIntents
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 
@@ -29,7 +30,7 @@ async def seed_activation_status(acts, writer, link, act, result):
         or attempt is None
         or (event.work_id, event.action, event.actor_kind, event.actor_id) != (act.work_id, "activate", "human", act.owner_user_id)
         or not same_body(event.request, act.body)
-        or attempt.requester_id != act.owner_user_id
+        or not task_access.requested_by(attempt.requester_id, act.owner_user_id)
         or not same_body(attempt.request, act.body)
         or result.get("activation_receipt") != {"operation_id": act.id, "attempt_id": attempt.id}
     ):

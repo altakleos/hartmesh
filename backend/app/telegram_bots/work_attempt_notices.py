@@ -14,6 +14,7 @@ from app.telegram_bots.task_relations import is_told, owns_the_synth
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work_execution import TIME_LIMIT
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
@@ -138,7 +139,7 @@ class AttemptNotice:
                 and type(attempt.incarnation) is str
                 and bool(attempt.incarnation)
                 and thread.incarnation == attempt.incarnation
-                and (binding.instance_id, binding.requester_id, thread.user_id) == (instance.id, self.link.owner_user_id, self.link.owner_user_id)
+                and task_access.may_show_attempt_output(binding, thread, instance.id, self.link.owner_user_id)
             ):
                 thread_id = attempt.thread_id
                 if "runs:read" in self.route_permissions:

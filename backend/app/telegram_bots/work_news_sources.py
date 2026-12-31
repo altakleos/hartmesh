@@ -23,6 +23,7 @@ from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_resume_reminders import ResumeReminder
 from app.telegram_bots.work_status_text import STATUS_KEYS
 from app.telegram_bots.work_stop_news import STOP_KEYS, NewsClock, StopNews, prepare_news_clock
+from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
@@ -217,7 +218,7 @@ class WorkNewsProjection:
                 intent["assignment_revision"],
                 ("human_response" if self.answer else "attempt_contained" if key == "interrupted" else "attempt_settled" if self.stop or self.notice else "derived" if self.proposal else COMMAND_KEYS[key]),
             )
-            or (event.actor_kind, event.actor_id) == ("human", self.link.owner_user_id)
+            or task_access.own_event(event, self.link.owner_user_id)
             and not self.reminder
             or self.stop is None
             and self.proposal is None
@@ -249,7 +250,8 @@ class WorkNewsProjection:
         requester = attempt.requester_id if attempt else None
         recipients = {work.creator_id} if key in {"work.changed", "work.reopened"} else {requester, work.creator_id} if key in {"result.accepted", "work.cancelled"} else {requester}
         # A reminder is about the reader's own answer; it asks itself who has the task in hand.
-        if self.link.owner_user_id != event.actor_id if self.reminder else not is_told(rows[0][2], self.link.owner_user_id, recipients):
+        told = task_access.acted_by(event, self.link.owner_user_id) if self.reminder else is_told(rows[0][2], self.link.owner_user_id, recipients)
+        if not told:
             raise ProductSourceRetired()
         values = {"objective": work.objective, "person": person, **stop_values, **proposal_values, **notice_values}
         if self.answer:

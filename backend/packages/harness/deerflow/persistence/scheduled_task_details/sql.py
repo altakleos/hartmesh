@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import schedules as schedules_access
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.utils.time import coerce_iso
@@ -34,7 +35,7 @@ async def first_answer(session: AsyncSession, *, instance_id: str, operation_id:
     act = await session.get(ScheduledTaskActRow, (instance_id, operation_id))
     if act is None:
         return None
-    if (act.actor_id, act.action, act.request) != (actor_id, action, request) or task_id not in (None, act.task_id):
+    if not schedules_access.may_replay(act, actor_id, action, request, task_id):
         raise AgentConflict("Operation identity belongs to another actor, task or request", reason="operation-mismatch")
     return act.result
 

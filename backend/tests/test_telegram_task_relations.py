@@ -29,7 +29,6 @@ ABOUT_THE_SYNTH = {
     "publication.py": "a synth's files are full",
     "router.py": "the settings of a synth's chat",
     "task_changes.py": "a scheduled task belongs to whoever owns its synth",
-    "task_relations.py": "what stays with the owner, and every task until scheduled tasks are ready",
     "work_file_exports.py": "files from before an update, which only the owner could open",
 }
 

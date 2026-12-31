@@ -26,6 +26,7 @@ from app.telegram_bots.work_stop_controls import displayed_stop
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
 from app.telegram_bots.work_views import START_PERMISSIONS, work_management_permissions
 from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.model import UserRow
@@ -273,7 +274,7 @@ class DenialProjection:
                     or (native.id, native.work_id, native.requester_id) != (callback.target_id, callback.payload.get("work_id"), shown.get("requester_id"))
                     or native.status not in {"starting", "running"}
                     or self.intent["reason"] == "manage"
-                    and may_stop(rows[0][2], started=native.requester_id == self.link.owner_user_id)
+                    and may_stop(rows[0][2], started=task_access.requested_by(native.requester_id, self.link.owner_user_id))
                 ):
                     raise ProductSourceRetired()
                 if self.person is not None and person != self.person:

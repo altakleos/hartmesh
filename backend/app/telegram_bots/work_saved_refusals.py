@@ -23,6 +23,7 @@ from app.telegram_bots.work_execution_sources import act_facts, execution_origin
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_conversations import context_plan
 from deerflow.access import synths as agent_access
+from deerflow.access import tasks as task_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
@@ -234,7 +235,7 @@ class SavedStartProof:
                 if instance.status != "active" or not access or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key == "stop.not_yours":
-                if instance.status != "active" or not access or may_stop(permissions, started=self.stop_requester == self.link.owner_user_id) or not self.required_routes.issubset(meta.decision.held):
+                if instance.status != "active" or not access or may_stop(permissions, started=task_access.requested_by(self.stop_requester, self.link.owner_user_id)) or not self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key in {"denied.change", "denied.withdraw"}:
                 if instance.status != "active" or not access or has_in_hand(permissions) and self.required_routes.issubset(meta.decision.held):
@@ -282,7 +283,7 @@ class WorkSavedRefusals:
             if stop_requester is not None:
                 if not required_routes.issubset(decision.held):
                     key = "denied.permission"
-                elif not may_stop(access, started=stop_requester == link.owner_user_id):
+                elif not may_stop(access, started=task_access.requested_by(stop_requester, link.owner_user_id)):
                     key = "stop.not_yours"
                 else:
                     return None

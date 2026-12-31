@@ -8,6 +8,7 @@ from sqlalchemy import and_, or_, select
 
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.settings import _snapshot
+from deerflow.access import schedules as schedules_access
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
@@ -77,7 +78,7 @@ async def authorize_notification(host, captured, *, silent, now):
             # A queued task notice belongs to its task's current owner and
             # ordinary-chat binding through the final dispatch boundary.
             task = ScheduledTaskRow
-            query = query.join(task, and_(task.id == task_id, task.user_id == bot.owner_user_id)).where(bot.agent_kind == "lead_agent", bot.agent_ref == "lead_agent")
+            query = query.join(task, and_(task.id == task_id, schedules_access.owned_by(task, bot.owner_user_id))).where(bot.agent_kind == "lead_agent", bot.agent_ref == "lead_agent")
         time_id = captured.item.payload.get("task_time")
         if time_id is not None:
             from app.telegram_bots.task_time_notices import may_speak, still_told
