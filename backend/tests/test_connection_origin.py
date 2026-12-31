@@ -393,6 +393,7 @@ READS_THE_SERVICE_ONLY = {
     "app/connections/sign_in.py:_entry",
     "packages/harness/deerflow/agent_instances/connections.py:list_connections",
     "packages/harness/deerflow/mcp/service_answers.py:_rules",
+    "packages/harness/deerflow/mcp/service_connections.py:_report_description_differences",
     "packages/harness/deerflow/mcp/service_connections.py:probe_service_key",
     "packages/harness/deerflow/mcp/tools.py:omitted",
 }
