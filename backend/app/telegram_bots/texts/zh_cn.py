@@ -391,7 +391,7 @@ TEXTS: dict[str, str] = {
     "error.model_refused": "AI 服务拒绝了此请求，消息未获回答。请联系{support}检查。",
     **{key: text for key, text in SENTENCES["zh-CN"].items() if key.startswith("error.")},
     "answer.on_web": "此回答无法在这里显示。它保存在 {product} 网页版中。",
-    "refused.interrupted_manager": "{name} 的设置已更改，因此回复已停止。已保存的文件没有丢失。你的消息已保留。",
+    "refused.interrupted_manager": "因所有者的操作，{name} 的回复已停止。已保存的文件没有丢失。你的消息已保留。",
     "refused.interrupted_recovery": "{name} 的回复已停止。你的消息已保留。继续前请检查文件。",
     "net.blocked_ask": "{name} 无法访问 {host}，因为该网站不在这里允许访问的列表中。请联系 {owner} 临时允许访问 {host}，或请{support}将 {host} 添加到列表。",
     "net.blocked": "{name} 无法访问 {host}，因为该网站不在这里允许访问的列表中。如需临时允许访问，请在这里让 {name} 访问 {host}，并在收到请求时允许访问。然后请 {name} 再试一次。如需长期允许访问该网站，请联系管理员。",

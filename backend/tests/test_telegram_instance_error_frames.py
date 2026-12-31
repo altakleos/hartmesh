@@ -129,7 +129,8 @@ async def test_queued_reply_explains_only_the_verified_interruption(publication,
         if case in {"operator", "lifecycle", "command"}:
             assert ("回复已停止" if locale == "zh-CN" else "reply stopped") in text
             assert ("消息已保留" if locale == "zh-CN" else "message is kept") in text
-            assert (("设置" if locale == "zh-CN" else "settings") in text) == (case == "lifecycle")
+            assert ("设置" if locale == "zh-CN" else "settings") not in text
+            assert (("所有者" if locale == "zh-CN" else "its owner") in text) == (case == "lifecycle")
         assert sent["reply_markup"]["inline_keyboard"][0][0]["callback_data"].startswith("h1:")
     finally:
         await sender.stop()

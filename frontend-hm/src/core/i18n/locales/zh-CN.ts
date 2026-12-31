@@ -412,7 +412,7 @@ export function createZhCN(product: string): Translations {
       startingElsewhere: (name) =>
         `${name} 正在为其他工作启动。请稍后再次发送消息。`,
       interruptedByManager: (name) =>
-        `${name} 的设置已更改，因此回复已停止。已保存的文件没有丢失。请再次发送消息以继续。`,
+        `因所有者的操作，${name} 的回复已停止。已保存的文件没有丢失。请再次发送消息以继续。`,
       commandOutcomeUnknown: (name) =>
         `${name} 的回复已停止。命令可能已经生效。请先检查已保存的文件或命令使用的服务，再决定是否重新运行。`,
       interruptedByRecovery: (name) =>

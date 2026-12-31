@@ -412,7 +412,7 @@ TEXTS: dict[str, str] = {
     "error.model_refused": "The AI service refused this request, so the message was not answered. Ask {support} to check it.",
     **{key: text for key, text in SENTENCES["en-US"].items() if key.startswith("error.")},
     "answer.on_web": "This answer cannot be shown here. It is in {product} on the web.",
-    "refused.interrupted_manager": "{name}'s reply stopped because its settings changed. Your saved files are safe. Your message is kept.",
+    "refused.interrupted_manager": "{name}'s reply stopped because of an action by its owner. Your saved files are safe. Your message is kept.",
     "refused.interrupted_recovery": "{name}'s reply stopped. Your message is kept. Check the files before continuing.",
     "net.blocked_ask": "{name} could not reach {host}, which is not on the list of sites allowed here. Ask {owner} to allow {host} for a short time, or ask {support} to have {host} added to the list.",
     "net.blocked": (

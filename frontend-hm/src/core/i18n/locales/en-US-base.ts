@@ -428,7 +428,7 @@ export function createEnUS(product: string): Translations {
       startingElsewhere: (name) =>
         `${name} is starting for other work. Send your message again in a moment.`,
       interruptedByManager: (name) =>
-        `${name}'s reply stopped because its settings changed. Your saved files are safe. Send your message again to continue.`,
+        `${name}'s reply stopped because of an action by its owner. Your saved files are safe. Send your message again to continue.`,
       commandOutcomeUnknown: (name) =>
         `${name}'s reply stopped. A command may already have taken effect. Check its saved files or the service it used before running it again.`,
       interruptedByRecovery: (name) =>

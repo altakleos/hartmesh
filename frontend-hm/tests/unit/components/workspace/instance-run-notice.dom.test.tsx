@@ -70,7 +70,7 @@ test.each([
   ],
   [
     { name: "ResidentInterrupted", reason: "lifecycle" },
-    "Researcher's reply stopped because its settings changed. Your saved files are safe. Send your message again to continue.",
+    "Researcher's reply stopped because of an action by its owner. Your saved files are safe. Send your message again to continue.",
   ],
   [
     { reason: "orphan_recovered" },
@@ -193,7 +193,8 @@ test.each(["en-US", "zh-CN"] as const)(
       expect(message).toMatch(/reply stopped|回复已停止/);
       expect(message).toMatch(/Send your message again|再次发送消息/);
       expect(message).not.toMatch(/restart|workspace|重启|工作区/);
-      expect(/settings|设置/.test(message)).toBe(reason === "lifecycle");
+      expect(message).not.toMatch(/settings|设置/);
+      expect(/its owner|所有者/.test(message)).toBe(reason === "lifecycle");
       cleanup();
     }
   },
