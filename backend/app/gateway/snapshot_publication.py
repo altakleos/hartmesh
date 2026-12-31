@@ -22,6 +22,7 @@ from app.gateway.snapshot_manifest import FILE_LIMIT, MANIFEST_SOURCE, TOTAL_LIM
 from app.gateway.storage_features import storage_feature
 from app.gateway.transcript import read_conversation
 from deerflow.access import conversations as conversations_access
+from deerflow.access import files as files_access
 from deerflow.files.store import MAX_PATH_DEPTH, DescriptorSource
 from deerflow.runtime import ThreadOperationKind
 from deerflow.runtime.runs.manager import ConflictError
@@ -389,7 +390,7 @@ async def remove_snapshot(request, publication_id, *, undo=None):
         row = await repo.live_publication(path)
         if not row or row["publication_id"] != identifier:
             continue
-        if row["published_by"] != manifest["published_by"]:
+        if not files_access.same_publisher(row, manifest):
             names = await _publisher_names([row])
             retained.append({"path": path, "publisher": names.get(row["published_by"]), "publisher_id": row["published_by"]})
             continue

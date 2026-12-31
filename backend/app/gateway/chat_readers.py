@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.channel_connections.model import ChannelConversationRow
 from deerflow.persistence.channel_thread_bindings.model import ChannelThreadBindingRow
@@ -37,7 +38,7 @@ async def _nobody_else_reads(app: Any, thread_id: str, user_id: str) -> bool:
     from app.gateway.conversation_snapshots import MANIFEST_SOURCE
 
     chat = await app.state.thread_store.get(thread_id, user_id=user_id)
-    if not chat or chat.get("user_id") != user_id:
+    if not chat or not conversations_access.record_of(chat, user_id):
         return False
     # A chat app marks its chats, and the mark stays when the app's own records of it are gone.
     if (chat.get("metadata") or {}).get("channel_source"):

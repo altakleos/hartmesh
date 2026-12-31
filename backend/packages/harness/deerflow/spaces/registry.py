@@ -62,8 +62,7 @@ class SpaceRegistry:
         feature = FeatureBinding(row.feature_namespace, row.feature_controller, row.feature_metadata_version) if row.feature_namespace is not None else None
         mode = MutationMode(row.mode)
         permissions = _stored_permissions(permissions, mode, allow_empty=allow_empty)
-        if row.status == "archived":
-            permissions &= ~(Permission.WRITE | Permission.OPERATE)
+        permissions = files_access.effective_permissions(permissions, row.status)
         return Space(row.id, row.backing_handle, row.name, custody, mode, row.generation, row.status, permissions, feature)
 
     @staticmethod
@@ -73,7 +72,7 @@ class SpaceRegistry:
     @staticmethod
     async def _host_grant(session: AsyncSession, row: SpaceRow, actor: HostActor) -> SpaceGrantRow | None:
         """What the host's own rule gives on this Space; never stored."""
-        permissions = await actor.rights(session) if actor.space_id == row.id else Permission(0)
+        permissions = await files_access.host_permissions(session, row.id, actor)
         return SpaceGrantRow(space_id=row.id, principal_kind=actor.kind, subject_id=actor.subject_id, permissions=int(permissions)) if permissions else None
 
     async def _closed(self, session: AsyncSession, space_ids, actor: PrincipalRef) -> set[str]:
@@ -82,9 +81,7 @@ class SpaceRegistry:
         The host acts on a Home for a person under a rule of its own, and only then.
         """
         lookup = getattr(self.files, "home_lookup", None)
-        if lookup is None or actor.kind != "human" or isinstance(actor, HostActor):
-            return set()
-        return await lookup(session, list(space_ids))
+        return await files_access.closed_homes(session, space_ids, actor, lookup)
 
     @asynccontextmanager
     async def admitted(self, *, actor: PrincipalRef, requests: dict[str, tuple[Permission, int | None]], operation_id: tuple[str, str] | None = None, confirmation_pending: set[str] | None = None, read_later=()):
@@ -165,7 +162,7 @@ class SpaceRegistry:
             grant = await self._grant(session, row, actor) if row is not None and not closed else None
             if row is None or row.status != "deleted" or grant is None:
                 raise SpaceNotFound("Space is unavailable")
-            if not _stored_permissions(grant.permissions, MutationMode(row.mode)) & Permission.ADMIN:
+            if not files_access.granted(_stored_permissions(grant.permissions, MutationMode(row.mode)), Permission.ADMIN, row.status):
                 raise SpaceDenied("Space operation is not granted")
             await self._actor(actor, session=session)
             if self.operation_guard is not None:
@@ -350,7 +347,7 @@ class SpaceRegistry:
             rows = await session.execute(
                 select(SpaceRow, SpaceGrantRow.permissions)
                 .join(SpaceGrantRow, SpaceGrantRow.space_id == SpaceRow.id)
-                .where(*files_access.grant_for(SpaceGrantRow, actor), SpaceGrantRow.permissions.op("&")(int(Permission.READ)) != 0, SpaceRow.status.in_(("active", "archived")))
+                .where(*files_access.readable_grant(SpaceGrantRow, actor), SpaceRow.status.in_(("active", "archived")))
                 .order_by(SpaceRow.created_at, SpaceRow.id)
                 .limit(limit)
                 .offset(offset)
@@ -386,7 +383,7 @@ class SpaceRegistry:
             permissions = validate_permissions(permissions, MutationMode(row.mode))
             existing = await self._grant(session, row, subject)
             previous = _stored_permissions(existing.permissions, MutationMode(row.mode)) if existing else Permission(0)
-            if permissions & (Permission.READ | Permission.EXPORT) & ~previous and acknowledge_existing_data is not True:
+            if not files_access.may_extend(previous, permissions, acknowledge_existing_data):
                 raise SpaceDenied("Granting access to existing data requires explicit acknowledgement")
             if previous & Permission.ADMIN and not permissions & Permission.ADMIN:
                 grants = (await session.execute(select(SpaceGrantRow).where(SpaceGrantRow.space_id == row.id, SpaceGrantRow.permissions.op("&")(int(Permission.ADMIN)) != 0))).scalars().all()

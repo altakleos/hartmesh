@@ -16,6 +16,7 @@ from deerflow_extension_api.host_capabilities import HostCapabilityError
 from deerflow_extension_api.run_evidence import RunPage, RunStatusView
 from sqlalchemy import LargeBinary, Text, and_, cast, func, or_, select, text
 
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunRow
@@ -68,9 +69,7 @@ class HostCompletedRunEvidenceReader:
     async def _owned(self):
         """Runs of the owners; of a synth's conversation, only while the owner reads it."""
         authority = self._conversations() if self._conversations is not None else None
-        if authority is None or not hasattr(authority, "open_to"):
-            return RunRow.user_id.in_(self._owners)
-        return or_(*[and_(RunRow.user_id == owner, await authority.open_to(owner, RunRow.thread_id)) for owner in sorted(self._owners)])
+        return await conversations_access.evidence_scope(RunRow, self._owners, authority)
 
     @property
     def scope_digest(self) -> str:
@@ -178,7 +177,7 @@ class HostCompletedRunEvidenceReader:
 
     @staticmethod
     def _event_conditions(run):
-        return [RunEventRow.thread_id == run.thread_id, RunEventRow.run_id == run.run_id, or_(RunEventRow.user_id == run.user_id, RunEventRow.user_id.is_(None))]
+        return [RunEventRow.thread_id == run.thread_id, RunEventRow.run_id == run.run_id, or_(conversations_access.requested_by(RunEventRow, run.user_id), RunEventRow.user_id.is_(None))]
 
     async def get_snapshot(self, *, thread_id: str, run_id: str, limits: EvidenceLimits = EvidenceLimits()) -> CompletedRunSnapshot:
         self._supported()
@@ -262,7 +261,7 @@ class HostCompletedRunEvidenceReader:
             raise HostCapabilityError("NOT_FOUND", "snapshot is unavailable in this scope")
         snap = _snapshot(stored.snapshot_json)
         run = await self._run(session, snap.thread_id, snap.run_id)
-        if run.user_id != snap.owner_id or run.evidence_retention_revision != snap.retention_revision or self.revision_for_run(run) != snap.evidence_revision:
+        if not conversations_access.requested_by(run, snap.owner_id) or run.evidence_retention_revision != snap.retention_revision or self.revision_for_run(run) != snap.evidence_revision:
             raise HostCapabilityError("EVIDENCE_EXPIRED", "snapshot revision was replaced or its events were removed")
         return snap, run
 

@@ -18,6 +18,7 @@ from app.gateway.authz import require_permission
 from app.gateway.chat_files import prepare_chat_files
 from app.gateway.conversation_file_import import CapturedUpload, conversation_scope
 from app.gateway.routers import agent_home, uploads
+from deerflow.access import files as files_access
 from deerflow.agent_instances import areas
 from deerflow.config.paths import get_paths
 from deerflow.files.store import SafeFileAccessUnavailable, StoreError, open_directory_source
@@ -58,13 +59,13 @@ async def _target(request, thread_id, user_id):
     scope = await conversation_scope(request, thread_id)
     if scope[0] == "ordinary":
         access = await prepare_chat_files(request, thread_id)
-        if scope[1] != user_id or (access and access.prepared.mounts.user_id != user_id):
+        if not files_access.chat_target(scope[1], access, user_id):
             raise HTTPException(404, "Conversation is unavailable")
         if access is not None:
             return _Target((*scope, *access.prepared.paths._chat_user_reference), access.prepared.mounts.user, paths=access.prepared.paths)
         return _Target(scope, None)
     execution = await _synth_target(request, scope[1], thread_id)
-    if execution.requester.subject_id != user_id or (execution.thread_incarnation, execution.instance.home_id, execution.instance.generation, execution.home_generation) != scope[2:]:
+    if not files_access.home_target(execution, scope[2:], user_id):
         raise HTTPException(404, "Conversation is unavailable")
     home = execution.instance.home_id
     files = execution.authority.instances.files

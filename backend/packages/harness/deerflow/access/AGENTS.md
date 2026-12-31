@@ -14,6 +14,10 @@ the existing SQL policies. Keep the following services in the call path.
 | List, stream or change bound conversations | Use `AgentConversations.clause`, `still_allowed` or `locked_permission`. These reuse `conversations.read_bound` with the binding and synth. Preserve single-record validation and recheck each stream frame. |
 | Copies | Check the original when publishing. Read frozen company copies through the shared feature. `conversations.may_withdraw` checks permission, publisher or administrator, and storage. Token shares separately require the live token, original owner and incarnation. |
 | Files | The registry checks the grant with `files.granted` and validates generation. For synth files use `Area.admit` in the transaction. Direct task files use task access. Items presented in a conversation follow that conversation. Copies require separate source and destination checks. |
+| Run evidence | Pass the requester's allowlist and current authority to `conversations.evidence_scope`. For dictionary records use `record_of` when the owner field is optional and `stamped_for` when required. |
+| Token shares | Join the original thread and apply `conversations.live_share` for both text and artifacts. |
+| File transfers | Apply `files.may_extend` when changing a grant and `files.may_copy` to the locked audiences when copying. Check `files.saved_by` separately for a library saver. |
+| File destinations | Check `files.chat_target` or `files.home_target` against the captured destination on upload. The registry uses `closed_homes` for ordinary grants and `host_permissions` for host grants. |
 
 Check [the inventory](../../../../tests/support/access_sites.md)
 when adding or moving a reader, writer or permission check.

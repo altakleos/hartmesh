@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import files as files_access
 from deerflow.persistence.shared_publications.model import SharedPublicationRow
 from deerflow.utils.time import coerce_iso
 
@@ -87,7 +88,7 @@ class SharedPublicationRepository:
                     select(SharedPublicationRow)
                     .where(
                         SharedPublicationRow.publication_id.in_(replaces),
-                        SharedPublicationRow.published_by == published_by,
+                        files_access.published_by(SharedPublicationRow, published_by),
                         SharedPublicationRow.from_path == from_path,
                         SharedPublicationRow.from_thread_id.is_(None),
                         SharedPublicationRow.removed_at.is_(None),
@@ -143,7 +144,7 @@ class SharedPublicationRepository:
             statement = (
                 select(SharedPublicationRow)
                 .where(
-                    SharedPublicationRow.published_by == publisher_id,
+                    files_access.published_by(SharedPublicationRow, publisher_id),
                     SharedPublicationRow.from_path.in_(sources),
                     SharedPublicationRow.from_thread_id.is_(None),
                     SharedPublicationRow.removed_at.is_(None),
@@ -169,7 +170,7 @@ class SharedPublicationRepository:
         """The publisher's live conversation records, newest first."""
         stmt = select(SharedPublicationRow).where(
             SharedPublicationRow.removed_at.is_(None),
-            SharedPublicationRow.published_by == publisher,
+            files_access.published_by(SharedPublicationRow, publisher),
             SharedPublicationRow.from_path == source,
             SharedPublicationRow.from_thread_id.is_not(None),
         )

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from app.gateway.chat_files import QualifiedUploadStage, files_full, files_unavailable
+from deerflow.access import files as files_access
 from deerflow.spaces.chat_paths import ChatFilesFull
 from deerflow.spaces.filesystem import FilesystemUnavailable, SpaceFull, UnsafeSpacePath
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -43,7 +44,7 @@ class ChatUploadSession:
     async def _open(self):
         self.access = await self.access.refresh(self.owner._request)
         prepared = self.access.prepared
-        if prepared.mounts.user_id != self.owner._user_id:
+        if not files_access.mounted_for(prepared, self.owner._user_id):
             raise files_unavailable("space-unverified")
         from deerflow.spaces.chat_gate import conversation_gate
 

@@ -5,7 +5,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.access import conversations as conversations_access
@@ -37,13 +37,7 @@ class ThreadShareRepository:
         return (
             select(ThreadShareRow)
             .join(ThreadMetaRow, ThreadMetaRow.thread_id == ThreadShareRow.thread_id)
-            .where(
-                ThreadShareRow.token_hash == hashlib.sha256(token.encode()).hexdigest(),
-                ThreadShareRow.revoked_at.is_(None),
-                ThreadShareRow.expires_at > datetime.now(UTC),
-                ThreadMetaRow.user_id == ThreadShareRow.owner_id,
-                or_(ThreadMetaRow.incarnation == ThreadShareRow.incarnation, ThreadMetaRow.incarnation.is_(None) & ThreadShareRow.incarnation.is_(None)),
-            )
+            .where(*conversations_access.live_share(ThreadShareRow, ThreadMetaRow, hashlib.sha256(token.encode()).hexdigest(), datetime.now(UTC)))
         )
 
     async def create(self, *, thread_id: str, owner_id: str, incarnation: str | None, checkpoint_id: str, seq: int, snapshot: dict, artifacts: list[dict], expires_at: datetime) -> dict:

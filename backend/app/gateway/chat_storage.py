@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 
 from app.gateway.storage_spaces import storage_state
+from deerflow.access import files as files_access
 from deerflow.config.paths import _validate_thread_id, _validate_user_id, get_paths
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
@@ -177,7 +178,7 @@ async def _snapshot_in_session(session, files, actor, namespace, key, *, require
     if required is None:
         required = Permission.READ | Permission.WRITE if personal else Permission.READ | Permission.EXPORT
     view = files.registry._view(row, grant.permissions) if grant is not None else None
-    if view is None or view.permissions & required != required:
+    if not files_access.role_allows(view, required):
         raise BackingUnavailable("The assigned role is not currently granted")
     binding = await session.get(SpaceBackingRow, row.backing_handle, **options)
     if binding is None or binding.space_id != row.id:

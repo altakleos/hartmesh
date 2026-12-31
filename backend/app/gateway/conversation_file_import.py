@@ -21,6 +21,7 @@ from app.gateway.refusals import SynthUnavailable
 from app.gateway.routers._file_http import acting_user_id
 from app.gateway.routers.spaces import _ERRORS, _actor, _http_error
 from app.gateway.storage_features import storage_feature
+from deerflow.access import conversations as conversations_access
 from deerflow.config.paths import get_paths
 from deerflow.features.paths import FeaturePaths
 from deerflow.features.resources import StorageFeatureLinkRow
@@ -36,7 +37,6 @@ from deerflow.spaces.facade import storage_actor_scope
 from deerflow.spaces.filesystem import UnsafeSpacePath
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import ThreadId
-from deerflow.utils.time import coerce_iso
 
 
 class ConversationSource(BaseModel):
@@ -212,7 +212,7 @@ async def conversation_scope(request, thread_id, *, allow_new=False):
     user_id = acting_user_id(request)
     if record is None and offers_synths(request):
         raise SynthUnavailable()
-    if record is None or record.get("user_id") != user_id:
+    if record is None or not conversations_access.record_of(record, user_id):
         raise _missing()
     return ("ordinary", user_id, record.get("incarnation") or record["created_at"])
 
@@ -334,7 +334,7 @@ async def require_presented_file(request, source, scope):
     """Require a terminal source answer and its authoritative file presentation."""
     user_id = None if scope[0] == "agent" else scope[1]
     record = await get_run_store(request).get(source.run_id, user_id=user_id)
-    if record is None or record.get("thread_id") != source.thread_id or record.get("operation_kind", "run") != "run" or (user_id is not None and record.get("user_id") != user_id):
+    if record is None or record.get("thread_id") != source.thread_id or record.get("operation_kind", "run") != "run" or (user_id is not None and not conversations_access.record_of(record, user_id)):
         raise _missing()
     if record["status"] not in (RunStatus.success, RunStatus.error, RunStatus.timeout, RunStatus.interrupted):
         raise HTTPException(409, "This answer has not finished")
@@ -511,7 +511,7 @@ async def _conversation_capture(request: Request, source: ConversationSource, ma
             # The destination's rows are locked already; this only reads.
             return await source_area.admit(session, lock=False)
         row = await session.get(ThreadMetaRow, source.thread_id, populate_existing=True, with_for_update={"read": True})
-        if row is None or (row.user_id, row.incarnation or coerce_iso(row.created_at)) != scope[1:] or await session.get(AgentConversationRow, source.thread_id) is not None:
+        if not conversations_access.same_source(row, scope[1:]) or await session.get(AgentConversationRow, source.thread_id) is not None:
             raise _missing()
         if role is None:
             raise HTTPException(403, "A Home import requires the owner's current export grant")

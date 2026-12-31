@@ -12,6 +12,7 @@ from app.gateway.authz import Permissions, require_permission, resolve_route_per
 from app.gateway.deps import get_thread_store, resolve_session_cookie
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.path_utils import normalize_outputs_virtual_path
+from deerflow.access import conversations as conversations_access
 from deerflow.config.paths import get_paths
 from deerflow.extensions.plugin_tools import plugin_settings
 from deerflow.extensions.projection_host import ProjectionError, ProjectionHost
@@ -68,7 +69,7 @@ async def _thread_generation(request, thread_id):
     if record is None:
         return None
     owner = record.get("user_id")
-    if owner is not None and str(owner) not in (str(request.state.auth.user.id), get_trusted_internal_owner_user_id(request)):
+    if not conversations_access.artifact_owner(request, owner, get_trusted_internal_owner_user_id):
         raise HTTPException(404, "Thread not found")
     return owner, record.get("incarnation") or record.get("created_at")
 

@@ -31,6 +31,23 @@ def owned_by(row, user_id):
     return row.user_id == user_id
 
 
+def has_others(people, user_id):
+    """Only the last person leaving a conversation can remove it for everyone."""
+    return any(person != user_id for person in people)
+
+
+def same_source(row, expected):
+    """Under the import lock, match an ordinary chat's captured owner and incarnation."""
+    from deerflow.utils.time import coerce_iso
+
+    return row is not None and (row.user_id, row.incarnation or coerce_iso(row.created_at)) == expected
+
+
+def inherits_chat_choice(chat, user_id):
+    """Before per-person preferences, unowned chats supplied their own model choice."""
+    return chat is not None and chat.user_id in (None, user_id)
+
+
 def owns(owner, user_id) -> bool:
     """An unclaimed conversation needs proof on the paths that allow it."""
     return owner is not None and owner == user_id
@@ -64,6 +81,44 @@ def share_owned_by(share, owner_id):
 def record_of(record, user_id):
     """Match a stored personal record, including the source of a published copy."""
     return record.get("user_id") == user_id
+
+
+def stamped_for(record, user_id):
+    """Rows whose contract requires the requester field must still reject malformed records."""
+    return record["user_id"] == user_id
+
+
+def event_for(row, thread_id, run_id, owner):
+    """After a scoped read, check the event's run and any returned owner stamp."""
+    return row.get("thread_id") == thread_id and row.get("run_id") == run_id and row.get("user_id", owner) == owner
+
+
+def started_with(binding, user_id, instance_id):
+    """A continued copy can reuse only the same person's destination with this synth."""
+    return bool(binding and binding["requester_id"] == user_id and binding["id"] == instance_id)
+
+
+def artifact_owner(request, owner, trusted_owner):
+    """After route admission, recheck the owner stamp if the conversation has one."""
+    return owner is None or str(owner) in (str(request.state.auth.user.id), trusted_owner(request))
+
+
+def live_share(share, thread, token_hash, now):
+    """Predicates for the public copy and its artifacts, joined to the original thread."""
+    return (
+        share.token_hash == token_hash,
+        share.revoked_at.is_(None),
+        share.expires_at > now,
+        owned_by(thread, share.owner_id),
+        or_(thread.incarnation == share.incarnation, thread.incarnation.is_(None) & share.incarnation.is_(None)),
+    )
+
+
+async def evidence_scope(run, owners, authority):
+    """A host reader's requester allowlist, narrowed by current conversation membership."""
+    if authority is None or not hasattr(authority, "open_to"):
+        return run.user_id.in_(owners)
+    return or_(*[and_(requested_by(run, owner), await authority.open_to(owner, run.thread_id)) for owner in sorted(owners)])
 
 
 def published_from(row, thread_id, publisher):

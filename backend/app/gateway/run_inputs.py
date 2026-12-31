@@ -19,6 +19,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_agent_runs, get_config, get_current_user, get_run_manager
 from app.gateway.storable_text import holds_unstorable
+from deerflow.access import conversations as conversations_access
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.runs.inputs import MAX_VISIBLE_INPUTS, InputCancelled, InputConflict, RunInputs, input_sender
 from deerflow.runtime.runs.manager import RunManager
@@ -226,7 +227,7 @@ async def _own_run(request, thread_id, run_id, user_id):
         from app.gateway.conversation_people import not_your_message
 
         run = run or await get_run_manager(request).get(run_id)
-        if run is not None and run.thread_id == thread_id and run.user_id != user_id:
+        if run is not None and run.thread_id == thread_id and not conversations_access.requested_by(run, user_id):
             raise not_your_message()
     if run is None or run.thread_id != thread_id:
         raise HTTPException(404, "Run not found")
@@ -365,7 +366,7 @@ async def _recover_unstarted_input(inputs: RunInputs, thread_id: str, entry: dic
     attempt = entry.get("attachment_attempt", 0)
     key = _dispatch_key(inputs.run_id, entry["id"], attempt)
     child = await inputs.store.get_by_idempotency_key(_scope_http_run_idempotency_key(request, thread_id, key))
-    if child is None or child["thread_id"] != thread_id or child["user_id"] != inputs.user_id:
+    if child is None or child["thread_id"] != thread_id or not conversations_access.stamped_for(child, inputs.user_id):
         return entry
     if child["status"] in (RunStatus.pending, RunStatus.running):
         raise InputConflict("This input is already being applied")
@@ -392,7 +393,7 @@ async def _recover_unpublished_input(inputs: RunInputs, thread_id: str, entry: d
             if definite_refusal:
                 await inputs.admission_refused(entry["id"], attempt=attempt)
             return entry
-        if child["thread_id"] != thread_id or child["user_id"] != inputs.user_id or (child.get("kwargs") or {}).get("queued_input_stage") != stage["id"]:
+        if child["thread_id"] != thread_id or not conversations_access.stamped_for(child, inputs.user_id) or (child.get("kwargs") or {}).get("queued_input_stage") != stage["id"]:
             return entry
         child_id = child["run_id"]
         await inputs.dispatched(entry["id"], child_id, attempt=attempt)
@@ -444,7 +445,7 @@ async def list_thread_inputs(thread_id: str, request: Request):
 async def _queued_child_succeeded(run_manager: RunManager, thread_id: str, run_id: str, user_id: str | None) -> bool:
     """Require the admitted child's final outcome before claiming a sibling."""
     child = await run_manager.get(run_id, user_id=user_id)
-    if child is None or child.run_id != run_id or child.thread_id != thread_id or child.user_id != user_id:
+    if child is None or child.run_id != run_id or child.thread_id != thread_id or not conversations_access.requested_by(child, user_id):
         return False
 
     # AgentRuns can report success before the worker attaches its finalizer,
