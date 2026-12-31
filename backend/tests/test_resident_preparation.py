@@ -371,6 +371,69 @@ async def test_repeated_cancellation_drains_attach_and_preserves_returned_client
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("stop", [True, False])
+async def test_idle_eviction_cannot_outlive_a_capacity_wait(tmp_path, monkeypatch, stop):
+    from test_resident_registry import instance
+
+    from deerflow.agent_instances.contract import ResidentBusy
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, _, registry, mounts, *_ = parts
+    provider = registry.provider
+    provider._config.update(replicas=1, capacity_wait_timeout=30 if stop else 0.25)
+    provider.external_slots = registry.external_slots
+    provider.evict_external = registry.evict_external
+    idle = instance("idle")
+    registry.claimed(idle, "old")
+    async with registry.entry(idle).lock:
+        task = asyncio.create_task(prepare(parts))
+        async with asyncio.timeout(3):
+            while not registry._evictions:
+                assert not task.done()
+                await asyncio.sleep(0.001)
+        if stop:
+            task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=1)
+    with pytest.raises(asyncio.CancelledError if stop else ResidentBusy):
+        await task
+    mounts.contain_host.assert_not_awaited()
+    assert done and not registry._evictions
+    assert not registry.entry(execution.instance).users
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("locked", [False, True])
+async def test_immediate_eviction_only_uses_an_available_lock(tmp_path, monkeypatch, locked):
+    from test_resident_registry import instance
+
+    from deerflow.agent_instances.contract import ResidentBusy
+
+    parts = setup(tmp_path, monkeypatch)
+    _, _, registry, mounts, *_ = parts
+    provider = registry.provider
+    provider._config.update(replicas=1, capacity_wait_timeout=0)
+    provider.external_slots = registry.external_slots
+    provider.evict_external = registry.evict_external
+    idle = instance("idle")
+    registry.claimed(idle, "old")
+    if locked:
+        async with registry.entry(idle).lock:
+            async with asyncio.timeout(2):
+                with pytest.raises(ResidentBusy):
+                    await prepare(parts)
+        mounts.contain_host.assert_not_awaited()
+    else:
+
+        async def contain(attachment_id, reason):
+            await registry.contained(attachment_id, [idle.home_id], reason)
+            return True
+
+        mounts.contain_host.side_effect = contain
+        await prepare(parts)
+        mounts.contain_host.assert_awaited_once_with("old", "idle")
+
+
+@pytest.mark.anyio
 async def test_stop_ends_the_wait_for_a_place_and_leaves_the_home_free(tmp_path, monkeypatch):
     parts = setup(tmp_path, monkeypatch)
     execution, _environment, registry, mounts, *_ = parts

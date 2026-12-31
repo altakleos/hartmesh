@@ -682,6 +682,8 @@ class ResidentRegistry:
         return entry.attachment_id is not None and entry.preparation is None and entry.recycle_due_since is None and not entry.users and not self._has_reservation(entry.home_id)
 
     async def _evict_idle(self) -> bool:
+        from deerflow.community.aio_sandbox.native_removal_wait import current_capacity_wait
+
         self._owning_loop()
         task = asyncio.current_task()
         self._evictions.add(task)
@@ -693,10 +695,33 @@ class ResidentRegistry:
                 return False
             entry = min(entries, key=lambda candidate: candidate.last_release)
             attachment_id = entry.attachment_id
-            async with entry.lock:
+            budget = current_capacity_wait()
+            if budget is None:
+                await entry.lock.acquire()
+            else:
+                # Stop can originate on another loop. Bound only the lock wait,
+                # never cancel containment once it has started.
+                while not budget.stopped():
+                    remaining = budget.until - time.monotonic()
+                    if remaining <= 0 and not budget.immediate:
+                        return False
+                    try:
+                        async with asyncio.timeout(max(0, min(remaining, 0.05))):
+                            await entry.lock.acquire()
+                        break
+                    except TimeoutError:
+                        if budget.immediate:
+                            return False
+                else:
+                    return False
+            try:
+                if budget is not None and (budget.stopped() or (not budget.immediate and time.monotonic() >= budget.until)):
+                    return False
                 if self._closing or entry.attachment_id != attachment_id or not self._evictable(entry):
                     return False
                 return await self.attachments.contain_host(attachment_id, "idle")
+            finally:
+                entry.lock.release()
         finally:
             self._evictions.discard(task)
 
