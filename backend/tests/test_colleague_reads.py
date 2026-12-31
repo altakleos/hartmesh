@@ -228,7 +228,7 @@ async def test_edit_during_visibility_check_is_read_again_without_losing_the_pag
     from app.gateway import conversation_pages
 
     await post(chat, "first", text="before")
-    original = conversation_pages.default_history_hidden_run_ids
+    original = conversation_pages.history_visibility
     changed = False
 
     async def replay(*args, **kwargs):
@@ -239,6 +239,166 @@ async def test_edit_during_visibility_check_is_read_again_without_losing_the_pag
             await post(chat, "replacement", text="after", metadata={"regenerate_from_run_id": "first", "edit_from_message_id": "first", "edit_message_id": "replacement", "replay_kind": "edit"})
         return hidden
 
-    monkeypatch.setattr(conversation_pages, "default_history_hidden_run_ids", replay)
+    monkeypatch.setattr(conversation_pages, "history_visibility", replay)
     row = (await listing(chat))[chat.thread]
     assert changed and (row["preview"], row["colleague_unread"]) == ("after", True)
+
+
+@pytest.mark.parametrize("change", ["edit", "hide", "remove", "append"])
+async def test_newest_view_rechecks_the_messages_after_enrichment(chat, monkeypatch, change):
+    import asyncio
+
+    from sqlalchemy import delete
+
+    from app.gateway.routers import thread_runs
+
+    await post(chat, "original", text="withdrawn words")
+    enriched, resume = asyncio.Event(), asyncio.Event()
+    original = thread_runs._enrich_thread_message_page
+
+    async def delayed(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        enriched.set()
+        await resume.wait()
+        return result
+
+    monkeypatch.setattr(thread_runs, "_enrich_thread_message_page", delayed)
+    async with chat.client(BOB) as client, asyncio.timeout(20), asyncio.TaskGroup() as tasks:
+        opening = tasks.create_task(client.get(chat.url_base + "/view"))
+        await enriched.wait()
+        if change == "append":
+            await post(chat, "later", text="new contribution")
+        elif change == "remove":
+            async with chat.sf.begin() as session:
+                await session.execute(delete(RunEventRow).where(RunEventRow.thread_id == chat.thread, RunEventRow.run_id == "original"))
+        elif change == "hide":
+            # A successful regeneration hides its source, even before any new message arrives.
+            await chat.app.state.run_store.put("redone", thread_id=chat.thread, user_id="carol", status="success", metadata={"regenerate_from_run_id": "original"}, model_name="m")
+        else:
+            await post(chat, "edit", text="new words", metadata={"regenerate_from_run_id": "original", "replay_kind": "edit", "edit_from_message_id": "original", "edit_message_id": "edit"})
+        resume.set()
+
+    stale = opening.result()
+    if change == "append":
+        assert stale.status_code == 200 and "new contribution" not in stale.text
+        async with chat.client(BOB) as client:
+            assert (await client.post(chat.url_base + "/acknowledge", json={"position": stale.json()["position"]})).status_code == 200
+        assert await unread(chat)
+        return
+    assert stale.status_code == 409
+    assert "withdrawn words" not in stale.text and "position" not in stale.json()
+    async with chat.client(BOB) as client:
+        fresh = await client.get(chat.url_base + "/view")
+    assert fresh.status_code == 200 and fresh.json()["position"]
+    assert "withdrawn words" not in fresh.text
+    assert ("new words" in fresh.text) == (change == "edit")
+
+
+@pytest.mark.parametrize("operation", ["list", "view"])
+async def test_one_row_does_not_load_historical_edit_payloads(chat, operation):
+    from sqlalchemy import event, insert
+
+    from deerflow.persistence.run.model import RunRow
+
+    await post(chat, "current", text="current words")
+    payloads = []
+
+    def loaded(row, context):
+        if row.run_id.startswith("historical-"):
+            payloads.append(row.run_id)
+
+    for start, end in [(0, 4), (4, 260)]:
+        async with chat.sf.begin() as session:
+            await session.execute(
+                insert(RunRow),
+                [
+                    dict(
+                        thread_id=chat.thread,
+                        run_id=f"historical-{n}",
+                        status="success",
+                        user_id="carol",
+                        metadata_json={"replay_kind": "edit", "regenerate_from_run_id": f"previous-{n}", "edit_text": "x" * 1024},
+                        run_inputs_json={"input": "y" * 1024},
+                    )
+                    for n in range(start, end)
+                ],
+            )
+        event.listen(RunRow, "load", loaded)
+        try:
+            if operation == "list":
+                assert (await listing(chat))[chat.thread]["preview"] == "current words"
+            else:
+                async with chat.client(BOB) as client:
+                    response = await client.get(chat.url_base + "/view", params={"limit": 1})
+                    assert response.status_code == 200
+                    assert response.json()["data"][0]["content"]["content"] == "current words"
+        finally:
+            event.remove(RunRow, "load", loaded)
+    assert len(payloads) == 0
+
+
+async def test_candidate_visibility_matches_history_with_live_overrides(chat):
+    from app.gateway.conversation_reader import default_history_hidden_run_ids, history_visibility
+    from deerflow.runtime.runs.schemas import RunStatus
+
+    state = chat.app.state
+    manager = state.run_manager
+    attempts = [
+        ("retry", "old", "success", "edit"),
+        ("failed", "other", "error", "edit"),
+        ("pending", "early", "running", "edit"),
+        ("regen", "answer", "success", "regenerate"),
+        ("older", "same", "timeout", "edit"),
+        ("newer", "same", "interrupted", "edit"),
+    ]
+    for key, source, status, kind in attempts:
+        await state.run_store.put(key, thread_id=chat.thread, user_id="carol", status=status, metadata={"regenerate_from_run_id": source, "replay_kind": kind}, model_name="m")
+
+    async def verify():
+        expected = await default_history_hidden_run_ids(manager, chat.thread, user_id=None)
+        hidden = await history_visibility(manager, chat.thread, user_id=None)
+        for key, source, _, _ in attempts:
+            for candidate in (source, key):
+                assert await hidden([candidate]) == expected.intersection([candidate])
+        return expected
+
+    assert await verify() == {"old", "failed", "early", "answer", "older", "newer"}
+    for key, status in (("retry", RunStatus.error), ("failed", RunStatus.success), ("regen", RunStatus.error)):
+        record = manager._record_from_store(await state.run_store.get(key, user_id=None))
+        record.status = status
+        async with manager._lock:
+            manager._runs[key] = record
+            manager._index_run_locked(record)
+    assert await verify() == {"retry", "other", "early", "older", "newer"}
+
+
+async def test_one_source_with_many_retries_returns_only_current_evidence(chat, monkeypatch):
+    from sqlalchemy import insert
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.gateway.conversation_reader import history_visibility
+    from deerflow.persistence.run.model import RunRow
+
+    async with chat.sf.begin() as session:
+        await session.execute(insert(RunRow), [dict(thread_id=chat.thread, run_id=f"retry-{n}", status="error", user_id="carol", metadata_json={"replay_kind": "edit", "regenerate_from_run_id": "same"}) for n in range(260)])
+    visibility = await history_visibility(chat.app.state.run_manager, chat.thread, user_id=None)
+    streamed = []
+    original = AsyncSession.stream
+
+    async def measure(self, *args, **kwargs):
+        rows = await original(self, *args, **kwargs)
+
+        class Measured:
+            async def __aiter__(self):
+                async for row in rows:
+                    streamed.append(row)
+                    yield row
+
+            async def close(self):
+                await rows.close()
+
+        return Measured()
+
+    monkeypatch.setattr(AsyncSession, "stream", measure)
+    assert await visibility(["same", "retry-0"]) == {"retry-0"}
+    assert 1 <= len(streamed) <= 2
