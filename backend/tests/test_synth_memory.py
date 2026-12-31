@@ -23,7 +23,7 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agents.lead_agent.prompt import SYNTH_MEMORY_INTRODUCTION, _get_memory_context
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
-from deerflow.agents.memory.backends.deermem.deermem.core.prompt import SYNTH_BRIEF_INSTRUCTION, SYNTH_NAMES_INSTRUCTION
+from deerflow.agents.memory.backends.deermem.deermem.core.prompt import default_synth_memory_update
 from deerflow.agents.memory.manager import memory_execution_scope
 from deerflow.config import app_config, memory_config
 from deerflow.config.app_config import AppConfig
@@ -312,7 +312,7 @@ async def test_the_step_after_a_run_and_the_flush_before_summarizing_are_told_th
     await asyncio.to_thread(manager.shutdown_flush, 10)
     assert len(model.prompts) == 2
     for system in system_texts(model):
-        assert system.endswith(SYNTH_NAMES_INSTRUCTION + ("\n\n" + SYNTH_BRIEF_INSTRUCTION + "\n" + brief if brief else ""))
+        assert system == default_synth_memory_update() + (f"\n\n<memory_guidance>\n{brief}\n</memory_guidance>" if brief else "")
     conversation = [next(message.content for message in prompt if message.type == "human") for prompt in model.prompts]
     assert 'Person {"name": "Ana"}: Please keep reports short.' in conversation[0] and 'Person {"name": "Ben"}: And put the date on top.' in conversation[0]
     assert "\nUser:" not in conversation[0] and "User: " not in conversation[1]

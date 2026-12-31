@@ -146,11 +146,12 @@ def _normalize_gate_label(value: Any) -> str | None:
     return normalized or None
 
 
-def _fact_scope_gate_reason(fact: dict[str, Any]) -> str | None:
+def _fact_scope_gate_reason(fact: dict[str, Any], *, allow_project: bool = False) -> str | None:
     """Return the deterministic rejection reason for a model-extracted fact."""
     if any(_normalize_gate_label(fact.get(field)) is None for field in _FACT_CLASSIFICATION_FIELDS):
         return "missing"
-    if _normalize_gate_label(fact.get("scope")) != "user":
+    scope = _normalize_gate_label(fact.get("scope"))
+    if scope != "user" and not (allow_project and scope == "project"):
         return "scope"
     if _normalize_gate_label(fact.get("durability")) != "durable":
         return "durability"
@@ -172,13 +173,13 @@ def _summary_scope_gate_reason(section_data: dict[str, Any]) -> str | None:
     return None
 
 
-def _removal_scope_gate_reason(removal: dict[str, Any]) -> str | None:
+def _removal_scope_gate_reason(removal: dict[str, Any], *, allow_project: bool = False) -> str | None:
     """Return the deterministic rejection reason for a contradiction removal."""
     scope = _normalize_gate_label(removal.get("scope"))
     reason = removal.get("reason")
     if scope is None or not isinstance(reason, str) or not reason.strip():
         return "missing"
-    if scope != "user":
+    if scope != "user" and not (allow_project and scope == "project"):
         return "scope"
     return None
 
@@ -987,17 +988,26 @@ def _message_identity(msg: Any) -> tuple[str, ...] | None:
 _MEMORY_UI_LANGUAGES = {"en-US": "English", "zh-CN": "Simplified Chinese"}
 
 
-def _memory_language_preference(messages: list[Any]) -> str:
+def _memory_locale(messages: list[Any]) -> str | None:
     for message in reversed(messages):
         locale = (getattr(message, "additional_kwargs", {}) or {}).get("deerflow_ui_locale")
         if isinstance(locale, str) and locale in _MEMORY_UI_LANGUAGES:
-            return f"Preferred memory language: {_MEMORY_UI_LANGUAGES[locale]} ({locale})"
-    return ""
+            return locale
+    return None
+
+
+def _memory_language_preference(messages: list[Any]) -> str:
+    locale = _memory_locale(messages)
+    return f"Preferred memory language: {_MEMORY_UI_LANGUAGES[locale]} ({locale})" if locale else ""
+
+
+def _follows_imported_history(messages: list[Any]) -> bool:
+    return any((getattr(message, "additional_kwargs", {}) or {}).get("deerflow_follows_imported_history") for message in messages)
 
 
 def _imported_history_note(messages: list[Any]) -> str:
     # Set by the host on queued copies; DeerMem only reads the flag.
-    if any((getattr(message, "additional_kwargs", {}) or {}).get("deerflow_follows_imported_history") for message in messages):
+    if _follows_imported_history(messages):
         return (
             "Note: this conversation continues a copy of another person's conversation, which is not shown here. "
             "When the assistant repeats or summarizes details from that copy (a name, employer, role, health details, "
@@ -1094,10 +1104,11 @@ class MemoryUpdater:
             synth: This memory is a synth's, which many people talk to. Each human turn
                 is labelled with its sender's name, the step is told to name the person
                 each fact concerns, and it writes no summaries.
-            brief: A synth's brief, which the step is told with its fixed text on what
-                the brief is for. Only a synth's updater takes one.
+            brief: The synth's brief at admission.
         """
         self._synth = synth
+        # Set by the host only for a synth's own database, after resolving provider overrides.
+        self.synth_memory_update: str | None = None
         self._brief = brief if synth else None
         self._config = config
         self._storage = storage
@@ -1740,21 +1751,25 @@ class MemoryUpdater:
         """
         from . import learn  # It builds on this module.
 
-        conversation = learn.number_messages(feed, thread_id=thread_id, label_senders=self._synth, whose=None if self._synth else user_id)
+        selected = self.synth_memory_update
+        conversation = learn.number_messages(feed, thread_id=thread_id, label_senders=self._synth, whose=None if self._synth else user_id, label_by_origin=selected is not None)
         if not conversation.text:
             return None
         seen_at = datetime.now(UTC)
         with learning_from(feed, agent_name):
             _document, items = self._storage.items_to_learn(agent_name=agent_name, user_id=user_id)
         shown = learn.choose(items, messages, self._config, now=datetime.now(UTC), label_senders=self._synth)
-        hints = [self._build_signal_hints(signals), _MANUAL_HINT if any(map(learn.is_manual, shown.items.values())) else ""]
-        variables = {
-            "current_memory": learn.facts_text(shown),
-            "conversation": conversation.text,
-            "correction_hint": "\n".join(filter(None, hints)),
-            **learn.sections(shown, self._config, prompts_dir=self._prompts_dir, agent_name=agent_name),
-        }
-        prompt = self._compose_update_prompt(variables, feed, agent_name, instruction=learn.instruction(shown, short_lived=not self._synth), note=learn.tag_note(conversation))
+        if selected is not None:
+            prompt = learn.synth_prompt(selected, self._brief, shown, conversation, feed, signals, self._config)
+        else:
+            hints = [self._build_signal_hints(signals), _MANUAL_HINT if any(map(learn.is_manual, shown.items.values())) else ""]
+            variables = {
+                "current_memory": learn.facts_text(shown),
+                "conversation": conversation.text,
+                "correction_hint": "\n".join(filter(None, hints)),
+                **learn.sections(shown, self._config, prompts_dir=self._prompts_dir, agent_name=agent_name),
+            }
+            prompt = self._compose_update_prompt(variables, feed, agent_name, instruction=learn.instruction(shown, short_lived=not self._synth), note=learn.tag_note(conversation))
 
         def store(content: Any, metrics: dict[str, Any]) -> bool:
             answer = learn.read_answer(content, shown, conversation)
@@ -1762,7 +1777,7 @@ class MemoryUpdater:
                 metrics["answer_left_out"] = dict(answer.left_out)
                 logger.info("Left out of the memory step's answer (thread=%s): %s", thread_id, ", ".join(f"{reason} {count}" for reason, count in sorted(answer.left_out.items())))
 
-            lesson = learn.lesson_of(answer, shown, conversation, items, self._config, metrics=metrics, now=datetime.now(UTC), short_lived=not self._synth)
+            lesson = learn.lesson_of(answer, shown, conversation, items, self._config, metrics=metrics, now=datetime.now(UTC), short_lived=not self._synth, allow_project=selected is not None)
             done = self._storage.learn(dataclasses.replace(lesson, seen_at=seen_at), thread_id=thread_id, agent_name=agent_name, user_id=user_id)
             metrics["mutations_accepted"] = done["stored"] + done["merged"] + done["removed"]
             return True
@@ -2278,7 +2293,9 @@ class MemoryUpdater:
                 metrics.update({key: value for key, value in verdict_payload.items() if value is not None})
             if getattr(verdict, "skip", False) and project is not None:
                 metrics["project_memory_prescreen_veto"] = True
-            if getattr(verdict, "skip", False) and project is None:
+            if self.synth_memory_update is not None:
+                metrics["synth_memory_always_extract"] = True
+            elif getattr(verdict, "skip", False) and project is None:
                 # The pre-screen decided this batch is not worth a call: consume it
                 # and advance the watermark (nothing else runs -- no prompt, no
                 # invoke, no apply). Advancing is what makes the saving real; leaving

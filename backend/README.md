@@ -125,7 +125,7 @@ retrieval index and falls back to substring search when it is unavailable.
 LLM-powered persistent context retention across conversations:
 
 - **Automatic extraction**: Analyzes conversations for user context, facts, and preferences
-- **Personal facts** can be lasting or, in the database, short-lived with an expiry date. Project facts stay in project memory. Middleware checks scope before removing or consolidating facts.
+- **Personal facts** can be lasting or, in the database, short-lived with an expiry date. A synth's own database memory can also keep durable descriptive facts about its work. Middleware checks scope before removing or consolidating facts. See [learning instructions and upgrades](../docs/guide/synth-memory-prompt.md) before switching from custom templates.
 - **Atomic replacements**: A contradiction removal linked to a replacement runs only after the replacement survives scope/confidence gates, deduplication, and fact-limit trimming
 - **Capacity** defaults to 5,000 lasting facts per database memory. Each main chat and custom agent also has room for 20 temporary facts.
 - **Debounced updates**: Batches updates to minimize LLM calls (configurable wait time)

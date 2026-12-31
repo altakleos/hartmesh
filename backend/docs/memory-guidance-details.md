@@ -308,6 +308,12 @@ off must load rather than fail the reload and leave the previous judge running.
   and **advances the watermark**, consuming the batch as "nothing durable here",
   and emits a `prescreen` record with the digest. `shadow` records and extracts as
   usual; the watermark advance on extraction success is unchanged.
+  An active project pool can veto a skip. For a synth learning work facts in
+  its own database, the verdict is always advisory. Preserve the top-level
+  `synth_memory_always_extract` flag and verdict together in the log and callback.
+  Only successful extraction consumes that batch, including after a cached skip.
+  The evaluator separates these pre-screen records from all gate evidence in
+  both modes. See [cost reporting](MEMORY_IMPROVEMENTS.md#extraction-cost-gate-opt-in-off-by-default).
 - Batches excluded from judging, in this order: no judge injected (L1),
   `bypass_watermark` (emergency flush), the shutdown drain (`judge=False`),
   non-empty **deterministic** `detect_signals` anywhere in the batch (L3 — the
