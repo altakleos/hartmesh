@@ -657,7 +657,7 @@ class SpaceAttachments:
         finally:
             _operation.reset(token)
 
-    async def attach(self, *, actor, incarnation, resources, acknowledge_disclosure=False):
+    async def attach(self, *, actor, incarnation, resources, acknowledge_disclosure=False, admission=None):
         if not isinstance(incarnation, str) or not re.fullmatch(r"[0-9a-f]{32}", incarnation):
             raise ValueError("A distinct execution incarnation UUID is required")
         if not isinstance(resources, (list, tuple)) or not 1 <= len(resources) <= 32 or any(not isinstance(r, ResourceMount) for r in resources):
@@ -671,6 +671,17 @@ class SpaceAttachments:
 
         async def perform():
             token = _operation.set(("attach", attachment_id))
+            callback_rejected = False
+
+            async def admit(session):
+                nonlocal callback_rejected
+                if admission is not None:
+                    try:
+                        await admission(session)
+                    except Exception:
+                        callback_rejected = True
+                        raise
+
             try:
                 async with self.registry.admitted(actor=actor, requests=requests) as (session, rows):
                     await self._audience(session, rows, resources, acknowledge_disclosure)
@@ -684,6 +695,7 @@ class SpaceAttachments:
                         if row.status != "active" and resource.writable:
                             raise SpaceDenied("Archived resources cannot be writable")
                         await self.files._volume(session, row)
+                    await admit(session)
                     session.add(SpaceAttachmentRow(id=attachment_id, incarnation=incarnation, actor_kind=actor.kind, actor_id=actor.subject_id, host_id=self.provider.host_id, phase="pending"))
                     await session.flush()
                     session.add_all([SpaceMountRow(attachment_id=attachment_id, space_id=r.space_id, generation=r.generation, alias=r.alias, writable=int(r.writable)) for r in resources])
@@ -703,6 +715,7 @@ class SpaceAttachments:
                             self._views(resources, volumes),
                             readonly_roots,
                         )
+                        await admit(session)
                         proof = preparation_lifetime.enter_context(preparation_scope(self.provider, plan))
                         try:
                             container = await await_drained(run_file_io(self.provider.prepare, plan))
@@ -719,6 +732,7 @@ class SpaceAttachments:
                         raise AttachmentPending("Attachment is no longer eligible for activation")
                     for row, _ in rows.values():
                         await self.files._volume(session, row)
+                    await admit(session)
                     await run_file_io(self.provider.start, record.container_id, plan)
                     record.phase = "active"
                 return Attachment(attachment_id, incarnation, self.provider.host_id, container)
@@ -727,6 +741,8 @@ class SpaceAttachments:
             except (SpaceDenied, SpaceConflict, ValueError):
                 raise
             except Exception as exc:
+                if callback_rejected:
+                    raise
                 raise AttachmentPending("Attachment outcome is pending; inspect and fence the environment") from exc
             finally:
                 _operation.reset(token)

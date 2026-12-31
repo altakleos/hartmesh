@@ -198,6 +198,42 @@ async def test_hold_after_resume_does_not_begin_preparation(tmp_path, monkeypatc
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("phase", ["readiness", "layout"])
+async def test_hold_during_client_setup_retires_attachment(tmp_path, monkeypatch, phase):
+    import httpx
+
+    from deerflow.agent_instances import resident_preparation
+    from deerflow.agent_instances.contract import ExecutionUnavailable
+    from deerflow.config.app_config import AppConfig
+
+    prepare_client = runtime._prepare_client
+    execution, environment, registry, mounts, attached, *_ = setup(tmp_path, monkeypatch)
+    config = AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"})
+    held = False
+    execution.authority.instances.operator_hold = lambda: held
+
+    def ready(_request):
+        nonlocal held
+        held = phase == "readiness"
+        return httpx.Response(200)
+
+    def layout(_command):
+        nonlocal held
+        held = True
+        return "HARTMESH_HOME_READY"
+
+    sandbox = Mock(execute_command=Mock(side_effect=layout))
+    monkeypatch.setattr(runtime, "_prepare_client", prepare_client)
+    monkeypatch.setattr("deerflow.agent_instances.docker_transport.DockerControlTransport", lambda _id: httpx.MockTransport(ready))
+    monkeypatch.setattr("deerflow.community.aio_sandbox.aio_sandbox.AioSandbox", lambda *args, **kwargs: sandbox)
+    with pytest.raises(ExecutionUnavailable):
+        await resident_preparation.acquire_resident(execution, environment, registry, baseline_provider=registry.provider, app_config=config, run_id="run", capture=SimpleNamespace(revision="sample", files=[]))
+    assert sandbox.execute_command.call_count == (0 if phase == "readiness" else 1)
+    sandbox.close.assert_called_once()
+    mounts.contain_host.assert_awaited_with(attached.id, "start-failed")
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("failure", ["layout", "copy", "uncertain"])
 async def test_on_demand_setup_failure_keeps_peer_and_retries_only_if_safe(tmp_path, monkeypatch, failure):
     import httpx
