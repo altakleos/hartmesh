@@ -545,6 +545,16 @@ langgraph_runtime.seal_and_drain.drain_late_admissions: run_manager | run_manage
 langgraph_runtime.terminalize_recovered_runs: checkpointer | run_manager
 require_admin_user: ?user is None
 resolve_session_cookie: ?user is None
+[app/gateway/discover_people.py]
+_synths: agent_instances x2 | agent_instances._actor(request) | agent_instances._service
+[app/gateway/discover_tasks.py]
+Task.discussions: agent_conversations x6 | scheduled_task_pieces x3 | threads_meta x8
+_assignments: agent_work_attempts
+_attempts: agent_work_attempts x5 | scheduled_task_pieces x2
+_read: agent_work | scheduled_tasks
+_schedules: agent_work x6 | scheduled_task_pieces x9 | scheduled_task_runs x14
+_sources: access.schedules.owned_by <- schedules.owned_by(Schedule, owner) | access.tasks.reads <- task_access.reads(actor.subject_id) | access.tasks.reads_task <- task_access.reads_task(actor.subject_id) | agent_instances x7 | agent_instances._actor(request) | agent_instances._service | agent_work x2 | agents._human(actor) | scheduled_task_details x7 | scheduled_task_repo | scheduled_tasks x7
+parent: agent_conversations x6 | scheduled_task_pieces x3 | thread_store | threads_meta x3
 [app/gateway/earlier_files.py]
 _close_idle: registry.request_recycle
 move_earlier_files: agent_instances
@@ -1302,7 +1312,7 @@ _RawCheckpointReadAccessor.aget: aget_tuple | checkpointer | checkpointer.aget_t
 _RawCheckpointReadAccessor.ahistory: aget_tuple | checkpointer x2 | checkpointer.aget_tuple | checkpointer.alist
 _checkpoint_rule_query.consume: access.conversations.rule_sender <- conversations_access.rule_sender(metadata.get(SENDER_ID_KEY), sources.user_id)
 _consume_until_terminal: RunManager | get(user_id=record.user_id)
-_ensure_thread_metadata_locked: ?unowned.get('user_id') is None | access.conversations.record_of <- conversations_access.record_of(unscoped, owner_user_id) | get(user_id=None) x2 | thread_store x9 | thread_store.create | thread_store.get x5 | thread_store.update_owner
+_ensure_thread_metadata_locked: ?runtime.get('user_id') == owner_user_id | ?unowned.get('user_id') is None | ThreadMetaRepository | access.conversations.record_of <- conversations_access.record_of(unscoped, owner_user_id) | get(user_id=None) x2 | thread_store x10 | thread_store.create | thread_store.get x5 | thread_store.update_owner
 _network_answer_was_admitted: access.conversations.requested_by <- conversations_access.requested_by(record, scope) | get_run_manager | get_run_manager.list_by_thread | list_by_thread(user_id=scope)
 _orphan_recovery_observed_after_heartbeat: RunManager | get(user_id=record.user_id)
 _output_capture_preflight: event_store x2 | run_manager x2
@@ -4377,6 +4387,7 @@ ScheduledTaskRunRepository.task_ids_for_thread: access.schedules.owned_by <- sch
 ScheduledTaskRunRepository.update_status: scheduled_task_runs x2
 run_number_expression: scheduled_task_runs
 [packages/harness/deerflow/persistence/scheduled_tasks/model.py]
+_date_instruction_edit: scheduled_tasks
 occurrence_is_of: scheduled_tasks
 task_shown_to: scheduled_tasks
 [packages/harness/deerflow/persistence/scheduled_tasks/sql.py]

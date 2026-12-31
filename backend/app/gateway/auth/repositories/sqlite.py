@@ -992,9 +992,9 @@ class SQLiteUserRepository(UserRepository):
             rows = (await session.execute(select(UserRow).order_by(UserRow.created_at, UserRow.id))).scalars().all()
             return [await self._load(session, row) for row in rows]  # type: ignore[misc]
 
-    async def lookup_users(self, *, query: str | None = None, ids: list[str] | None = None, exact: bool = False, offset: int = 0) -> list[User]:
-        """A bounded candidate page; the directory filters live accounts before its limit."""
-        statement = select(UserRow).order_by(func.lower(UserRow.email), UserRow.id).limit(50).offset(offset)
+    @staticmethod
+    def _directory_query(query, ids, exact):
+        statement = select(UserRow).order_by(func.lower(UserRow.email), UserRow.id)
         if ids is not None:
             statement = statement.where(UserRow.id.in_(ids))
         elif query is not None:
@@ -1010,6 +1010,40 @@ class SQLiteUserRepository(UserRepository):
                 statement = statement.where(match)
         else:
             raise ValueError("Account lookup requires a query or IDs")
+        return statement
+
+    async def directory_candidates(self, query: str, *, batch: int) -> AsyncIterator[list[User]]:
+        """Stream one lookup in email order. Only eligibility is needed, never the role.
+
+        Several disabled identities can have one subject. Keep one matching
+        refusal while streaming adjacent rows of the same account.
+        """
+        statement = self._with_turned_off(self._directory_query(query, None, False))
+        async with self._sf() as session:
+            rows = await session.stream(statement.execution_options(yield_per=batch))
+            try:
+                previous = refusal = None
+                page = []
+                async for fact in rows:
+                    row = fact.UserRow
+                    if previous is not None and previous.id != row.id:
+                        page.append(self._row_to_user(previous, refusal))
+                        if len(page) == batch:
+                            yield page
+                            page = []
+                        refusal = None
+                    previous = row
+                    refusal = refusal or turned_off(row, (fact,))
+                if previous is not None:
+                    page.append(self._row_to_user(previous, refusal))
+                if page:
+                    yield page
+            finally:
+                await rows.close()
+
+    async def lookup_users(self, *, query: str | None = None, ids: list[str] | None = None, exact: bool = False, offset: int = 0) -> list[User]:
+        """A bounded candidate page; the directory filters live accounts before its limit."""
+        statement = self._directory_query(query, ids, exact).limit(50).offset(offset)
         async with self._sf() as session:
             rows = (await session.scalars(statement)).all()
             return [await self._load(session, row) for row in rows]  # type: ignore[misc]

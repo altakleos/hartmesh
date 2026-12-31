@@ -404,6 +404,14 @@ async def _ensure_thread_metadata_locked(
         display_name = title if isinstance(title, str) and title.strip() else None
         beginning = EARLIER if holds_older else _side_chat_beginning(metadata) or (Beginning("launch", at=changed) if changed else None)
         older = {} if beginning is None else {"beginning": beginning}
+        # Only stamp a newly inserted chat. Thread metadata may also be
+        # supplied on unrelated chats and is never proof of creation.
+        runtime = getattr(run_ctx, "scheduled_task_runtime", None)
+        if runtime and runtime.get("user_id") == owner_user_id and run_metadata.get("scheduled_context_mode") == "fresh_thread_per_run":
+            from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
+
+            if isinstance(thread_store, ThreadMetaRepository):
+                older["created_for_schedule"] = runtime["task_id"]
         try:
             return await run_capture_io(lambda: thread_store.create(record.thread_id, assistant_id=record.assistant_id, display_name=display_name, metadata=metadata, **older))
         except Exception:

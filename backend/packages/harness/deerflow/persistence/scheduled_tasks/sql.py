@@ -239,7 +239,7 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def _row_to_dict(row: ScheduledTaskRow) -> dict[str, Any]:
-        data = row.to_dict(exclude={"last_occurrence_seq", "unmet_streak_after_seq", "web_notice", "unrecorded_scheduled_failure"})
+        data = row.to_dict(exclude={"instructions_edited_at", "last_occurrence_seq", "unmet_streak_after_seq", "web_notice", "unrecorded_scheduled_failure"})
         data["schedule_spec"] = _canonical_schedule_spec(row.schedule_type, row.schedule_spec)
         for key in _TIMESTAMP_KEYS:
             if data.get(key) is not None:
@@ -615,7 +615,7 @@ class ScheduledTaskRepository:
         if not own_name:
             updates["title"] = task_name(updates.get("prompt", row.prompt)) or row.title
         if done_when != kept:
-            row.done_when_changed_at = datetime.now(UTC)
+            row.instructions_edited_at = row.done_when_changed_at = datetime.now(UTC)
         if details is not None:
             details.own_name, details.done_when = own_name, done_when
         elif not own_name or done_when is not None:
@@ -637,7 +637,7 @@ class ScheduledTaskRepository:
         if updates.get("goal_objective") is not None:
             normalize_goal_objective(updates["goal_objective"])
         # They follow the texts; no caller says them.
-        updates = {key: value for key, value in updates.items() if key not in TEXT_MOMENTS}
+        updates = {key: value for key, value in updates.items() if key not in TEXT_MOMENTS and key != "instructions_edited_at"}
         async with self._sf() as session:
             quota_transition = updates.get("status") in ACTIVE_TASK_STATUSES
             on = None

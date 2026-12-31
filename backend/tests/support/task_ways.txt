@@ -3,6 +3,7 @@
 # A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
 
 [asks]
+app/gateway/discover_tasks.py: _read _sources parent
 app/gateway/colleague_reads.py: _reader _scope acknowledge position
 app/gateway/conversation_pages.py: page _transcripts
 h/access/conversations.py: read_bound
@@ -226,6 +227,8 @@ h/persistence/user/im_notifications.py: ImNotificationPreferencesRepository.patc
 h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 
 [other]
+# Task rows are admitted by _sources before grouping or loading occurrences.
+app/gateway/discover_tasks.py: Task.discussions _attempts _assignments _schedules
 # Only after participant admission, inside the list or view operation.
 app/gateway/colleague_reads.py: _latest unread
 app/gateway/conversation_pages.py: start _preview _run_versions _snapshot

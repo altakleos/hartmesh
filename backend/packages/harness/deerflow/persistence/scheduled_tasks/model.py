@@ -4,7 +4,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, BigInteger, DateTime, Integer, String, Text, exists, or_, select
+from sqlalchemy import JSON, BigInteger, DateTime, Integer, String, Text, event, exists, inspect, or_, select
 from sqlalchemy.orm import Mapped, aliased, mapped_column, validates
 
 from deerflow.persistence.base import Base
@@ -68,6 +68,7 @@ class ScheduledTaskRow(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
+    instructions_edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # From when each text that a launch carries counts: the conversation that
     # gets them is as old as the oldest. Not a time of change, and no view shows
     # it: a text written in a conversation counts from where that one began. Empty:
@@ -169,3 +170,12 @@ ONCE_TASK_STATUS_BY_RUN_STATUS: dict[str, str] = {
     "interrupted": "cancelled",
     "skipped": "cancelled",
 }
+
+
+@event.listens_for(ScheduledTaskRow, "before_update")
+def _date_instruction_edit(mapper, connection, row):
+    # Origin dates can precede the edit by years. The scheduler also updates
+    # updated_at on each lease, so neither establishes an instruction change.
+    attrs = inspect(row).attrs
+    if any(attrs[key].history.has_changes() for key in ("title", "prompt", "goal_objective", "stop_condition", "standing_notes", "done_when_changed_at")):
+        row.instructions_edited_at = datetime.now(UTC)
