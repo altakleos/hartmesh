@@ -5583,7 +5583,10 @@ Omit this block to keep searches local to the database. Existing facts
 are indexed in the background. Try a short question for a match by
 meaning, or enter a name or number exactly as it appears. While facts
 are being indexed or if the service takes more than a second to answer
-a search, HartMesh uses word matches. See the
+a search, HartMesh uses word matches. On startup the Gateway sends a
+sample question to the configured service and waits up to three seconds.
+After one slow search, the next question can still use meaning. Repeated
+timeouts pause those attempts for 30 seconds. See the
 [Gemma terms](deploy/compose/embeddings/TERMS.txt) before installing
 the optional model files.
 
