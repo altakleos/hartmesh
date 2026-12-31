@@ -553,6 +553,46 @@ async def test_close_cannot_claim_no_changes_after_losing_the_order_acknowledgem
 
 
 @pytest.mark.asyncio
+async def test_close_rechecks_workspace_replacement_before_stop(operator, monkeypatch):
+    from test_storage_spaces_attachments import ContainedProvider
+
+    from deerflow.spaces.attachments import ResourceMount, SpaceAttachments
+
+    agent = await create(operator)
+    provider = operator.adapter = ContainedProvider()
+    provider._same_host = lambda: None
+    mounts = operator.attachments = SpaceAttachments(operator.files, provider)
+    home = await operator.files.registry.get(actor=agent.principal, space_id=agent.home_id)
+
+    async def attach():
+        return await mounts.attach(actor=agent.principal, incarnation=operation(), resources=[ResourceMount(agent.home_id, home.generation, "home", writable=True)])
+
+    original = await attach()
+    await bind_chat(operator, agent, "chat")
+    await operator.runs.put("reply", thread_id="chat", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
+    contain = mounts.contain_host
+    replacement = None
+
+    async def replace_before_admission(identifier, reason, **kwargs):
+        nonlocal replacement
+        if replacement is None:
+            assert identifier == original.id
+            assert await contain(original.id, "idle")
+            replacement = await attach()
+        else:
+            assert identifier == replacement.id
+            assert not (await operator.runs.get("reply", user_id=None)).get("cancel_action")
+        return await contain(identifier, reason, **kwargs)
+
+    monkeypatch.setattr(mounts, "contain_host", replace_before_admission)
+    result = await operator.run("close-workspace", instance_id=agent.id, end_running_work=True, wait_seconds=0)
+    assert result["verdict"] == "closed"
+    assert [item["attachment_id"] for item in result["attachments"]] == [replacement.id]
+    assert not provider.containers
+    assert (await operator.runs.get("reply", user_id=None))["cancel_actor_kind"] == "operator"
+
+
+@pytest.mark.asyncio
 async def test_close_finds_workspace_opened_while_waiting_for_home_lock(operator, monkeypatch):
     from test_storage_spaces_attachments import ContainedProvider
 
