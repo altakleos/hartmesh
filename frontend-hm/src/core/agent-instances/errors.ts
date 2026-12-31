@@ -145,6 +145,7 @@ const sentences: Record<string, string> = {
   "not-found": "agentInstances.files.notFound",
   "not-owner": "sandboxNetwork.managersOnly",
   lifecycle: "agentInstances.interruptedByManager",
+  orphan_recovered: "agentInstances.interrupted",
   "storage-recovery": "agentInstances.interruptedByRecovery",
 };
 

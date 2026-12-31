@@ -22,12 +22,10 @@ export type AgentRunEnding =
   | { kind: "refusal"; refusal: Refusal };
 export function agentRunEnding(run: NewestAgentRun): AgentRunEnding | null {
   if (run.status === "running" || run.status === "pending") return null;
-  if (
-    (run.stop_reason === "gateway_stopped" && run.status === "interrupted") ||
-    run.stop_reason === "orphan_recovered"
-  )
+  if (run.stop_reason === "gateway_stopped" && run.status === "interrupted")
     return { kind: "service" };
   return [
+    "orphan_recovered",
     "busy",
     "run-limit",
     "restarting",

@@ -60,7 +60,7 @@ const english = (): SubagentBatchesTranslations => ({
     "execution-unavailable": "The workspace is unavailable.",
     "start-failed": "The workspace could not start yet.",
     "starting-elsewhere": "The workspace is starting.",
-    "run-limit": "The synth is working in other conversations.",
+    "run-limit": "The synth is busy with other work.",
     "goal-active": "A goal is active in this conversation.",
     unavailable: "Large jobs were unavailable.",
     interrupted:
@@ -139,7 +139,7 @@ const chinese = (): SubagentBatchesTranslations => ({
     "execution-unavailable": "工作区暂不可用。",
     "start-failed": "工作区暂时无法启动。",
     "starting-elsewhere": "工作区正在启动。",
-    "run-limit": "Synth 正在其他对话中工作。",
+    "run-limit": "Synth 正忙于其他工作。",
     "goal-active": "此对话有一个进行中的目标。",
     unavailable: "当时无法运行大型作业。",
     interrupted: "作业中断。你可以请智能体根据已保存的结果重新回复。",

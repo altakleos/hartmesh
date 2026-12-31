@@ -584,7 +584,7 @@ class ChannelExecutionFacade:
         No text is classified, no POST is issued and a partial/conflicting replay
         cannot establish evidence. Absence of a supported shape returns None.
         """
-        from app.channels.run_errors import _issue_run_error, error_facts
+        from app.channels.run_errors import _issue_run_error, host_error_facts
 
         run_id = _identity(run_id)
         original = await self._require_publication_run(run_id)
@@ -600,7 +600,7 @@ class ChannelExecutionFacade:
                         _refuse()
                     if part.event != "error":
                         continue
-                    current = error_facts(part.data)
+                    current = host_error_facts(part.data)
                     if seen and current != facts:
                         _refuse()
                     seen, facts = True, current
