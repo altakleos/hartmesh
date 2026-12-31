@@ -703,6 +703,10 @@ def _resolve_output_storage(request: ToolCallRequest, result: ToolMessage | Comm
     sandbox_state, _ = unwrap_sandbox(state.get("sandbox") if isinstance(state, dict) else None)
     sandbox_id = sandbox_state.get("sandbox_id") if isinstance(sandbox_state, dict) else None
     try:
+        from deerflow.agent_instances.first_tool import deferred_provider
+
+        if deferred_provider() is not None and _needs_budget(result, config, externalize_only=True):
+            return _OutputStorage(acquire_remote=True, first_acquisition=True)
         if not sandbox_id:
             # A search can be the first tool of a lazy chat. Only a real
             # externalization needs to know where read_file will look.

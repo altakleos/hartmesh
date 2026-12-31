@@ -28,7 +28,7 @@ from deerflow.runtime.user_context import reset_current_user, set_current_user
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["text", "legacy_text", "produced_file", "network_denial", "network_question", "missing_root", "revoked_home", "proposal"])
+@pytest.mark.parametrize("case", ["text", "legacy_text", "produced_file", "network_denial", "network_question", "missing_root", "revoked_home", "proposal", "deferred", "deferred_missing"])
 async def test_instance_worker_seals_current_home_inventory(instances, capture_environment, monkeypatch, case):
     from deerflow.agent_instances import runtime as instance_runtime
     from deerflow.agents.lead_agent import agent
@@ -84,14 +84,24 @@ async def test_instance_worker_seals_current_home_inventory(instances, capture_e
         assert bound is execution
         return InstanceSandboxProvider(bound, sandbox, baseline=baseline, app_config=app_config, skill_revision="fixture")
 
-    monkeypatch.setattr(instance_runtime, "prepare_environment", prepare)
+    deferred = case.startswith("deferred")
+    if deferred:
+        from deerflow.agent_instances.public_skills import PublicSkillCapture
+
+        (root / "outputs").rename(root / "previous")
+        residents = SimpleNamespace(provider=Mock(), run_ended=AsyncMock())
+        monkeypatch.setattr(execution.authority.instances, "residents", residents)
+        monkeypatch.setattr("deerflow.agent_instances.public_skills.capture_public_skills", lambda *_: PublicSkillCapture("a" * 64, frozenset(), ()))
+        monkeypatch.setattr(instance_runtime, "qualified_attachments", AsyncMock(side_effect=AssertionError("Unexpected acquisition")))
+    else:
+        monkeypatch.setattr(instance_runtime, "prepare_environment", prepare)
     actual_generate = type(model)._agenerate
 
     async def generate(self, *args, **kwargs):
         result = await actual_generate(self, *args, **kwargs)
         if case == "produced_file":
             await asyncio.to_thread((root / "outputs/current.txt").write_text, "current output", encoding="utf-8")
-        elif case == "missing_root":
+        elif case in {"missing_root", "deferred_missing"}:
             await asyncio.to_thread((root / "outputs").rename, root / "moved")
         elif case == "revoked_home":
             async with instances[2].begin() as session:
@@ -131,7 +141,13 @@ async def test_instance_worker_seals_current_home_inventory(instances, capture_e
         reset_current_user(token)
         await asyncio.gather(*cleanup_tasks)
     row = await e.repository.get(record.run_id, user_id=owner)
-    assert model.invocations == (2 if with_tool else 1) and close.call_count == 1
+    assert model.invocations == (2 if with_tool else 1) and close.call_count == int(not deferred)
+    if deferred:
+        instance_runtime.qualified_attachments.assert_not_called()
+        residents.run_ended.assert_awaited_once_with(execution.instance.id, execution.instance.home_id, record.run_id, None, recycle=False, attempt_id=None)
+        (environment,) = await e.event_store.list_events(thread, record.run_id, event_types=["agent.environment"], limit=2, user_id=owner)
+        assert environment["content"]["public_package_capture_revision"] == "a" * 64
+        assert environment["content"]["native_package_copy"] == "deferred"
     if case == "legacy_text":
         assert row["status"] == "success" and not events
         assert row["kwargs"]["output_evidence"]["kind"] == "text"
@@ -142,7 +158,7 @@ async def test_instance_worker_seals_current_home_inventory(instances, capture_e
     assert doc.version == 2
     assert row["kwargs"]["output_evidence"]["kind"] == ("unavailable" if case in {"revoked_home", "network_question", "proposal"} else "text")
     assert row["kwargs"]["inventory_evidence"]["inventory_event_seq"] == events[0]["seq"]
-    if case == "text":
+    if case in {"text", "deferred"}:
         assert row["status"] == "success" and doc.coverage == "complete" and doc.items == ()
         assert doc.output_view.kind == "managed_outputs"
     elif case == "produced_file":

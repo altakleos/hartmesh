@@ -4157,9 +4157,10 @@ async def _start_run(
             from app.gateway.agent_conversations import resident_run_admission
             from deerflow.agent_instances.network_answers import NetworkRequestExpired
 
+            early = agent_job is not None or verify_network_reply is not None or getattr(run_ctx, "network_answer", None) is not None
             async with (
                 goal_thread_lock(thread_id),
-                resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, run_id=admission_run_id, verify_network_reply=verify_network_reply) as admitted_record,
+                resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, run_id=admission_run_id, verify_network_reply=verify_network_reply, early=early) as admitted_record,
                 run_mgr.starting(admission_run_id),
             ):
                 if require_existing_thread and not await thread_access_allowed():

@@ -227,6 +227,11 @@ Use the provider's startup `max_runs_per_synth_sandbox` for admission and
 worker checks. Preserve independent Work limits and count launch promises
 once. `in_flight` still tracks every reply for lifecycle and recovery. Only
 `ResidentEntry.users` and outstanding reservations count toward sandbox use.
+Ordinary replies bind an admitted output folder and host skill capture before
+assembly. `FirstTool` shares that capture and one pending acquisition across
+the graphs and threads of the run. A failed attempt may be retried. Keep
+network decisions, Work and jobs on the early reservation path. A saved id
+never authorizes access to a client or its proxy without a current binding.
 Claim on the owning loop under the Home lock. A wait for a use and the subsequent
 provider wait share one monotonic deadline and release the Home lock. Allow Stop
 while reacquiring the lock and recheck the deadline after validation. Keep the

@@ -35,7 +35,7 @@ def stoppable_acquisition() -> Iterator[Callable[[], None]]:
     """
     stop = _STOP.get()
     token = None
-    if stop is None:
+    if stop is None or stop.get_loop() is not asyncio.get_running_loop():
         stop = asyncio.get_running_loop().create_future()
         token = _STOP.set(stop)
 

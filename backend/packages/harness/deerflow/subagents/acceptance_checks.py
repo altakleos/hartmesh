@@ -2390,6 +2390,7 @@ def check_acceptance_criteria(
     size_prober: Callable[[Any, str, Mapping[str, Any] | None], int | None] | None = None,
     readable_prober: Callable[[Any, str, Mapping[str, Any] | None], bool | None] | None = None,
     admission_denied: bool | None = None,
+    sandbox_unavailable: bool = False,
     json_keys_enabled: bool = True,
     markdown_headings_enabled: bool = True,
 ) -> AcceptanceVerdict | None:
@@ -2429,7 +2430,9 @@ def check_acceptance_criteria(
     for criterion in criteria:
         file_criterion = parse_file_criterion(criterion, json_keys_enabled=json_keys_enabled, markdown_headings_enabled=markdown_headings_enabled)
         tests_match = _TESTS_PASSED_RE.match(criterion)
-        if file_criterion is not None:
+        if file_criterion is not None and sandbox_unavailable:
+            leaf = AcceptanceLeaf(criterion="", family=file_criterion[0], checked=False, holds=False, detail="sandbox unavailable; file unverified")
+        elif file_criterion is not None:
             family, path = file_criterion
             leaf = _check_file_leaf(
                 family,
@@ -2488,6 +2491,7 @@ async def check_acceptance_criteria_async(
         return None
 
     admission_denied: bool | None = None
+    sandbox_unavailable = False
     if any(requires_file_access(criterion, json_keys_enabled=json_keys_enabled, markdown_headings_enabled=markdown_headings_enabled) for criterion in criteria):
         try:
             await authorize_sandbox_execution_async(
@@ -2498,6 +2502,13 @@ async def check_acceptance_criteria_async(
             admission_denied = True
         else:
             admission_denied = False
+            from deerflow.agent_instances.first_tool import deferred_provider
+
+            if (provider := deferred_provider()) is not None and provider.sandbox is None:
+                try:
+                    await provider.acquire_async(provider.execution.thread_id)
+                except SandboxError:
+                    sandbox_unavailable = True
 
     from deerflow.utils.file_io import await_drained
 
@@ -2511,6 +2522,7 @@ async def check_acceptance_criteria_async(
                 thread_data=thread_data,
                 bash_executions=bash_executions,
                 admission_denied=admission_denied,
+                sandbox_unavailable=sandbox_unavailable,
                 json_keys_enabled=json_keys_enabled,
                 markdown_headings_enabled=markdown_headings_enabled,
             )

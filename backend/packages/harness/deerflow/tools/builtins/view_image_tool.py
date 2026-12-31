@@ -137,7 +137,27 @@ def _view_image(
     from deerflow.sandbox.tools import sandbox_authorization_scope
 
     with sandbox_authorization_scope(runtime):
+        from deerflow.agent_instances.first_tool import deferred_provider
+        from deerflow.sandbox.exceptions import SandboxError
+        from deerflow.sandbox.tools import ensure_sandbox_initialized
+
+        if deferred_provider() is not None:
+            try:
+                ensure_sandbox_initialized(runtime)
+            except SandboxError as exc:
+                return _start_failed(runtime, tool_call_id, exc)
         return _view_image_authorized(runtime, image_path, tool_call_id)
+
+
+def _start_failed(runtime, tool_call_id, error):
+    from deerflow.sandbox.exceptions import SandboxCapacityExceededError
+    from deerflow.sandbox.tools import sandbox_capacity_result
+
+    if isinstance(error, SandboxCapacityExceededError):
+        message = sandbox_capacity_result(runtime, error, "view_image", call_id=tool_call_id)
+    else:
+        message = ToolMessage(f"Error: {error}", tool_call_id=tool_call_id, status="error")
+    return Command(update={"messages": [message]})
 
 
 def _missing_image_result(image_path: str, tool_call_id: str) -> Command:
@@ -347,6 +367,15 @@ async def _aview_image(
     from deerflow.sandbox.tools import sandbox_authorization_scope_async
 
     async with sandbox_authorization_scope_async(runtime):
+        from deerflow.agent_instances.first_tool import deferred_provider
+        from deerflow.sandbox.exceptions import SandboxError
+        from deerflow.sandbox.tools import ensure_sandbox_initialized_async
+
+        if deferred_provider() is not None:
+            try:
+                await ensure_sandbox_initialized_async(runtime)
+            except SandboxError as exc:
+                return _start_failed(runtime, tool_call_id, exc)
         return await run_sync_lifecycle_operation(
             _view_image_authorized,
             runtime,

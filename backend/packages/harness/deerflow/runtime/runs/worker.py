@@ -2116,6 +2116,7 @@ async def _run_agent(
             environment.bound_batch_items = ctx.bound_batch_items
             environment.run_record = record
             environment.network_answer = ctx.network_answer
+            environment.defer_sandbox = ctx.agent_execution.work is None and ctx.bound_batch_items is None and ctx.verify_network_reply is None and getattr(ctx, "network_answer", None) is None
             environment.provider = await prepare_environment(ctx.agent_execution, app_config=ctx.app_config, run_id=record.run_id)
             if ctx.agent_execution.work is not None and getattr(ctx.agent_execution.authority.instances, "residents", None) is not None:
                 await ctx.agent_execution.work.workspace_ready(ctx.agent_execution, environment.provider.sandbox.id)
@@ -2137,7 +2138,7 @@ async def _run_agent(
                         "definition_revision": ctx.agent_execution.definition.revision,
                         "public_package_capture_revision": revision,
                         "home_id": ctx.agent_execution.instance.home_id,
-                        "native_package_copy": "mutable_home_data",
+                        "native_package_copy": "deferred" if getattr(environment.provider, "binding", None) is not None else "mutable_home_data",
                     },
                 )
 

@@ -257,7 +257,7 @@ async def execution_for_run(request, thread_id, *, require_ready=False, work=Non
 
 
 @asynccontextmanager
-async def resident_run_admission(execution, run_manager, *, idempotency_key, run_id, verify_network_reply=None):
+async def resident_run_admission(execution, run_manager, *, idempotency_key, run_id, verify_network_reply=None, early=True):
     """Serialize one Home's check through durable admission/task attachment."""
     residents = execution.authority.instances.residents if execution is not None else None
     if residents is None:
@@ -284,17 +284,21 @@ async def resident_run_admission(execution, run_manager, *, idempotency_key, run
                 state = await probe(execution.instance.id) if probe is not None else None
                 if state is not None and state.execution != "ready":
                     raise ExecutionUnavailable(state.reason)
-                await residents.admit(execution.instance, work=False)
+                if early:
+                    await residents.admit(execution.instance, work=False)
+                else:
+                    residents.require_eligible(execution.instance)
                 await require_free_room(execution.authority.instances.files, execution.instance, execution.requester.subject_id)
-                residents.claim_use(execution.instance, run_id)
+                if early:
+                    residents.claim_use(execution.instance, run_id)
             elif residents.reservation_for(execution.instance, execution.work.attempt_id) is None:
                 raise ResidentStartingElsewhere(execution.instance.name)
         try:
-            if record is None and execution.work is None:
+            if early and record is None and execution.work is None:
                 await residents.take_slot(execution.instance, wait=True)
             yield record
         finally:
-            if record is None and execution.work is None and run_id not in residents.in_flight(execution.instance.id):
+            if early and record is None and execution.work is None and run_id not in residents.in_flight(execution.instance.id):
                 residents.release_use(execution.instance.home_id, run_id)
 
 

@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import shlex
+import threading
 import time
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -36,6 +37,7 @@ class ExecutionEnvironment:
     bound_batch_items: object | None = None
     run_record: object | None = None
     network_answer: object | None = None
+    defer_sandbox: bool = False
     # Where the files this conversation had before each had a folder of its own lie now, by their old names.
     earlier_files: dict[str, str] = field(default_factory=dict)
 
@@ -158,6 +160,8 @@ async def complete_environment(execution, environment, run_manager, record):
     async def perform():
         cleanup_settled = not getattr(environment, "recycle_required", False)
         provider = getattr(environment, "provider", None)
+        if isinstance(provider, InstanceSandboxProvider) and provider.binding is not None:
+            await provider.binding.finish()
         sandbox = getattr(provider, "sandbox", None)
         attachment_id = getattr(environment, "attachment_id", None) or getattr(sandbox, "id", None)
         attempt_status = None
@@ -215,12 +219,13 @@ def helper_workspace_scope(execution):
     with execution_scope(execution) as child:
         child.run_record = parent.run_record
         child.attachment_id = parent.attachment_id
+        child.run_record = parent.run_record
         child.recycle_required = parent.recycle_required
         provider = parent.provider
         if provider is not None:
             if not isinstance(provider, InstanceSandboxProvider) or provider.execution is not parent.execution:
                 raise AgentDenied("The helper cannot use this workspace provider")
-            child.provider = InstanceSandboxProvider(execution, provider.sandbox, app_config=provider.app_config, skill_revision=provider.skill_revision, baseline=provider.baseline)
+            child.provider = InstanceSandboxProvider(execution, provider.sandbox, app_config=provider.app_config, skill_revision=provider.skill_revision, baseline=provider.baseline, binding=provider.binding)
         try:
             yield
         finally:
@@ -313,10 +318,16 @@ class InstanceSandboxProvider(SandboxProvider):
     uses_thread_data_mounts = False
     needs_upload_permission_adjustment = False
 
-    def __init__(self, execution, sandbox, *, app_config=None, skill_revision=None, baseline=None):
-        self.execution, self.sandbox = execution, sandbox
+    def __init__(self, execution, sandbox, *, app_config=None, skill_revision=None, baseline=None, binding=None):
+        self.execution, self._sandbox = execution, sandbox
+        self.binding = binding
+        self.state_published = threading.Lock()
         self.app_config, self.skill_revision = app_config, skill_revision
         self.baseline = baseline
+
+    @property
+    def sandbox(self):
+        return self.binding.sandbox if self.binding is not None else self._sandbox
 
     def sandbox_network_mode(self):
         return self.baseline.sandbox_network_mode() if self.baseline is not None else super().sandbox_network_mode()
@@ -325,17 +336,17 @@ class InstanceSandboxProvider(SandboxProvider):
         return self.baseline.sandbox_network_temporary_grant_ttl() if self.baseline is not None else super().sandbox_network_temporary_grant_ttl()
 
     def consume_network_policy_events(self, sandbox_id):
-        if self.baseline is None or sandbox_id != self.sandbox.id:
+        if self.baseline is None or self.get(sandbox_id) is None:
             return []
         return self.baseline.consume_network_policy_events(sandbox_id)
 
     def deny_pending_network_policy_events(self, sandbox_id):
-        if self.baseline is None or sandbox_id != self.sandbox.id:
+        if self.baseline is None or self.get(sandbox_id) is None:
             return False
         return self.baseline.deny_pending_network_policy_events(sandbox_id)
 
     def network_policy_request_pending(self, sandbox_id, request_id):
-        if self.baseline is None or sandbox_id != self.sandbox.id:
+        if self.baseline is None or self.get(sandbox_id) is None:
             return False
         if self._uses_resident_relay():
             return self.resident_network_decision(sandbox_id, request_id, "deny", action="inspect") == "pending"
@@ -348,12 +359,12 @@ class InstanceSandboxProvider(SandboxProvider):
 
     def resident_network_decision(self, sandbox_id, request_id, decision, *, action):
         """Caller owns card and requester checks, including authority to retire."""
-        if self.baseline is None or sandbox_id != self.sandbox.id:
+        if self.baseline is None or self.get(sandbox_id) is None:
             raise RuntimeError("The original sandbox is unavailable")
         return self.baseline.resident_network_decision(sandbox_id, request_id, decision, action=action)
 
     def decide_network_policy_request(self, sandbox_id, request_id, decision):
-        if self.baseline is None or sandbox_id != self.sandbox.id:
+        if self.baseline is None or self.get(sandbox_id) is None:
             return False
         if self._uses_resident_relay():
             try:
@@ -366,16 +377,19 @@ class InstanceSandboxProvider(SandboxProvider):
         self.execution.validate_sync()
         if thread_id != self.execution.thread_id:
             raise AgentDenied("An instance environment cannot be reused by another conversation")
-        return self.sandbox.id
+        return self.binding.acquire_sync() if self.binding is not None else self.sandbox.id
 
     async def acquire_async(self, thread_id=None, *, user_id=None):
         await self.execution.validate()
         if thread_id != self.execution.thread_id:
             raise AgentDenied("An instance environment cannot be reused by another conversation")
-        return self.sandbox.id
+        return await self.binding.acquire() if self.binding is not None else self.sandbox.id
 
     def get(self, sandbox_id):
-        return self.sandbox if sandbox_id == self.sandbox.id else None
+        if self.binding is not None and self.binding.closed:
+            return None
+        sandbox = self.sandbox
+        return sandbox if sandbox is not None and sandbox_id == sandbox.id else None
 
     def get_scoped(self, sandbox_id, *, thread_id, user_id):
         return self.get(sandbox_id) if thread_id == self.execution.thread_id else None
@@ -387,6 +401,9 @@ class InstanceSandboxProvider(SandboxProvider):
 
     def close(self):
         try:
+            if self.binding is not None:
+                self.binding.closed = True
+                self.binding.capture = None
             if self.sandbox is not None:
                 self.sandbox.close()
         finally:
@@ -535,6 +552,20 @@ async def prepare_environment(execution, *, baseline_provider=None, app_config=N
     if environment is None or environment.execution is not execution:
         raise AgentDenied("Instance preparation requires its exact host environment")
     environment.earlier_files = await of_conversation(execution)
+    if environment.defer_sandbox:
+        from deerflow.agent_instances.first_tool import FirstTool
+        from deerflow.agent_instances.presentation import prepare_outputs
+        from deerflow.agent_instances.public_skills import capture_public_skills
+        from deerflow.config.app_config import get_app_config
+
+        app_config = app_config or await await_drained(run_file_io(get_app_config))
+        await await_drained(prepare_outputs(execution))
+        capture = await await_drained(run_file_io(capture_public_skills, execution.definition, app_config))
+        binding = FirstTool(environment, residents, capture, app_config, run_id)
+        root = "/mnt/spaces/home/.agent-skill-packages/" + capture.revision
+        scoped = app_config.model_copy(update={"skills": app_config.skills.model_copy(update={"container_path": root})})
+        return InstanceSandboxProvider(execution, None, app_config=scoped, skill_revision=capture.revision, baseline=residents.provider, binding=binding)
+
     from deerflow.agent_instances.resident_preparation import prepare_resident
 
     # Publish the client inside the owned operation. Cancellation drains that

@@ -95,19 +95,28 @@ def test_real_lead_assembly_uses_adopted_soul_and_disables_legacy_memory(monkeyp
     assert assembly.descriptor.effective_policies["agent_instance"]["principal_id"] == bound.instance.principal.subject_id
 
 
-def test_assembly_keeps_native_capture_revision_distinct_from_live_host_catalog(monkeypatch):
+@pytest.mark.parametrize("deferred", [False, True])
+def test_assembly_keeps_native_capture_revision_distinct_from_live_host_catalog(monkeypatch, deferred):
+    from dataclasses import replace
+
     from deerflow.agent_instances.runtime import execution_scope
     from deerflow.agents.lead_agent import agent
     from deerflow.extensions import bind_agent_build_extensions
+    from deerflow.runtime.assembly_evidence import project_assembly_evidence
 
     config = _LeadAssembly._isolate_from_the_ambient_config(monkeypatch)
     bound = execution()
     with execution_scope(bound) as environment, bind_agent_build_extensions(_LeadAssembly._extensions_with_an_agent_assembly_observer()):
-        environment.provider = SimpleNamespace(skill_revision="d" * 64)
+        environment.provider = SimpleNamespace(skill_revision="d" * 64, binding=object() if deferred else None)
         assembly = agent.assemble_lead_agent({"configurable": {"thread_id": "chat"}, "context": {AGENT_EXECUTION_CONTEXT_KEY: bound}}, app_config=config)
     policies = assembly.descriptor.effective_policies
     assert policies["public_package_capture_revision"] == "d" * 64
-    assert policies["skill_catalog_source"] == "current_host_activation" and policies["native_package_copy"] == "mutable_home_data"
+    assert policies["skill_catalog_source"] == "current_host_activation"
+    assert policies["native_package_copy"] == ("deferred" if deferred else "mutable_home_data")
+    evidence = project_assembly_evidence(assembly.descriptor, thread_id="chat", run_id="run")
+    assert "public_package_capture_revision" not in evidence
+    changed = replace(assembly.descriptor, effective_policies={**policies, "public_package_capture_revision": "b" * 64})
+    assert evidence["policy_version"] != project_assembly_evidence(changed, thread_id="chat", run_id="run")["policy_version"]
 
 
 def test_thread_data_is_an_instance_space_view_not_requester_paths():
