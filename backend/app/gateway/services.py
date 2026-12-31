@@ -2534,7 +2534,28 @@ async def _network_answer_was_admitted(request, thread_id, reply, messages, own_
     return False
 
 
-async def _require_current_network_card(request, thread_id, reply, checkpoint_id, metadata, execution, own_run_id):
+async def _verify_or_reuse_network_reply(run_mgr, thread_id, idempotency_key, owner_user_id, verify):
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired
+
+    if idempotency_key is not None:
+        existing = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
+        if existing is not None:
+            return existing
+    try:
+        await verify(None)
+    except (HTTPException, NetworkRequestExpired) as exc:
+        if idempotency_key is None or (isinstance(exc, HTTPException) and exc.status_code != 409):
+            raise
+        # A peer can commit while we inspect the relay. The caller still
+        # checks the saved input before returning an existing run.
+        existing = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
+        if existing is None:
+            raise
+        return existing
+    return None
+
+
+async def _require_current_network_card(request, thread_id, reply, checkpoint_id, metadata, execution, own_run_id, *, answer=None):
     from app.gateway.checkpoint_lineage import checkpoint_configurable, checkpoint_messages
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
     from deerflow.agent_instances.runtime import check_network_decision, current_environment
@@ -2559,12 +2580,14 @@ async def _require_current_network_card(request, thread_id, reply, checkpoint_id
             raise
         if checkpoint_id != checkpoint_configurable(base).get("checkpoint_id") or run_id != metadata.get("regenerate_from_run_id") or reply != read_human_input_response(_message_additional_kwargs(human)):
             raise conflict
-        return
-
-    accessor, head = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
-    snapshot = await accessor.aget(head)
-    if checkpoint_id and checkpoint_id != checkpoint_configurable(snapshot).get("checkpoint_id"):
-        raise conflict
+        if execution is None:
+            return
+        snapshot = base
+    else:
+        accessor, head = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
+        snapshot = await accessor.aget(head)
+        if checkpoint_id and checkpoint_id != checkpoint_configurable(snapshot).get("checkpoint_id"):
+            raise conflict
     messages = checkpoint_messages(snapshot)
     card = _open_network_card(messages, reply)
     if not any(option.get("id") == reply["option_id"] and option.get("value") == reply["value"] for option in (card.get("options") or []) if isinstance(option, Mapping)):
@@ -2573,14 +2596,42 @@ async def _require_current_network_card(request, thread_id, reply, checkpoint_id
     # The proxy's receipt survives rollback and Gateway restart. A bound synth
     # uses only the provider its worker prepared under the durable thread slot.
     environment = current_environment()
-    if execution is not None and (environment is None or environment.provider is None):
-        return
-    sandbox, _ = unwrap_sandbox(snapshot.values.get("sandbox"))
+    values = getattr(snapshot, "values", None)
+    if not isinstance(values, Mapping):
+        values = snapshot.checkpoint.get("channel_values", {})
+    sandbox, _ = unwrap_sandbox(values.get("sandbox"))
     if not isinstance(sandbox, Mapping) or not isinstance(sandbox.get("sandbox_id"), str):
         raise conflict
+    if execution is not None:
+        from deerflow.agent_instances.network_answers import NetworkRequestExpired, require_original
+
+        sid = sandbox["sandbox_id"]
+        if answer is None or (answer.sandbox_id is not None and answer.sandbox_id != sid):
+            raise conflict
+        residents = execution.authority.instances.residents
+        if own_run_id is not None and (environment is None or environment.execution is not execution or environment.provider is None):
+            raise conflict
+        try:
+            await require_original(execution, sid)
+            provider = residents.provider if own_run_id is None else environment.provider
+            decision = partial(provider.resident_network_decision, sid, reply["request_id"], reply["option_id"])
+            result = await await_drained(asyncio.to_thread(decision, action="inspect"))
+            if answer.replay and result == "pending" and own_run_id is None:
+                original = await get_run_manager(request).get(run_id, user_id=execution.requester.subject_id, require_store=True, raise_on_store_error=True)
+                if original and original.thread_id == thread_id and original.status == "interrupted" and reply["option_id"] == "allow_temporary":
+                    result = await await_drained(asyncio.to_thread(decision, action="retire"))
+        except NetworkRequestExpired:
+            raise
+        except Exception:
+            raise HTTPException(503, "The sandbox network request could not be verified.") from None
+        if result != ("confirmed" if answer.replay else "pending"):
+            raise conflict
+        answer.sandbox_id = sid
+        answer.verified = own_run_id is not None
+        return
 
     def pending():
-        provider = environment.provider if execution is not None else get_baseline_sandbox_provider()
+        provider = get_baseline_sandbox_provider()
         if provider.sandbox_network_mode() != "allowlist":
             return False
         return provider.network_policy_request_pending(sandbox["sandbox_id"], reply["request_id"])
@@ -3484,12 +3535,18 @@ async def _start_run(
         reply_kwargs = current_human_message.additional_kwargs if current_human_message is not None and not is_internal_caller else {}
         raw_reply = reply_kwargs.get("human_input_response")
         verify_network_reply = None
-        if isinstance(raw_reply, Mapping) and raw_reply.get("source") == "sandbox_network":
-            card_reply = read_human_input_response(reply_kwargs)
+        network_kwargs = current_human_message.additional_kwargs if current_human_message is not None and instance_execution is not None else reply_kwargs
+        raw_network = network_kwargs.get("human_input_response")
+        if isinstance(raw_network, Mapping) and raw_network.get("source") == "sandbox_network":
+            from deerflow.agent_instances.network_answers import NetworkAnswer
+
+            card_reply = read_human_input_response(network_kwargs)
             if not card_reply:
                 raise HTTPException(422, "Choose an option on the network access request.")
-            verify_network_reply = partial(_require_current_network_card, request, thread_id, card_reply, config["configurable"].get("checkpoint_id"), run_metadata, instance_execution)
-            run_ctx = replace(run_ctx, verify_network_reply=verify_network_reply)
+            checkpoint_id = config["configurable"].get("checkpoint_id")
+            answer = NetworkAnswer(card_reply, replay=bool(checkpoint_id and target_message_id)) if instance_execution is not None else None
+            verify_network_reply = partial(_require_current_network_card, request, thread_id, card_reply, checkpoint_id, run_metadata, instance_execution, answer=answer)
+            run_ctx = replace(run_ctx, verify_network_reply=verify_network_reply, network_answer=answer)
         question_claim = None
         if isinstance(raw_reply, Mapping) and raw_reply.get("source") == "service_question":
             question_claim = await admit_answer(request, thread_id, current_human_message, metadata=run_metadata, instance_execution=instance_execution)
@@ -4119,8 +4176,13 @@ async def _start_run(
 
         try:
             from app.gateway.agent_conversations import resident_run_admission
+            from deerflow.agent_instances.network_answers import NetworkRequestExpired
 
-            async with goal_thread_lock(thread_id), resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, run_id=admission_run_id) as admitted_record, run_mgr.starting(admission_run_id):
+            async with (
+                goal_thread_lock(thread_id),
+                resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, run_id=admission_run_id, verify_network_reply=verify_network_reply) as admitted_record,
+                run_mgr.starting(admission_run_id),
+            ):
                 if require_existing_thread and not await thread_access_allowed():
                     raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
                 if instance_execution is not None:
@@ -4130,19 +4192,7 @@ async def _start_run(
                         await own_changes()
                 record = admitted_record
                 if verify_network_reply is not None and record is None:
-                    if idempotency_key is not None:
-                        record = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
-                    if record is None:
-                        try:
-                            await verify_network_reply(None)
-                        except HTTPException as exc:
-                            if exc.status_code != 409 or idempotency_key is None:
-                                raise
-                            # A peer may have committed the keyed answer after
-                            # our lookup. Reuse it only after the normal input check.
-                            record = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
-                            if record is None:
-                                raise
+                    record = await _verify_or_reuse_network_reply(run_mgr, thread_id, idempotency_key, owner_user_id, verify_network_reply)
                 if instance_execution is None and getattr(request.app.state, "storage_spaces_enabled", False) is True:
                     from app.gateway.chat_storage import check_chat_thread_capacity, prepare_chat_request
                     from deerflow.spaces.chat_paths import ChatFilesFull
@@ -4346,6 +4396,10 @@ async def _start_run(
                         error=f"Failed to attach run worker: {exc}",
                     )
                     raise
+        except NetworkRequestExpired as exc:
+            if execution_receipt is not None:
+                raise HTTPException(409, {"code": exc.reason, "instance_id": instance_execution.instance.id, "submission": execution_receipt.model_dump(mode="json")}) from None
+            raise
         except ConflictError as exc:
             if publication is not None:
                 raise BusyThreadConflict({"code": "thread_busy"}) from None

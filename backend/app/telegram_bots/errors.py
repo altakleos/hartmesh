@@ -28,6 +28,7 @@ INSTANCE_RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
         "storage-busy": "refused.files_busy",
         "start-failed": "start.ws_failed",
         "files-full": "refused.files_full",
+        "network-request-expired": "net.expired",
     }
 )
 # Why a saved action was refused for who the person is. "grant-required" and
@@ -59,7 +60,7 @@ def _refuse():
 
 async def read_error_evidence(run, scope, facade):
     """Enrich only an unclassified error, using its original facade: an instance's host facts first, then its failed model call."""
-    if run is None or run.row.get("status") != "error" or classify_run(run, scope).text_key != "error.generic":
+    if run is None or run.row.get("status") != "error" or classify_run(run, scope).text_key not in {"error.generic", "net.unapplied"}:
         return run
     if scope.instance_id is not None:
         run = replace(run, error_evidence=await facade.get_run_error(run.row["run_id"]))
@@ -138,6 +139,10 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
             _refuse()
         if status == "success":
             return None
+        if status in {"interrupted", "error"} and scope.instance_id is not None and reason == "network-allow-unapplied":
+            if status == "error" and facts is not None and (facts["name"], facts["reason"]) == ("ResidentInterrupted", "operator"):
+                return TurnFailure("refused.interrupted")
+            return TurnFailure("net.unapplied")
         if reason in {"orphan_recovered", "gateway_stopped"}:
             return TurnFailure(RUN_STOP_REASONS[reason])
         if status == "error" and scope.instance_id is not None and reason in INSTANCE_RUN_STOP_REASONS:
@@ -169,7 +174,10 @@ def classify_creation_refusal(proof: CreationRefusal, scope: ChannelExecutionSco
     if type(proof) is RecheckedCreationRefusal:
         failure = validate_rechecked_refusal(proof, scope)
         return TurnFailure(failure.text_key, failure.retry_later)
-    if validate_creation_refusal(proof, scope) == "no_model":
+    code = validate_creation_refusal(proof, scope)
+    if code == "network_expired":
+        return TurnFailure("net.expired")
+    if code == "no_model":
         return TurnFailure("error.no_model")
     return TurnFailure("busy.thread", True)
 

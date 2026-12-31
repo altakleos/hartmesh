@@ -36,7 +36,7 @@ async def describe_send_refusal(authority, link, error: Refusal) -> SendFailure:
 
 
 _CREATION_ISSUER = object()
-_CREATION_KEYS = frozenset({"busy.thread", *_SEND_KEYS.values(), "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
+_CREATION_KEYS = frozenset({"busy.thread", "net.expired", *_SEND_KEYS.values(), "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
 _REFERENCE_KEYS = frozenset({"unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
 
 
@@ -111,7 +111,13 @@ async def recheck_creation_refusal(host, link, record, original):
             if execution.instance.id != scope.instance_id:
                 raise ChannelExecutionProtocolError()
             residents = conversations.instances.residents
-            if residents is not None:
+            expired = False
+            if record.owner_callback_id is not None:
+                from app.telegram_bots.network import expired_choice
+
+                _, kwargs, _, _ = await host.outbox.inbox.read_publication_message(record, guard=attempt.read_guard)
+                expired = await expired_choice(host.authority, link, scope.thread_id, kwargs)
+            if residents is not None and not expired:
                 await residents.admit(execution.instance, work=False)
                 await require_free_room(conversations.instances.files, execution.instance)
         except Refusal as error:
@@ -119,7 +125,7 @@ async def recheck_creation_refusal(host, link, record, original):
                 raise
             failure = await describe_send_refusal(host.authority, link, error)
         else:
-            failure = SendFailure("busy.thread", True)
+            failure = SendFailure("net.expired") if expired else SendFailure("busy.thread", True)
         await attempt.admission.authorize("run_read")
         result = object.__new__(RecheckedCreationRefusal)
         for name, value in {"_issuer": _CREATION_ISSUER, "_original": original, "_scope": scope, "_key": failure.text_key, "_code": failure.values.get("code")}.items():

@@ -537,8 +537,11 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         return super().before_agent(state, runtime)
 
     def _apply_network_policy_response(self, state: SandboxMiddlewareState, runtime: Runtime) -> None:
+        from deerflow.agent_instances.runtime import current_environment
+
+        environment = current_environment()
         sandbox_id = self._read_sandbox_id_from_state(state)
-        if sandbox_id is None:
+        if sandbox_id is None and environment is None:
             return
         messages = state.get("messages", [])
         response = None
@@ -555,16 +558,40 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             break
         if response is None or response["response_kind"] != "option":
             return
+        if sandbox_id is None:
+            raise SandboxRuntimeError("The original sandbox is unavailable")
         decision = response["option_id"]
         if decision not in _NETWORK_POLICY_DECISIONS:
             raise SandboxRuntimeError("Invalid sandbox network approval response")
         context = runtime.context or {}
         applied = context.setdefault("sandbox_network_decisions_applied", set())
         marker = (sandbox_id, response["request_id"], decision)
-        if marker in applied:
+        if marker in applied and environment is None:
             return
-        check_network_decision(context, decision)
+        if environment is not None:
+            from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+
+            check_network_decision({AGENT_EXECUTION_CONTEXT_KEY: environment.execution}, decision)
+        else:
+            check_network_decision(context, decision)
         provider = get_sandbox_provider()
+        if environment is not None:
+            answer = environment.network_answer
+            if provider is not environment.provider or provider is None or provider.sandbox_network_mode() != "allowlist":
+                raise SandboxRuntimeError("The original sandbox is unavailable")
+            if answer is not None and (not answer.verified or answer.reply != response or answer.sandbox_id != sandbox_id):
+                raise SandboxRuntimeError("The network answer does not match this run")
+            submit = answer is not None and not answer.replay and not answer.applied
+            if submit:
+                environment.execution.validate_sync(environment)
+                answer.submitted = True
+            result = provider.resident_network_decision(sandbox_id, response["request_id"], decision, action="apply" if submit else "inspect")
+            if result != ("applied" if submit else "confirmed"):
+                raise SandboxRuntimeError("The network decision could not be confirmed")
+            if answer is not None:
+                answer.applied = True
+            applied.add(marker)
+            return
         if provider.sandbox_network_mode() != "allowlist":
             return
         if not provider.decide_network_policy_request(sandbox_id, response["request_id"], decision):

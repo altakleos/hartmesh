@@ -2704,7 +2704,10 @@ export function useThreadStream({
       // What the run is doing while the person waits, from admission on: the
       // activity row under the turn shows the latest stage in place of the
       // bare "Working…" until the first tool card or answer text takes over.
-      const progress = parseTurnProgress(event);
+      const progress = parseTurnProgress(
+        event,
+        streamRunRef.current ?? readReconnectRun(threadIdRef.current) ?? null,
+      );
       if (progress) {
         if (threadIdRef.current) {
           recordTurnProgress(threadIdRef.current, progress);
@@ -3186,7 +3189,10 @@ export function useThreadStream({
       owner: viewOwner.current,
     });
     // An exhausted SDK rejoin leaves the observer responsible for settlement.
-    void joinStream(followRunId).catch(() => undefined);
+    streamRunRef.current = followRunId;
+    void joinStream(followRunId).catch(() => {
+      if (streamRunRef.current === followRunId) streamRunRef.current = null;
+    });
   }, [
     followRunId,
     isThreadLoading,

@@ -59,6 +59,129 @@ async def prepare(parts):
 
 
 @pytest.mark.anyio
+async def test_start_notifies_each_waiting_run_and_clears_on_failure(tmp_path, monkeypatch):
+    parts = setup(tmp_path, monkeypatch)
+    execution, environment, registry, mounts, *_ = parts
+    entry = registry.entry(execution.instance)
+    events = []
+
+    def watch(name):
+        def begin():
+            events.append((name, True))
+            return lambda: events.append((name, False))
+
+        return begin
+
+    environment.synth_start = watch("lead")
+
+    async def fail(**kwargs):
+        assert events == [("lead", True)]
+        with entry.watch_start("peer", watch("peer"), 2):
+            assert events[-1] == ("peer", True)
+            with entry.watch_start("third", watch("third"), 2):
+                assert len(events) == 2
+            raise OSError("start failed")
+
+    mounts.attach.side_effect = fail
+    from deerflow.agent_instances.contract import ResidentStartFailed
+
+    with pytest.raises(ResidentStartFailed):
+        await prepare(parts)
+    assert events == [("lead", True), ("peer", True), ("peer", False), ("lead", False)]
+    assert not entry.start_watchers
+
+
+@pytest.mark.anyio
+async def test_replacement_start_outlives_previous_probe(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+
+    execution, _, registry, *_ = setup(tmp_path, monkeypatch)
+    entry = registry.entry(execution.instance)
+    events = []
+    registry.claim_use(execution.instance, "lead")
+    with ExitStack() as first, ExitStack() as second:
+        first.enter_context(entry.announce_start(2))
+        peer = ExitStack()
+        peer.enter_context(entry.watch_start("peer", Mock(return_value=Mock()), 2))
+        with entry.watch_start("late", lambda: events.append("begin") or (lambda: events.append("done")), 2):
+            assert not events
+            peer.close()
+            registry.claim_use(execution.instance, "late")
+            assert events == ["begin"]
+            first.close()
+            assert events == ["begin", "done"]
+            events.clear()
+            second.enter_context(entry.announce_start(2))
+            assert events == ["begin"]
+            with ExitStack() as replacement:
+                replacement.enter_context(entry.announce_start(2))
+                second.close()
+                assert events == ["begin", "begin", "done"]
+            assert events[-2:] == ["done", "done"]
+
+
+@pytest.mark.anyio
+async def test_task_promise_keeps_its_start_notice_while_chat_waits(tmp_path, monkeypatch):
+    execution, _, registry, *_ = setup(tmp_path, monkeypatch)
+    entry = registry.entry(execution.instance)
+    reservation = await registry.admit(execution.instance, work=True)
+    registry.bind(reservation, "scheduled")
+    registry.claim_use(execution.instance, "starter")
+    shown = []
+    with entry.announce_start(2):
+        with entry.watch_start("chat", lambda: shown.append("chat") or Mock(), 2, reservations=registry.reservations):
+            assert not shown
+            with entry.watch_start("task", lambda: shown.append("task") or Mock(), 2, reservations=registry.reservations, attempt_id="scheduled"):
+                assert shown == ["task"]
+                registry.claim_use(execution.instance, "task", attempt_id="scheduled")
+                assert entry.users == {"starter", "task"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("timeout", [120, 180])
+async def test_waiting_peers_see_start_until_probe_settles(tmp_path, monkeypatch, timeout):
+    from contextlib import ExitStack
+
+    import httpx
+
+    from deerflow.config.app_config import AppConfig
+
+    real_client = runtime._prepare_client
+    execution, environment, registry, _, attached, *_ = setup(tmp_path, monkeypatch)
+    entry = registry.entry(execution.instance)
+    events = []
+    clock = [0.0]
+    environment.synth_start = lambda: events.append("lead") or (lambda: events.append("lead done"))
+    monkeypatch.setattr(runtime, "_prepare_client", real_client)
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda delay: clock.__setitem__(0, clock[0] + delay)))
+    monkeypatch.setattr(registry.provider, "sandbox_ready_timeout", lambda: timeout)
+    probe = httpx.MockTransport(lambda _: httpx.Response(200 if clock[0] >= 130 else 503))
+    monkeypatch.setattr("deerflow.agent_instances.docker_transport.DockerControlTransport", lambda _: probe)
+    sdk = SimpleNamespace(id=attached.id, execute_command=Mock(return_value="HARTMESH_HOME_READY"), close=Mock(), requires_container_recycle=False, execution_outcome_uncertain=False)
+    at_layout = []
+    monkeypatch.setattr("deerflow.community.aio_sandbox.aio_sandbox.AioSandbox", lambda *args, **kwargs: at_layout.append(list(events)) or sdk)
+    offload = runtime.run_file_io
+
+    with ExitStack() as watching:
+
+        async def observe(func, *args, **kwargs):
+            if getattr(func, "__name__", "") == "ready":
+                watching.enter_context(entry.watch_start("peer", lambda: events.append("peer") or (lambda: events.append("peer done")), 2))
+            return await offload(func, *args, **kwargs)
+
+        monkeypatch.setattr(runtime, "run_file_io", observe)
+        config = AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"})
+        if timeout == 120:
+            with pytest.raises(ResidentStartFailed):
+                await runtime.prepare_environment(execution, app_config=config, run_id="run")
+        else:
+            await runtime.prepare_environment(execution, app_config=config, run_id="run")
+        assert clock[0] == min(timeout, 130)
+        assert events == ["lead", "peer", "lead done", "peer done"]
+        assert at_layout == ([] if timeout == 120 else [events])
+
+
+@pytest.mark.anyio
 async def test_hold_after_resume_does_not_begin_preparation(tmp_path, monkeypatch):
     from deerflow.agent_instances import resident_preparation
     from deerflow.agent_instances.contract import ResidentRestarting

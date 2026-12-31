@@ -46,12 +46,21 @@ async def test_worker_records_work_readiness_before_dispatch_and_completes_faile
     async def prepare(bound, **_kwargs):
         runtime.current_environment().attachment_id = sandbox.id
         order.append("prepare")
+        finish = runtime.current_environment().synth_start()
+        await asyncio.wait_for(published.wait(), timeout=2)
+        finish()
         return provider
 
     monkeypatch.setattr(runtime, "prepare_environment", prepare)
     manager = RunManager(store=MemoryRunStore())
     record = await manager.create("chat", user_id="requester")
-    bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock())
+    published = asyncio.Event()
+
+    async def observe(_, kind, data):
+        if kind == "custom" and data.get("type") == "synth_start" and data["active"]:
+            published.set()
+
+    bridge = SimpleNamespace(publish=AsyncMock(side_effect=observe), publish_end=AsyncMock(), cleanup=AsyncMock())
 
     class Agent:
         async def astream(self, *_args, **_kwargs):
@@ -61,6 +70,8 @@ async def test_worker_records_work_readiness_before_dispatch_and_completes_faile
     await run_agent(bridge, manager, record, ctx=RunContext(checkpointer=None, event_store=None, app_config=config, agent_execution=execution), agent_factory=lambda **kwargs: Agent(), graph_input={}, config={})
     assert order == (["prepare", "ready"] + ([] if readiness_fails else ["model"]) + ["close", "finish", "ended"])
     assert record.status == (RunStatus.error if readiness_fails else RunStatus.success)
+    assert [call.args[1] for call in bridge.publish.await_args_list].count("metadata") == 1
+    assert bridge.publish.await_args_list[0].args[1] == "metadata"
 
 
 @pytest.mark.anyio

@@ -107,6 +107,35 @@ async def wait_for_line(e, key):
     await asyncio.wait_for(wait(), 1)
 
 
+async def test_mid_reply_start_is_separate_from_thinking_and_tool_updates(starting):
+    e = starting
+
+    async def notice(sequence, active):
+        await e.frames.queue.put({"type": "synth_start", "run_id": e.exact["run_id"], "sequence": sequence, "active": active})
+
+    async def tool(identity):
+        await e.frames.queue.put(("messages", [{"type": "AIMessageChunk", "id": identity, "content": "", "tool_calls": [{"id": identity, "name": "bash", "args": {}}]}, {}]))
+
+    await e.frames.queue.put(frame(e, stage="thinking"))
+    await tool("first")
+    await wait_for_line(e, "activity.command")
+    await notice(1, True)
+    await wait_for_line(e, "start.ws_1")
+    await asyncio.wait_for(e.waiting.wait(), 2)
+    e.waiting.clear()
+    await notice(2, True)
+    await asyncio.wait_for(e.waiting.wait(), 2)
+    await notice(1, False)
+    await tool("second")
+    await e.frames.queue.put(("messages", [{"type": "tool", "tool_call_id": "first", "content": ""}, {}]))
+    await notice(2, False)
+    await notice(2, True)
+    await e.frames.queue.put(None)
+    await asyncio.wait_for(e.watch, 3)
+    assert [key for key, _ in e.lines if key] == ["activity.command", "start.ws_1", "start.ws_1", "activity.command"]
+    assert e.delays == [30, 30]
+
+
 async def test_actual_scoped_starting_frame_shows_initial_and_thirty_second_lines(starting):
     e = starting
     await e.frames.queue.put(frame(e))

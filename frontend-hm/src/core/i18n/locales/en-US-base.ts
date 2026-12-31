@@ -1435,9 +1435,9 @@ export function createEnUS(product: string): Translations {
 
     runProgress: {
       residentPreparing: (name) => `Getting ${name} ready…`,
-      residentStarting: (name) => `Starting ${name}'s workspace…`,
+      residentStarting: (name) => `${name} is getting ready for the next step…`,
       residentStartingLong: (name) =>
-        `Still starting ${name}'s workspace. After a quiet period this can take up to two minutes.`,
+        `${name} is still getting ready. This can take longer after a quiet period.`,
       residentStartFailed: (name, support) =>
         `${name}'s workspace did not start. Send your message again; if this keeps happening, ask ${support}.`,
       preparing: "Preparing your workspace…",
