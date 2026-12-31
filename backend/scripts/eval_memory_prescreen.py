@@ -39,7 +39,7 @@ Fields the collector must add (absent from the production payload today)
   ``identity`` / ``preference`` / ``correction``. A human label, because L3 keeps
   signal-bearing batches out of the network population.
 * ``cost_usd`` (float, optional) — the record's billed cost, when known.
-  Estimates price tokens at extraction model rates. The pre-screen reports no usage in tokens.
+  Estimates use the price per token configured for the extraction model. The pre-screen reports no usage in tokens.
 
 Method, and the things it deliberately refuses to do
 ----------------------------------------------------
@@ -894,7 +894,7 @@ def build_report(
     modes = Counter(record.mode for record in records if record.mode)
     notes = [
         "always_extract records show advisory synth verdicts only. They contribute no savings, losses, baseline comparisons or gate evidence.",
-        "Estimates price tokens at extraction model rates. The pre-screen reports no usage in tokens. A supplied cost_usd takes precedence.",
+        "Estimates use the price per token configured for the extraction model. The pre-screen reports no usage in tokens. A supplied cost_usd takes precedence.",
         "One record is exactly one population: network verdicts are the only classifier samples; cache hits reuse another verdict and local fallbacks never asked.",
         "saved_call_rate and miss_rate share the scored-skip denominator (so they sum to 1); saved_call_rate_over_all_verdicts keeps the network-verdict denominator.",
         "The no-network baseline needs the collector's trivial_only field; its coverage is reported rather than assumed.",

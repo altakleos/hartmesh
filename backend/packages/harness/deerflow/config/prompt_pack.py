@@ -17,7 +17,7 @@ from .ui_config import first_control_or_reordering_character
 logger = logging.getLogger(__name__)
 _FILE = "prompts.json"
 _LIMIT = 64 * 1024
-_FALLBACK = "prompts: fallback is the built-in text unless prompts_dir selects legacy learning"
+_FALLBACK = "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
 
 
 @dataclass

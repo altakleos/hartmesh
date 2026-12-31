@@ -20,7 +20,7 @@
   "pack report": [
    "identity: absent",
    "prompts/prompts.json: absent",
-   "prompts: fallback is the built-in text unless prompts_dir selects legacy learning",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -47,7 +47,7 @@
     [
      "chat apps: none, 0 offered, 0 pictures",
      "prompts/prompts.json: absent",
-     "prompts: fallback is the built-in text unless prompts_dir selects legacy learning"
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -61,7 +61,7 @@
   "pack report": [
    "identity: absent",
    "prompts/prompts.json: absent",
-   "prompts: fallback is the built-in text unless prompts_dir selects legacy learning",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -86,7 +86,7 @@
     [
      "chat apps: none, 0 offered, 0 pictures",
      "prompts/prompts.json: absent",
-     "prompts: fallback is the built-in text unless prompts_dir selects legacy learning"
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -100,7 +100,7 @@
   "pack report": [
    "identity: absent",
    "prompts/prompts.json: absent",
-   "prompts: fallback is the built-in text unless prompts_dir selects legacy learning",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -125,7 +125,7 @@
     [
      "chat apps: none, 0 offered, 0 pictures",
      "prompts/prompts.json: absent",
-     "prompts: fallback is the built-in text unless prompts_dir selects legacy learning"
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -139,7 +139,7 @@
   "pack report": [
    "identity: absent",
    "prompts/prompts.json: absent",
-   "prompts: fallback is the built-in text unless prompts_dir selects legacy learning",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -166,7 +166,7 @@
     [
      "chat apps: none, 0 offered, 0 pictures",
      "prompts/prompts.json: absent",
-     "prompts: fallback is the built-in text unless prompts_dir selects legacy learning"
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -180,7 +180,7 @@
   "pack report": [
    "identity: absent",
    "prompts/prompts.json: absent",
-   "prompts: fallback is the built-in text unless prompts_dir selects legacy learning",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -205,7 +205,7 @@
     [
      "chat apps: none, 0 offered, 0 pictures",
      "prompts/prompts.json: absent",
-     "prompts: fallback is the built-in text unless prompts_dir selects legacy learning"
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -219,7 +219,7 @@
   "pack report": [
    "identity: absent",
    "prompts/prompts.json: absent",
-   "prompts: fallback is the built-in text unless prompts_dir selects legacy learning",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -246,7 +246,7 @@
     [
      "chat apps: none, 0 offered, 0 pictures",
      "prompts/prompts.json: absent",
-     "prompts: fallback is the built-in text unless prompts_dir selects legacy learning"
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
