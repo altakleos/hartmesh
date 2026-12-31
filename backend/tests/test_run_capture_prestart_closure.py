@@ -487,6 +487,30 @@ async def test_a_rollback_during_shutdown_is_still_recorded(output_store):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("race", [False, True])
+async def test_operator_stop_wins_before_a_captured_synth_reply_starts(output_store, race):
+    from deerflow.config.run_ownership_config import RunOwnershipConfig
+
+    store = output_store.repository
+    manager = RunManager(store, run_ownership_config=RunOwnershipConfig(heartbeat_enabled=True))
+    record = await manager.create_or_reject(uuid4().hex, user_id=RAW_OWNER, metadata={"agent_instance_id": "synth"}, kwargs={"retained": {"values": ["original"]}, "output_capture": {"version": 1}})
+    from deerflow.persistence.run.model import RunRow
+
+    async with store._sf() as session, session.begin():
+        row = await session.get(RunRow, record.run_id)
+        row.cancel_action = "interrupt"
+        row.cancel_actor_kind = "operator"
+    if race:
+        await manager.fail_start_if_pending(record.run_id, error="No worker")
+    else:
+        assert await manager.try_start(record.run_id) == RunStartOutcome.cancelled
+    row = await store.get(record.run_id, user_id=RAW_OWNER)
+    assert_seal(row, record, status="error", reason="cancelled")
+    assert record.cancel_actor_kind == "operator"
+    assert record.error == row["error"] == "The operator stopped this reply."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("first", ["interrupt", "rollback"])
 async def test_capture_prestart_observes_peer_cancellation_before_start(output_store, first):
     manager, record = await pending(output_store)

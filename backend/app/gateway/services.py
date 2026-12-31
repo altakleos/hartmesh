@@ -1325,18 +1325,22 @@ _CONTEXT_CONFIGURABLE_KEYS: frozenset[str] = frozenset(
 _CONTEXT_INTERNAL_CALLER_KEYS: frozenset[str] = frozenset({"interaction_mode", "non_interactive"})
 
 
-def _without_output_proof_claims(value):
+_SYNTH_RUN_KEYS = frozenset({"agent_instance_id", "agent_principal_id", "agent_definition_revision", "requester_id", "agent_work_id", "agent_work_attempt_id"})
+_CALLER_CLAIM_KEYS = _OUTPUT_PROOF_CLAIM_KEYS | _SYNTH_RUN_KEYS
+
+
+def _without_run_claims(value, keys=_CALLER_CLAIM_KEYS):
     if not isinstance(value, dict):
         return value
-    return {key: item for key, item in value.items() if key not in _OUTPUT_PROOF_CLAIM_KEYS}
+    return {key: item for key, item in value.items() if key not in keys}
 
 
-def _without_output_proof_config(value):
-    result = _without_output_proof_claims(value)
+def _without_run_config_claims(value):
+    result = _without_run_claims(value)
     if isinstance(result, dict):
         for section in ("context", "configurable", "metadata"):
             if section in result:
-                result[section] = _without_output_proof_claims(result[section])
+                result[section] = _without_run_claims(result[section])
     return result
 
 
@@ -1831,8 +1835,9 @@ def build_run_config(
     # limit via `subagents.max_turns`. Do not conflate this budget with the
     # general-purpose subagent's max_turns.
     default_recursion_limit, max_recursion_limit = _resolve_gateway_recursion_limits(app_config)
-    request_config = _without_output_proof_config(request_config)
-    metadata = _without_output_proof_claims(metadata)
+    request_config = _without_run_config_claims(request_config)
+    # Admission may already have stamped the authorized work attempt.
+    metadata = _without_run_claims(metadata, _OUTPUT_PROOF_CLAIM_KEYS)
     config: dict[str, Any] = {"recursion_limit": default_recursion_limit}
     if request_config:
         caller_configurable = request_config.get("configurable")
@@ -3360,22 +3365,20 @@ async def _start_run(
         # and both metadata forks drop any client copy. build_run_config merges
         # body.config["metadata"] into the live config, so the second pop below
         # is what keeps a forged value out of the live run config.
-        run_metadata = _admit_scheduler_metadata(_without_output_proof_claims(_without_channel_marker(body.metadata)), trusted=scheduled_task_runtime is not None)
+        run_metadata = _admit_scheduler_metadata(_without_run_claims(_without_channel_marker(body.metadata)), trusted=scheduled_task_runtime is not None)
         run_metadata.pop(REPLY_DESTINATION, None)
         run_metadata.pop(INTERFACE_REQUEST, None)
         run_metadata.pop(PACKAGE_TURN_KEY, None)
         run_metadata.pop(DEERFLOW_ORIGIN_KEY, None)
         if origin is not None:
             run_metadata[DEERFLOW_ORIGIN_KEY] = origin
-        for key in ("agent_work_id", "agent_work_attempt_id"):
-            run_metadata.pop(key, None)
         if work_attempt is not None:
             run_metadata.update(agent_work_id=work_attempt.work_id, agent_work_attempt_id=work_attempt.attempt_id)
         run_metadata[DEERFLOW_TRACE_METADATA_KEY] = ensure_trace_id()
         if publication is not None:
             run_metadata[CHANNEL_TURN_ID_KEY] = publication.publication_id
 
-        request_config = _without_output_proof_config(body.config)
+        request_config = _without_run_config_claims(body.config)
         if isinstance(request_config, dict) and "metadata" in request_config:
             request_config["metadata"] = _without_channel_marker(request_config["metadata"])
             if isinstance(request_config["metadata"], dict):
