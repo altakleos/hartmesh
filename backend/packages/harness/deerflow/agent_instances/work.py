@@ -488,7 +488,7 @@ class AgentWork:
                             AgentWorkAttemptRow.id == attempt_id,
                             AgentWorkRow.id == work_id,
                             AgentWorkRow.instance_id == instance_id,
-                            person.c.user_id == actor.subject_id,
+                            agent_access.granted_to(person.c, actor.subject_id),
                         )
                     )
                 ).one_or_none()

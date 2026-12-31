@@ -251,7 +251,7 @@ async def prepare_chat_storage(app, user_id, thread_id):
         return PreparedChatStorage(paths, paths.mounts(thread_id, user_id=user_id), reason, shared_reason, roots)
 
     actor = _bound_principal()
-    if actor.kind != "human" or actor.subject_id != user_id:
+    if actor.kind != "human" or not files_access.bound_owner(actor.subject_id, user_id):
         raise InvalidPrincipal("Chat storage requires its current authenticated human owner")
     files = getattr(app.state, "storage_spaces", None)
     if isinstance(files, SpaceFiles):

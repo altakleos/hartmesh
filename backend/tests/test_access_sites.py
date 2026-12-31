@@ -39,6 +39,18 @@ def test_access_sites():
         "return session.get(ProjectRow, key)",
         "return session.get(ProjectDocumentRow, key)",
         "return session.execute('select memory from projects')",
+        "return get_project_document_repo(request).get(key)",
+        "return get_project_repo(request).get(project_id)",
+        "return get_project_memory_repository().read(project_id, who)",
+        "return ProjectRepositoryFacade(service).get(project_id)",
+        "return _project_backend(request).get(project_id)",
+        "return get_scheduled_task_event_repo(request).list_for_thread(user_id=who, thread_id=key)",
+        "return app.state.project_document_repo.get(key)",
+        "return app.state.project_repo.get(key)",
+        "return app.state.scheduled_task_event_repo.get(key)",
+        "from x import ProjectRepository as Projects\nreturn Projects(sf).get(key)",
+        "from x import ProjectDocumentRepository as Documents\nreturn Documents(sf).get(key)",
+        "from x import ScheduledTaskEventRepository as Events\nreturn Events(sf).get(key)",
         "return await self._nobody_elses(session, key, person)",
         "return await in_it_alone(session, key, person)",
         "return is_told(holder, person)",
@@ -75,6 +87,41 @@ def test_a_second_read_or_an_unscoped_read_in_an_existing_caller_is_visible():
     before = sites(ast.parse(source))
     assert sites(ast.parse(source.replace("return", "thread_store.get(key, user_id=user)\n    return"))) != before
     assert sites(ast.parse(source.replace("user_id=user", "user_id=None"))) != before
+
+
+def test_scheduled_event_caller_pins_the_person():
+    source = (BACKEND / "app/gateway/routers/scheduled_tasks.py").read_text(encoding="utf-8")
+    caller = "list_thread_scheduled_task_events"
+    before = sites(ast.parse(source))[caller]
+    assert "list_for_thread(user_id=str(user.id))" in before
+    changed = source.replace("list_for_thread(user_id=str(user.id)", "list_for_thread(user_id=None")
+    assert sites(ast.parse(changed))[caller] != before
+
+
+@pytest.mark.parametrize("caller, store", [("_require_project", "get_project_repo"), ("get_project_document_content", "get_project_document_repo")])
+def test_project_store_reads_in_document_routes(caller, store):
+    source = (BACKEND / "app/gateway/routers/project_documents.py").read_text(encoding="utf-8")
+    before = sites(ast.parse(source))[caller]
+    assert f"{store}.get" in before
+    assert sites(ast.parse(source.replace(store, "other_source"))).get(caller) != before
+
+
+@pytest.mark.parametrize(
+    "module, caller, question",
+    [
+        ("app/gateway/chat_storage", "prepare_chat_storage", "access.files.bound_owner"),
+        ("app/gateway/account_export", "AccountExportService.start", "access.files.bound_owner"),
+        ("app/gateway/account_export", "_telegram_synths", "access.synths.granted_to"),
+        ("packages/harness/deerflow/agent_instances/service", "AgentInstances.get", "access.synths.granted_to"),
+        ("packages/harness/deerflow/agent_instances/service", "AgentInstances.list", "access.synths.granted_to"),
+        ("packages/harness/deerflow/agent_instances/work", "AgentWork.attempt_for_stop.read", "access.synths.granted_to"),
+        ("packages/harness/deerflow/agent_instances/runtime", "validate_bound_job", "conversations.owned_by(bound, execution.requester.subject_id)"),
+        ("packages/harness/deerflow/persistence/run/sql", "RunRepository._finalize_owned", "access.conversations.requested_by"),
+    ],
+)
+def test_shared_owner_checks(module, caller, question):
+    source = (BACKEND / f"{module}.py").read_text(encoding="utf-8")
+    assert question in sites(ast.parse(source)).get(caller, "")
 
 
 def test_a_local_owner_check_is_visible_even_beside_the_real_check():

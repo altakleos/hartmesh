@@ -184,16 +184,16 @@ AccountExportService._conversations: search(user_id=user_id) | thread_store | th
 AccountExportService._expire: ?self._jobs.get(job.user_id) is job
 AccountExportService._plan: thread_dir x2 | user_files_dir
 AccountExportService._project_definitions: files.get | files.setdefault
-AccountExportService._projects: list(user_id=user_id)
+AccountExportService._projects: list(user_id=user_id) | project_document_repo | project_repo
 AccountExportService._run: ?self._jobs.get(job.user_id) is not job
 AccountExportService._schedules: list_by_user_with_synths | scheduled_task_repo
 AccountExportService._synth_memories: reach.synths_with(user_id)
 AccountExportService._validate_synth_access: AgentConversations | agent_conversations | authority.open_threads(job.user_id, batch)
 AccountExportService.close_part: ?self._jobs.get(job.user_id) is not job
-AccountExportService.start: ?native_sources.actor.subject_id != user_id
+AccountExportService.start: access.files.bound_owner <- files_access.bound_owner(native_sources.actor.subject_id, user_id)
 AccountExportService.validate_job.current: ?self._jobs.get(job.user_id) is not job
 _agents_with_memories: reach.of_person(user_id)
-_telegram_synths: ?people.c.user_id == user_id | access.synths.people <- agent_access.people()
+_telegram_synths: access.synths.granted_to <- agent_access.granted_to(people.c, user_id) | access.synths.people <- agent_access.people()
 administrator_sources_export_document: ?AdministratorSourceRow.account_id == user_id
 memory_export_document: _get_memory_or_501 | memory_router.memory_of_person(user_id, agent_name)
 owned_agent_documents: get(user_id=user_id) | list(user_id=user_id)
@@ -285,6 +285,7 @@ _channel_services_lifetime: run_manager
 _gateway_lifespan: batch_repo x4 | get_memory_manager x2 | mcp_task_repo x4 | run_event_store | run_manager | run_manager.get | scheduled_task_repo x2 | scheduled_task_run_repo x2 | scheduled_task_service x3 | scheduled_task_service.start | subagent_batch_repo
 _gateway_lifespan._scheduled_run_task: run_manager
 _gateway_lifespan._stop_scheduled_run: run_manager | run_manager.cancel
+_run_startup_trash_sweep: project_document_repo x3
 _shutdown_memory_backend: get_memory_manager
 _shutdown_runs_and_memory: agent_instances | memory_service
 _shutdown_scheduled_task_service: scheduled_task_service
@@ -394,7 +395,7 @@ _verified_role: files._binding_claim | files._binding_spec | files._cache_bound 
 chat_storage_lifecycle: ?owner is not None | ChatStorageHost(admission=admission)
 output_view_qualifier.issue: ?scope.signature != (request.owner_user_id, (None, None), (None, None))
 prepare_chat_request: _actor(request) | get_trusted_internal_owner_user_id(request)
-prepare_chat_storage: ?actor.subject_id != user_id | ?user is None | SpaceFiles x2 | files.registry._actor(actor)
+prepare_chat_storage: ?user is None | SpaceFiles x2 | access.files.bound_owner <- files_access.bound_owner(actor.subject_id, user_id) | files.registry._actor(actor)
 [app/gateway/chat_upload_ingestion.py]
 ChatUploadSession._convert: self.access.refresh(self.owner._request)
 ChatUploadSession._open: access.files.mounted_for <- files_access.mounted_for(prepared, self.owner._user_id) | ensure_thread_dirs | sandbox_uploads_dir | self.access.list_uploads(self.owner._request) | self.access.refresh(self.owner._request) x3
@@ -507,6 +508,7 @@ _run_admission_hook.handle: checkpointer
 _run_completion_hook.handle: scheduled_task_service x2 | scheduled_task_service.handle_run_completion
 get_mcp_task_repo: mcp_task_repo
 get_run_context: checkpointer x2 | get_checkpointer | get_run_event_store | get_thread_store | mcp_task_repo | scheduled_task_service x2
+get_scheduled_task_event_repo: scheduled_task_event_repo
 get_scheduled_task_repo: scheduled_task_repo
 get_scheduled_task_run_repo: scheduled_task_run_repo
 get_scheduled_task_service: scheduled_task_service
@@ -514,7 +516,7 @@ get_subagent_batch_repo: subagent_batch_repo
 get_thread_store: thread_store
 is_admin_user: ?user is None
 is_scheduler_running: scheduled_task_service
-langgraph_runtime: McpTaskRepository | RunManager | RunRepository | ScheduledTaskRepository | ScheduledTaskRunRepository | SharedPublicationRepository | SubagentBatchRepository | agent_conversations x2 | checkpointer x2 | mcp_task_repo x2 | run_event_store x6 | run_manager x5 | run_manager.drain_late_admitted_tasks | run_manager.reconcile_orphaned_inflight_runs | run_manager.start_heartbeat | run_store x9 | scheduled_task_repo x2 | scheduled_task_run_repo x2 | shared_publications_repo x2 | subagent_batch_repo x2 | thread_read_repo x2 | thread_store x2
+langgraph_runtime: McpTaskRepository | ProjectDocumentRepository | ProjectRepository | RunManager | RunRepository | ScheduledTaskEventRepository | ScheduledTaskRepository | ScheduledTaskRunRepository | SharedPublicationRepository | SubagentBatchRepository | agent_conversations x2 | checkpointer x2 | mcp_task_repo x2 | project_document_repo x2 | project_repo x2 | run_event_store x6 | run_manager x5 | run_manager.drain_late_admitted_tasks | run_manager.reconcile_orphaned_inflight_runs | run_manager.start_heartbeat | run_store x9 | scheduled_task_event_repo x2 | scheduled_task_repo x2 | scheduled_task_run_repo x2 | shared_publications_repo x2 | subagent_batch_repo x2 | thread_read_repo x2 | thread_store x2
 langgraph_runtime.seal_and_drain: run_manager x5 | run_manager.seal_capture_io_admissions
 langgraph_runtime.seal_and_drain.drain_late_admissions: run_manager | run_manager.drain_late_admitted_tasks
 langgraph_runtime.terminalize_recovered_runs: checkpointer | run_manager
@@ -901,31 +903,34 @@ get_configuration: _owner(request)
 invoke_plugin_action: ?request.headers.get('x-deerflow-plugin-viewer') not in (None, principal.user_id) | _actor(request)
 plugin_asset: files.get
 [app/gateway/routers/project_documents.py]
+_require_project: get_project_repo | get_project_repo.get
 _resolve_thread_source: sandbox_outputs_dir | sandbox_uploads_dir | thread_dir
-attach_project_document_to_thread: require_permission('threads', 'write', owner_check=True, require_existing=True) | storage_feature('hm.projects', write=True)
-delete_project_document: storage_feature('hm.projects', write=True)
-get_project_document_content: storage_feature('hm.projects', write=False)
-list_project_documents: storage_feature('hm.projects', write=False)
-promote_thread_file_to_shelf: get_thread_store | get_thread_store.get | require_permission('threads', 'read') | storage_feature('hm.projects', write=True)
-upload_project_document: storage_feature('hm.projects', write=True)
+attach_project_document_to_thread: get_project_document_repo | require_permission('threads', 'write', owner_check=True, require_existing=True) | storage_feature('hm.projects', write=True)
+delete_project_document: get_project_document_repo | get_project_document_repo.trash | storage_feature('hm.projects', write=True)
+get_project_document_content: get_project_document_repo | get_project_document_repo.get | storage_feature('hm.projects', write=False)
+list_project_documents: get_project_document_repo | storage_feature('hm.projects', write=False)
+promote_thread_file_to_shelf: get_project_document_repo | get_thread_store | get_thread_store.get | require_permission('threads', 'read') | storage_feature('hm.projects', write=True)
+upload_project_document: get_project_document_repo | storage_feature('hm.projects', write=True)
 [app/gateway/routers/project_thread_files.py]
 _list_thread_files: sandbox_outputs_dir | sandbox_uploads_dir
-list_project_thread_files: get_thread_store | get_thread_store.search | require_conversation(request, thread_id) | require_permission('threads', 'read') | storage_feature('hm.projects', write=False)
+list_project_thread_files: get_project_repo | get_project_repo.get | get_thread_store | get_thread_store.search | require_conversation(request, thread_id) | require_permission('threads', 'read') | storage_feature('hm.projects', write=False)
 [app/gateway/routers/projects.py]
-archive_project: storage_feature('hm.projects', write=True)
-create_project: storage_feature('hm.projects', write=True)
-delete_project: storage_feature('hm.projects', write=True)
+_memory_call.call: get_project_memory_repository
+_project_backend: ProjectRepositoryFacade | get_project_repo
+archive_project: _project_backend | _project_backend.set_status | storage_feature('hm.projects', write=True)
+create_project: _project_backend | storage_feature('hm.projects', write=True)
+delete_project: _project_backend | _project_backend.delete | storage_feature('hm.projects', write=True)
 delete_project_memory: storage_feature('hm.projects', write=True)
-get_project: storage_feature('hm.projects', write=False)
+get_project: _project_backend | _project_backend.get | storage_feature('hm.projects', write=False)
 get_project_memory: storage_feature('hm.projects', write=False)
 get_projects_config: storage_feature('hm.projects', write=False)
 ignore_project_rule_change: storage_feature('hm.projects', write=True)
-list_project_threads: get_thread_store | get_thread_store.search | require_permission('threads', 'read') | storage_feature('hm.projects', write=False)
-list_projects: storage_feature('hm.projects', write=False)
-patch_project: storage_feature('hm.projects', write=True)
+list_project_threads: _project_backend | _project_backend.get | get_thread_store | get_thread_store.search | require_permission('threads', 'read') | storage_feature('hm.projects', write=False)
+list_projects: _project_backend | storage_feature('hm.projects', write=False)
+patch_project: _project_backend | _project_backend.patch | storage_feature('hm.projects', write=True)
 patch_project_memory: storage_feature('hm.projects', write=True)
 promote_project_memory: storage_feature('hm.projects', write=True)
-restore_project: storage_feature('hm.projects', write=True)
+restore_project: _project_backend | _project_backend.set_status | storage_feature('hm.projects', write=True)
 update_project_rule: storage_feature('hm.projects', write=True)
 [app/gateway/routers/run_delivery.py]
 get_run_delivery: get(user_id=await _run_scope_user_id(request, thread_id)) | get_run_event_store | get_run_manager | get_run_manager.get | require_permission('runs', 'read', owner_check=True)
@@ -950,7 +955,7 @@ get_scheduled_task: ?user is None | get(user_id=str(user.id)) | get_scheduled_ta
 list_scheduled_task_notices: ?user is None | get_scheduled_task_repo | get_scheduled_task_repo.list_web_notices | require_permission('threads', 'read')
 list_scheduled_task_runs: ?user is None | get(user_id=str(user.id)) | get_scheduled_task_repo | get_scheduled_task_run_repo | require_permission('threads', 'read') | task_repo | task_repo.get
 list_scheduled_tasks: ?user is None | get_scheduled_task_repo | list_by_user | require_permission('threads', 'read')
-list_thread_scheduled_task_events: ?user is None | require_permission('threads', 'read', owner_check=True)
+list_thread_scheduled_task_events: ?user is None | get_scheduled_task_event_repo | list_for_thread | list_for_thread(user_id=str(user.id)) | require_permission('threads', 'read', owner_check=True)
 list_thread_scheduled_tasks: ?user is None | get_scheduled_task_repo | list_by_user_and_thread | require_permission('threads', 'read', owner_check=True)
 pause_scheduled_task: ?user is None | get(user_id=str(user.id)) x2 | get_scheduled_task_repo | require_permission('threads', 'write')
 preview_cron_schedule: ?user is None | require_permission('threads', 'read')
@@ -1164,7 +1169,7 @@ clear_thread_goal: batch_repo x2 | batch_repo.suppress_thread_continuations | ch
 compact_thread: require_permission('threads', 'write', owner_check=True, require_existing=True)
 create_thread: require_permission('threads', 'write')
 delete_thread_data: _actor(request) | _delete_thread_data_with_reservation | agent_conversations | evidence_user_id(request, thread_id, get_effective_user_id()) | get_run_manager | require_alone(request.app.state.agent_conversations, thread_id, (await _actor(request)).subject_id) | require_conversation(request, thread_id) | require_permission('threads', 'delete', owner_check=True, require_existing=True) | run_manager | run_manager.reserve_thread_operation
-delete_thread_remains: DbRunEventStore | _delete_thread_data x2 | agent_instances | batch_repo x2 | batch_repo.suppress_thread_continuations | checkpointer x3 | delete(user_id=user_id) | get_run_event_store | get_run_manager | get_run_store | get_thread_store | run_manager | run_manager.discard_thread_runs | subagent_batch_repo | thread_read_repo x3 | thread_read_repo.delete_by_thread | thread_store | thread_store.delete
+delete_thread_remains: DbRunEventStore | _delete_thread_data x2 | agent_instances | batch_repo x2 | batch_repo.suppress_thread_continuations | checkpointer x3 | delete(user_id=user_id) | get_run_event_store | get_run_manager | get_run_store | get_thread_store | run_manager | run_manager.discard_thread_runs | scheduled_task_event_repo | subagent_batch_repo | thread_read_repo x3 | thread_read_repo.delete_by_thread | thread_store | thread_store.delete
 get_thread: checkpointer x2 | get_checkpointer | get_thread_store | require_permission('threads', 'read', owner_check=True) | thread_store | thread_store.get
 get_thread_goal: checkpointer | get_checkpointer | require_permission('threads', 'read', owner_check=True)
 get_thread_history: checkpointer x2 | event_store | event_store.find_latest_ai_message_run_ids | get_checkpointer | get_run_event_store | get_run_manager x2 | require_permission('threads', 'read', owner_check=True)
@@ -1177,10 +1182,10 @@ set_thread_goal: batch_repo x2 | batch_repo.suppress_thread_continuations | chec
 synthesize_thread_goal_from_chat: batch_repo x2 | batch_repo.suppress_thread_continuations | checkpointer | get_checkpointer | get_run_manager | get_run_manager.has_inflight | require_conversation(request, thread_id) x3 | require_permission('threads', 'write', owner_check=True) | subagent_batch_repo
 update_thread_state: require_conversation(request, thread_id) | require_permission('threads', 'write', owner_check=True, require_existing=True)
 [app/gateway/routers/trash.py]
-empty_trash: storage_feature('hm.projects', write=True)
-list_trash_documents: storage_feature('hm.projects', write=True)
-purge_trash_document: storage_feature('hm.projects', write=True)
-restore_trash_document: storage_feature('hm.projects', write=True)
+empty_trash: get_project_document_repo | storage_feature('hm.projects', write=True)
+list_trash_documents: get_project_document_repo | storage_feature('hm.projects', write=True)
+purge_trash_document: get_project_document_repo | storage_feature('hm.projects', write=True)
+restore_trash_document: get_project_document_repo | get_project_repo | get_project_repo.get | storage_feature('hm.projects', write=True)
 [app/gateway/routers/uploads.py]
 _list_uploaded_files_for_thread: sandbox_uploads_dir
 delete_uploaded_file: access.delete_upload(request, filename) | require_permission('threads', 'delete', owner_check=True, require_existing=True)
@@ -1280,7 +1285,7 @@ _require_wait_access: require_conversation(request, thread_id)
 _start_run: ?owner is not None | ?owner_user_id == AUTH_DISABLED_USER_ID | ?requester == SENDER_KIND_PERSON | ?user is not None x5 | access.conversations.requested_by <- conversations_access.requested_by(record, owner_user_id) x2 | event_store x3 | get_run_manager x2 | get_trusted_internal_owner_user_id(request) | instance_execution.authority.admit(instance_execution) | require_conversation(request, thread_id) | subagent_batch_repo
 _start_run._run_after_metadata: ?owner is None
 _start_run.own_changes: require_own_changes(request, thread_id, instance_execution.requester.subject_id, body=body, config=config, metadata=run_metadata, graph_input=graph_input, given_ids=given_message_ids)
-_start_run.resolve_project: thread_store
+_start_run.resolve_project: project_document_repo | project_repo | thread_store
 _start_run.run_after_metadata: ?owner is not None
 _start_run.scheduled_reader: ?str(owner.id) == AUTH_DISABLED_USER_ID
 _start_run.thread_access_allowed: ?user is None | may_use(request, run_ctx.thread_store, thread_id, persons, require_existing=require_existing_thread) | thread_store x2 | thread_store.get
@@ -1456,7 +1461,7 @@ ScheduledTaskService._handle_ordinary_run_completion: ?ChannelConnectionRow.owne
 ScheduledTaskService._install_finalization_observers: _task_repo | _task_run_repo
 ScheduledTaskService._launch_queued_occurrence: _task_repo x2 | _task_repo.update_after_launch x2 | _task_run_repo x4 | _task_run_repo.claim_queued_run | _task_run_repo.end_if_held | _task_run_repo.fail_launching_run | _task_run_repo.requeue_claimed_run
 ScheduledTaskService._owner_locale: ?UserPreferenceRow.user_id == user_id
-ScheduledTaskService._record_chat_events: runs x5 | scheduled_task_runs x2
+ScheduledTaskService._record_chat_events: ScheduledTaskEventRepository | ScheduledTaskEventRepository.record_in_session | runs x5 | scheduled_task_runs x2
 ScheduledTaskService._record_launched_run: _task_run_repo x2 | _task_run_repo.reconcile_launched_run | _task_run_repo.update_status
 ScheduledTaskService._release_admission_lease: _task_repo | _task_repo.release_dispatch_lease
 ScheduledTaskService._scheduled_error: _event_store x2 | _event_store.list_events | list_events | list_events(user_id=record.user_id)
@@ -3189,7 +3194,7 @@ complete_environment.perform: get(user_id=record.user_id) | run_manager x2
 qualified_attachments: ?host.pool_runtime_owner is not owner | ?owner is None | ?owner is not None x4
 requester_can_manage: access.synths.manages <- agent_access.manages(getattr(execution.instance, 'access', None))
 require_live_sandbox: run_manager | run_manager.check_operator_stop
-validate_bound_job: ?execution.requester.subject_id != bound.user_id | access.conversations.requested_by <- conversations.requested_by(record, bound.user_id)
+validate_bound_job: access.conversations.owned_by <- conversations.owned_by(bound, execution.requester.subject_id) | access.conversations.requested_by <- conversations.requested_by(record, bound.user_id)
 [packages/harness/deerflow/agent_instances/service.py]
 AgentInstances.__init__: SpaceFiles | agent_files
 AgentInstances._bind_home: ?row.creator_id != actor.subject_id | agent_instances x2 | files.provisioning | get(actor=actor, owner=True) x3 | provisioning(actor=None, admission=admission) | self._human(actor, session=session)
@@ -3208,9 +3213,9 @@ AgentInstances.counts: self._human(actor)
 AgentInstances.create: SpaceFiles | SpaceFiles._operation_id | self._human(actor)
 AgentInstances.creator_or_owner: ?row.creator_id == actor.subject_id | access.synths.access <- agent_access.access(session, instance_id, actor.subject_id) | agent_instances | self._human(actor) | self.require_owner(row, held, session)
 AgentInstances.definition: _stored_definition | get(actor=actor)
-AgentInstances.get: ?person.c.user_id == actor.subject_id | access.synths.manages <- agent_access.manages(view.access) | access.synths.people <- agent_access.people() | agent_instances x4 | self._human(actor) | self.require_owner(view, view.access)
+AgentInstances.get: access.synths.granted_to <- agent_access.granted_to(person.c, actor.subject_id) | access.synths.manages <- agent_access.manages(view.access) | access.synths.people <- agent_access.people() | agent_instances x4 | self._human(actor) | self.require_owner(view, view.access)
 AgentInstances.host_delete.perform: host_delete | remove_names(names, announced=logging.WARNING)
-AgentInstances.list: ?person.c.user_id == actor.subject_id | access.synths.people <- agent_access.people() | agent_instances x6 | self._human(actor)
+AgentInstances.list: access.synths.granted_to <- agent_access.granted_to(person.c, actor.subject_id) | access.synths.people <- agent_access.people() | agent_instances x6 | self._human(actor)
 AgentInstances.owned: access.synths.access <- agent_access.access(session, instance_id, actor.subject_id) | agent_instances x2 | self._human(actor, session=session) | self.require_owner(row, held, session)
 AgentInstances.rename: self._human(actor)
 AgentInstances.rename.perform: self.owned(session, actor, instance_id)
@@ -3378,7 +3383,7 @@ AgentWork._sources_read.reads: access.files.readable <- files_access.readable(se
 AgentWork._validate_snapshot: agent_work_attempts
 AgentWork._whose: access.tasks.standings <- task_access.standings(session, [snapshot['id'] for _parent, snapshot, _attempt in found]) | agent_work
 AgentWork._with_attempt: agent_work | agent_work_attempts x4
-AgentWork.attempt_for_stop.read: ?person.c.user_id == actor.subject_id | access.synths.manages <- agent_access.manages(view.access) | access.synths.people <- agent_access.people() | agent_work x5 | agent_work_attempts x3 | self._parent(session, actor, instance_id)
+AgentWork.attempt_for_stop.read: access.synths.granted_to <- agent_access.granted_to(person.c, actor.subject_id) | access.synths.manages <- agent_access.manages(view.access) | access.synths.people <- agent_access.people() | agent_work x5 | agent_work_attempts x3 | self._parent(session, actor, instance_id)
 AgentWork.command: self._parent(session, actor, instance_id, owner=not timed_tasks.SYNTH_TASKS_READY) | self.agents._human(actor)
 AgentWork.command.perform: _command(admission=admission)
 AgentWork.count_active: _count_active(actor=actor)
@@ -3830,9 +3835,12 @@ StoreRunEvidenceReaderFactory.for_principal: ?principal.user_id != principal.use
 _scope_fingerprint: ?user_id is not None
 [packages/harness/deerflow/features/behaviors.py]
 MyFilesBehavior.execute: delete_user_file | keep_file | list_user_files
+ProjectsBehavior.bind: ProjectDocumentRepository | ProjectRepository
+ProjectsBehavior.execute.invoke: ProjectMemoryRepository
 SharedBehavior.execute: access.files.may_remove <- files_access.may_remove(record, user_id=user_id, admin=values.get('admin', False)) | live_publication | live_publications
 [packages/harness/deerflow/features/execution.py]
 run_project_feature: files.run_read_workflow | files.run_workflow | run_read_workflow(actor=actor, controller_admission=guard) | run_workflow(actor=actor, controller_admission=guard)
+run_project_feature.invoke: project_document_repository
 [packages/harness/deerflow/features/paths.py]
 FeaturePaths._volume: ?user_id is not None | access.files.bound_owner <- files_access.bound_owner(user_id, self._feature_user)
 FeaturePaths.ensure_shared_dir: shared_dir
@@ -4172,7 +4180,7 @@ ProjectDocumentRepository.trash: ?resolved_user_id is not None x3 | access.conve
 ProjectDocumentRepository.trash_all_for_project: ?user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, user_id) | project_documents x4
 ProjectRepository._row_to_dict: projects
 ProjectRepository.create: projects
-ProjectRepository.delete: ?resolved_user_id is not None x2 | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) x2 | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, resolved_user_id) | projects x8 | threads_meta x7
+ProjectRepository.delete: ?resolved_user_id is not None x2 | ProjectDocumentRepository | ProjectDocumentRepository.trash_all_for_project | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) x2 | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, resolved_user_id) | projects x8 | threads_meta x7
 ProjectRepository.get: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | projects
 ProjectRepository.list: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) | projects x5
 ProjectRepository.patch: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | projects
@@ -4182,11 +4190,11 @@ activate_producer_fencing: runs x2
 install_event_guard: ?SQL r.user_id IS DISTINCT x2 | ?SQL t.user_id IS DISTINCT | ?SQL t.user_id IS NOT NULL | from:runs x2 | from:threads_meta
 [packages/harness/deerflow/persistence/run/sql.py]
 RunRepository._borrowed_inflight: runs x3
-RunRepository._cancel_scope: ?RunRow.user_id == target.user_id | runs x5
+RunRepository._cancel_scope: access.conversations.requested_by <- conversations_access.requested_by(RunRow, target.user_id) | runs x5
 RunRepository._claim_for_takeover_owned: runs x6
 RunRepository._create_thread_operation_atomic_owned: access.conversations.requested_by <- conversations_access.requested_by(row, user_id) | runs x8 | scheduled_task_runs x9 | threads_meta x2
 RunRepository._failed_capture_kwargs: runs
-RunRepository._finalize_owned: ?row.user_id != wanted.owner_user_id | runs x11
+RunRepository._finalize_owned: access.conversations.requested_by <- conversations_access.requested_by(row, wanted.owner_user_id) | runs x11
 RunRepository._get_owned: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(row, resolved_user_id) | runs
 RunRepository._live_lease_predicate: runs
 RunRepository._live_synth_runs: agent_conversations x3 | runs x8
@@ -4223,7 +4231,7 @@ RunRepository.mutate_run_inputs: ?user_id is not None | access.conversations.req
 RunRepository.put: runs x2
 RunRepository.recover_unsealed_evidence: runs x11
 RunRepository.renew_lease: runs x7
-RunRepository.request_cancel: ?RunRow.user_id == requested_by | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x12
+RunRepository.request_cancel: access.conversations.requested_by <- conversations_access.requested_by(RunRow, requested_by) | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x12
 RunRepository.seal_evidence: runs x9
 RunRepository.start_run: runs x4
 RunRepository.update_lease: runs x4
@@ -4243,7 +4251,7 @@ keep_act: scheduled_task_acts
 [packages/harness/deerflow/persistence/scheduled_task_events/sql.py]
 ScheduledTaskEventRepository.delete_by_thread: ?user_id is not None | access.schedules.owned_by <- schedules_access.owned_by(ScheduledTaskEventRow, user_id) | scheduled_task_events x3
 ScheduledTaskEventRepository.list_for_thread: access.schedules.owned_by <- schedules_access.owned_by(ScheduledTaskEventRow, user_id) | scheduled_task_events x5
-ScheduledTaskEventRepository.record_in_session: scheduled_task_events x5
+ScheduledTaskEventRepository.record_in_session: ScheduledTaskEventRepository | ScheduledTaskEventRepository.to_api_dict | scheduled_task_events x5
 ScheduledTaskEventRepository.to_api_dict: scheduled_task_events
 [packages/harness/deerflow/persistence/scheduled_task_runs/finalization.py]
 _end_at_utc: scheduled_tasks
@@ -4552,25 +4560,32 @@ UserPreferencesRepository.get: ?UserPreferenceRow.user_id == user_id
 UserPreferencesRepository.has_finished_reply: ?RunRow.user_id == user_id | runs x7
 UserPreferencesRepository.patch: ?UserRow.id == user_id
 [packages/harness/deerflow/projects/context.py]
-resolve_project_context: thread_store x2 | thread_store.get
+resolve_project_context: project_repo x2 | project_repo.get | thread_store x2 | thread_store.get
 [packages/harness/deerflow/projects/documents.py]
-_convert_and_publish: _publish | get(user_id=user_id)
-add_staged_document: get(user_id=user_id)
+_convert_and_publish: ProjectDocumentRepository | _publish | get(user_id=user_id)
+add_staged_document: ProjectDocumentRepository | get(user_id=user_id)
+ensure_converted_markdown: ProjectDocumentRepository
+read_text_serving_path: ProjectDocumentRepository
+stage_document_copy_for_attach: ProjectDocumentRepository
 [packages/harness/deerflow/projects/memory.py]
 ProjectMemoryRepository._locked: access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, user_id) | projects x3
 ProjectMemoryRepository.apply: _eligible(item)
 ProjectMemoryRepository.get: access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, user_id) | projects x3
 _ordinary_project_thread: access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, user_id) | agent_conversations x2 | threads_meta x5
 _proposed_successor: _eligible(fact)
+get_project_memory_repository: ProjectMemoryRepository x2
+prepare_project_extraction: get_project_memory_repository
 prepare_project_extraction.apply: _eligible(f)
 [packages/harness/deerflow/projects/summaries.py]
-SummaryGenerator._run_job: get(user_id=user_id)
+SummaryGenerator._run_job: ProjectDocumentRepository | get(user_id=user_id)
 [packages/harness/deerflow/projects/tools.py]
 _read_project_document_impl: get(user_id=user_id)
-_resolve_pin_and_repo: access.files.bound_owner <- files_access.bound_owner(user_id, paths._feature_user)
+_resolve_pin_and_repo: ProjectDocumentRepository | access.files.bound_owner <- files_access.bound_owner(user_id, paths._feature_user) | project_document_repository
 [packages/harness/deerflow/projects/trash.py]
 _reconcile_storage: ?user_id is None x2
-restore_document: get(user_id=user_id)
+purge_all_trashed: ProjectDocumentRepository
+restore_document: ProjectDocumentRepository | get(user_id=user_id)
+run_trash_retention_sweep: ProjectDocumentRepository
 [packages/harness/deerflow/runtime/capture_resources.py]
 _Facade._async: ?owner is None
 _Facade._sync: ?owner is None
