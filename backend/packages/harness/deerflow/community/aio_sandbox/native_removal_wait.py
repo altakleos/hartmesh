@@ -59,6 +59,7 @@ class CapacityWait:
     stopped: Callable[[], bool] = _never
     removing: set[str] = field(default_factory=set)
     finishing: Callable[[], bool] | None = None
+    immediate: bool = False
 
     def after_stop(self):
         # A short budget keeps the short wait, so a quick removal strands no relay.
