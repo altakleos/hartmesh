@@ -377,7 +377,7 @@ async def _ensure_thread_metadata_locked(
     if existing is None and owner_user_id:
         unscoped = await run_capture_io(lambda: thread_store.get(record.thread_id, user_id=None))
         if unscoped is not None:
-            if unscoped.get("user_id") != owner_user_id:
+            if not conversations_access.record_of(unscoped, owner_user_id):
                 await run_capture_io(lambda: thread_store.update_owner(record.thread_id, owner_user_id, user_id=None))
             existing = await run_capture_io(lambda: thread_store.get(record.thread_id))
     changed = (getattr(run_ctx, "scheduled_task_runtime", None) or {}).get("texts_since")
@@ -2659,7 +2659,11 @@ async def _checkpoint_rule_query(messages: list, reply: HumanInputResponse | Non
     def consume(message: Any, run_id: str | None = None) -> list[str] | None:
         nonlocal reply, anchor, issuing_run
         metadata = _message_additional_kwargs(message)
-        if any(metadata.get(key) for key in (SHARED_HISTORY_KEY, IMPORTED_HISTORY_KEY, CHANNEL_TURN_ID_KEY)) or metadata.get(SENDER_ID_KEY) not in (None, sources.user_id) or (run_id is not None and run_id.startswith("branch-seed-")):
+        if (
+            any(metadata.get(key) for key in (SHARED_HISTORY_KEY, IMPORTED_HISTORY_KEY, CHANNEL_TURN_ID_KEY))
+            or not conversations_access.rule_sender(metadata.get(SENDER_ID_KEY), sources.user_id)
+            or (run_id is not None and run_id.startswith("branch-seed-"))
+        ):
             return []
         if reply is not None:
             request = extract_unanswered_human_input_request([message])
@@ -3017,7 +3021,7 @@ async def _require_channel_thread(request, run_ctx, thread_id, owner):
         row = await run_ctx.thread_store.get(thread_id, user_id=None)
     except Exception:
         raise channel_lookup_unavailable() from None
-    if not isinstance(row, Mapping) or row.get("thread_id") != thread_id or row.get("user_id") != owner:
+    if not isinstance(row, Mapping) or row.get("thread_id") != thread_id or not conversations_access.record_of(row, owner):
         raise HTTPException(404, "Thread not found")
     if binding is not None:
         try:
@@ -4319,7 +4323,10 @@ async def _start_run(
                     if stored.get("agent_job_id") != (agent_job.resource_id if agent_job is not None else None):
                         raise HTTPException(409, "Run is already bound to another request")
                     if agent_job is not None and (
-                        record.user_id != owner_user_id or record.thread_id != thread_id or (record.metadata or {}).get("agent_instance_id") != instance_execution.instance.id or (record.metadata or {}).get(DEERFLOW_ORIGIN_KEY) != origin
+                        not conversations_access.requested_by(record, owner_user_id)
+                        or record.thread_id != thread_id
+                        or (record.metadata or {}).get("agent_instance_id") != instance_execution.instance.id
+                        or (record.metadata or {}).get(DEERFLOW_ORIGIN_KEY) != origin
                     ):
                         raise HTTPException(409, "Run is already bound to another request")
                     _require_same_output_capture(stored, capture_intent)
@@ -4334,7 +4341,7 @@ async def _start_run(
                             matches_receipt = receipt_from_run_kwargs(stored) == execution_receipt
                         except ChannelExecutionProofError:
                             matches_receipt = False
-                        if not matches_receipt or record.user_id != owner_user_id or record.thread_id != thread_id or record.on_disconnect != disconnect:
+                        if not matches_receipt or not conversations_access.requested_by(record, owner_user_id) or record.thread_id != thread_id or record.on_disconnect != disconnect:
                             raise HTTPException(409, "Idempotency-Key already used with a different request")
                     stored_input = stored.get("input")
                     stored_idempotency_request = record.idempotency_request or _legacy_stored_idempotency_request(stored)
