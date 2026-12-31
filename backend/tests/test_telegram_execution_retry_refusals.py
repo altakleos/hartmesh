@@ -155,7 +155,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             from deerflow.agent_instances.sharing import change_person
             from deerflow.spaces.attachments import SpaceAttachments
 
-            # There are no attached workspaces. A provider without containment
+            # There are no attached sandboxes. A provider without containment
             # methods makes any unexpected native operation fail, never attest.
             SpaceAttachments(e.app.state.agent_instances.files, object())
             peer = await SQLiteUserRepository(e.e.sf).create_user(User(email="colleague@example.com", password_hash="offline-placeholder"))
