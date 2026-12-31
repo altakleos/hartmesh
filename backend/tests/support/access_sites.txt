@@ -237,7 +237,6 @@ OperatorActions._delete.perform: _answer(owner=owner_document) x2 | registry._sf
 OperatorActions._delete.remove: host_delete
 OperatorActions._export.perform: agent_instances | registry._sf | registry.host_locked
 OperatorActions._export.verified: registry._sf | storage_spaces
-OperatorActions._open_workspace: registry._sf
 OperatorActions._unfinished_attempts: agent_work x3 | agent_work_attempts x5 | registry._sf
 OperatorActions._wait_closed_work.observe: agent_work_attempts x8 | registry._sf | runs x4
 [app/gateway/agent_operator_owners.py]
@@ -3085,6 +3084,8 @@ _observed_metadata.read: files._volume | files.registry.admitted(actor=execution
 capture_instance_outputs.read: files._volume | files.registry.admitted(actor=execution.instance.principal, requests={execution.instance.home_id: (Permission.READ, execution.home_generation)})
 prepare_outputs: files._volume | files.registry.admitted(actor=execution.instance.principal, requests={home: (Permission.WRITE, execution.home_generation)})
 [packages/harness/deerflow/agent_instances/resident_preparation.py]
+_attachment: attach(actor=instance.principal, admission=admission)
+_check_order: run_manager | run_manager.check_operator_stop
 _refresh_closed: ?claim.actor != execution.instance.principal | contain_host(admission=observed_fenced)
 _refresh_closed.observed_fenced: ?(row.id, row.incarnation, row.actor_kind, row.actor_id, row.host_id, row.container_id, row.phase) != (claim.id, claim.incarnation, claim.actor.kind, claim.actor.subject_id, claim.host_id, claim.container_id, 'fenced')
 _retained: ?facts.actor != execution.instance.principal
@@ -4800,7 +4801,8 @@ validate_injected_skill_storage: ?storage_owner != make_safe_user_id(user_id)
 SpaceAttachments._audience: storage_space_grants x2
 SpaceAttachments._contain_host.perform: admission(session, ((record.id, record.container_id),)) | native.admit(session, records) x2 | registry._sf | registry.host_locked x2
 SpaceAttachments._resume: ?SpaceAttachmentRow.actor_id == actor.subject_id | files._volume | registry._sf | self.registry.admitted(actor=actor, requests=requests, confirmation_pending=confirmation_pending) | self.registry.admitted(actor=actor, requests={r.space_id: (Permission.READ, r.generation) for r in resources}, confirmation_pending=confirmation_pending)
-SpaceAttachments.attach.perform: files._volume x3 | self.registry.admitted(actor=actor, requests=requests) x3
+SpaceAttachments.attach.perform: admit(session) x3 | files._volume x3 | self.registry.admitted(actor=actor, requests=requests) x3
+SpaceAttachments.attach.perform.admit: admission(session)
 SpaceAttachments.confirm_fenced_preparation.perform: ?(record.incarnation, record.actor_kind, record.actor_id, record.host_id, record.container_id, record.phase) != (incarnation, actor.kind, actor.subject_id, host_id, container_id, 'fenced') | native.admit(session, {record.id: record}) | registry.host_locked
 SpaceAttachments.contain_host: _contain_host(admission=admission)
 SpaceAttachments.container_state: registry._sf
