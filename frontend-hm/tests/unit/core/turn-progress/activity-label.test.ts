@@ -22,6 +22,9 @@ test("a synth can start after text and only trusted fields select the line", () 
     active: true,
   };
   const progress = parseTurnProgress(event);
+  expect(parseTurnProgress(event, "reply")).toEqual(progress);
+  expect(parseTurnProgress(event, null)).toBeNull();
+  expect(parseTurnProgress({ ...event, active: false }, "later")).toBeNull();
   const props = {
     messages: [human, { type: "ai", content: "Checking." } as Message],
     t: enUS,

@@ -530,7 +530,7 @@ class RunSetupFailed(AgentDenied):
     """This run's layout or copy failed verification with a clean client."""
 
 
-async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True):
+async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True, on_ready=None):
     from deerflow.agent_instances.docker_transport import DockerControlTransport
     from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
     from deerflow.spaces.docker import StorageAdapterUnsupported
@@ -551,6 +551,8 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
         raise StorageAdapterUnsupported("Instance readiness is unconfirmed; retain its storage attachment")
 
     await await_drained(run_file_io(ready))
+    if on_ready is not None:
+        on_ready()
     paths = execution.thread_paths
     folder = paths["workspace_path"]
     sandbox = AioSandbox(

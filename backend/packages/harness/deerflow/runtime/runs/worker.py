@@ -2079,6 +2079,13 @@ async def _run_agent(
         from deerflow.agent_instances.runtime import validate_bound_job
 
         validate_bound_job(record, ctx.agent_execution, ctx.bound_batch_items)
+
+        async def publish_metadata():
+            await bridge.publish(run_id, "metadata", {"run_id": run_id, "thread_id": thread_id})
+            if progress is not None:
+                await progress.open()
+
+        published_early = False
         if ctx.agent_execution is not None:
             from deerflow.agent_instances.runtime import current_environment, prepare_environment
 
@@ -2087,6 +2094,9 @@ async def _run_agent(
                 raise ValueError("Instance execution is missing its trusted host scope")
             environment.bound_batch_items = ctx.bound_batch_items
             environment.run_record = record
+            if getattr(environment, "synth_start", None) is not None:
+                await publish_metadata()
+                published_early = True
             environment.provider = await prepare_environment(ctx.agent_execution, app_config=ctx.app_config, run_id=record.run_id)
             if ctx.agent_execution.work is not None and getattr(ctx.agent_execution.authority.instances, "residents", None) is not None:
                 await ctx.agent_execution.work.workspace_ready(ctx.agent_execution, environment.provider.sandbox.id)
@@ -2246,18 +2256,8 @@ async def _run_agent(
                 logger.warning("Could not capture pre-run workspace snapshot for run %s", run_id, exc_info=True)
 
         # 2. Publish metadata — useStream needs both run_id AND thread_id
-        await bridge.publish(
-            run_id,
-            "metadata",
-            {
-                "run_id": run_id,
-                "thread_id": thread_id,
-            },
-        )
-        # The client can place a progress label only once it has the ids:
-        # the stages held since admission go out now, in order.
-        if progress is not None:
-            await progress.open()
+        if not published_early:
+            await publish_metadata()
 
         # 3. Build the agent
         from langchain_core.runnables import RunnableConfig

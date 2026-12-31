@@ -42,11 +42,15 @@ function isStage(value: unknown): value is TurnProgressStage {
  * event. Refuses anything partial or with an unknown stage: a label for a
  * stage this client cannot name is worse than "Working…".
  */
-export function parseTurnProgress(event: unknown): TurnProgress | null {
+export function parseTurnProgress(
+  event: unknown,
+  streamRunId?: string | null,
+): TurnProgress | null {
   if (typeof event !== "object" || event === null) return null;
   const value = event as Record<string, unknown>;
   if (value.type === "synth_start") {
     if (
+      (streamRunId !== undefined && streamRunId !== value.run_id) ||
       Object.keys(value).length !== 4 ||
       typeof value.run_id !== "string" ||
       !value.run_id ||
