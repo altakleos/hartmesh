@@ -179,6 +179,8 @@ def _rules(definition):
 
 def answer_rules_tool(tool, definition):
     """Apply the pack's ``omitted`` and ``blocked`` rules to a catalogue connection's tool."""
+    from deerflow.mcp.call_checkpoint import catalogue_delivery
+
     call = tool.coroutine
 
     # ``wraps`` keeps the call's annotations: a graph's tool node reads them to
@@ -221,7 +223,7 @@ def answer_rules_tool(tool, definition):
         content = [*content, {"type": "text", "text": _for_model(notice, administrator, ASK_ADMIN_THEM)}]
         return content, {**(artifact or {}), "service_notice": notice}
 
-    tool.coroutine = coroutine
+    tool.coroutine = catalogue_delivery(coroutine)
     target = (tool.metadata or {}).get("service_question_target")
     if isinstance(target, dict):
         target["service_id"] = definition.service_connection["service_id"]
