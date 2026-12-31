@@ -662,14 +662,16 @@ async def test_order_blocks_late_attachment(operator, monkeypatch, order):
 
 
 @pytest.mark.asyncio
-async def test_operator_stops_only_the_active_replies_even_without_a_container(operator):
+@pytest.mark.parametrize("heartbeat", [False, True])
+async def test_operator_stops_only_the_active_replies_even_without_a_container(operator, heartbeat):
     from app.gateway.agent_operator_contract import CommandRefused
 
     agent = await create(operator)
 
     async def begin(name):
         await bind_chat(operator, agent, name)
-        await operator.runs.put(name, thread_id=name, user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
+        lease = (datetime.now(UTC) + timedelta(minutes=2)).isoformat() if heartbeat else None
+        await operator.runs.put(name, thread_id=name, user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=lease)
 
     await begin("first")
     await begin("finished")
