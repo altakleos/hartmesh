@@ -21,12 +21,12 @@ from test_compose_instance_acceptance import (
     delegate,
     eventually,
     new_conversation,
-    read_workspace_attachment,
+    read_sandbox_attachment,
     required,
     sql,
     synth_artifact,
+    synth_sandbox,
     work_path,
-    workspace,
 )
 from test_compose_instance_acceptance import compose as compose
 from test_compose_instance_acceptance import session as session
@@ -77,14 +77,14 @@ def streamed_answer(payload, marker):
 
 
 @pytest.mark.parametrize("workload", ["idle", "chat", "assignment"])
-def test_manager_accepts_files_with_a_retained_workspace(compose, session, workload):
+def test_manager_accepts_files_with_a_retained_synth_sandbox(compose, session, workload):
     await_execution_ready(session)
     agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification synth'"))
     home = agent["home_id"]
     generation = int(compose.psql("SELECT generation FROM storage_spaces WHERE id=" + sql(home)))
     context = new_conversation(session, {"instance": agent})
     session.run(context["thread_id"])
-    original, _ = workspace(compose, context)
+    original, _ = synth_sandbox(compose, context)
     context = new_conversation(session, context)
     thread = context["thread_id"]
     directory = Path(required("EVIDENCE"))
@@ -112,7 +112,7 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
                     work = delegate(session, context, "acceptance:work:final:" + token)
                     thread = context["thread_id"] = activate(session, context, work)["thread_id"]
                 eventually(waiting.is_file, timeout=45, interval=0.1)
-                assert workspace(compose, context)[0] == original
+                assert synth_sandbox(compose, context)[0] == original
                 live = json.loads(
                     compose.psql(f"SELECT json_build_object('id',run_id,'user',user_id,'incarnation',run_incarnation) FROM runs WHERE thread_id={sql(thread)} AND status='running' AND metadata_json->>'agent_instance_id'={sql(agent['id'])}")
                 )
@@ -137,7 +137,7 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
             predicate = f"space_id={sql(home)} AND operation_id={sql(operation)} AND generation={generation}"
             outcome = compose.psql("SELECT phase,result->>'resolution',result->>'actor_kind',result->>'actor_id' FROM storage_space_file_operations WHERE " + predicate)
             assert outcome == "failed|owner-accepted-current-state|human|" + session.user["id"]
-            closed = read_workspace_attachment(compose, original["attachment_id"], timeout=10)
+            closed = read_sandbox_attachment(compose, original["attachment_id"], timeout=10)
             assert closed["phase"] == "fenced" and closed["fence_reason"] == "storage-recovery" and container_absent(compose, original["container_id"])
             assert (closed["fenced_by_kind"], closed["fenced_by_id"]) == ("human", session.user["id"])
             facts.update(operation=operation, outcome=outcome, attachment=closed["phase"])
@@ -192,7 +192,7 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
         "Acceptance complete. Your synthetic artifact is ready.",
     )
     synth_artifact(session, fresh["thread_id"])
-    replacement, _ = workspace(compose, fresh)
+    replacement, _ = synth_sandbox(compose, fresh)
     assert replacement["attachment_id"] != original["attachment_id"]
     assert replacement["container_id"] != original["container_id"]
     facts.update(fresh_run=answer["run_id"], fresh_workspace=replacement)

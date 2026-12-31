@@ -120,7 +120,7 @@ async def test_the_owner_pauses_and_deletes_over_http_with_no_space_grant(surfac
         assert again.status_code == 200 and again.json()["instance"]["status"] == ("suspended" if action == "suspend" else "deleted")
 
 
-async def _with_workspace(agents, attachments, agent):
+async def _with_sandbox(agents, attachments, agent):
     home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
     return await attachments.attach(actor=agent.principal, incarnation=operation(), resources=[ResourceMount(home.id, home.generation, "home", writable=True)])
 
@@ -130,7 +130,7 @@ async def _with_workspace(agents, attachments, agent):
 async def test_each_action_stores_the_fence_event_and_operation_it_always_stored(instances, action):
     agents, _authority, sf, lifecycle, attachments, _provider, _memory = await lifecycle_fixture(instances)
     agent = await create(agents, custody="company")
-    writer = await _with_workspace(agents, attachments, agent)
+    writer = await _with_sandbox(agents, attachments, agent)
     async with sf() as session:
         home_generation = (await session.get(SpaceRow, agent.home_id)).generation
     key = operation()

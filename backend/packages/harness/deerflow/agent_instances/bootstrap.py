@@ -73,7 +73,7 @@ class NativeAccountingProof:
 
 @dataclass(frozen=True)
 class BootstrapResult:
-    workspace_qualified: bool
+    sandbox_qualified: bool
 
 
 class ResidentBootstrapCoordinator:
@@ -81,7 +81,7 @@ class ResidentBootstrapCoordinator:
 
     Callbacks are private trusted host adapters, never client/plugin input.
     Reconciliation must inventory all durable runs without granting lease
-    takeover authority. Its boolean reports workspace qualification only;
+    takeover authority. Its boolean reports sandbox qualification only;
     complete capacity accounting requires the separate exact native proof.
     No application installs this foundation automatically.
     """
@@ -171,7 +171,7 @@ class ResidentBootstrapCoordinator:
                 raise TypeError("Bootstrap requires retained native accounting evidence")
             qualified = await self.reconcile()
             if type(qualified) is not bool:
-                raise TypeError("Workspace qualification requires an explicit result")
+                raise TypeError("Sandbox qualification requires an explicit result")
 
             def publish():
                 self._require_bound_closed_locked(revision=revision)

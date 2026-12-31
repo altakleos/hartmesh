@@ -7,7 +7,7 @@ import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { AgentWelcome } from "@/components/workspace/agent-welcome";
 import {
   ChatBox,
-  usePrewarmWorkspace,
+  usePrewarmSandbox,
   useThreadChat,
 } from "@/components/workspace/chats";
 import { ConversationHeader } from "@/components/workspace/chats/conversation-header";
@@ -71,7 +71,7 @@ export default function AgentChatPage() {
   useConversationSharing(threadId, !isNewThread && !isMock);
   // A new thread's sandbox starts building the moment the page opens, so the
   // first turn does not pay the cold start while the person watches.
-  usePrewarmWorkspace({ threadId, enabled: isNewThread && !isMock });
+  usePrewarmSandbox({ threadId, enabled: isNewThread && !isMock });
   // `isNewThread` gates history/token-usage fetches until the backend creates
   // the thread. `isWelcomeMode` controls only the centered welcome layout, so
   // it can flip immediately on submit without triggering eager history loads.

@@ -1986,12 +1986,12 @@ class SubagentExecutor:
                 trace_id=self.trace_id,
                 status=SubagentStatus.PENDING,
             )
-        from deerflow.agent_instances.runtime import helper_workspace_scope
+        from deerflow.agent_instances.runtime import helper_sandbox_scope
         from deerflow.runtime.customer_administration import bind_customer_administration_policy, bind_customer_management_actor, bind_customer_management_actor_role, customer_management_actor_role
         from deerflow.subagents.checkpoints import SubagentCheckpointError, subagent_checkpoint_scope
 
         with (
-            helper_workspace_scope(self.agent_execution),
+            helper_sandbox_scope(self.agent_execution),
             ensure_trace_context(self.deerflow_trace_id),
             bind_customer_administration_policy(self.customer_administration_policy),
             bind_customer_management_actor(self.customer_management_actor),

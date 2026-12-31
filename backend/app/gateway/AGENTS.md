@@ -1,5 +1,9 @@
 ### Gateway API (`app/gateway/`)
 
+Use `close-sandbox` in operator examples. Both close verbs must use the same
+containment and operator lock. Keep the verb supplied by the caller in the
+JSON response, including a refusal before the service opens.
+
 `work_execution.activate_work_run` forwards optional caller admission through
 resident exact-replay probes too. An existing runless promise may still launch;
 its original consent must pass the final borrowed Work transaction.

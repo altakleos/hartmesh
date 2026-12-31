@@ -20,7 +20,7 @@ async def test_execution_refusal_names_its_internal_branch(monkeypatch, caplog, 
     elif source == "bootstrap-pending":
         host.coordinator.result = None
     else:
-        host.workspace_qualified = False
+        host.sandbox_qualified = False
     caplog.set_level("WARNING")
     state = await ss.execution_state(app)
     assert (state.execution, state.reason) == ("unavailable", "storage-unavailable")
@@ -52,7 +52,7 @@ async def test_foreign_inventory_reports_only_fixed_mismatch_fields(monkeypatch,
     caplog.set_level("WARNING")
     assert await host.inventory_runs() == [row]
     assert host.foreign_run_blocks == frozenset((secret,))
-    assert host.workspace_qualified is False and host.accounting_retry is True
+    assert host.sandbox_qualified is False and host.accounting_retry is True
     assert f"run inventory unqualified (foreign=1; fields={field})" in caplog.text
     assert secret not in caplog.text and "private-key" not in caplog.text and "different-private-value" not in caplog.text
     app.state.run_store.list_inflight.assert_awaited_once()
@@ -65,7 +65,7 @@ async def test_repeated_pending_refresh_logs_even_when_already_unqualified(monke
     caplog.set_level("WARNING")
     assert await host.reconcile() is False
     assert await host.reconcile() is False
-    assert caplog.text.count("workspace unqualified (reconcile-pending;") == 2
+    assert caplog.text.count("sandbox unqualified (reconcile-pending;") == 2
     assert "PRIVATE-ATTACHMENT-ID" not in caplog.text
 
 
@@ -82,6 +82,6 @@ async def test_ready_refresh_has_no_refusal_diagnostics(monkeypatch, caplog):
 async def test_diagnostics_tolerate_a_minimal_runtime_app(monkeypatch, caplog):
     host, app = runtime(monkeypatch)
     del app.state.agent_execution
-    host.workspace_qualified = False
+    host.sandbox_qualified = False
     assert (await ss.execution_state(app)).reason == "storage-unavailable"
     assert "execution unavailable (workspace-unqualified;" in caplog.text

@@ -1,5 +1,8 @@
 """Operator command refusal, shared without importing Gateway startup."""
 
+CLOSE_COMMANDS = ("close-sandbox", "close-workspace")
+CONTAINMENT_COMMANDS = (*CLOSE_COMMANDS, "export", "delete")
+
 
 class CommandRefused(Exception):
     note = "refused; nothing was changed"

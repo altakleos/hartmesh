@@ -98,7 +98,7 @@ def test_a_failing_observer_does_not_stop_the_journal_or_the_others() -> None:
 
 def test_only_the_phases_a_person_can_act_on_become_stages() -> None:
     assert stage_for_phase(TurnPhase.ADMISSION) is TurnProgressStage.PREPARING
-    assert stage_for_phase(TurnPhase.SANDBOX_CREATE) is TurnProgressStage.WORKSPACE_STARTING
+    assert stage_for_phase(TurnPhase.SANDBOX_CREATE) is TurnProgressStage.SANDBOX_STARTING
     assert stage_for_phase(TurnPhase.MODEL_REQUEST) is TurnProgressStage.THINKING
     for phase in TurnPhase:
         if phase not in (TurnPhase.ADMISSION, TurnPhase.SANDBOX_CREATE, TurnPhase.MODEL_REQUEST):

@@ -142,8 +142,11 @@ writer check the current owner. See [network admission](../../docs/TELEGRAM_TURN
 Recheck staged choices at startup and witnessed busy refusals at timeout.
 A confirmed unapplied Allow takes precedence over a stopped preview. Never
 offer or accept a retry for an interrupted Allow. After source verification,
-render old queued synth receipts with choice-only wording while retaining
-the original saved presentation.
+render queued website questions and labels from the original request in the
+current locale. The stored `label.allow_site` minute count belongs to callback
+verification and may omit seconds. For receipts verify the exact staged
+callback submission as well. Acknowledge only that choice, including for
+ordinary chats. Keep the original saved presentation and callback rows intact.
 `network_denials.py` qualifies dropped denials from exact-run artifacts and complete
 inventory. `network_notices.py` saves button-free V8 trailers with their primary;
 delivery requires its acknowledgement and fresh scope/owner wording checks.

@@ -29,7 +29,7 @@ On a host that offers synths, an id the host keeps nothing of (no thread row, no
 run, no checkpoint) gets that same answer, and so do a run no one has and the
 `conversations/{thread_id}/instance` lookup of a thread the person may not read;
 otherwise a person could tell an unknown conversation from one they are not in.
-Four writes are left out, run creation, an upload, the workspace prewarm and
+Four writes are left out, run creation, an upload, the sandbox prewarm and
 `PUT .../goal`, and one read, `GET .../uploads/limits`, which answers the global
 limits only, because a page or a client names a new chat's id before the host
 keeps it; every other read of an unknown id gets the same answer too; a deleted synth conversation keeps its binding, so it is still refused. A

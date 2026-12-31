@@ -116,7 +116,7 @@ async def test_mismatched_post_attach_claim_never_publishes_a_client(tmp_path, m
 
 
 @pytest.mark.anyio
-async def test_resuming_ready_workspace_transfers_the_bound_work_reservation(tmp_path, monkeypatch):
+async def test_resuming_ready_sandbox_transfers_the_bound_work_reservation(tmp_path, monkeypatch):
     parts = setup(tmp_path, monkeypatch)
     execution, _environment, residents, mounts, attached, *_ = parts
     facts = accounting(parts)
@@ -249,7 +249,7 @@ async def externally_closed(parts, phase="active"):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("phase", ["active", "fence_pending"])
-async def test_operator_closed_workspace_is_confirmed_before_replacement(tmp_path, monkeypatch, phase):
+async def test_operator_closed_sandbox_is_confirmed_before_replacement(tmp_path, monkeypatch, phase):
     parts = setup(tmp_path, monkeypatch)
     execution, environment, residents, mounts, attached, _config, client = parts
     old, facts = await externally_closed(parts, phase)
@@ -376,7 +376,7 @@ async def test_external_closure_cannot_release_a_mismatched_retained_identity(tm
 
 
 @pytest.mark.anyio
-async def test_empty_resume_does_not_release_a_still_active_retained_workspace(tmp_path, monkeypatch):
+async def test_empty_resume_does_not_release_a_still_active_retained_sandbox(tmp_path, monkeypatch):
     parts = setup(tmp_path, monkeypatch)
     execution, environment, residents, mounts, *_ = parts
     old, _facts = await externally_closed(parts)

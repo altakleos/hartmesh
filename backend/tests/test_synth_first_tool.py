@@ -42,7 +42,7 @@ async def test_first_use_shared_with_helper_and_sync_tool(tmp_path, monkeypatch)
         assert await asyncio.to_thread(read_current_file_content, tool, path) == "saved"
         assert not registry.slots
         helper = replace(execution)
-        with runtime.helper_workspace_scope(helper):
+        with runtime.helper_sandbox_scope(helper):
             child = runtime.current_environment().provider
             ids = await asyncio.gather(child.acquire_async("chat"), provider.acquire_async("chat"), asyncio.to_thread(provider.acquire, "chat"))
             assert ids == [attached.id] * 3

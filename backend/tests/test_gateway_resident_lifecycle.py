@@ -180,7 +180,7 @@ async def test_final_drain_waits_for_owned_launch_then_its_new_worker():
 
 
 @pytest.mark.anyio
-async def test_existing_maintenance_retries_bootstrap_while_workspace_storage_unavailable(monkeypatch):
+async def test_existing_maintenance_retries_bootstrap_while_sandbox_storage_unavailable(monkeypatch):
     from app.gateway import storage_spaces as module
 
     retry = AsyncMock(return_value=False)
@@ -192,18 +192,18 @@ async def test_existing_maintenance_retries_bootstrap_while_workspace_storage_un
 
 
 @pytest.mark.anyio
-async def test_capacity_result_cannot_substitute_for_current_workspace_readiness(monkeypatch):
+async def test_capacity_result_cannot_substitute_for_current_sandbox_readiness(monkeypatch):
     from app.gateway import storage_spaces as module
     from deerflow.agent_instances.bootstrap import BootstrapResult
 
     monkeypatch.setattr(module, "storage_state", AsyncMock(return_value=module.StorageState("ready")))
     monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=2, synths_per_user=1))
-    runtime = SimpleNamespace(coordinator=SimpleNamespace(result=BootstrapResult(False)), workspace_qualified=False)
+    runtime = SimpleNamespace(coordinator=SimpleNamespace(result=BootstrapResult(False)), sandbox_qualified=False)
     app = SimpleNamespace(state=SimpleNamespace(chat_storage_host=SimpleNamespace(admission=object()), resident_runtime=runtime))
     assert (await module.execution_state(app)).execution == "unavailable"
     # A later qualified reconciliation updates execution independently of the
     # cached initial capacity result and retains the same installed runtime.
-    runtime.workspace_qualified = True
+    runtime.sandbox_qualified = True
     assert (await module.execution_state(app)).execution == "ready"
 
 
@@ -223,13 +223,13 @@ async def test_operator_hold_refuses_new_agent_execution_and_lifts_without_resta
 
 
 @pytest.mark.anyio
-async def test_maintenance_retries_workspace_after_cached_capacity_result(monkeypatch):
+async def test_maintenance_retries_sandbox_after_cached_capacity_result(monkeypatch):
     from app.gateway import storage_spaces as module
     from deerflow.agent_instances.bootstrap import BootstrapResult
 
     runtime = SimpleNamespace(
         coordinator=SimpleNamespace(result=BootstrapResult(False)),
-        workspace_qualified=False,
+        sandbox_qualified=False,
         reconcile=AsyncMock(return_value=True),
         foreign_run_blocks=frozenset(),
         accounting_retry=False,

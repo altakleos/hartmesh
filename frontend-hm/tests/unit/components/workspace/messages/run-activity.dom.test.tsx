@@ -23,7 +23,7 @@ describe("RunActivity", () => {
   it("says what the run is doing when the stream said", () => {
     renderActivity(enUS.runProgress.preparing);
     expect(screen.getByTestId("run-activity").textContent).toContain(
-      "Preparing your workspace…",
+      "Preparing…",
     );
     expect(screen.queryByText("Working…")).toBeNull();
   });

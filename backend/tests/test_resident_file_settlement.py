@@ -71,7 +71,7 @@ async def read_state(resident, row):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restart", [False, True])
-async def test_two_passes_close_the_retained_workspace_then_settle_the_write(resident, monkeypatch, restart):
+async def test_two_passes_close_the_retained_sandbox_then_settle_the_write(resident, monkeypatch, restart):
     row = pending(resident)
     async with resident.sessions.begin() as session:
         session.add(row)
@@ -154,7 +154,7 @@ async def test_scheduled_closure_waits_for_a_running_reply(resident, monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("blocker", ["writer", "feature-workflow", "copy"])
-async def test_live_writer_and_non_direct_operations_leave_the_workspace_running(resident, blocker):
+async def test_live_writer_and_non_direct_operations_leave_the_sandbox_running(resident, blocker):
     row = pending(resident, action="remove" if blocker == "writer" else blocker)
     async with resident.sessions.begin() as session:
         session.add(row)
@@ -197,7 +197,7 @@ async def test_unconfirmed_closure_logs_the_exact_operation_and_home(resident, m
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changed", ["generation", "incarnation", "operation", "replacement", "replacement-before-native-admission", "durable-run"])
-async def test_changed_facts_at_containment_admission_preserve_the_current_workspace(resident, monkeypatch, changed):
+async def test_changed_facts_at_containment_admission_preserve_the_current_sandbox(resident, monkeypatch, changed):
     row, following = pending(resident), pending(resident)
     async with resident.sessions.begin() as session:
         session.add(row)
@@ -250,7 +250,7 @@ async def test_changed_facts_at_containment_admission_preserve_the_current_works
 
 
 @pytest.mark.asyncio
-async def test_a_reserved_assignment_keeps_its_workspace_until_admission_finishes(resident):
+async def test_a_reserved_assignment_keeps_its_sandbox_until_admission_finishes(resident):
     row = pending(resident)
     registry = resident.host.registry
     reservation = await registry.admit(resident.original.instance, work=True)
@@ -311,7 +311,7 @@ async def test_closure_rechecks_activity_immediately_before_recording_its_intent
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("evidence", ["malformed", "replaced"])
-async def test_workspace_closure_requires_the_same_valid_directory_evidence_on_both_passes(resident, evidence):
+async def test_sandbox_closure_requires_the_same_valid_directory_evidence_on_both_passes(resident, evidence):
     row = pending(resident, action="mkdir")
     row.result = {"inode": 123, "inode_generation": 456 if evidence == "replaced" else -1}
     async with resident.sessions.begin() as session:

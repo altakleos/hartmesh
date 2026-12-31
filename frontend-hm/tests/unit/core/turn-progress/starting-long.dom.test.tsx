@@ -5,7 +5,7 @@ import {
   TurnProgressProvider,
   useTurnProgressContext,
 } from "@/core/turn-progress/context";
-import { useWorkspaceStartingLong } from "@/core/turn-progress/starting-long";
+import { useSandboxStartingLong } from "@/core/turn-progress/starting-long";
 import type { TurnProgress } from "@/core/turn-progress/types";
 import { parseTurnProgress } from "@/core/turn-progress/types";
 
@@ -15,7 +15,7 @@ test("a new start retires the old timer and ignores its delayed finish", async (
     () => {
       const { record, byThread } = useTurnProgressContext();
       const value = byThread.chat;
-      return { record, value, long: useWorkspaceStartingLong(value ?? null) };
+      return { record, value, long: useSandboxStartingLong(value ?? null) };
     },
     { wrapper: TurnProgressProvider },
   );
@@ -59,7 +59,7 @@ test("long startup is based on receipt time and retires on the next run", async 
   };
   const view = renderHook(
     ({ progress }: { progress: TurnProgress | null }) =>
-      useWorkspaceStartingLong(progress),
+      useSandboxStartingLong(progress),
     { initialProps: { progress } },
   );
   expect(view.result.current).toBe(false);

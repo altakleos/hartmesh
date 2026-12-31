@@ -91,6 +91,7 @@ from _compose_upgrade_rehearsal import (
     agent_identities,
     assignments_given,
     bundle_images,
+    close_sandboxes,
     default_catalogue_evidence,
     expected_listing,
     expected_status_counts,
@@ -192,7 +193,7 @@ class Rehearsal:
         self.saved, self.start_logs = {}, {}
 
     def ran_agents(self):
-        """The agents that ran, and so may hold a workspace."""
+        """The agents that ran, and so may hold a sandbox."""
         if self.data != "agents":
             return sorted(self.instances)
         return sorted(name for name, agent in AGENTS.items() if name in self.instances and any(conversation.ran for conversation in agent.conversations))
@@ -316,34 +317,19 @@ def wait_ready(bundle):
 
 
 def remove_holders(bundle):
-    """Remove the workspaces, chat sandboxes, relays and probes of the stopped Gateway."""
+    """Remove the sandboxes, chat sandboxes, relays and probes of the stopped Gateway."""
     for filters in ([f"--filter={name}" for name in HOLDER_NAME_FILTERS], [f"--filter={HOLDER_LABEL_FILTER}"]):
         identities = bundle.invoke(["docker", "ps", "-aq", *filters]).stdout.split()
         if identities:
             bundle.invoke(["docker", "rm", "-f", *identities])
 
 
-def close_workspaces(r, bundle):
-    """Close the workspace of every agent that ran; an agent that never ran has none.
-
-    An agent left paused by a pending change may refuse the command; what is still held is
-    refused by the quiesce that follows every stop, so the answers are kept, not judged here.
-    """
-    answers = {}
-    for name in r.ran_agents():
-        closed = ai(bundle, "close-workspace", r.instances[name]["id"], accept=(0, 1))
-        answers[name] = closed.get("verdict") or closed.get("error")
-        if closed["returncode"] == 0:
-            assert closed["verdict"] in ("closed", "already_closed"), closed
-    r.saved.setdefault("closed_workspaces", []).append(answers)
-
-
 def stop(r, bundle, label, *, close=True):
     if close:
         try:
-            close_workspaces(r, bundle)
+            close_sandboxes(r, bundle, ai)
         except AssertionError as failed:
-            # A Gateway that is down holds no workspace open; what remains is removed as a holder below.
+            # A Gateway that is down holds no sandbox open; what remains is removed as a holder below.
             r.saved.setdefault("closed_workspaces", []).append({"failed": str(failed)[-1000:]})
     (r.directory / f"compose-before-down-{label}.log").write_text(bundle.run("logs", "--no-color", check=False, timeout=300).stdout, encoding="utf-8")
     bundle.run("down", "-t", "120", timeout=400)
@@ -361,7 +347,7 @@ def quiesce(bundle):
 
 
 def stop_and_quiesce(r, bundle, label, *, close=True):
-    """Close each workspace, stop the stack, remove the holders and quiesce the Spaces."""
+    """Close each sandbox, stop the stack, remove the holders and quiesce the Spaces."""
     stop(r, bundle, label, close=close)
     return quiesce(bundle)
 
@@ -678,7 +664,7 @@ def seed_old_agents(r, phase):
     for name, agent in AGENTS.items():
         for label, level in agent.grants.items():
             lifecycle(r.person(agent.creator), r.instances[name], "grant", member_id=r.user_ids[label], permissions=level)
-    # A grant contains the agent's workspace; wait for the agents to qualify again before anyone opens a conversation.
+    # A grant contains the agent's sandbox; wait for the agents to qualify again before anyone opens a conversation.
     await_execution_ready(r.people["admin"], timeout=180)
     for name, agent in AGENTS.items():
         for conversation in agent.conversations:
@@ -730,7 +716,7 @@ def seed_old_agents(r, phase):
         phase["deleted_slots_released"] = False  # Recorded; the slot counts are read from ai status, not assumed.
 
     r.set_homes(bundle, live())
-    close_workspaces(r, bundle)
+    close_sandboxes(r, bundle, ai)
     r.saved["phase_1"] = observe(r)
 
     # What no route leaves behind, written last: the older release's maintenance leaves all of it as it is.
@@ -789,7 +775,7 @@ def seed_synths(r, phase):
     phase["runs"] = runs
     seed_assignments(r, phase)
     r.set_homes(r.older, r.instances)
-    close_workspaces(r, r.older)
+    close_sandboxes(r, r.older, ai)
     r.saved["phase_1"] = observe(r)
 
 
@@ -1995,7 +1981,7 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     if r.way_back == "bundle":
         # Saved for the way back only: a restored disk is compared with phase 1 instead.
         r.saved["administrators"] = administrators_fixture(r.candidate, "inspect")
-        close_workspaces(r, r.candidate)
+        close_sandboxes(r, r.candidate, ai)
         os.sync()
         r.saved["phase_3"] = observe(r, homes=False)
     phase["completed"] = True

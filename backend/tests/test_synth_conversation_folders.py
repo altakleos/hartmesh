@@ -121,12 +121,12 @@ async def test_directory_names_are_paged_by_name_and_leave_out_what_is_not_a_fol
 
 
 @pytest.mark.asyncio
-async def test_delete_by_the_only_participant_removes_the_folder_also_while_a_workspace_is_open(surface):
-    from test_upgrade_move import open_workspace
+async def test_delete_by_the_only_participant_removes_the_folder_also_while_a_sandbox_is_open(surface):
+    from test_upgrade_move import open_sandbox
 
     chat = await surface.chat(BOB)
     path = await folder(surface, chat)
-    await open_workspace(surface)
+    await open_sandbox(surface)
     deleted_now = await surface.call(BOB, "DELETE", f"/api/threads/{chat}")
     assert deleted_now.status_code == 200, deleted_now.text
     assert not path.exists()

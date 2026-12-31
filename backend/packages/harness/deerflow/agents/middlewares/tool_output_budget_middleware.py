@@ -476,7 +476,7 @@ def _externalize_to_sandbox(
     ``None`` to signal the caller to fall back to inline truncation.
 
     ``outputs_dir`` is where this sandbox holds the outputs folder when no
-    path inside it carries the virtual name, as in an agent's workspace. The
+    path inside it carries the virtual name, as in an agent's sandbox. The
     file is written there; the model is still given the virtual path, which
     its ``read_file`` translates the same way.
     """
@@ -640,7 +640,7 @@ def _resolve_outputs_path(request: ToolCallRequest) -> str | None:
     """Best-effort extraction of the thread's outputs path on this host."""
     runtime = getattr(request, "runtime", None)
     if runtime is None or _resolve_sandbox_outputs_dir(request) is not None:
-        # An agent's outputs folder exists only in its workspace.
+        # An agent's outputs folder exists only in its sandbox.
         return None
     state = getattr(runtime, "state", None)
     if state is None:
@@ -653,9 +653,9 @@ def _resolve_outputs_path(request: ToolCallRequest) -> str | None:
 
 
 def _resolve_sandbox_outputs_dir(request: ToolCallRequest | ModelRequest) -> str | None:
-    """Where an agent run's workspace holds its outputs; ``None`` for any other run.
+    """Where an agent run's sandbox holds its outputs; ``None`` for any other run.
 
-    An agent's workspace has no link for the virtual outputs name, and the folder
+    An agent's sandbox has no link for the virtual outputs name, and the folder
     belongs to the run, so it comes from the host's execution on every call.
     """
     from deerflow.agent_instances.run_paths import run_paths
@@ -1138,7 +1138,7 @@ def _patch_model_messages(messages: list[Any], config: ToolOutputConfig) -> list
 
 def _model_outputs_path(request: ModelRequest) -> str | None:
     if _resolve_sandbox_outputs_dir(request) is not None:
-        # The resident workspace has no host copy, even if an old checkpoint
+        # The resident sandbox has no host copy, even if an old checkpoint
         # advertises a host outputs directory.
         return None
     state = getattr(request, "state", None)

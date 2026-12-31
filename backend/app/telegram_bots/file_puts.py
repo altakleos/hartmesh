@@ -36,7 +36,7 @@ _UPLOAD = re.compile(r"(conversations/[A-Za-z0-9_-]+/)?uploads/([^/]+)", re.DOTA
 
 
 def synth_path(path):
-    """Where the synth's workspace sees a saved file."""
+    """Where the synth's sandbox sees a saved file."""
     named = _UPLOAD.fullmatch(path)
     return f"{HOME_ROOT}/{path if named[1] else BEFORE_UPGRADE + '/' + path}"
 

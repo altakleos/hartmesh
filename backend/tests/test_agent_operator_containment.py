@@ -141,7 +141,7 @@ async def test_live_gateway_finishes_operator_prepared_journal_without_restart(s
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changed", [None, "actor", "phase"])
-async def test_gateway_preparation_observes_operator_closure_before_replacing_workspace(storage, fixture, tmp_path, monkeypatch, changed):
+async def test_gateway_preparation_observes_operator_closure_before_replacing_sandbox(storage, fixture, tmp_path, monkeypatch, changed):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 

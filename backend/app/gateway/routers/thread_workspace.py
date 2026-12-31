@@ -33,7 +33,7 @@ class ThreadWorkspacePrewarmResponse(BaseModel):
     reason: str | None = None
 
 
-async def _prewarm_thread_workspace(prewarm, thread_id: str, user_id: str) -> None:
+async def _prewarm_thread_sandbox(prewarm, thread_id: str, user_id: str) -> None:
     """Background half of the route: a prewarm is never a surfaced failure."""
     try:
         parked = await prewarm(thread_id, user_id=user_id)
@@ -90,5 +90,5 @@ async def prewarm_thread_workspace(thread_id: ThreadId, request: Request, backgr
         return ThreadWorkspacePrewarmResponse(thread_id=thread_id, scheduled=False, reason="unavailable")
     if prewarm is None:
         return ThreadWorkspacePrewarmResponse(thread_id=thread_id, scheduled=False, reason="unsupported")
-    background.add_task(_prewarm_thread_workspace, prewarm, thread_id, user_id)
+    background.add_task(_prewarm_thread_sandbox, prewarm, thread_id, user_id)
     return ThreadWorkspacePrewarmResponse(thread_id=thread_id, scheduled=True)

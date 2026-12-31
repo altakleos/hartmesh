@@ -614,7 +614,7 @@ async def test_stop_through_run_cancel_settles_the_attempt_cancelled(execution, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("installed", [False, True])
-async def test_no_workspace_lifecycle_change_is_left_for_host_only_with_registry(execution, installed):
+async def test_no_sandbox_lifecycle_change_is_left_for_host_only_with_registry(execution, installed):
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 

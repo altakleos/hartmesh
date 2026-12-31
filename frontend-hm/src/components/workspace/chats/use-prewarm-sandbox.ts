@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { prewarmThreadWorkspace } from "@/core/threads/api";
+import { prewarmThreadSandbox } from "@/core/threads/api";
 
 /**
  * Build a new thread's sandbox while the person is still typing.
@@ -13,7 +13,7 @@ import { prewarmThreadWorkspace } from "@/core/threads/api";
  * now and the turn finds it warm. One request per thread id: a re-render, or
  * a second component on the same page, must not ask twice.
  */
-export function usePrewarmWorkspace({
+export function usePrewarmSandbox({
   threadId,
   enabled,
 }: {
@@ -29,6 +29,6 @@ export function usePrewarmWorkspace({
       return;
     }
     requestedForRef.current = threadId;
-    void prewarmThreadWorkspace(threadId);
+    void prewarmThreadSandbox(threadId);
   }, [enabled, threadId]);
 }

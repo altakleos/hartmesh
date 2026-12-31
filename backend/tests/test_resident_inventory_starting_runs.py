@@ -58,7 +58,7 @@ def after(monkeypatch, owner, name, action):
 
 def assert_own(world):
     assert world.host.foreign_run_blocks == frozenset()
-    assert world.host.workspace_qualified and not world.host.accounting_retry
+    assert world.host.sandbox_qualified and not world.host.accounting_retry
 
 
 def assert_no_start_left(manager):
@@ -164,7 +164,7 @@ async def test_a_held_run_that_ends_between_the_two_readings_is_not_foreign(outp
     monkeypatch.setattr(world.store, "list_inflight", list_inflight)
     await world.host.inventory_runs()
     assert world.host.foreign_run_blocks == {record.run_id}
-    assert not world.host.workspace_qualified and world.host.accounting_retry
+    assert not world.host.sandbox_qualified and world.host.accounting_retry
 
 
 async def test_a_reservation_released_between_the_two_readings_is_not_foreign(output_store, monkeypatch):
@@ -267,7 +267,7 @@ async def test_only_this_process_and_only_its_starting_runs_are_excused(output_s
         async with world.manager.starting(theirs.run_id):
             await world.host.inventory_runs()
         assert world.host.foreign_run_blocks == expected
-        assert not world.host.workspace_qualified
+        assert not world.host.sandbox_qualified
     finally:
         await end(world, record)
 

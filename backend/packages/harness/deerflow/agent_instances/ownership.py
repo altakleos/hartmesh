@@ -124,7 +124,7 @@ async def _abandon(session, rows, *where, now) -> int:
     """Give up pending operations of these locked synths, without asking whether what they closed is fenced.
 
     The status before the operation comes back: the preparation of a run keeps one
-    workspace for a Home, and confirms the fence of one still being closed or
+    sandbox for a Home, and confirms the fence of one still being closed or
     refuses the start. A deleted synth stays deleted.
     """
     found = {row.id: row for row in rows}

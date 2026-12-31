@@ -6,7 +6,7 @@ const assignmentPagesEnglish = {
   openConversation: "Open the conversation",
   closeManually: "Close this by hand",
   recoveryHelp: (name: string) =>
-    `Use this only if the work stays unresolved. Closing the work records that ${name}'s workspace was closed. The work is not marked done, and nothing is started again.`,
+    `Use this only if the work stays unresolved. This records that ${name} stopped working on this task. The task stays open. Nothing starts again.`,
   recoveryStep: (name: string) => `Pause ${name}, then resume it.`,
   recoveryPending: "Not done yet. Both are on its Settings tab.",
   settings: "Open its settings",
@@ -164,7 +164,7 @@ const assignmentPagesEnglish = {
   startedBySchedule: (time: string) =>
     `Started at ${time} by itself, as scheduled.`,
   uncertain: (name: string) =>
-    `${name}'s last step did not report back. Its workspace is being closed safely; this usually takes under a minute.`,
+    `${name}’s last step did not report back. We’re stopping this work. This usually takes under a minute.`,
   stopTitle: "Stop this work?",
   stopDescription: (name: string) =>
     `Stop ${name} working on this? What it has done so far stays in its files, and the task stays open so you can press Resume later.`,
@@ -243,7 +243,7 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
   openConversation: "打开对话",
   closeManually: "手动关闭",
   recoveryHelp: (name) =>
-    `仅在工作仍未解决时使用。关闭工作会记录 ${name} 的工作区已关闭。工作不会标记为完成，也不会重新开始。`,
+    `仅在工作仍未解决时使用。此操作会记录 ${name} 已停止处理这项任务。任务仍未完成，也不会重新开始。`,
   recoveryStep: (name) => `暂停 ${name}，然后恢复它。`,
   recoveryPending: "尚未完成。两项操作都在其设置标签中。",
   settings: "打开其设置",
@@ -379,7 +379,7 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
   startedAt: (time, person) => `由${person}于${time}启动。`,
   startedBySchedule: (time) => `已于${time}按计划自动启动。`,
   uncertain: (name) =>
-    `${name}的最后一步没有返回结果。正在安全关闭其工作环境，通常不到一分钟。`,
+    `${name} 的上一步没有返回结果。正在停止这项工作。通常不到一分钟。`,
   stopTitle: "停止这项工作？",
   stopDescription: (name) =>
     `要停止${name}处理此任务吗？已完成的内容会保留在其文件中，任务保持开启，之后可以点击“恢复执行”。`,

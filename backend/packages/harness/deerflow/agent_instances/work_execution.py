@@ -72,8 +72,8 @@ class WorkAttempt:
     async def observe_run(self, execution, record):
         await self.service.observe_run(execution, self, record)
 
-    async def workspace_ready(self, execution, attachment_id: str) -> None:
-        await self.service.workspace_ready(execution, self, attachment_id)
+    async def sandbox_ready(self, execution, attachment_id: str) -> None:
+        await self.service.sandbox_ready(execution, self, attachment_id)
 
     async def report(self, execution, request):
         if self.retired:
@@ -282,7 +282,7 @@ class WorkExecution:
             return {**result, "activation_receipt": {"operation_id": request.operation_id, "attempt_id": attempt.id}}
 
     @staticmethod
-    async def _workspace_attachment(session, parent, attachment_id, *, host_id=None, generation=None):
+    async def _sandbox_attachment(session, parent, attachment_id, *, host_id=None, generation=None):
         """Exact Home/actor correlation; historical generations remain valid."""
         from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 
@@ -300,7 +300,7 @@ class WorkExecution:
             return None
         return attached
 
-    async def workspace_ready(self, execution, scope, attachment_id: str) -> None:
+    async def sandbox_ready(self, execution, scope, attachment_id: str) -> None:
         """Record readiness before execution, under existing admission locks."""
         from deerflow.spaces.attachments import SpaceAttachments
 
@@ -310,11 +310,11 @@ class WorkExecution:
             async with self._sf() as session, session.begin():
                 parent, _row, attempt = await self._current(session, execution, scope)
                 expected_host = getattr(getattr(getattr(self.agents.files, "attachments", None), "provider", None), "host_id", None)
-                attached = await self._workspace_attachment(session, parent, attachment_id, generation=execution.home_generation)
+                attached = await self._sandbox_attachment(session, parent, attachment_id, generation=execution.home_generation)
                 if attached is None or attached.phase != "active" or attached.container_id is None or expected_host is None or attached.host_id != expected_host:
-                    raise AgentDenied("The ready workspace does not match the Work Home")
+                    raise AgentDenied("The ready sandbox does not match the Work Home")
                 if attempt.attachment_id is not None and attempt.attachment_id != attachment_id:
-                    raise AgentConflict("The attempt already recorded another workspace")
+                    raise AgentConflict("The attempt already recorded another sandbox")
                 attempt.attachment_id = attachment_id
                 if attempt.workspace_ready_at is None:
                     attempt.workspace_ready_at = datetime.now(UTC)
@@ -374,7 +374,7 @@ class WorkExecution:
                     elif attempt.attachment_id is not None:
                         if attachment_id is not None and attempt.attachment_id != attachment_id:
                             continue
-                        attached = await self._workspace_attachment(session, parent, attempt.attachment_id, host_id=host_id)
+                        attached = await self._sandbox_attachment(session, parent, attempt.attachment_id, host_id=host_id)
                         if attached is None or attached.phase != "fenced":
                             continue
                         contained_reason = SpaceAttachments._closure_reason(attached, reason)

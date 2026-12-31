@@ -205,8 +205,18 @@ for (const [locale, words] of Object.entries({
         writeFileSync(file, parts.join("\n"));
         return;
       }
+      // Keep the earlier recordings intact. Only the instructions warning
+      // changed to explain how to continue a conversation after saving.
       const before = new Map(
         readFileSync(file, "utf-8")
+          .replace(
+            "Saving the instructions stops what Researcher is doing now; the next message starts it again. After that, unfinished tasks wait until you confirm them on the Tasks tab.",
+            "Saving the instructions stops what Researcher is doing now. Send a new message to continue the conversation. Unfinished tasks wait until you confirm them on the Tasks tab.",
+          )
+          .replace(
+            "保存职责说明会停止 Researcher 当前的工作，下一条消息会让它重新开始。之后，未完成的任务需要你在任务标签页确认后才能继续。",
+            "保存职责说明会停止 Researcher 当前的工作。如需继续对话，请发送新消息。未完成的任务需要你在任务标签页确认后才能继续。",
+          )
           .split(/^## /m)
           .slice(1)
           .map((part) => {

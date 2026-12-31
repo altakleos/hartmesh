@@ -111,7 +111,7 @@ async def test_native_resident_census_matches_real_sql_backing_and_full_mounts(e
 
 
 @pytest.mark.asyncio
-async def test_unique_active_workspace_is_qualified_before_association(execution, fixture, monkeypatch):
+async def test_unique_active_sandbox_is_qualified_before_association(execution, fixture, monkeypatch):
     module, app, host, _attachments, adapter, claim = await build(execution, fixture, monkeypatch)
     pending = await module.reconcile_residents(app, deadline=time.monotonic() + 10)
     assert pending == []
@@ -141,7 +141,7 @@ async def test_pending_home_is_confirmed_without_granting_a_run_write_access(exe
         await attachments.resume(actor=instance.principal, resources=mounts, incarnation=claim.incarnation)
     assert await module.reconcile_residents(app, deadline=time.monotonic() + 10) == []
     assert entry.last_release == last_used
-    # An idle workspace recovered after a restart remains a real capacity
+    # An idle sandbox recovered after a restart remains a real capacity
     # candidate, even though ordinary attachment admission is held.
     assert await asyncio.to_thread(host.registry.evict_external)
     assert claim.container_id not in adapter.containers and host.registry.external_slots() == 0
@@ -241,15 +241,15 @@ async def test_confirmation_can_overlap_a_home_lifecycle_operation(execution, fi
 @pytest.mark.parametrize("setting", ["network policy", "shell capacity"])
 @pytest.mark.parametrize("case", ["settings-changed", "settings-changed-but-busy", "unexplained-refusal"])
 @pytest.mark.parametrize("pending_write", [False, True])
-async def test_a_running_workspace_started_with_older_settings_is_closed_at_start_not_left_pending(execution, fixture, monkeypatch, caplog, case, pending_write, setting):
-    """An upgrade leaves an AI employee's workspace running with the previous release's settings.
+async def test_a_running_sandbox_started_with_older_settings_is_closed_at_start_not_left_pending(execution, fixture, monkeypatch, caplog, case, pending_write, setting):
+    """An upgrade leaves an AI employee's sandbox running with the previous release's settings.
 
     Resume refuses it, as it must. Left pending, that refusal kept every AI agent
     unavailable until the container went away; the start has to close it instead.
-    It is recorded as the run path records a running workspace it cannot resume,
+    It is recorded as the run path records a running sandbox it cannot resume,
     `container-absent`, which a release that predates this still reads after a
     rollback. Work in flight still blocks the close, and an unexplained refusal
-    proves nothing about the workspace, so both stay.
+    proves nothing about the sandbox, so both stay.
     """
     from deerflow.spaces.docker import ResidentSettingsChanged, StorageHostUnqualified
 
@@ -291,10 +291,10 @@ async def test_a_running_workspace_started_with_older_settings_is_closed_at_star
         assert closed + ". A later reply starts a new sandbox only if needed." in caplog.text
     else:
         assert pending == [claim.id] and row.phase == "active"
-        assert claim.container_id in adapter.containers and host.workspace_qualified is False
+        assert claim.container_id in adapter.containers and host.sandbox_qualified is False
         assert closed not in caplog.text
     if case == "unexplained-refusal":
-        assert f"agents: workspace {claim.id} remains pending" in caplog.text
+        assert f"agents: sandbox {claim.id} remains pending" in caplog.text
         assert "StorageHostUnqualified: Resident activation lacks its exact prepared original graph" in caplog.text
 
 
@@ -364,7 +364,7 @@ async def test_foreign_inflight_run_preserves_attachment_and_unresolved_attempt(
     service, admitted, row, sf = execution
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     module, app, host, _attachments, adapter, claim = await build(execution, fixture, monkeypatch)
-    host.workspace_qualified = True
+    host.sandbox_qualified = True
     app.state.run_store.list_inflight.return_value = [{"run_id": "foreign-live", "metadata": {"agent_instance_id": admitted.instance.id}, "lease_expires_at": "2099-01-01T00:00:00Z", "owner_instance_id": "foreign-worker"}]
     assert await module.reconcile_residents(app, deadline=time.monotonic() + 10) == [claim.id]
     async with sf() as session:
@@ -372,8 +372,8 @@ async def test_foreign_inflight_run_preserves_attachment_and_unresolved_attempt(
         assert (await session.get(AgentWorkAttemptRow, scope.attempt_id)).status == "starting"
     assert claim.container_id in adapter.containers and host.registry.external_slots() == 1
     assert host.foreign_run_blocks
-    assert host.workspace_qualified is False
-    assert "workspace unqualified (reconcile-foreign;" in caplog.text
+    assert host.sandbox_qualified is False
+    assert "sandbox unqualified (reconcile-foreign;" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -413,7 +413,7 @@ async def test_hold_orders_stops_for_verified_synth_runs_even_without_an_attachm
     monkeypatch.setattr(host, "inventory_runs", AsyncMock(return_value=[row("one", "a"), row("two", "a"), row("other", None), row("foreign", "a")]))
     host.foreign_run_blocks = frozenset({"foreign"})
     app.state.run_store.interrupt_held_synth_runs = AsyncMock()
-    assert await host._contain_held_workspaces(app.state.agent_execution) == 0
+    assert await host._contain_held_sandboxes(app.state.agent_execution) == 0
     app.state.run_store.interrupt_held_synth_runs.assert_awaited_once_with("a", "worker", ["one", "two"])
 
 
@@ -437,7 +437,7 @@ async def test_hold_journal_records_optional_reason_once_without_control_charact
     assert len(messages) == 1
     prefix = f"agents: held (operator hold present since {app.state.agent_execution.hold_since.isoformat()}"
     suffix = r": maintenance\twindow\x1b" if reason else ""
-    assert messages[0] == f"{prefix}{suffix}; 1 workspaces closed)"
+    assert messages[0] == f"{prefix}{suffix}; 1 sandboxes closed)"
     assert _hold()["reason"] == ("maintenance\twindow\x1b" if reason else None)
 
 
@@ -504,7 +504,7 @@ async def test_periodic_recovery_requests_exact_recycle_without_physical_cleanup
     record = run_record(admitted, scope, status="running")
     record.metadata["agent_instance_id"] = admitted.instance.id
     await scope.bind(admitted, record, admitted.thread_incarnation)
-    await scope.workspace_ready(admitted, claim.id)
+    await scope.sandbox_ready(admitted, claim.id)
     await contain_orphaned_work(app, [record])
     entry = host.registry.entry(admitted.instance)
     assert entry.recycle_reason == "run-orphaned" and entry.attachment_id == claim.id
@@ -512,7 +512,7 @@ async def test_periodic_recovery_requests_exact_recycle_without_physical_cleanup
 
 
 @pytest.mark.asyncio
-async def test_historical_startup_recovery_cannot_close_a_newer_workspace(execution, fixture, monkeypatch):
+async def test_historical_startup_recovery_cannot_close_a_newer_sandbox(execution, fixture, monkeypatch):
     module, app, host, attachments, adapter, old = await build(execution, fixture, monkeypatch)
     admitted = execution[1]
     app.state.startup_recovered_runs = [SimpleNamespace(metadata={"agent_instance_id": admitted.instance.id})]
@@ -534,7 +534,7 @@ async def test_ambiguous_home_claims_stay_counted_without_usable_association(exe
     assert set(await module.reconcile_residents(app, deadline=time.monotonic() + 10)) == {first.id, second.id}
     assert host.registry.external_slots() == 2 and len(adapter.containers) == 2
     assert host.registry.homes[admitted.instance.home_id].attachment_id is None
-    assert caplog.text.count("workspace unqualified (reconcile-ambiguous-association;") == 2
+    assert caplog.text.count("sandbox unqualified (reconcile-ambiguous-association;") == 2
 
 
 @pytest.mark.asyncio
@@ -604,7 +604,7 @@ async def test_waiting_reconcile_rechecks_new_home_activity_before_orphan_contai
             assert (await session.get(SpaceAttachmentRow, claim.id)).phase == "active"
             assert (await session.get(AgentWorkAttemptRow, scope.attempt_id)).status == "starting"
         assert claim.container_id in adapter.containers
-        assert "workspace unqualified (reconcile-busy-ineligible;" in caplog.text
+        assert "sandbox unqualified (reconcile-busy-ineligible;" in caplog.text
     finally:
         if entry.lock.locked():
             entry.lock.release()
@@ -633,14 +633,14 @@ async def test_a_run_still_settling_its_attempt_is_no_orphan(execution, fixture,
     run.task = asyncio.create_task(asyncio.Event().wait())
     app.state.run_manager._runs[run.run_id] = run
     try:
-        assert await module.reconcile_residents(app, deadline=time.monotonic() + 10) == [], "One pending workspace refuses every instance until the next pass"
+        assert await module.reconcile_residents(app, deadline=time.monotonic() + 10) == [], "One pending sandbox refuses every instance until the next pass"
     finally:
         run.task.cancel()
         await asyncio.gather(run.task, return_exceptions=True)
 
 
 async def closing_beside_a_pass(execution, fixture, monkeypatch):
-    """A qualified Gateway, and the operator's command as the other process that closes a workspace."""
+    """A qualified Gateway, and the operator's command as the other process that closes a sandbox."""
     from app.gateway import storage_spaces as ss
     from deerflow.agent_instances.bootstrap import BootstrapResult
 
@@ -675,7 +675,7 @@ def just_before(monkeypatch, attachments, call, act):
     ("call", "closing"),
     [("inspect_preparation", "finished"), ("confirm_resident", "recorded"), ("confirm_resident", "finished"), ("retained_attachment", "recorded"), ("retained_attachment", "finished")],
 )
-async def test_a_workspace_the_operator_closes_during_a_pass_leaves_other_synths_available(execution, fixture, monkeypatch, caplog, call, closing):
+async def test_a_sandbox_the_operator_closes_during_a_pass_leaves_other_synths_available(execution, fixture, monkeypatch, caplog, call, closing):
     ss, app, host, attachments, adapter, claim, operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
     recorded, resume = asyncio.Event(), asyncio.Event()
     registry, transactions = operator.registry, []
@@ -705,7 +705,7 @@ async def test_a_workspace_the_operator_closes_during_a_pass_leaves_other_synths
     try:
         assert await host.reconcile() is True
         assert acted and (await ss.execution_state(app)).execution == "ready"
-        assert "workspace unqualified" not in caplog.text
+        assert "sandbox unqualified" not in caplog.text
         # Ready because the exact container is proved gone and its place is free, not because it was passed over.
         assert claim.container_id not in adapter.containers and claim.id not in host.registry.retained
         assert host.registry.external_slots() == 0
@@ -745,8 +745,8 @@ async def test_a_closing_the_pass_cannot_finish_still_holds_every_synth(executio
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("read", ["ownerless", "foreign-run", "preparing", "inspected", "confirmed"])
-async def test_a_workspace_proved_gone_is_not_counted_again_from_an_older_read(execution, fixture, monkeypatch, read):
-    """The app closes the workspace right after the pass read it as open; the pass must not count it again."""
+async def test_a_sandbox_proved_gone_is_not_counted_again_from_an_older_read(execution, fixture, monkeypatch, read):
+    """The app closes the sandbox right after the pass read it as open; the pass must not count it again."""
     from sqlalchemy import update
 
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -778,7 +778,7 @@ async def test_a_workspace_proved_gone_is_not_counted_again_from_an_older_read(e
     elif read == "foreign-run":
         app.state.run_store.list_inflight.return_value = foreign
     pending = await ss.reconcile_residents(app, deadline=deadline)
-    # A workspace read as open is looked at again at once; the others wait for the next pass.
+    # A sandbox read as open is looked at again at once; the others wait for the next pass.
     assert closed and pending == ([] if read in ("inspected", "confirmed") else [claim.id])
     assert claim.id not in host.registry.retained and host.registry.external_slots() == 0
     host.registry._require_restored(instance)
@@ -786,8 +786,8 @@ async def test_a_workspace_proved_gone_is_not_counted_again_from_an_older_read(e
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("held", ["preparation", "uncertain"])
-async def test_a_closed_workspace_with_another_open_question_stays_pending(execution, fixture, monkeypatch, caplog, held):
-    """A preparation, or an earlier uncertain containment of an uncounted workspace, belongs to another owner."""
+async def test_a_closed_sandbox_with_another_open_question_stays_pending(execution, fixture, monkeypatch, caplog, held):
+    """A preparation, or an earlier uncertain containment of an uncounted sandbox, belongs to another owner."""
     ss, app, host, attachments, _adapter, claim, operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
     entry = host.registry.homes[execution[1].instance.home_id]
 
@@ -801,7 +801,7 @@ async def test_a_closed_workspace_with_another_open_question_stays_pending(execu
 
     just_before(monkeypatch, attachments, "inspect_preparation", close)
     assert await ss.reconcile_residents(app, deadline=time.monotonic() + 30) == [claim.id]
-    assert "workspace unqualified (reconcile-containment-unconfirmed;" in caplog.text
+    assert "sandbox unqualified (reconcile-containment-unconfirmed;" in caplog.text
     assert (claim.id in host.registry.retained) is (held == "preparation")
 
 

@@ -2196,7 +2196,7 @@ def get_thread_data(runtime: Runtime | None) -> ThreadDataState | None:
 def _instance_run_paths(runtime: Runtime | None) -> dict[str, str] | None:
     """The host's folders for an agent run; ``None`` for an ordinary conversation.
 
-    An agent's workspace holds no ``/mnt/user-data`` link, so every tool below
+    An agent's sandbox holds no ``/mnt/user-data`` link, so every tool below
     translates those names itself, from the run's own execution on each call.
     """
     from deerflow.agent_instances.run_paths import run_paths

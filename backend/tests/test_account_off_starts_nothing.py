@@ -229,7 +229,7 @@ async def test_a_run_that_goes_on_is_a_reason_not_to_say_that_the_sandboxes_ende
 # --- what a private synth keeps running ------------------------------------------------------------
 
 
-async def _workspace(session: AsyncSession, name, owner, *, sharing="private", phase="active"):
+async def _sandbox(session: AsyncSession, name, owner, *, sharing="private", phase="active"):
     """A synth with its files and the container that works on them."""
     from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
     from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
@@ -247,10 +247,10 @@ async def _workspace(session: AsyncSession, name, owner, *, sharing="private", p
 
 async def test_the_container_of_a_private_synth_counts_until_it_has_stopped(pat, installation):
     async with pat.reach.sf() as session, session.begin():
-        await _workspace(session, "mine", pat.id)
-        await _workspace(session, "over", pat.id, phase="fenced")
-        await _workspace(session, "team", pat.id, sharing="shared")
-        await _workspace(session, "ben", "ben")
+        await _sandbox(session, "mine", pat.id)
+        await _sandbox(session, "over", pat.id, phase="fenced")
+        await _sandbox(session, "team", pat.id, sharing="shared")
+        await _sandbox(session, "ben", "ben")
     await pat.off()
     await pat.limit_passes()
     await pat.look()
@@ -275,9 +275,9 @@ async def test_the_gateway_that_has_the_container_of_a_private_synth_stops_it(pa
     homes = {f"home-{name}": SimpleNamespace(instance_id=name, home_id=f"home-{name}", attachment_id=f"box-{name}") for name in ("mine", "team", "ben")}
     registry = SimpleNamespace(homes=homes, request_recycle=request_recycle)
     async with pat.reach.sf() as session, session.begin():
-        await _workspace(session, "mine", pat.id)
-        await _workspace(session, "team", pat.id, sharing="shared")
-        await _workspace(session, "ben", "ben")
+        await _sandbox(session, "mine", pat.id)
+        await _sandbox(session, "team", pat.id, sharing="shared")
+        await _sandbox(session, "ben", "ben")
     here = HereEnds(pat.reach, browsers=lambda: None, synths=lambda: registry)
     await here.look(set())
     await pat.off()
