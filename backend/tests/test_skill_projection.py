@@ -1657,7 +1657,7 @@ def test_isolated_injected_catalogs_keep_distinct_views_over_one_workspace(proje
 
 
 @pytest.mark.parametrize("lazy", [True, False])
-def test_attached_workspace_never_opens_a_detached_skill_projection(projection_env, monkeypatch, lazy):
+def test_attached_sandbox_never_opens_a_detached_skill_projection(projection_env, monkeypatch, lazy):
     from deerflow.agent_instances import runtime as instance_runtime
     from deerflow.sandbox.exceptions import SandboxRuntimeError
 
@@ -1666,7 +1666,7 @@ def test_attached_workspace_never_opens_a_detached_skill_projection(projection_e
         middleware = SandboxMiddleware(lazy_init=lazy, available_skills={"specialist"}, isolate_skill_files=True)
         runtime = SimpleNamespace(state={}, context={"thread_id": "attached", "user_id": "alice"})
         monkeypatch.setattr("deerflow.sandbox.middleware.get_sandbox_provider", lambda: pytest.fail("allocated a detached provider"))
-        with pytest.raises(SandboxRuntimeError, match="Managed workspaces"):
+        with pytest.raises(SandboxRuntimeError, match="Managed sandboxes"):
             middleware.before_agent(runtime.state, runtime)
         assert not projection_env.paths.thread_dir("attached", user_id="alice").exists()
     finally:

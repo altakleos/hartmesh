@@ -970,7 +970,7 @@ class SpaceFiles:
             raise FileConflict("Destination already exists")
 
         def publish(filesystem):
-            # An upload can precede the first workspace. Keep directory creation
+            # An upload can precede the first sandbox. Keep directory creation
             # confined and inside this one durable file operation.
             for folder in folders:
                 trees.ensure_directories(filesystem, folder)
