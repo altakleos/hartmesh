@@ -6,8 +6,7 @@ Check saved search errors for failure status and no retry guidance.
 
 ## Project Overview
 
-For permissions start with [deerflow.access](packages/harness/deerflow/access/AGENTS.md).
-Keep authentication, lock order, transaction and response on refusal.
+See [access checks](packages/harness/deerflow/access/AGENTS.md).
 
 LangGraph agents use sandbox execution, persistent memory, delegation and extensible tools in isolated threads.
 [Instance runtime and Work](packages/harness/deerflow/agent_instances/AGENTS.md).
