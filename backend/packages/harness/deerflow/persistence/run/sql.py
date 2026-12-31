@@ -1324,6 +1324,29 @@ class RunRepository(RunStore):
             return await self.interrupt_synth_runs(session, instance_id, held=(worker_id, run_ids))
 
     @classmethod
+    def _live_synth_runs(cls, session, instance_id: str):
+        from deerflow.persistence.agent_instances.model import AgentConversationRow
+
+        # Older run metadata may contain a caller's choice of synth. Require
+        # the durable conversation binding even for worker-held targets.
+        return (
+            select(RunRow.run_id, RunRow.cancel_action)
+            .join(AgentConversationRow, AgentConversationRow.thread_id == RunRow.thread_id)
+            .where(
+                AgentConversationRow.instance_id == instance_id,
+                RunRow.operation_kind == "run",
+                RunRow.metadata_json["agent_instance_id"].as_string() == instance_id,
+                RunRow.status.in_(("pending", "running")),
+                cls._live_lease_predicate(session),
+            )
+            .order_by(RunRow.run_id)
+        )
+
+    @classmethod
+    async def live_synth_run_ids(cls, session, instance_id: str) -> list[str]:
+        return list(await session.scalars(cls._live_synth_runs(session, instance_id)))
+
+    @classmethod
     async def interrupt_synth_runs(cls, session, instance_id: str, *, held=None) -> list[str]:
         """Order an interrupt while the caller holds the synth's home.
 
@@ -1332,17 +1355,7 @@ class RunRepository(RunStore):
         prior cancellation, including a rollback still being settled.
         """
         sequence = await cls._next_change_seq(session)
-        query = (
-            select(RunRow.run_id, RunRow.cancel_action)
-            .where(
-                RunRow.operation_kind == "run",
-                RunRow.metadata_json["agent_instance_id"].as_string() == instance_id,
-                RunRow.status.in_(("pending", "running")),
-                cls._live_lease_predicate(session),
-            )
-            .order_by(RunRow.run_id)
-            .with_for_update()
-        )
+        query = cls._live_synth_runs(session, instance_id).with_for_update()
         if held is not None:
             worker, ids = held
             query = query.where(RunRow.owner_worker_id == worker, RunRow.run_id.in_(ids))

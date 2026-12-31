@@ -19,7 +19,17 @@ from app.gateway.storage_spaces import build_storage_services
 from deerflow.config.agents_api_config import AgentsApiConfig
 from deerflow.config.storage_spaces_config import StoragePlan, StorageSpacesConfig
 from deerflow.features.resources import StorageFeatureLinkRow
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceJobRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryMarkRow, AgentMemoryRow, SynthLibraryEntryRow
+from deerflow.persistence.agent_instances.model import (
+    AgentConversationRow,
+    AgentDefinitionRevisionRow,
+    AgentInstanceGrantRow,
+    AgentInstanceJobRow,
+    AgentInstanceRow,
+    AgentLifecycleRow,
+    AgentMemoryMarkRow,
+    AgentMemoryRow,
+    SynthLibraryEntryRow,
+)
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingRow
@@ -52,6 +62,7 @@ async def operator(tmp_path, request, monkeypatch):
             StorageFeatureLinkRow,
             AgentDefinitionRevisionRow,
             AgentInstanceRow,
+            AgentConversationRow,
             AgentInstanceGrantRow,
             AgentInstanceJobRow,
             AgentLifecycleRow,
@@ -112,6 +123,7 @@ async def test_list_reads_current_accounts_and_inflight_runs_without_updating_bi
     agent = await create(operator)
     now = datetime.now(UTC)
     for identifier, status, lease in (("live", "running", now + timedelta(minutes=1)), ("expired", "running", now - timedelta(seconds=1)), ("finished", "success", now + timedelta(minutes=1))):
+        await bind_chat(operator, agent, identifier)
         await operator.runs.put(identifier, thread_id=identifier, user_id=str(operator.fixture.owner.id), status=status, metadata={"agent_instance_id": agent.id}, lease_expires_at=lease.isoformat())
     async with operator.fixture.sf() as session:
         binding = (await session.scalars(select(SpaceBackingRow))).one()
@@ -477,10 +489,36 @@ async def test_close_workspace_already_closed_has_every_field_and_no_runtime_eff
     }
 
 
+async def bind_chat(operator, agent, thread_id):
+    async with operator.fixture.sf() as session, session.begin():
+        session.add(AgentConversationRow(thread_id=thread_id, instance_id=agent.id, requester_id=str(operator.fixture.owner.id), creation_id=operation(), kind="conversation"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["hold", "close", "close-and-stop"])
+async def test_stale_metadata_cannot_target_an_unbound_or_another_synths_run(operator, action):
+    agent = await create(operator)
+    other = await create(operator, name="Other")
+    await bind_chat(operator, other, "elsewhere")
+    names = ["unbound", "elsewhere"]
+    for name in names:
+        await operator.runs.put(
+            name, thread_id=name, user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, owner_worker_id="local", lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat()
+        )
+    if action == "hold":
+        assert await operator.runs.interrupt_held_synth_runs(agent.id, "local", names) == []
+    else:
+        result = await operator.run("close-workspace", instance_id=agent.id, end_running_work=action == "close-and-stop", wait_seconds=0)
+        assert result["runs_unconfirmed"] == []
+    for name in names:
+        assert (await operator.runs.get(name, user_id=None)).get("cancel_action") is None
+
+
 @pytest.mark.asyncio
 async def test_hold_limits_interrupts_to_verified_live_replies(operator):
     agent = await create(operator)
     for name, worker in [("active", "local"), ("moved", "remote"), ("new", "local"), ("prior", "local")]:
+        await bind_chat(operator, agent, name)
         await operator.runs.put(
             name, thread_id=name, user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, owner_worker_id=worker, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat()
         )
@@ -498,6 +536,7 @@ async def test_close_cannot_claim_no_changes_after_losing_the_order_acknowledgem
     from app.gateway.agent_operator_contract import CommandFailed
 
     agent = await create(operator)
+    await bind_chat(operator, agent, "chat")
     await operator.runs.put("reply", thread_id="chat", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
     locked = operator.files.registry.host_locked
 
@@ -520,6 +559,7 @@ async def test_operator_stops_only_the_active_replies_even_without_a_container(o
     agent = await create(operator)
 
     async def begin(name):
+        await bind_chat(operator, agent, name)
         await operator.runs.put(name, thread_id=name, user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
 
     await begin("first")
@@ -556,6 +596,7 @@ async def test_close_workspace_refuses_live_work_before_opening_native_evidence(
 
     agent = await create(operator)
     identifier = await attachment(operator, agent)
+    await bind_chat(operator, agent, "live")
     await operator.runs.put("live", thread_id="live", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
     with pytest.raises(CommandRefused) as refused:
         await operator.run("close-workspace", instance_id=agent.id, end_running_work=False, wait_seconds=0)
@@ -616,6 +657,7 @@ async def test_close_workspace_uses_original_graph_and_leaves_finalization_to_th
             task = asyncio.create_task(operator.run("close-workspace", instance_id=agent.id, end_running_work=False, wait_seconds=0))
             try:
                 await asyncio.wait_for(entered.wait(), 5)
+                await bind_chat(operator, agent, "late")
                 await operator.runs.put("late", thread_id="late", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
                 release.set()
                 with pytest.raises(CommandRefused, match="has 1 run in flight"):
@@ -628,6 +670,7 @@ async def test_close_workspace_uses_original_graph_and_leaves_finalization_to_th
                 release.set()
                 await asyncio.gather(task, return_exceptions=True)
             return
+        await bind_chat(operator, agent, "live")
         await operator.runs.put("live", thread_id="live", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
         if changed_original:
             objects[saved.container_id]["Created"] = "changed original"
@@ -778,6 +821,7 @@ async def test_delete_cannot_skip_unfinished_work_when_workspace_was_already_clo
     from app.gateway.agent_operator_contract import CommandRefused
 
     agent = await create(operator)
+    await bind_chat(operator, agent, "live")
     await operator.runs.put("live", thread_id="live", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
     async with operator.fixture.sf() as session, session.begin():
         (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
@@ -838,6 +882,7 @@ async def test_an_order_is_an_effect_even_if_the_archive_no_longer_fits(operator
     from app.gateway.agent_operator_contract import CommandFailed, CommandRefused
 
     agent = await create(operator)
+    await bind_chat(operator, agent, "chat")
     await operator.runs.put("reply", thread_id="chat", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
     checks = []
 
@@ -1190,6 +1235,7 @@ async def test_closure_wait_requires_terminal_runs_and_preserves_normal_completi
     agent = await create(operator)
     owner = str(operator.fixture.owner.id)
     for identifier, status in (("completed", "success"), ("expired", "running")):
+        await bind_chat(operator, agent, identifier)
         await operator.runs.put(identifier, thread_id=identifier, user_id=owner, status=status, metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) - timedelta(seconds=5)).isoformat())
     work_id, attempt_id = operation(), operation()
     async with operator.fixture.sf() as session, session.begin():

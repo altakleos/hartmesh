@@ -226,6 +226,27 @@ async def test_stop_ends_the_wait_for_a_place_and_leaves_the_home_free(tmp_path,
 
 
 @pytest.mark.anyio
+async def test_hold_appearing_during_slot_wait_prevents_resume_and_attach(tmp_path, monkeypatch):
+    from deerflow.agent_instances.contract import ExecutionUnavailable
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, _, registry, mounts, *_ = parts
+    take_slot = registry.take_slot
+
+    async def hold(*args, **kwargs):
+        await take_slot(*args, **kwargs)
+        mounts.resume.reset_mock()
+        execution.authority.instances.operator_hold = lambda: True
+
+    monkeypatch.setattr(registry, "take_slot", hold)
+    with pytest.raises(ExecutionUnavailable) as refused:
+        await prepare(parts)
+    assert refused.value.extra["execution_reason"] == "operator-hold"
+    mounts.attach.assert_not_awaited()
+    mounts.resume.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_authority_revoked_during_capacity_wait_is_rechecked_before_attach(tmp_path, monkeypatch):
     parts = setup(tmp_path, monkeypatch)
     execution, _environment, registry, mounts, *_ = parts

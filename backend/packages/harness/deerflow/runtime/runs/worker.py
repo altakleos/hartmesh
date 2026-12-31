@@ -2081,9 +2081,12 @@ async def _run_agent(
         if start_outcome is not RunStartOutcome.started:
             if capture_requested and record.startup_phase is RunStartupPhase.closed and record.prestart_outcome is not None:
                 # A host-authoritative prestart failure/cancel has already been
-                # settled (or fenced). Its abort bit cannot reinterpret failure
-                # as executed cancellation or request a conflicting second seal.
-                pass
+                # settled (or fenced). Report a confirmed operator stop without
+                # attempting a second seal.
+                if record.prestart_outcome.confirmed and record.cancel_actor_kind == "operator" and record.prestart_outcome.reason == "cancelled":
+                    from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED
+
+                    terminal_error_frame = {"message": record.error, "name": RESIDENT_INTERRUPTED, "reason": "operator"}
             elif record.abort_event.is_set():
                 await _finish_cancellation(
                     record.abort_action,

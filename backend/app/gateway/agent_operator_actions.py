@@ -182,7 +182,8 @@ class OperatorActions:
 
         await self._require_daemon()
         rows = await self._open_workspace(instance)
-        run_ids = [row["run_id"] for row in await self.runs.list_inflight_by_metadata("agent_instance_id", instance.id)]
+        async with self.files.registry._sf() as session:
+            run_ids = await RunRepository.live_synth_run_ids(session, instance.id)
         if run_ids and end_running_work is not True:
             count = len(run_ids)
             raise CommandRefused(f"{instance.id} has {count} run{'s' if count != 1 else ''} in flight; wait for {'them' if count != 1 else 'it'} to end or pass --end-running-work")
@@ -196,15 +197,7 @@ class OperatorActions:
             async def admission(session, identities):
                 # Native proof can await filesystem/daemon I/O. Re-read the
                 # durable run set under the actual Home containment transaction.
-                live = list(
-                    (
-                        await session.scalars(
-                            select(RunRow.run_id).where(
-                                RunRow.operation_kind == "run", RunRow.status.in_(("pending", "running")), RunRow.lease_expires_at > datetime.now(UTC), RunRow.metadata_json["agent_instance_id"].as_string() == instance.id
-                            )
-                        )
-                    ).all()
-                )
+                live = await RunRepository.live_synth_run_ids(session, instance.id)
                 if live and end_running_work is not True:
                     count = len(live)
                     message = f"{instance.id} has {count} run{'s' if count != 1 else ''} in flight; wait for {'them' if count != 1 else 'it'} to end or pass --end-running-work"

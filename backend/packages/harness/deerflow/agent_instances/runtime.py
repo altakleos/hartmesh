@@ -195,6 +195,7 @@ def helper_workspace_scope(execution):
     if execution.connection_origin is not None or execution._workspace_identity is not parent.execution._workspace_identity:
         raise AgentDenied("The helper workspace belongs to another execution")
     with execution_scope(execution) as child:
+        child.run_record = parent.run_record
         child.attachment_id = parent.attachment_id
         child.recycle_required = parent.recycle_required
         provider = parent.provider

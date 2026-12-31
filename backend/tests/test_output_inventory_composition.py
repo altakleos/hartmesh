@@ -57,11 +57,26 @@ class Admission:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "case", ["normal", "runtime_ai_mutation", "same_ai_id", "old_path_reoffer", "clarification", "old_rich_history", "unsupported_factory", "early_interrupt", "early_rollback", "late_interrupt", "late_rollback", "late_operator"]
+    "case",
+    [
+        "normal",
+        "runtime_ai_mutation",
+        "same_ai_id",
+        "old_path_reoffer",
+        "clarification",
+        "old_rich_history",
+        "unsupported_factory",
+        "early_interrupt",
+        "early_rollback",
+        "late_interrupt",
+        "late_rollback",
+        "late_operator",
+        "pending_operator",
+    ],
 )
 async def test_actual_firstparty_worker_inventory_and_real_cancellation_through_owned_http(capture_environment, monkeypatch, tmp_path, case):
     e = capture_environment
-    if case == "late_operator":
+    if case.endswith("_operator"):
         from deerflow.config.run_ownership_config import RunOwnershipConfig
         from deerflow.runtime.runs.manager import RunManager
 
@@ -129,7 +144,24 @@ async def test_actual_firstparty_worker_inventory_and_real_cancellation_through_
 
         monkeypatch.setattr(services, "resolve_agent_factory", resolve)
         controls = []
-        if case.startswith("early_"):
+
+        async def operator_stop(run_id):
+            from deerflow.persistence.run.model import RunRow
+
+            async with e.repository._sf() as session, session.begin():
+                run = await session.get(RunRow, run_id)
+                run.cancel_action = "interrupt"
+                run.cancel_actor_kind = "operator"
+
+        if case == "pending_operator":
+            start = e.manager.try_start
+
+            async def stop_before_start(run_id):
+                await operator_stop(run_id)
+                return await start(run_id)
+
+            monkeypatch.setattr(e.manager, "try_start", stop_before_start)
+        elif case.startswith("early_"):
             from deerflow.runtime.runs import worker
 
             actual_scan = worker._produced_output_paths
@@ -161,13 +193,7 @@ async def test_actual_firstparty_worker_inventory_and_real_cancellation_through_
             async def after_inventory(*args, **kwargs):
                 result = await actual_append(*args, **kwargs)
                 if case == "late_operator":
-                    from deerflow.persistence.run.model import RunRow
-
-                    async with e.repository._sf() as session, session.begin():
-                        run = await session.get(RunRow, kwargs["output_receipt"].run_id)
-                        run.metadata_json = {**run.metadata_json, "agent_instance_id": "synth"}
-                        await session.flush()
-                        assert await e.repository.interrupt_synth_runs(session, "synth") == [run.run_id]
+                    await operator_stop(kwargs["output_receipt"].run_id)
                 else:
                     await e.repository.request_cancel(kwargs["output_receipt"].run_id, action=case.removeprefix("late_"))
                 return result
@@ -182,7 +208,7 @@ async def test_actual_firstparty_worker_inventory_and_real_cancellation_through_
                 errors.append(data)
             return await publish(run_id, event, data, *args, **kwargs)
 
-        if case == "late_operator":
+        if case.endswith("_operator"):
             monkeypatch.setattr(bridge, "publish", record_error)
         prototype = _make_start_run_request(e.manager, thread_store=e.thread_store)
         app = FastAPI()
@@ -251,6 +277,14 @@ async def test_actual_firstparty_worker_inventory_and_real_cancellation_through_
             assert record.task is not None
             await asyncio.wait_for(asyncio.shield(record.task), 10)
             stored = await e.repository.get(run_id, user_id=OWNER)
+            if case == "pending_operator":
+                assert not calls and not factories
+                assert stored["status"] == "error"
+                assert stored["kwargs"]["output_evidence"]["reason"] == "cancelled"
+                assert [(frame["name"], frame["reason"]) for frame in errors] == [("ResidentInterrupted", "operator")]
+                assert stored["kwargs"]["inventory_evidence"]["reason"] == "prestart_not_enumerated"
+                assert (await facade.get_run_output(run_id)).inventory.reason == "prestart_not_enumerated"
+                return
             expected_status = "interrupted" if case.endswith("interrupt") else "error" if case.endswith("rollback") or case in {"unsupported_factory", "late_operator"} else "success"
             assert stored["status"] == expected_status
             if case == "late_operator":

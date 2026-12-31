@@ -2006,6 +2006,12 @@ class RunManager:
 
     async def _settle_prestart_locked(self, record: RunRecord, outcome: PrestartOutcome) -> bool:
         """Decide nonexecution under start_lock, then confirm its exact seal."""
+
+        def cancelled():
+            if record.cancel_actor_kind == "operator":
+                return PrestartOutcome(RunStatus.error, "cancelled", error="The operator stopped this reply.")
+            return PrestartOutcome(RunStatus.interrupted, "cancelled", stop_reason=record.stop_reason)
+
         async with self._lock:
             if self._runs.get(record.run_id) is not record or record.store_only or record.ownership_lost:
                 return False
@@ -2013,6 +2019,8 @@ class RunManager:
                 return record.prestart_outcome is not None and record.prestart_outcome.confirmed
             if record.startup_phase is not RunStartupPhase.unstarted:
                 return False
+            if outcome.reason == "cancelled" and record.cancel_actor_kind == "operator":
+                outcome = cancelled()
             record.startup_phase = RunStartupPhase.closed
             record.prestart_outcome = outcome
             record.status, record.error, record.stop_reason = outcome.status, outcome.error, outcome.stop_reason
@@ -2035,7 +2043,8 @@ class RunManager:
             result = await seal(outcome, respect_cancellation=outcome.reason != "cancelled")
             if result.cancel_action is not None:
                 record.abort_action = result.cancel_action
-                outcome = PrestartOutcome(RunStatus.interrupted, "cancelled", stop_reason=record.stop_reason)
+                record.cancel_actor_kind = result.cancel_actor_kind
+                outcome = cancelled()
                 async with self._lock:
                     record.prestart_outcome = outcome
                     record.status, record.error = outcome.status, outcome.error

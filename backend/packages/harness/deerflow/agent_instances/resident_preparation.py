@@ -19,6 +19,14 @@ RESUME_RETRIES = 3
 RESUME_RETRY_SECONDS = 2
 
 
+async def _check_hold(execution):
+    from deerflow.agent_instances.contract import ExecutionUnavailable
+
+    probe = getattr(execution.authority.instances, "operator_hold", None)
+    if probe is not None and await run_file_io(probe):
+        raise ExecutionUnavailable("operator-hold")
+
+
 async def _validate(execution):
     try:
         await execution.authority.validate(execution)
@@ -226,6 +234,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
             await residents.admit(instance, work=False, run_id=run_id)
             if entry.preparation is not None:
                 raise ResidentStartingElsewhere(instance.name)
+            await _check_hold(execution)
             attached = await _resume(execution, residents, mounts, resources)
             if attached is None and entry.attachment_id is not None:
                 await _refresh_closed(execution, residents, mounts)
@@ -255,6 +264,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
             # Capacity waiting releases the event loop; authority may change.
             await _validate(execution)
             await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
+            await _check_hold(execution)
             invoked = True
             with phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
