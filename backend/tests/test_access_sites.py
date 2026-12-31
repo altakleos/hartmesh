@@ -1,0 +1,109 @@
+"""Pin the data entrances and each individual permission check in the server."""
+
+import ast
+from difflib import unified_diff
+from itertools import islice
+from pathlib import Path
+
+import pytest
+from support.access_sites import BACKEND, inventory, sites
+
+EXPECTED = Path(__file__).parent / "support" / "access_sites.txt"
+
+
+def test_access_sites():
+    expected = EXPECTED.read_text(encoding="utf-8").splitlines()
+    changes = unified_diff(expected, inventory().splitlines(), fromfile="listed", tofile="found", lineterm="")
+    diff = "\n".join(islice(changes, 50))
+    if diff:
+        pytest.fail(diff)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "from x import MemoryItemRow as Note\nreturn select(Note)",
+        "return session.get(models.AgentInstanceRow, key)",
+        "from deerflow.access import may_read as visible\nreturn visible(session, key, user)",
+        "from deerflow import access as questions\nreturn questions.allowed(actor=user, thread_id=key)",
+        "return store.execute('SELECT * FROM public.\"THREADS_META\"')",
+        "return session.execute('UPDATE scheduled_tasks SET title = NULL')",
+        "return session.execute('delete from share_artifacts')",
+        "return select(SpaceGrantRow)",
+        "return session.get(SynthLibraryEntryRow, key)",
+        "return app.state.thread_store.get(key)",
+        "return getattr(state, 'scheduled_task_repo').get_internal(key)",
+        "return getattr(state, 'thread_store').get(key)",
+        "from x import get_shared_publications_repo as copies\nreturn copies(request).get(key)",
+        "from x import get_shared_publications_repo as copies\nreturn copies(request).publication(key)",
+        "return files.registry.list(actor=user)",
+        "return list_user_files(user)",
+        "return agent_access.access(session, key, user)",
+        "return memory_service.bind(actor=user, instance_id=key)",
+        "return row['owner_id'] == user",
+        "return row.user_id.in_(people)",
+        "return _list_uploaded_files_for_thread(key, user)",
+        "return _reader(request, key, allow_folder=True)",
+    ],
+)
+def test_unlisted_reader(body):
+    source = "def extra():\n    " + body.replace("\n", "\n    ")
+    assert "extra" in sites(ast.parse(source))
+
+
+def test_a_second_read_or_an_unscoped_read_in_an_existing_caller_is_visible():
+    source = "def read():\n    return thread_store.get(key, user_id=user)"
+    before = sites(ast.parse(source))
+    assert sites(ast.parse(source.replace("return", "thread_store.get(key, user_id=user)\n    return"))) != before
+    assert sites(ast.parse(source.replace("user_id=user", "user_id=None"))) != before
+
+
+def test_a_local_owner_check_is_visible_even_beside_the_real_check():
+    source = "def read():\n    return agent_access.access(session, key, person)"
+    assert sites(ast.parse(source)) != sites(ast.parse(source + " and row.owner_id == person"))
+
+
+def test_calls_are_pinned_to_the_imported_rule_even_under_the_same_local_name():
+    code = "from deerflow.access import schedules as rules\ndef read():\n    return rules.owned_by(row, person)"
+    assert sites(ast.parse(code)) != sites(ast.parse(code.replace("schedules", "conversations")))
+    code = "from deerflow.access.files import may_remove as check\ndef read():\n    return check(row, person)"
+    assert sites(ast.parse(code)) != sites(ast.parse(code.replace("may_remove", "may_read")))
+
+
+def test_a_file_helper_keeps_the_callers_admission():
+    module = BACKEND / "app/gateway/routers/files.py"
+    source = module.read_text(encoding="utf-8")
+    before = sites(ast.parse(source))["keep_thread_file"]
+    assert f"keep_thread_file: {before}\n" in EXPECTED.read_text(encoding="utf-8")
+    after = sites(ast.parse(source.replace("owner_check=True", "owner_check=False")))["keep_thread_file"]
+    assert "_keepable_source" in before and "_keepable_source" in after
+    assert before != after
+
+
+def test_a_local_owner_comparison_cannot_replace_the_synth_check():
+    module = BACKEND / "packages/harness/deerflow/agent_instances/others_tasks.py"
+    source = module.read_text(encoding="utf-8")
+    before = sites(ast.parse(source))["OthersTasks._owned"]
+    assert f"OthersTasks._owned: {before}\n" in EXPECTED.read_text(encoding="utf-8")
+    changed = source.replace("not agent_access.manages(view.access)", "_synth.owner_id != actor.subject_id")
+    after = sites(ast.parse(changed))["OthersTasks._owned"]
+    assert "?_synth.owner_id != actor.subject_id" in after
+    assert before != after
+
+
+@pytest.mark.parametrize("removed", ["may_read", "_reads", "access"])
+def test_each_file_check_is_independent(removed):
+    module = "packages/harness/deerflow/agent_instances/areas.py"
+    tree = ast.parse((BACKEND / module).read_text(encoding="utf-8"))
+    before = sites(tree)["Area.admit"]
+    assert f"Area.admit: {before}\n" in EXPECTED.read_text(encoding="utf-8")
+    area = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Area")
+    admit = next(node for node in area.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "admit")
+    checks = {node.value.func.attr: node for node in ast.walk(admit) if isinstance(node, ast.Await) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute)}
+    assert {"access", "may_read", "_reads"} <= checks.keys()
+    replacement = ast.parse("row.owner_id == self.person.subject_id" if removed == "access" else "True", mode="eval").body
+    for parent in ast.walk(admit):
+        for field, value in ast.iter_fields(parent):
+            if value is checks[removed]:
+                setattr(parent, field, replacement)
+    assert sites(tree)["Area.admit"] != before

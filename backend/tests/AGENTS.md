@@ -1,5 +1,7 @@
 # Backend Tests
 
+For server access paths and earlier checks see [the inventory](support/access_sites.md).
+
 `test_telegram_start_review_reply.py` uses actual acknowledged Start/Save + Start
 gestures and Native Work report/settlement to test full review handoffs. Recorded
 SDK checks cover files, topics, held repair, full ACK, confirmation, restart,
