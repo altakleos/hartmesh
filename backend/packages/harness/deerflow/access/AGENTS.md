@@ -1,5 +1,9 @@
 # Server access
 
+Team actions use `teams.Roster` and the current policy in the same account
+transaction. A team role authorizes directory changes only. Never consult
+it for existing resources. See [policy details](../../../../docs/TEAM_POLICY.md).
+
 Import modules from `deerflow.access`. The synth and task modules are
 the existing SQL policies. Keep the following services in the call path.
 
