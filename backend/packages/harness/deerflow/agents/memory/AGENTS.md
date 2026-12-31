@@ -11,18 +11,16 @@ Language influences new prose, not JSON keys or bulk translation of stored facts
 `test_ui_language_preference.py` pins DeerMem's locale keys and display names
 to the host allowlist without importing host code into the portable backend.
 
-DeerMem `prompt_prepend`/`prompt_append` wrap the first system message from
-`memory_update` after formatting, without touching its human data message or
-cached templates. This is the live summary/fact extraction path; do not wire
-extensions only to the legacy `FACT_EXTRACTION_PROMPT` alias. Settings belong
-to the constructed backend and require backend recreation to change.
+DeerMem `prompt_prepend`/`prompt_append` wrap the formatted `memory_update`
+system message only. Leave cached templates and human data alone.
+Recreate the backend for changes. The legacy `FACT_EXTRACTION_PROMPT` is unused.
 
-`DeerMem.with_storage(storage, synth=True, brief=...)` is a synth's memory, which
-many people use (the host binds it; `agent_instances/AGENTS.md`). Its updater labels
-each human turn `Person {"name": ...}:` from the message's `sender_id` and
-`sender_name` (or `Person (name not recorded):`), and adds to the system message, after
-`prompt_append`, the fixed texts in `core/prompt.py` on names and on the brief followed by
-the escaped brief (none for an empty brief). It writes no summary, and `get_context`
+`DeerMem.with_storage(storage, synth=True, brief=...)` labels people
+by `sender_id` and `sender_name` when known. Only the synth's own database
+port supplies `synth_learning_prompt`. Its system message wraps the chosen text
+in the provider's additions and appends the escaped brief if present.
+An explicit `prompts_dir` without a valid replacement keeps the old templates,
+scope and skip rules. It writes no summary, and `get_context`
 gives a run none. Ordinary chats keep `User:` and their instructions.
 
 This directory owns memory capture, storage, retrieval, prompt injection, and model-driven memory tools.
@@ -364,7 +362,11 @@ The Gateway closes the derived SQLite connection after that flush.
 #### Extraction safety
 
 Extraction labels proposals with `scope`, `durability`, and `authority`.
-Automatic writes accept only user-scoped, durable, descriptive facts.
+The synth's own database accepts durable, descriptive user and project facts
+under the new instructions. A pre-screen verdict still runs when due.
+`synth_memory_always_extract` records the veto of a skip and excludes these
+calls from savings estimates. Personal databases can keep temporary user facts
+with an expiry. File storage requires durable descriptive user facts.
 Summary prose must be user-scoped and descriptive.
 Missing labels reject that item without stopping unrelated updates.
 Reject out-of-range `confidence` per item, including percentages. Warn with
@@ -399,7 +401,7 @@ A person's memory in rows has no summary, and keeps passing matters for a while 
 [details](../../../../../docs/memory-guidance-details.md#items-kept-for-a-time).
 
 Contradiction removals include `id`, `scope`, `reason`, and optional `replacementFactIndex`.
-Task-scoped and project-scoped removals fail closed.
+Reject task scope. Only synth work learning also accepts project removals.
 A paired removal requires its replacement to pass every write gate.
 Tool-mode CRUD does not use the extraction gate.
 
@@ -419,8 +421,9 @@ In `core/embedding.py`, `client(settings)` returns None when absent. Start a cal
 with `questions` or `items`, then use `await call.wait()` on the loop or
 `call.result()` on a thread. The deadline includes other work done meanwhile.
 Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.
-Only the Gateway starts `vectors.background`, after schema setup, for enabled
-DeerMem in the database. A save signals it after commit. No transaction spans
+After schema setup the Gateway starts `vectors.background` for enabled database
+DeerMem. Send a synthetic question before indexing, outside query backoff.
+Allow three vector readers. A save signals the worker after commit. No transaction spans
 a service call. On PostgreSQL the session holding the advisory lock writes
 the results. After a disconnect a new session must win the lock again.
 The Gateway observes operator memory settings through `watch_memory_settings`.
@@ -722,8 +725,8 @@ default to `off`, which constructs nothing. Before changing either, read
 
 - The pre-screen is a cost gate, never a safety boundary. Every failure extracts as
   usual, and nothing is truncated to fit `max_state_chars` (characters, per side).
-- Only `enforce` + `skip` changes persistence: no extraction call, and the watermark
-  advances. An active project memory pool vetoes the skip, and so may a model hint
+- Only `enforce` + `skip` can advance the watermark without extraction.
+  Synth work learning and an active project pool veto skips, as may a model hint
   (`signal_classification.mode: hints`).
 - Never judged: no judge, emergency flush (`bypass_watermark`), shutdown drain.
   The pre-screen also stands aside for a deterministic signal anywhere in the batch

@@ -177,8 +177,8 @@ async def _answers(state, pack, engine, settings, verification, backend, monkeyp
             capsys.readouterr()
             cli.main([command])
             answers[f"cn {command}"] = json.loads(capsys.readouterr().out)
-        # The models and searches a release knows are left out, so that a new one does not ask for a new recording.
-        for name in ("model_providers", "searches"):
+        # Leave out independently versioned areas so additions do not require a new recording.
+        for name in ("model_providers", "searches", "prompts"):
             answers["cn pack"]["pack"].pop(name)
 
         answers["changes"] = await _changes(state, clients["administrator"], clients["member"], live, slack, store, sessions)

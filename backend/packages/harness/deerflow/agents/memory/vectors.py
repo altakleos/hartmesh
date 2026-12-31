@@ -156,6 +156,19 @@ class Worker:
             if current is not None:
                 current.cancel()
 
+    async def prepare_search(self) -> None:
+        """Exercise the question path before indexing can occupy the service."""
+        with self._sending:
+            if self.stop.is_set():
+                return
+            self._current = call = self.client.warm_up()
+        try:
+            await call.wait()
+        finally:
+            call.cancel()
+            with self._sending:
+                self._current = None
+
     def _ask(self, batch: list[_Item]) -> dict[_Item, bytes] | None:
         with self._sending:
             if self.stop.is_set():
@@ -310,6 +323,10 @@ async def background(memory: MemoryConfig | None, database: DatabaseConfig) -> A
                 if settings is not memory:
                     continue
                 worker = candidate
+            if worker is not None:
+                await worker.prepare_search()
+                if worker.stop.is_set():
+                    continue
             async with _running(worker, database):
                 if not ready.done():
                     ready.set_result(None)

@@ -139,6 +139,14 @@ session routes under `/api/v1/themes` use only validated records and cached
 font bytes. Use `theme_drawing` to compile backgrounds and keep file names
 and operator diagnostics out of browser responses.
 
+### Learning instructions
+
+`config/prompt_pack.py` owns the file report shared by the standalone checker,
+renderer and `cn pack`. Read candidates separately even with broken connections.
+Only an invalid file affects the verdict. Never include text or unknown keys.
+Gateway configuration publication pins the installed file before a synth binds
+storage. See the [operator guide](../../../docs/guide/synth-memory-prompt.md).
+
 ### Search catalogue
 
 `ConnectionService.searches` is a startup snapshot. For `cn pack --candidate`

@@ -8,6 +8,7 @@ the same table: it needs a memory, a conversation in it and a way to read its ro
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -764,7 +765,9 @@ async def test_the_step_is_told_who_speaks_what_was_typed_and_what_to_look_at_tw
     await add(memory.pottery, NEW_PIER)
     await memory.talk([person("No, that's wrong. Always write it in full.", at=6), reply("Fine")], lambda _shown: {"newFacts": []})
     hinted = memory.model.shown[-1].human
-    assert "[MANUAL] are high-trust" in hinted and "lexical patterns" in hinted and "answer_left_out" not in told[-1]
+    data = json.loads(hinted.split("</durable_context_data>", 1)[0].removeprefix("<durable_context_data>"))
+    assert any(item["manual"] and item["content"] == NEW_PIER for item in data["facts"])
+    assert "correction" in data["signals"] and "answer_left_out" not in told[-1]
 
 
 # --- what was deleted, in conversations from before -----------------------------------------------
