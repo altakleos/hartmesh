@@ -14,6 +14,7 @@ from deerflow.agent_instances.residents import ResidentRegistry
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.config.paths import get_paths, paths_scope
+from deerflow.config.sandbox_config import DEFAULT_RUNS_PER_SYNTH_SANDBOX
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
@@ -1064,7 +1065,7 @@ class ResidentRuntime:
                 if not await self.attachments.contain_host(claim.id, reason):
                     return unconfirmed("containment-unconfirmed")
                 if outdated:
-                    logger.warning("agents: workspace %s was started with settings this service no longer uses (%s); closed it, and the next turn starts a fresh one", claim.id, ", ".join(outdated))
+                    logger.warning("agents: sandbox %s was started with settings this service no longer uses (%s); closed it. A later reply starts a new sandbox only if needed.", claim.id, ", ".join(outdated))
                 self.app.state.agent_execution.attachments_fenced += 1
                 return True
 
@@ -1127,6 +1128,13 @@ class ResidentRuntime:
 
     async def _contain_held_workspaces(self, status):
         rows = await self.inventory_runs()
+        targets = {}
+        for row in rows:
+            instance_id = row.get("metadata", {}).get("agent_instance_id")
+            if instance_id and row["run_id"] not in self.foreign_run_blocks:
+                targets.setdefault((instance_id, row.get("owner_worker_id")), []).append(row["run_id"])
+        for (instance_id, worker), ids in targets.items():
+            await self.app.state.run_store.interrupt_held_synth_runs(instance_id, worker, ids)
         foreign = {row.get("metadata", {}).get("agent_instance_id") for row in rows if row["run_id"] in self.foreign_run_blocks}
         closed = 0
         for claim in await self.attachments.retained_claims():
@@ -1311,6 +1319,7 @@ def install_resident_runtime(app, *, provider, attachments, entered):
         settle=settle,
         owner_of=owner_of,
         replicas=provider._config.get("replicas", 3),
+        max_runs_per_synth_sandbox=provider._config.get("max_runs_per_synth_sandbox", DEFAULT_RUNS_PER_SYNTH_SANDBOX),
         idle_timeout=provider._config.get("idle_timeout", 600),
     )
     runtime = ResidentRuntime(app, registry=registry, admission=admission, entered=entered)

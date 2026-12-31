@@ -257,7 +257,7 @@ async def execution_for_run(request, thread_id, *, require_ready=False, work=Non
 
 
 @asynccontextmanager
-async def resident_run_admission(execution, run_manager, *, idempotency_key):
+async def resident_run_admission(execution, run_manager, *, idempotency_key, run_id, verify_network_reply=None, early=True):
     """Serialize one Home's check through durable admission/task attachment."""
     residents = execution.authority.instances.residents if execution is not None else None
     if residents is None:
@@ -269,21 +269,37 @@ async def resident_run_admission(execution, run_manager, *, idempotency_key):
     async with residents.entry(execution.instance).lock:
         record = await run_manager.find_idempotent_run(execution.thread_id, idempotency_key, user_id=execution.requester.subject_id) if idempotency_key is not None else None
         await execution.authority.admit(execution, require_ready=record is None and execution.work is None)
+        if record is None and verify_network_reply is not None:
+            try:
+                await verify_network_reply(None)
+            except Exception:
+                if idempotency_key is None:
+                    raise
+                record = await run_manager.find_idempotent_run(execution.thread_id, idempotency_key, user_id=execution.requester.subject_id)
+                if record is None:
+                    raise
         if record is None:
             if execution.work is None:
                 probe = execution.authority.instances.execution_probe
                 state = await probe(execution.instance.id) if probe is not None else None
                 if state is not None and state.execution != "ready":
                     raise ExecutionUnavailable(state.reason)
-                await residents.admit(execution.instance, work=False)
+                if early:
+                    await residents.admit(execution.instance, work=False)
+                else:
+                    residents.require_eligible(execution.instance)
                 await require_free_room(execution.authority.instances.files, execution.instance, execution.requester.subject_id)
-                await residents.take_slot(execution.instance, wait=True)
+                if early:
+                    residents.claim_use(execution.instance, run_id)
             elif residents.reservation_for(execution.instance, execution.work.attempt_id) is None:
                 raise ResidentStartingElsewhere(execution.instance.name)
         try:
+            if early and record is None and execution.work is None:
+                await residents.take_slot(execution.instance, wait=True)
             yield record
         finally:
-            residents._drop_slot(execution.instance.home_id)
+            if early and record is None and execution.work is None and run_id not in residents.in_flight(execution.instance.id):
+                residents.release_use(execution.instance.home_id, run_id)
 
 
 async def evidence_user_id(request, thread_id, fallback):

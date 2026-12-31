@@ -89,11 +89,11 @@ async def publish(e, turns, turn, monkeypatch, tmp_path):
 
     from app.telegram_bots.supervisor import TelegramSupervisor
 
-    async def admit(view, *, work):
+    def eligible(view):
         # The file writer already finished without any resident capability.
-        assert view.id == e.link.agent_ref and work is False
+        assert view.id == e.link.agent_ref
 
-    e.file_service.residents = SimpleNamespace(admit=admit)
+    e.file_service.residents = SimpleNamespace(require_eligible=eligible)
     services = e.channel._services
 
     async def receipts(link, *, current=None):

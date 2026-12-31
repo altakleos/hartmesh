@@ -197,13 +197,16 @@ unsupported; a configured Shared bind is not an ordinary attachment mount edge.
 A new chat or completed run reuses the admitted attachment. Lease
 expiry, SDK closure and chat deletion do not retire a physical writer or Space.
 
-A workspace takes one of `sandbox.replicas` slots. At most two runs share it;
+A synth sandbox takes one of `sandbox.replicas` slots. Up to
+`sandbox.max_runs_per_synth_sandbox` runs share it (default 2).
 Work attempts are globally limited to `max(1, replicas - 1)`, including launch
 reservations. Admission reports `busy`, `run-limit`, `work-limit`,
 `restarting` or `starting-elsewhere` when those boundaries refuse work.
 The host contains orphaned workspaces at startup, after 1800 idle seconds,
 after a failed start or an uncertain end, with recorded attribution. A running
-workspace with no run survives a Gateway restart. Closing a workspace under a
+sandbox with no run survives a Gateway restart if its settings still qualify
+and its shell pool meets the current [capacity requirement](../backend/docs/CONFIGURATION.md#aio-shell-session-capacity).
+Closing a workspace under a
 run stops it by its next model call with `ResidentInterrupted` and the recorded
 reason. A busy Space refuses a new message with `storage-busy` and `cause`;
 starting or closing workspaces retain their charge until confirmed containment.

@@ -242,7 +242,7 @@ export function createZhCN(product: string): Translations {
         busy: (name, action) =>
           `同时运行的工作过多，因此${name}未能启动。请稍后再次点击${action}。`,
         runLimit: (name, action) =>
-          `${name} 已在同时处理两项工作。请在其中一项结束后点击${action}。`,
+          `${name} 正忙于其他工作。请稍后再次点击${action}。`,
         restarting: (name, action) =>
           `${name} 需要重新启动。请几分钟后再次点击${action}。`,
         startingElsewhere: (name, action) =>
@@ -319,15 +319,23 @@ export function createZhCN(product: string): Translations {
       },
     },
     sandboxNetwork: {
-      title: "网站被阻止",
+      title: "网站访问请求",
       blocked: (name, host, minutes, provider) =>
-        `${name} 尝试访问 ${host}，但该网站不在允许列表中。你可以让 ${name} 的全部对话和任务在 ${minutes} 分钟内访问 ${host}，或继续阻止 ${host}。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
+        `${name} 尝试访问 ${host}。允许后，${name} 的所有对话和任务都可在 ${minutes} 分钟内访问该网站。拒绝此请求不会影响其他权限。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
       neverAllowed: "公司内部网络中的地址始终不能被允许。",
       allow: (minutes) => `允许 ${minutes} 分钟`,
-      keepBlocked: "继续阻止",
-      allowed: (host, minutes, name) =>
-        `已允许访问 ${host}，有效期 ${minutes} 分钟。请让 ${name} 重试，或在需要 ${host} 的任务上点击“恢复执行”。`,
-      kept: (host) => `${host} 仍被阻止。`,
+      denyRequest: "拒绝此请求",
+      denyEffect: "拒绝此请求不会影响其他权限。",
+      selectedAllow: "当时为此请求选择了“允许”。",
+      selectedDeny: "当时选择了“拒绝此请求”。其他权限不受影响。",
+      choseAllow: (host, minutes) =>
+        `当时为 ${host} 选择了“允许 ${minutes} 分钟”。`,
+      choseDeny: (host) =>
+        `当时为 ${host} 选择了“拒绝此请求”。其他权限不受影响。`,
+      expired: "此网站请求已过期。",
+      expiredBeforeDecision: "此网站请求已过期，此次选择未生效。",
+      unapplied: (name) =>
+        `回复中断，此次授权未生效。请让 ${name} 重试该步骤，然后在新请求中选择“允许”。`,
       managersOnly: (name) => `只有 ${name} 的所有者可以临时允许网站。`,
       deniedAsk: (name, host, owner, support) =>
         `${name} 无法访问 ${host}，该网站不在允许列表中。请联系 ${owner} 暂时允许 ${host}，或联系${support ? ` ${support} ` : "管理员"}将 ${host} 添加到列表。`,
@@ -406,19 +414,18 @@ export function createZhCN(product: string): Translations {
       busy: (name) =>
         `同时运行的工作过多，因此 ${name} 未能启动。请稍后再次发送消息。`,
       conversationLimit: (name) =>
-        `${name} 已在同时处理两项工作。请在其中一项结束后再次发送消息。`,
+        `${name} 正忙于其他工作。请稍后再次发送消息。`,
       restarting: (name) =>
         `${name} 需要重新启动，正在等待其他工作完成。请几分钟后再次发送消息。`,
       startingElsewhere: (name) =>
         `${name} 正在为其他工作启动。请稍后再次发送消息。`,
       interruptedByManager: (name) =>
-        `${name} 的所有者更改了 ${name} 的设置，重启了 ${name} 的工作环境并停止了此回复。${name} 文件中已保存的内容没有丢失。请再次发送消息以继续。`,
+        `因所有者的操作，${name} 的回复已停止。已保存的文件没有丢失。请再次发送消息以继续。`,
       commandOutcomeUnknown: (name) =>
-        `${name} 工作区中的工作已中断。命令可能已经生效。请先检查已保存的文件或命令使用的服务，再决定是否重新运行。`,
+        `${name} 的回复已停止。命令可能已经生效。请先检查已保存的文件或命令使用的服务，再决定是否重新运行。`,
       interruptedByRecovery: (name) =>
-        `这次回复期间，${name} 的工作区已关闭。请先检查文件，再继续。`,
-      interrupted: (name) =>
-        `${name} 的工作环境已重启，停止了此回复。请再次发送消息。`,
+        `${name} 的回复已停止。请先检查文件，再继续。`,
+      interrupted: (name) => `${name} 的回复已停止。请再次发送消息。`,
       interruptedByService: "服务已重启，停止了此回复。请再次发送消息。",
       files: {
         recovery: {
@@ -522,9 +529,9 @@ export function createZhCN(product: string): Translations {
       interrupt: {
         title: (name) => `${name} 正在工作`,
         body: (change, name, list) =>
-          `${change} 会重启 ${name} 的工作环境，并停止 ${name} 当前的工作：${list}。已保存在 ${name} 文件中的内容会保留。`,
+          `现在${change}会停止 ${name} 当前的工作，包括${list}。已保存的文件会保留。`,
         bodyUnknown: (change, name) =>
-          `${change} 会重启 ${name} 的工作环境，并停止 ${name} 当前的工作。已保存在 ${name} 文件中的内容会保留。`,
+          `现在${change}会停止 ${name} 当前的工作。已保存的文件会保留。`,
         adopt: "保存职责说明",
         memory: "更改记忆设置",
         work: (objective) => `任务“${objective}”`,
@@ -1343,9 +1350,9 @@ export function createZhCN(product: string): Translations {
 
     runProgress: {
       residentPreparing: (name) => `正在准备 ${name}…`,
-      residentStarting: (name) => `正在启动 ${name} 的工作环境…`,
+      residentStarting: (name) => `${name} 正在为下一步做准备…`,
       residentStartingLong: (name) =>
-        `仍在启动 ${name} 的工作环境。一段时间未使用后，启动最多可能需要两分钟。`,
+        `${name} 仍在准备中。一段时间未使用后，准备工作可能会久一些。`,
       residentStartFailed: (name, support) =>
         `${name} 的工作环境未能启动。请再次发送消息；如果持续发生，请联系 ${support}。`,
       preparing: "正在准备工作区…",

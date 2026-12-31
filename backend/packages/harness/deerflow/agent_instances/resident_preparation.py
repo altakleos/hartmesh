@@ -2,12 +2,15 @@
 
 import asyncio
 import logging
+import time
+from contextlib import ExitStack
 from uuid import uuid4
 
 from deerflow.agent_instances import upgrade_move
 from deerflow.agent_instances.contract import AgentDenied, Refusal, ResidentFilesBusy, ResidentFilesFull, ResidentStartFailed, ResidentStartingElsewhere
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow
 from deerflow.runtime.turn_phases import TurnPhase, phase_span
+from deerflow.sandbox.acquisition_stop import acquisition_stopped
 from deerflow.spaces.attachments import AttachmentPending, ResourceMount, RetainedAttachment
 from deerflow.spaces.backings import BackingUnavailable
 from deerflow.spaces.provision import SPACE_MIN_FREE_BYTES, SPACE_MIN_FREE_INODES
@@ -19,9 +22,21 @@ RESUME_RETRIES = 3
 RESUME_RETRY_SECONDS = 2
 
 
-async def _validate(execution):
+async def _check_hold(execution):
+    from deerflow.agent_instances.contract import ExecutionUnavailable
+
+    probe = getattr(execution.authority.instances, "operator_hold", None)
+    if probe is not None and await run_file_io(probe):
+        raise ExecutionUnavailable("operator-hold")
+
+
+async def _validate(execution, environment):
     try:
-        await execution.authority.validate(execution)
+        if environment.run_record is not None and execution.work is None:
+            await execution.validate(environment)
+        else:
+            # Task readiness is recorded after preparation.
+            await execution.authority.validate(execution)
     except SpaceOperationPending as exc:
         raise ResidentFilesBusy(execution.instance.name, cause=exc.cause) from exc
     except BackingUnavailable as exc:
@@ -105,14 +120,21 @@ async def _transfer_preparation(execution, residents, mounts, preparation, attac
     return transferred
 
 
-async def _resume(execution, residents, mounts, resources):
+async def _resume(execution, residents, mounts, resources, run_id):
+    from deerflow.spaces.docker import ResidentShellCapacityUnknown
+
     instance = execution.instance
     for retry in range(RESUME_RETRIES + 1):
+        await _check_hold(execution)
+        if acquisition_stopped():
+            raise asyncio.CancelledError
         try:
             # resume's filesystem offload is not itself shielded. The entire
             # preparation is owned, and this boundary also drains inner cancel.
             return await await_drained(mounts.resume(actor=instance.principal, resources=resources))
-        except AttachmentPending:
+        except AttachmentPending as exc:
+            if isinstance(exc.__cause__, ResidentShellCapacityUnknown):
+                raise ResidentStartFailed(instance.name) from exc
             state = await mounts.unfenced(instance.home_id, actor=instance.principal, resources=resources, host_id=mounts.provider.host_id)
             if state is None:
                 return None
@@ -128,6 +150,10 @@ async def _resume(execution, residents, mounts, resources):
             if state.container_id is None:
                 raise ResidentStartingElsewhere(instance.name)
             if state.phase in {"pending", "fence_pending"} or (state.phase == "active" and physical == "running"):
+                # A failed resume can require replacement, but another worker
+                # may still own this sandbox. Reconciliation retries when idle.
+                if residents.entry(instance).users - {run_id} or residents._has_reservation(instance.home_id):
+                    raise ResidentStartFailed(instance.name)
                 if await mounts.contain_host(state.id, "container-absent"):
                     return None
             raise ResidentStartFailed(instance.name)
@@ -209,28 +235,81 @@ async def _refresh_closed(execution, residents, mounts):
         raise AttachmentPending("The previous resident's closure was not observed")
 
 
-async def _attachment(execution, environment, residents, mounts, run_id):
+async def _attachment(execution, environment, residents, mounts, run_id, startup=None):
     instance = execution.instance
     entry = residents.entry(instance)
     resources = [ResourceMount(instance.home_id, execution.home_generation, "home", writable=True)]
-    async with entry.lock:
+
+    async def preflight():
         try:
-            await _validate(execution)
+            await _validate(execution, environment)
         except AttachmentPending:
             # resume inspects that same durable intent and decides its outcome.
             pass
         # A workspace that an older release left open is not used again either.
         await require_moved(execution.authority.instances.files, instance)
         try:
+            if environment.network_answer is not None:
+                from deerflow.agent_instances.network_answers import require_original
+
+                original = await require_original(execution, environment.network_answer.sandbox_id)
+                await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
+                await _check_hold(execution)
+                if acquisition_stopped():
+                    raise asyncio.CancelledError
+                residents.claim_use(instance, run_id)
+                try:
+                    attached = await await_drained(mounts.resume(actor=instance.principal, resources=resources, incarnation=original.incarnation))
+                except AttachmentPending:
+                    await require_original(execution, original.id)
+                    raise
+                if attached is None or (attached.id, attached.container_id) != (original.id, original.container_id):
+                    await require_original(execution, original.id)
+                    raise AttachmentPending("The original relay is unavailable")
+                environment.attachment_id = attached.id
+                await _claim_existing(execution, residents, mounts, attached)
+                return attached
             await _refresh_closed(execution, residents, mounts)
-            await residents.admit(instance, work=False, run_id=run_id)
             if entry.preparation is not None:
                 raise ResidentStartingElsewhere(instance.name)
-            attached = await _resume(execution, residents, mounts, resources)
+        except (AgentDenied, Refusal):
+            raise
+        except Exception as exc:
+            raise ResidentStartFailed(instance.name) from exc
+
+    if environment.network_answer is not None:
+        async with entry.lock:
+            return await preflight()
+
+    deadline = time.monotonic() + residents.provider.sandbox_capacity_wait_timeout()
+    await residents.wait_for_use(instance, run_id, attempt_id=getattr(execution.work, "attempt_id", None), deadline=deadline, validate=preflight)
+    try:
+        await residents.take_slot(instance, wait=True, deadline=deadline)
+    except (AgentDenied, Refusal):
+        raise
+    except Exception as exc:
+        raise ResidentStartFailed(instance.name) from exc
+    async with entry.lock:
+        try:
+            if acquisition_stopped():
+                raise asyncio.CancelledError
+            residents.require_eligible(instance)
+            if entry.preparation is not None:
+                raise ResidentStartingElsewhere(instance.name)
+            pending = False
+            try:
+                await _validate(execution, environment)
+            except AttachmentPending:
+                # Resume resolves an existing intent before any new creation.
+                pending = True
+            await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
+            attached = await _resume(execution, residents, mounts, resources, run_id)
             if attached is None and entry.attachment_id is not None:
                 await _refresh_closed(execution, residents, mounts)
                 if entry.attachment_id is not None:
                     raise AttachmentPending("The previous resident is not confirmed closed")
+            if pending and attached is None:
+                await _validate(execution, environment)
         except (AgentDenied, Refusal):
             raise
         except SpaceOperationPending as exc:
@@ -247,29 +326,24 @@ async def _attachment(execution, environment, residents, mounts, run_id):
                     raise
                 raise ResidentStartFailed(instance.name) from exc
             return attached
+        await _check_hold(execution)
+        if acquisition_stopped():
+            raise asyncio.CancelledError
         claim = residents.preparing(instance, incarnation=uuid4().hex, generation=execution.home_generation, host_id=mounts.provider.host_id)
-        invoked = False
         returned = None
         try:
-            await residents.take_slot(instance, wait=True)
-            # Capacity waiting releases the event loop; authority may change.
-            await _validate(execution)
-            await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
-            invoked = True
+            if startup is not None:
+                startup.enter_context(entry.announce_start(residents.max_runs_per_synth_sandbox))
             with phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
             returned = attached
             environment.attachment_id = attached.id
             if not await _transfer_preparation(execution, residents, mounts, claim, attached, attempt_id=getattr(execution.work, "attempt_id", None), require_active=True):
                 raise RuntimeError("The exact preparation claim changed")
-            environment.attachment_id = attached.id
             return attached
         except BaseException as exc:
-            if invoked:
-                environment.recycle_required = True
-                await await_drained(_recover_claim(execution, environment, residents, mounts, resources, claim, returned=returned))
-            else:
-                residents.preparation_absent(instance.home_id, claim)
+            environment.recycle_required = True
+            await await_drained(_recover_claim(execution, environment, residents, mounts, resources, claim, returned=returned))
             if isinstance(exc, (asyncio.CancelledError, AgentDenied, Refusal)):
                 raise
             if isinstance(exc, SpaceOperationPending):
@@ -278,13 +352,43 @@ async def _attachment(execution, environment, residents, mounts, run_id):
 
 
 async def prepare_resident(execution, environment, residents, *, baseline_provider, app_config, run_id):
-    from deerflow.agent_instances import runtime
     from deerflow.agent_instances.public_skills import capture_public_skills
     from deerflow.config.app_config import get_app_config
 
     try:
         app_config = app_config or await await_drained(run_file_io(get_app_config))
         capture = await await_drained(run_file_io(capture_public_skills, execution.definition, app_config))
+    except (AgentDenied, Refusal):
+        raise
+    except Exception as exc:
+        raise ResidentStartFailed(execution.instance.name) from exc
+    return await acquire_resident(execution, environment, residents, baseline_provider=baseline_provider, app_config=app_config, capture=capture, run_id=run_id, eager=True)
+
+
+async def acquire_resident(execution, environment, residents, *, baseline_provider, app_config, capture, run_id, eager=False):
+    """One drained acquisition on the authority loop. Only publish a successful tool attempt."""
+    from deerflow.agent_instances import runtime
+
+    attempt = environment if eager else runtime.ExecutionEnvironment(execution, run_record=environment.run_record, synth_start=getattr(environment, "synth_start", None))
+    try:
+        client = await _acquire(execution, attempt, residents, baseline_provider, app_config, capture, run_id)
+    except BaseException:
+        try:
+            # A failed tool attempt is discarded. Record any remaining cleanup
+            # obligation against its exact attachment before allowing a retry.
+            if not eager and attempt.recycle_required and attempt.attachment_id is not None and residents.entry(execution.instance).recycle_reason != "start-failed":
+                await await_drained(residents.request_recycle(execution.instance.id, execution.instance.home_id, attempt.attachment_id, "start-failed", exclude_run_id=run_id))
+        finally:
+            residents.release_use(execution.instance.home_id, run_id)
+        raise
+    environment.attachment_id = attempt.attachment_id
+    return client
+
+
+async def _acquire(execution, environment, residents, baseline_provider, app_config, capture, run_id):
+    from deerflow.agent_instances import runtime
+
+    try:
         provider, mounts = await runtime.qualified_attachments(execution.authority.instances.files, baseline_provider=baseline_provider)
     except (AgentDenied, Refusal):
         raise
@@ -292,18 +396,30 @@ async def prepare_resident(execution, environment, residents, *, baseline_provid
         raise ResidentStartFailed(execution.instance.name) from exc
     if residents.provider is not provider or residents.attachments is not mounts:
         raise ResidentStartFailed(execution.instance.name)
-    attached = await _attachment(execution, environment, residents, mounts, run_id)
+    entry = residents.entry(execution.instance)
+    with ExitStack() as startup:
+        startup.enter_context(entry.watch_start(run_id, getattr(environment, "synth_start", None), residents.max_runs_per_synth_sandbox, reservations=residents.reservations, attempt_id=getattr(execution.work, "attempt_id", None)))
+        attached = await _attachment(execution, environment, residents, mounts, run_id, startup)
+        return await _open_client(execution, environment, residents, provider, attached, capture, app_config, run_id, startup)
+
+
+async def _open_client(execution, environment, residents, provider, attached, capture, app_config, run_id, startup):
+    from deerflow.agent_instances import runtime
+
     try:
-        client = await runtime._prepare_client(execution, provider, attached, capture, app_config, validate=False)
+        client = await runtime._prepare_client(execution, provider, attached, capture, app_config, validate=False, on_ready=startup.close)
         environment.provider = client
+    except runtime.RunSetupFailed as exc:
+        raise ResidentStartFailed(execution.instance.name) from exc
     except BaseException as exc:
+        startup.close()
         environment.recycle_required = True
         await await_drained(residents.request_recycle(execution.instance.id, execution.instance.home_id, attached.id, "start-failed", exclude_run_id=run_id))
         if isinstance(exc, asyncio.CancelledError):
             raise
         raise ResidentStartFailed(execution.instance.name) from exc
     try:
-        await _validate(execution)
+        await _validate(execution, environment)
     except BaseException as exc:
         try:
             await await_drained(run_file_io(client.close))

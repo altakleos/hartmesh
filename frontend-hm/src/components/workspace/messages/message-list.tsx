@@ -548,6 +548,10 @@ function MessageListContent({
   const workspaceStartingLong = useWorkspaceStartingLong(
     conversation.agent ? turnProgress : null,
   );
+  const startingSynth =
+    Boolean(conversation.agent) &&
+    turnProgress?.stage === "workspace_starting" &&
+    turnProgress.startSequence !== undefined;
   const activityLabel = useMemo(
     () =>
       runActivityLabel({
@@ -2124,10 +2128,11 @@ function MessageListContent({
           {thread.isLoading &&
             (showReplyDetails
               ? !replyIssues.some((issue) => issue.kind === "reconnecting")
-              : !hasActiveAssistantText) && (
+              : startingSynth || !hasActiveAssistantText) && (
               <div className="w-full">
                 <RunActivity
                   startTime={turnStartTime}
+                  notice={startingSynth ? activityLabel : null}
                   label={
                     showReplyDetails
                       ? runningToolStepHeading(messages, t.toolCalls)

@@ -11,6 +11,7 @@ from app.channels.execution_client import ValidatedRun
 from app.channels.outcomes import CreationRefusal, validate_creation_refusal
 from app.channels.run_errors import MODEL_FAILURE
 from app.gateway.channel_execution import ChannelExecutionReceipt, receipt_from_run_kwargs
+from deerflow.agent_instances.contract import WORKSPACE_OUTCOME_UNVERIFIED
 from deerflow.runtime.runs.terminal import MODEL_REFUSED_STOP_REASON
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ INSTANCE_RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
         "storage-busy": "refused.files_busy",
         "start-failed": "start.ws_failed",
         "files-full": "refused.files_full",
+        "network-request-expired": "net.expired",
     }
 )
 # Why a saved action was refused for who the person is. "grant-required" and
@@ -51,6 +53,11 @@ STORAGE_REFERENCE_WORDS: Mapping[str, str] = MappingProxyType(
 class TurnFailure:
     text_key: str
     retry_later: bool = False
+    command_uncertain: bool = False
+
+    @property
+    def unexplained(self):
+        return self.text_key == "error.generic" and not self.command_uncertain
 
 
 def _refuse():
@@ -59,11 +66,14 @@ def _refuse():
 
 async def read_error_evidence(run, scope, facade):
     """Enrich only an unclassified error, using its original facade: an instance's host facts first, then its failed model call."""
-    if run is None or run.row.get("status") != "error" or classify_run(run, scope).text_key != "error.generic":
+    if run is None or run.row.get("status") != "error":
+        return run
+    failure = classify_run(run, scope)
+    if not failure.unexplained and failure.text_key != "net.unapplied":
         return run
     if scope.instance_id is not None:
         run = replace(run, error_evidence=await facade.get_run_error(run.row["run_id"]))
-        if classify_run(run, scope).text_key != "error.generic":
+        if not classify_run(run, scope).unexplained:
             return run
     if run.row.get("stop_reason") is not None:
         # Stopped for a reason of its own, which no failed model call gives.
@@ -138,6 +148,10 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
             _refuse()
         if status == "success":
             return None
+        if status in {"interrupted", "error"} and scope.instance_id is not None and reason == "network-allow-unapplied":
+            if status == "error" and facts is not None and (facts["name"], facts["reason"]) == ("ResidentInterrupted", "operator"):
+                return TurnFailure("refused.interrupted")
+            return TurnFailure("net.unapplied")
         if reason in {"orphan_recovered", "gateway_stopped"}:
             return TurnFailure(RUN_STOP_REASONS[reason])
         if status == "error" and scope.instance_id is not None and reason in INSTANCE_RUN_STOP_REASONS:
@@ -149,6 +163,8 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
             # The sentence the web shows for the class the run recorded.
             return TurnFailure("error.model_rejected" if facts["reason"] == "rejected_request" else "error.model_unanswered")
         if status == "error" and scope.instance_id is not None and facts is not None:
+            if (facts["name"], facts["reason"], facts["cause"]) == ("ExecutionUnavailable", "execution-unavailable", WORKSPACE_OUTCOME_UNVERIFIED):
+                return TurnFailure("error.generic", command_uncertain=True)
             if facts["name"] == "ResidentInterrupted":
                 return TurnFailure({"lifecycle": "refused.interrupted_manager", "storage-recovery": "refused.interrupted_recovery"}.get(facts["reason"], "refused.interrupted"))
             if (facts["name"], facts["reason"]) in {("NotOwner", "not-owner"), ("Ownerless", "ownerless")}:
@@ -169,7 +185,10 @@ def classify_creation_refusal(proof: CreationRefusal, scope: ChannelExecutionSco
     if type(proof) is RecheckedCreationRefusal:
         failure = validate_rechecked_refusal(proof, scope)
         return TurnFailure(failure.text_key, failure.retry_later)
-    if validate_creation_refusal(proof, scope) == "no_model":
+    code = validate_creation_refusal(proof, scope)
+    if code == "network_expired":
+        return TurnFailure("net.expired")
+    if code == "no_model":
         return TurnFailure("error.no_model")
     return TurnFailure("busy.thread", True)
 

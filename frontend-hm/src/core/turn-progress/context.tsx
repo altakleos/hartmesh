@@ -50,8 +50,23 @@ export function TurnProgressProvider({
     const arrived = Date.now();
     setByThread((previous) => {
       const prior = previous[threadId];
+      if (
+        prior?.runId === progress.runId &&
+        prior.startSequence !== undefined
+      ) {
+        if (
+          progress.startSequence === undefined ||
+          progress.startSequence < prior.startSequence ||
+          (progress.startSequence === prior.startSequence &&
+            (prior.stage === "thinking" ||
+              progress.stage === "workspace_starting"))
+        )
+          return previous;
+      }
       const receivedAt =
-        prior?.runId === progress.runId && prior.stage === progress.stage
+        prior?.runId === progress.runId &&
+        prior.stage === progress.stage &&
+        prior.startSequence === progress.startSequence
           ? (prior.receivedAt ?? arrived)
           : arrived;
       return { ...previous, [threadId]: { ...progress, receivedAt } };

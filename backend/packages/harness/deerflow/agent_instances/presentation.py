@@ -86,6 +86,20 @@ def upload_metadata(execution, filename):
     return result if stat.S_ISREG(result.st_mode) else None
 
 
+async def prepare_outputs(execution):
+    """Create only the admitted conversation's output root before its baseline scan."""
+    from deerflow.spaces.trees import ensure_directories
+
+    files = execution.authority.instances.files
+    home = execution.instance.home_id
+    await execution.validate()
+    async with files.registry.admitted(actor=execution.instance.principal, requests={home: (Permission.WRITE, execution.home_generation)}) as (session, rows):
+        await execution.authority.context_admission_in_session(session, execution)
+        volume = await files._volume(session, rows[home][0])
+        folder = _home_relative(execution.thread_paths["outputs_path"])
+        await await_drained(run_file_io(files._io, volume, lambda filesystem: ensure_directories(filesystem, folder)))
+
+
 async def capture_instance_outputs(execution, *, limits=None, extra_excluded_dir_names=None, observe_roots=False):
     """Observe complete output roots, never borrowing a requester's file routing."""
     from deerflow.spaces.chat_snapshots import scan_confined_roots

@@ -199,6 +199,8 @@ A new attempt reserves physical capacity outside SQL and binds its exact promise
 before durable writes. A capacity refusal rechecks exact replay, and a concurrent
 replay cancels only the caller's unused promise. Runless replay recovery holds the
 Home lock through capacity awaiting, releasing it before run launch takes that lock.
+If its promise is missing, re-read the exact attempt under that lock. A worker
+may already have consumed the promise and recorded the run.
 Live launch owners prevent reservation expiry before commit/attachment. Confirmed
 rollback may release; unknown commits remain charged until exact host settlement.
 
@@ -235,20 +237,41 @@ run on the creating event loop. Provider workers schedule the entire eviction
 coroutine onto that loop; they never select a Home or inspect run state themselves.
 Calling the eviction callback on that loop's thread refuses immediately.
 Selection takes the oldest eligible resident and rechecks the exact attachment,
-live runs, reservations and preparation after obtaining its Home lock.
+run claims, reservations and preparation after obtaining its Home lock.
 
 The registry counts live local worker tasks, including staged terminal results
 still finalizing. `ended` masks a worker only after its completion notification;
-it is pruned from current task snapshots. Work reservations bridge activation to
-that existing task state. Binding, cancellation and expiry use exact reservation
+it is pruned from current task snapshots. Lifecycle and reconciliation keep this
+full view. The sandbox limit counts distinct run IDs in `ResidentEntry.users`
+plus outstanding Work reservations. Reserve before requesting an installation
+slot. The worker exchanges its exact Work reservation for a run claim without
+yielding. The same claim protects a job's items and follow-up.
+
+An ordinary conversation reply starts without a use or installation slot.
+It captures its public skills and creates its authorized output folder on
+the host before the first inventory. Reading those skills uses the capture
+even after a tool has copied them into the workspace. Network choices need
+their original sandbox at admission. Other replies wait for capacity when
+a tool first needs the sandbox, including image inspection, large result
+storage and file verification. Concurrent tools and helpers share that
+attempt on the registry loop. A failed attempt releases its own claim.
+The installation and per-synth waits share the same deadline.
+
+Binding, cancellation and expiry use exact reservation
 identity; expired unowned admission cannot publish a late slot. Bound attempts and
-live launch promises do not expire before handoff or confirmed settlement. Workspace concurrency is
-two runs; deployment Work capacity is `max(1, replicas - 1)`.
+live launch promises do not expire before handoff or confirmed settlement.
+The registry and local Docker backend share the provider's startup snapshot of
+`sandbox.max_runs_per_synth_sandbox` (default 2). Deployment Work capacity
+remains `max(1, replicas - 1)`. Verify the primary container's persistent shell
+capacity before restoring or reusing it. Defer replacement while a peer or
+reservation still needs that sandbox.
 
 ## Uncertain preparation and containment
 
-Before awaiting capacity or attachment creation, a host caller holding the Home
-lock creates one opaque `PreparationClaim` with its incarnation and expected
+Preparation waits for a use and for installation capacity outside the Home
+lock, with a single monotonic deadline. It repeats authority, restart and quota
+checks before reuse or creation. Before creating an attachment, the Home
+lock holder creates one opaque `PreparationClaim` with its incarnation and expected
 Home, generation and host. Reservations can expire while that claim exists;
 the workspace's slot remains retained. A late completion must match the exact
 claim object. Successful attachment publication transfers the claim to the real
@@ -263,8 +286,9 @@ installing capacity callbacks. An empty Docker census is insufficient.
 
 Containment callbacks may run while the caller holds the Home lock, so they never
 acquire it again. They clear only the matching attachment and leave preparation
-claims and replacements intact. Recycling waits for other runs and reservations;
-uncertain outcomes allow a five-minute grace before refusing new starts. Reaping
+claims and replacements intact. Recycling waits for other users and reservations.
+An uncertain outcome alone permits a five-minute grace before refusing new
+starts. A failed start requiring immediate retirement takes precedence. Reaping
 rechecks exact identity and eligibility after each wait. Uncorrelated retained
 containment intents stay in `attachments.uncontained`; integration must restore
 their exact Home scope before retrying them under the correct locks.

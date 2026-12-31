@@ -358,6 +358,26 @@ class ChatTurns:
         held = (link.id, row.message_id) in self._origins or any(saved.message_id == row.message_id for saved in kept)
         return not held and not row.route_complete and row.turn_id is None and row.outbox_id is None and (row.route_kind is None or row.accepted_at >= self._started_at)
 
+    def _callback_queued(self, link, topic, callback_id):
+        return any(turn.callback_id == callback_id for turn in self._turns.values()) or any(entry.callback_id == callback_id for entry in self.queue.waiting_inputs(link, topic))
+
+    async def _expire_staged(self, link, stage, guard):
+        from app.telegram_bots.network import expired_choice
+
+        if link.agent_kind != "instance" or stage.record is not None or not await expired_choice(self.services.authority, link, stage.thread_id, stage.human_message_kwargs):
+            return False
+        await self.services.outbox.plan_input_outcome(
+            link,
+            source_id="network-expired:" + (stage.callback_id or str(stage.origins[0].message_id)),
+            source_ref={"key": "net.expired", "values": {}},
+            keyboard=(),
+            callbacks=self.services.callbacks,
+            guard=guard,
+            inbox_rows=() if stage.callback_id else stage.origins,
+            input_owner_callback_id=stage.callback_id,
+        )
+        return True
+
     async def accept_staged(self, channel, stage, *, admission_current=None):
         """Admit one actual durable answer as an indivisible FIFO input."""
         async with self._entry(channel):
@@ -374,9 +394,14 @@ class ChatTurns:
             if stage.route_complete or stage.record is not None:
                 return True
             if stage.callback_id is not None:
-                if any(turn.callback_id == stage.callback_id for turn in self._turns.values()) or any(entry.callback_id == stage.callback_id for entry in self.queue.waiting_inputs(link, stage.origins[0].message_thread_id)):
+                if self._callback_queued(link, stage.origins[0].message_thread_id, stage.callback_id):
                     return True
             elif any((link.id, row.message_id) in self._origins for row in stage.origins):
+                return True
+            if await self._expire_staged(link, stage, guard):
+                return True
+            guard.current()
+            if stage.callback_id is not None and self._callback_queued(link, stage.origins[0].message_thread_id, stage.callback_id):
                 return True
             inbound = replace(self._inbound(link, stage.origins), text=stage.text)
             result = self.queue.admit_callback(link, inbound, callback_id=stage.callback_id) if stage.callback_id is not None else self.queue.admit_submission(link, inbound)
@@ -899,6 +924,12 @@ class ChatTurns:
             now = turn.channel._time()
             remaining = self.services.config.queue.max_wait_seconds - (now - turn.waiting_since)
             if remaining <= 0:
+                if turn.callback_id is not None and turn.link.agent_kind == "instance":
+                    guard = self._guard(turn, creating=True, repair=True)
+                    stage = await self._read_rejoining_stage(turn, guard)
+                    if stage.route_complete or await self._expire_staged(turn.link, stage, guard):
+                        turn.input_closed = True
+                        return False
                 await self._input_outcome(turn, "busy.gave_up", keyboard=self._button("retry_message", target, target_kind="request"))
                 return False
             if now >= turn.retry_at:
@@ -958,6 +989,9 @@ class ChatTurns:
                     return False
                 if stage.record is not None:
                     return True
+                if await self._expire_staged(turn.link, stage, guard):
+                    turn.input_closed = True
+                    return False
                 if turn.callback_id is None:
                     turn.origins = await self.services.outbox.inbox.group_prepublication(turn.origins, guard=guard)
                     thread = await self.services.threads.ensure_submission_thread(turn.link, stage)
@@ -1214,6 +1248,7 @@ class ChatTurns:
 
     async def _drive(self, turn):
         from app.telegram_bots.errors import classify_creation_refusal, classify_run
+        from app.telegram_bots.instance_refusals import recheck_creation_refusal
         from app.telegram_bots.publication import channel_execution_scope
 
         if not self._current(turn) or turn.link.agent_kind != "instance" and not self._creating(turn):
@@ -1274,13 +1309,13 @@ class ChatTurns:
                         turn.quiet_since = None
                     turn.run_id = run.row.get("run_id")
                 if turn.refusal is not None and run is None and turn.link.agent_kind == "instance":
-                    from app.telegram_bots.instance_refusals import recheck_creation_refusal
-
                     turn.rechecked_refusal = await self._observe(turn, lambda: recheck_creation_refusal(self.services, turn.link, record, turn.refusal))
                 failure = classify_creation_refusal(turn.rechecked_refusal or turn.refusal, channel_execution_scope(record)) if turn.refusal is not None else None
                 if run is not None and run.row.get("status") in _RUN_ENDED:
                     failure = classify_run(run, channel_execution_scope(record))
-                    stopped = turn.stop_requested and run.row.get("status") == "interrupted"
+                    # An accepted Stop still drops the queue in _request_stop.
+                    # Its generic cancelled preview would hide the relay's receipt.
+                    stopped = turn.stop_requested and run.row.get("status") == "interrupted" and failure.text_key != "net.unapplied"
                     overdue = False
                     if stopped or failure is None:
                         if await self._observe(turn, lambda: self._pause_ui(turn, final=True)):
@@ -1341,7 +1376,15 @@ class ChatTurns:
                             return
                         now = turn.channel._time()
                         if now - turn.waiting_since >= self.services.config.queue.max_wait_seconds:
-                            await self._observe(turn, lambda: self._publication_outcome(turn, "busy.gave_up", run=run, refusal=turn.refusal if run is None else None))
+                            # Planning the wait notice can span both the deadline
+                            # and closure. Only a witnessed refusal may be rechecked.
+                            if run is None and turn.rechecked_refusal is not None and record.owner_callback_id is not None:
+                                turn.rechecked_refusal = await self._observe(turn, lambda: recheck_creation_refusal(self.services, turn.link, record, turn.refusal))
+                                if not self._current(turn):
+                                    return
+                                failure = classify_creation_refusal(turn.rechecked_refusal, channel_execution_scope(record))
+                            key = "busy.gave_up" if failure.retry_later else failure.text_key
+                            await self._observe(turn, lambda: self._publication_outcome(turn, key, run=run, refusal=turn.refusal if run is None else None))
                             await self._observe(turn, lambda: self._complete(turn))
                             return
                         if self._creating(turn) and now >= turn.retry_at:
@@ -1661,7 +1704,12 @@ class ChatTurns:
                 return
             # Replay of an already-owned current/waiting unit never acquires a
             # second queue position or joins its immutable input with new text.
-            if any(active.callback_id == row.id for active in self._turns.values()) or any(entry.callback_id == row.id for entry in self.queue.waiting_inputs(link, row.message_thread_id)):
+            if self._callback_queued(link, row.message_thread_id, row.id):
+                return
+            if await self._expire_staged(link, stage, guard):
+                return
+            guard.current()
+            if self._callback_queued(link, row.message_thread_id, row.id):
                 return
             inbound = self._inbound(link, stage.origins)
             result = self.queue.admit_callback(link, inbound, callback_id=row.id)
@@ -1793,6 +1841,10 @@ class ChatTurns:
                 return
         if entry.hold_reason not in (None, "voice_interrupted"):
             return
+        if captured.agent_kind == "instance" and entry.input_owner_callback_id is not None:
+            stage = await host.outbox.inbox.read_callback_input(captured, entry.input_owner_callback_id, guard=guard)
+            if stage.route_complete or stage.record is not None or await self._expire_staged(captured, stage, guard):
+                return
         if captured.agent_kind == "instance" and getattr(host, "file_puts", None) is not None:
             from app.telegram_bots.file_recovery import recover_input
 

@@ -62,6 +62,12 @@ export function InstanceRunNotice({
   let sentence: string;
   let help = false;
   switch (key) {
+    case "sandboxNetwork.expired":
+      sentence = t.sandboxNetwork.expired;
+      break;
+    case "sandboxNetwork.unapplied":
+      sentence = t.sandboxNetwork.unapplied(name);
+      break;
     case "agentInstances.busy":
       sentence = t.agentInstances.busy(name);
       break;

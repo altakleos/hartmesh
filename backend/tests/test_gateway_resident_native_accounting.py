@@ -479,7 +479,9 @@ async def test_gateway_install_reuses_exact_registry_and_preserves_existing_nati
     original = SandboxInfo("retained", "", container_id="f" * 64, container_name="retained-native", owner=("alice", "retained"))
     provider._warm_pool["retained"] = (original, 0)
     before = provider.external_slots
+    provider._config["max_runs_per_synth_sandbox"] = 3
     first = install_resident_runtime(app, provider=provider, attachments=attachments, entered=0)
+    assert first.registry.max_runs_per_synth_sandbox == 3
     second = install_resident_runtime(app, provider=provider, attachments=attachments, entered=1)
     assert first is second and app.state.agent_instances.residents is first.registry
     assert first.registry.attachments is attachments and attachments.on_contained == first.registry.contained

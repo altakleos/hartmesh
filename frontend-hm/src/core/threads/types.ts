@@ -1,6 +1,7 @@
 import type { Message, Thread } from "@langchain/langgraph-sdk";
 
 import type { SynthView } from "../agent-instances/synths";
+import type { NetworkOutcome } from "../messages/human-input";
 import type { Todo } from "../todos";
 
 export interface GoalState {
@@ -61,6 +62,7 @@ export interface AgentThread extends Thread<AgentThreadState> {
 }
 
 export interface RunMessage {
+  network_outcome?: NetworkOutcome;
   run_id: string;
   seq: number;
   content: Message;

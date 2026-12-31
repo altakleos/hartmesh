@@ -901,6 +901,11 @@ class CallbackRepository:
                     result.append(tuple(rendered))
                 if len(rows) != expected:
                     raise DeliveryClaimRetired() from None
+                if link.agent_kind == "instance" and any(row.kind == "retry_message" for row in rows):
+                    from app.telegram_bots.network import suppress_interrupted_retry
+
+                    if await suppress_interrupted_retry(session, parent):
+                        return ()
                 return tuple(result)
 
         return await await_drained(perform())

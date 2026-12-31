@@ -25,6 +25,7 @@ def backend(mode="open"):
     result._network_mode = mode
     result._network_config = {"mode": mode, "allow_domains": ["example.invalid"], "approval": "prompt", "proxy_image": "proxy:test"}
     result._required_shell_sessions, result._allow_synthetic_dns = 7, False
+    result._max_runs_per_synth_sandbox = 2
     result._managed_native_required, result._native_creation = False, None
     calls = []
 
@@ -50,6 +51,20 @@ def test_prepare_resident_creates_a_stopped_container_labelled_resident():
     assert labels(command) == expected
     assert not any(key in expected for key in ("deerflow.owner_user_id", "deerflow.thread_id", "hartmesh.chat.storage"))
     assert "MAX_SHELL_SESSIONS=14" in command
+
+
+@pytest.mark.parametrize(("limit", "explicit", "expected"), [(1, None, 10), (2, None, 14), (3, None, 21), (3, "35", 35), (3, "11", 21)])
+def test_resident_shell_capacity_keeps_the_bash_pool_independent(limit, explicit, expected):
+    local, calls = backend()
+    local._max_runs_per_synth_sandbox = limit
+    local._environment = {"AIO_BASH_MAX_SESSIONS": "47"}
+    if explicit is not None:
+        local._environment["MAX_SHELL_SESSIONS"] = explicit
+    local.prepare_resident(ATTACHMENT, "hartmesh-space-" + ATTACHMENT, MOUNTS, LABELS)
+    command, _ = calls[0]
+    assert [arg for arg in command if arg.startswith("MAX_SHELL_SESSIONS=")] == [f"MAX_SHELL_SESSIONS={expected}"]
+    assert "AIO_BASH_MAX_SESSIONS=47" in command
+    assert local._environment.get("MAX_SHELL_SESSIONS") == explicit
 
 
 def test_prepare_resident_inherits_runtime_user_seccomp_network_and_config_mounts(monkeypatch):

@@ -81,7 +81,7 @@ def present_request(raw, *, scope, reply_to_message_id, locale):
         payload = {"thread_id": thread_id, "request_id": request["request_id"], "host": details["host"], "port": details["port"]}
         keyboard = [
             [_button("network", thread_id, {**payload, "option_id": "allow_temporary"}, label="label.allow_site", values={"minutes": minutes})],
-            [_button("network", thread_id, {**payload, "option_id": "deny"}, label="label.keep_blocked")],
+            [_button("network", thread_id, {**payload, "option_id": "deny"}, label="label.deny_request" if scope.agent_kind == "instance" else "label.keep_blocked")],
         ]
         key = "net.ask_instance" if scope.agent_kind == "instance" else "net.ask_plain"
         return _presentation(render(key, locale, host=host, minutes=minutes), keyboard, reply_to_message_id=reply_to_message_id)
@@ -485,6 +485,8 @@ class HumanInputs:
                     details = request["details"]
                     host = details["host"] + (f":{details['port']}" if details["port"] not in (80, 443) else "")
                     key = "net.allowed" if option["id"] == "allow_temporary" else "net.kept"
+                    if link.agent_kind == "instance":
+                        key = "net.chose_allow" if option["id"] == "allow_temporary" else "net.chose_deny"
                     values = {"host": host, "minutes": details["ttl_seconds"] // 60} if option["id"] == "allow_temporary" else {"host": host}
                 else:
                     key, values = "clarify.answer_line", {"label": option["label"]}
@@ -1003,7 +1005,8 @@ class HumanInputs:
                     locale = settings.locale
                     details = request["details"]
                     host = details["host"] + (f":{details['port']}" if details["port"] not in (80, 443) else "")
-                    view = _presentation(render("net.cancelled", locale, host=host), (), reply_to_message_id=source.record.origins[0].message_id)
+                    key = "net.cancelled_request" if link.agent_kind == "instance" else "net.cancelled"
+                    view = _presentation(render(key, locale, host=host), (), reply_to_message_id=source.record.origins[0].message_id)
                     await self._view(link, item, source, view, step_id=f"closed:{reason}:{update_id}:{item.id}", guard=guard, writer=writer)
                 else:
                     saved = item.payload["reply_basis"]["parts"]

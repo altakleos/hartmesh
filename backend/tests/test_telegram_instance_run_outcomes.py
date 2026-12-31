@@ -28,6 +28,7 @@ from app.telegram_bots.producer import _item, validate_publication_outcome
         ("storage-busy", "refused.files_busy", False),
         ("start-failed", "start.ws_failed", False),
         ("files-full", "refused.files_full", False),
+        ("network-request-expired", "net.expired", False),
     ],
 )
 @pytest.mark.parametrize("status", ["error", "success", "interrupted"])
@@ -39,6 +40,24 @@ def test_only_exact_instance_error_reason_selects_capacity_or_manual_retry(reaso
         assert failure is None
     else:
         assert (failure.text_key, failure.retry_later) == ((key, retry) if status == "error" else ("error.generic", False))
+
+
+@pytest.mark.asyncio
+async def test_expired_creation_refusal_roundtrips_without_a_run(publication):
+    from app.channels.execution import ChannelExecutionContext, ChannelNetworkExpired
+    from app.channels.outcomes import capture_creation_refusal
+    from app.telegram_bots.publication import channel_execution_scope, retries_message
+
+    e = publication
+    record = await e.coordinator.dispatch(e.link, [e.origin], thread_id=e.thread_id)
+    attempt = await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)
+    scope = channel_execution_scope(record)
+    refusal = capture_creation_refusal(ChannelExecutionContext(scope, e.http_client, attempt.admission), ChannelNetworkExpired(scope))
+    box = e.channel._services.outbox
+    source = {"key": "net.expired", "values": {}}
+    identity = await box.plan_publication_outcome(record, run=None, creation_refusal=refusal, source_ref=source, keyboard=[], callbacks=CallbackRepository(e.db.sessions), guard=attempt.read_guard)
+    proof = validate_publication_outcome(_item(await _primary(e.db, identity)))
+    assert proof.run_id is None and proof.source_ref == source and not retries_message(source["key"])
 
 
 @pytest.mark.asyncio

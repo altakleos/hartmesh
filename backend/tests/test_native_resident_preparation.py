@@ -33,7 +33,7 @@ def admitted(managed, monkeypatch):
                 Id=CONTAINER,
                 Name="/hartmesh-space-" + ATTACHMENT,
                 Created="2026-10-14T00:00:00.123456789Z",
-                Config={"Labels": labels(command)},
+                Config={"Labels": labels(command), "Env": [command[i + 1] for i, arg in enumerate(command) if arg == "-e"]},
                 HostConfig={"NetworkMode": target, "AutoRemove": True, "PortBindings": {}},
                 State={"Running": False, "Status": "created"},
                 Mounts=[{"Type": "bind", "Source": source, "Destination": destination, "RW": not readonly, "Propagation": "rprivate"} for source, destination, readonly in MOUNTS],
@@ -147,6 +147,30 @@ def _resident_adapter(local, provider):
     return actual
 
 
+def test_resident_resume_compares_actual_shell_capacity_after_a_restart(managed, monkeypatch):
+    from deerflow.spaces.docker import ResidentSettingsChanged
+
+    local, _calls, provider, adapter, plan, admitted_labels, original = admitted(managed, monkeypatch)
+    with preparation_scope(adapter, plan):
+        local.prepare_resident(ATTACHMENT, "hartmesh-space-" + ATTACHMENT, MOUNTS, admitted_labels)
+    actual = _resident_adapter(local, provider)
+    assert original["Config"]["Env"] == ["MAX_SHELL_SESSIONS=14"]
+    local._max_runs_per_synth_sandbox = 1
+    assert actual.verify_active(CONTAINER, plan) == "validated"
+    local._max_runs_per_synth_sandbox = 3
+    with pytest.raises(ResidentSettingsChanged) as changed:
+        actual.verify_active(CONTAINER, plan)
+    assert changed.value.changed == ("shell capacity",)
+    original["Config"]["Env"] = ["MAX_SHELL_SESSIONS=27"]
+    assert actual.verify_active(CONTAINER, plan) == "validated"
+    for invalid in ([], ["MAX_SHELL_SESSIONS=wrong"], ["MAX_SHELL_SESSIONS=9999999999"], ["MAX_SHELL_SESSIONS=27", "MAX_SHELL_SESSIONS=2"]):
+        original["Config"]["Env"] = invalid
+        with pytest.raises(StorageHostUnqualified) as error:
+            actual.verify_active(CONTAINER, plan)
+        assert not isinstance(error.value, ResidentSettingsChanged)
+    actual._call.assert_not_called()
+
+
 @pytest.mark.parametrize("change", ["proxy-image", "incarnation", "storage-root"])
 def test_resume_after_an_upgrade_says_the_settings_changed_and_never_that_for_another_identity(managed, monkeypatch, change):
     """Every release pins a new proxy image, and the network policy digest covers it.
@@ -177,7 +201,7 @@ def test_resume_after_an_upgrade_says_the_settings_changed_and_never_that_for_an
     previous = replace(saved, network_mode="allowlist", network_target=network, shared_network=None, resources=graph, policy_digest=local._network_policy_digest())
     monkeypatch.setattr(bridge.residents, "for_attachment", lambda _id: previous)
     # The physical graph is qualified by its own suites; this one is about the settings it was admitted with.
-    monkeypatch.setattr(NativeResourceSet, "qualify_resident_record", lambda _self, _record: {})
+    monkeypatch.setattr(NativeResourceSet, "qualify_resident_record", lambda _self, _record: {("container", CONTAINER): _original})
     actual = _resident_adapter(local, provider)
     assert actual.verify_active(CONTAINER, plan) == "validated", "the release that prepared it resumes it"
 

@@ -7,7 +7,7 @@ export function useWorkspaceStartingLong(progress: TurnProgress | null) {
   const run = progress?.runId;
   const stage = progress?.stage;
   const received = progress?.receivedAt;
-  const identity = `${run}:${stage}:${received}`;
+  const identity = `${run}:${stage}:${received}:${progress?.startSequence}`;
   const [long, setLong] = useState<string | null>(null);
   useEffect(() => {
     if (stage !== "workspace_starting") return;

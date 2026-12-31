@@ -221,7 +221,8 @@ settlement) and `contained` (null or `{reason, at}`). Recorded host reasons are
 can also record `run-never-started`. History exposes the recorded reason and attachment ID.
 The Work list's `work_capacity` counts all in-flight attempts, including launch
 reservations, against `max(1, sandbox.replicas - 1)`. Its `running` details are
-filtered by access. Each workspace admits at most two runs; an ordinary chat still
+filtered by access. Each synth sandbox admits up to
+`sandbox.max_runs_per_synth_sandbox` runs (default 2). An ordinary chat still
 has a sandbox slot while a Work attempt holds the other slot in the bundle.
 
 **Stop** ends the current attempt and leaves the assignment open. It requires

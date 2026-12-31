@@ -448,8 +448,10 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
 
     @override
     def before_agent(self, state: SandboxMiddlewareState, runtime: Runtime) -> dict | None:
+        from deerflow.agent_instances.first_tool import deferred_provider
+
         thread_id = self._bind_skill_scope(runtime)
-        if thread_id is None:
+        if thread_id is None or deferred_provider() is not None:
             return super().before_agent(state, runtime)
         if isinstance(thread_id, SkillSandboxScope) and self._lazy_init:
             return self._defer_isolated_view(state, runtime, thread_id)
@@ -537,8 +539,11 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         return super().before_agent(state, runtime)
 
     def _apply_network_policy_response(self, state: SandboxMiddlewareState, runtime: Runtime) -> None:
+        from deerflow.agent_instances.runtime import current_environment
+
+        environment = current_environment()
         sandbox_id = self._read_sandbox_id_from_state(state)
-        if sandbox_id is None:
+        if sandbox_id is None and environment is None:
             return
         messages = state.get("messages", [])
         response = None
@@ -555,16 +560,40 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             break
         if response is None or response["response_kind"] != "option":
             return
+        if sandbox_id is None:
+            raise SandboxRuntimeError("The original sandbox is unavailable")
         decision = response["option_id"]
         if decision not in _NETWORK_POLICY_DECISIONS:
             raise SandboxRuntimeError("Invalid sandbox network approval response")
         context = runtime.context or {}
         applied = context.setdefault("sandbox_network_decisions_applied", set())
         marker = (sandbox_id, response["request_id"], decision)
-        if marker in applied:
+        if marker in applied and environment is None:
             return
-        check_network_decision(context, decision)
+        if environment is not None:
+            from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+
+            check_network_decision({AGENT_EXECUTION_CONTEXT_KEY: environment.execution}, decision)
+        else:
+            check_network_decision(context, decision)
         provider = get_sandbox_provider()
+        if environment is not None:
+            answer = environment.network_answer
+            if provider is not environment.provider or provider is None or provider.sandbox_network_mode() != "allowlist":
+                raise SandboxRuntimeError("The original sandbox is unavailable")
+            if answer is not None and (not answer.verified or answer.reply != response or answer.sandbox_id != sandbox_id):
+                raise SandboxRuntimeError("The network answer does not match this run")
+            submit = answer is not None and not answer.replay and not answer.applied
+            if submit:
+                environment.execution.validate_sync(environment)
+                answer.submitted = True
+            result = provider.resident_network_decision(sandbox_id, response["request_id"], decision, action="apply" if submit else "inspect")
+            if result != ("applied" if submit else "confirmed"):
+                raise SandboxRuntimeError("The network decision could not be confirmed")
+            if answer is not None:
+                answer.applied = True
+            applied.add(marker)
+            return
         if provider.sandbox_network_mode() != "allowlist":
             return
         if not provider.decide_network_policy_request(sandbox_id, response["request_id"], decision):
@@ -573,8 +602,10 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
 
     @override
     async def abefore_agent(self, state: SandboxMiddlewareState, runtime: Runtime) -> dict | None:
+        from deerflow.agent_instances.first_tool import deferred_provider
+
         thread_id = self._bind_skill_scope(runtime)
-        if thread_id is None:
+        if thread_id is None or deferred_provider() is not None:
             return await super().abefore_agent(state, runtime)
         if isinstance(thread_id, SkillSandboxScope) and self._lazy_init:
             return self._defer_isolated_view(state, runtime, thread_id)
@@ -668,7 +699,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         # This deliberately starts but does not await acquisition. The model's
         # first response then overlaps Docker startup; the first sandbox tool
         # claims the same task through ensure_sandbox_initialized_async().
-        if self._lazy_init and not self._isolate_skill_files and state.get("sandbox") is None:
+        if self._lazy_init and not self._isolate_skill_files and state.get("sandbox") is None and current_environment() is None:
             start_sandbox_prewarm(state, runtime)
         return await super().abefore_model(state, runtime)
 
@@ -779,6 +810,17 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         - ``Command`` with non-dict / None update -> leave it untouched to
           avoid silent data loss on unknown update shapes.
         """
+        from deerflow.agent_instances.first_tool import deferred_provider
+
+        if isinstance(result, Command) and not isinstance(result.update, dict):
+            return result
+        provider = deferred_provider()
+        if provider is not None:
+            # Parallel tools can all replace the same saved id. LangGraph
+            # accepts just one Overwrite for the channel in a graph step.
+            if provider.get(sandbox_id) is None or not provider.state_published.acquire(blocking=False):
+                return result
+            overwrite = True
         sandbox_value: object = {"sandbox_id": sandbox_id}
         if overwrite:
             sandbox_value = Overwrite(sandbox_value)
@@ -801,6 +843,21 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             return None
         return SandboxMiddleware._read_sandbox_id_from_state(runtime.state)
 
+    def _after_tool(self, request, result, previous):
+        from deerflow.agent_instances.first_tool import deferred_provider
+
+        if (provider := deferred_provider()) is not None:
+            # A helper may have acquired the shared client without writing
+            # this graph's state. A saved id alone never authorizes a drain.
+            if provider.sandbox is None or provider.binding.closed:
+                return result, None
+            current = provider.sandbox.id
+        else:
+            current = self._read_sandbox_id_from_request(request)
+            if current is None or current == previous:
+                return result, previous
+        return self.attach_sandbox_update(result, current, overwrite=previous is not None), current
+
     @override
     def wrap_tool_call(
         self,
@@ -810,14 +867,8 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         with sandbox_tool_lease_scope(request.runtime):
             prev_sandbox_id = self._read_sandbox_id_from_request(request)
             result = handler(request)
-            curr_sandbox_id = self._read_sandbox_id_from_request(request)
-            if curr_sandbox_id is not None and curr_sandbox_id != prev_sandbox_id:
-                result = self.attach_sandbox_update(
-                    result,
-                    curr_sandbox_id,
-                    overwrite=prev_sandbox_id is not None,
-                )
-            return self._maybe_request_network_approval(request, result, curr_sandbox_id or prev_sandbox_id)
+            result, sandbox_id = self._after_tool(request, result, prev_sandbox_id)
+            return self._maybe_request_network_approval(request, result, sandbox_id)
 
     @override
     async def awrap_tool_call(
@@ -828,14 +879,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         async with sandbox_tool_lease_scope_async(request.runtime):
             prev_sandbox_id = self._read_sandbox_id_from_request(request)
             result = await handler(request)
-            curr_sandbox_id = self._read_sandbox_id_from_request(request)
-            if curr_sandbox_id is not None and curr_sandbox_id != prev_sandbox_id:
-                result = self.attach_sandbox_update(
-                    result,
-                    curr_sandbox_id,
-                    overwrite=prev_sandbox_id is not None,
-                )
-            sandbox_id = curr_sandbox_id or prev_sandbox_id
+            result, sandbox_id = self._after_tool(request, result, prev_sandbox_id)
             if sandbox_id is None:
                 return result
             context = getattr(request.runtime, "context", None) or {}
@@ -944,6 +988,9 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         if isinstance(result, Command) and isinstance(result.update, dict):
             update = {**result.update, "messages": [*result_messages, message]}
             update.setdefault("sandbox", {"sandbox_id": sandbox_id})
+        if current_environment() is not None and not (isinstance(result, Command) and isinstance(result.update, dict) and "sandbox" in result.update):
+            # A parallel call owns the state update, or the id was already saved.
+            update.pop("sandbox", None)
         return Command(update=update, goto=END)
 
     @override

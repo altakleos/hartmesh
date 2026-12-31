@@ -329,6 +329,9 @@ the real-image smoke check covers a pending command with a hard timeout.
 
 Shell capacity reserves `2 * subagent_runtime.max_running + 3`: persistent
 lead/subagent shells, their temporary snapshot controls, and an abort control.
+For a resident, multiply that budget by the provider's startup
+`max_runs_per_synth_sandbox` and keep the larger of that value, ten and
+the explicit persistent shell setting. Leave the Bash pool independent.
 Only a missing-session rejection before acceptance permits resubmission.
 After acceptance, a closed-session poll can confirm Stop when the same call's
 parent and descendant sweeps, session kill and cleanup all have receipts.
@@ -539,6 +542,14 @@ bounded abort-ID history is never the only pending-call fence. An uncertain
 Bash close quarantines further session creation until sandbox recycle.
 
 On cancellation, interrupt every marked process group before terminating children so the shell cannot continue to the next command. Bound egress denial history, preserve surfaced undecided requests, and deny when the policy database cannot be read. Record a denial best effort. A failed journal write must still return a denial.
+
+Resident network decisions use the prepared record's relay CID and policy digest.
+Keep the control command in `resident_network.py` compatible with running relays.
+Proxy source participates in chat and resident policy identity. Take the SQLite
+write lock before reading a surfaced request and commit its grant in that transaction.
+Only `inspect` is for replay. A matching receipt survives grant expiry, and a
+missing receipt proves neither retirement nor closure. The caller verifies the
+original card, authority and interruption before requesting retirement.
 
 AIO text reads stream the download endpoint under the 100 MB cap to preserve
 stored line endings. Unreadable data carries a typed failure through the tool

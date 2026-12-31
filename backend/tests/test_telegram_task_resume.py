@@ -363,7 +363,7 @@ async def test_a_right_lost_during_the_wait_is_told_at_once_without_the_button(c
 
 
 REFUSALS = {
-    "run-limit": ('{name} is already working on two things. Start "Report findings" when one of them finishes.', True),
+    "run-limit": ('{name} is busy with other work. Try starting "Report findings" again shortly.', True),
     "restarting": ('{name} has to restart. Start "Report findings" again in a few minutes.', True),
     "storage-busy": ('{name}\'s files are being changed right now. Start "Report findings" again in a few minutes.', True),
     "files-full": ('{name}\'s files are full. Start "Report findings" again when there is room.', True),

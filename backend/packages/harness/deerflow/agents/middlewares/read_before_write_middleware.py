@@ -276,6 +276,17 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
                 return await handler(request)
             try:
                 async with sandbox_authorization_scope_async(request.runtime):
+                    from deerflow.agent_instances.first_tool import SetupError, deferred_provider
+
+                    if (resident := deferred_provider()) is not None and resident.sandbox is None:
+                        # Join on the calling loop so Stop can interrupt either
+                        # capacity wait before the blocking inspection begins.
+                        try:
+                            await resident.acquire_async(resident.execution.thread_id)
+                        except SandboxCapacityExceededError as exc:
+                            return sandbox_capacity_result(request.runtime, exc, name, call_id=str(request.tool_call.get("id") or "missing-tool-call-id"))
+                        except SetupError as exc:
+                            return self._blocked_result(request.tool_call, path, str(exc))
                     lock = self._lock_for(request, path)
                     await _acquire_gate_lock(lock)
                     try:
@@ -371,6 +382,10 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
             cause = exc.result.error if isinstance(exc, SandboxReadFailureError) else exc
             if isinstance(cause, SandboxAuthorizationError):
                 raise cause
+            from deerflow.agent_instances.first_tool import SetupError
+
+            if isinstance(cause, SetupError):
+                return self._blocked_result(tool_call, path, str(cause))
             if isinstance(cause, SandboxCapacityExceededError):
                 # Retrying in the tool could acquire a different client and
                 # write a file that was never inspected.

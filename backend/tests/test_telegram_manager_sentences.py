@@ -163,6 +163,21 @@ async def test_a_run_already_explained_reads_nothing_more(status, reason):
 
 
 @pytest.mark.asyncio
+async def test_an_uncertain_command_cannot_be_replaced_by_a_model_failure():
+    from app.channels.run_errors import _issue_run_error, host_error_facts
+
+    scope, run = scoped_run()
+    scope = replace(scope, instance_id="a" * 32)
+    facts = host_error_facts({"name": "ExecutionUnavailable", "reason": "execution-unavailable", "execution_reason": "workspace-outcome-unverified", "status": 409})
+    facade = Facade(scope, model=model_failure(scope, "did_not_answer"), host=_issue_run_error(scope, "actual-run", facts))
+    read = await errors().read_error_evidence(run, scope, facade)
+    assert errors().classify_run(read, scope).command_uncertain
+    assert errors().classify_saved_run(run, scope, saved(read, scope)).command_uncertain
+    assert await errors().read_error_evidence(read, scope, facade) is read
+    assert facade.reads == [("host", "actual-run")]
+
+
+@pytest.mark.asyncio
 async def test_an_agents_chat_reads_its_host_facts_before_its_model_call():
     from app.channels.run_errors import _issue_run_error
 
@@ -266,7 +281,7 @@ def test_every_selected_fixed_key_exists_in_both_catalogs_and_is_not_a_startup_c
     for locale in ["en", "zh-CN"]:
         assert keys <= catalog(locale).keys()
     assert module.RUN_STOP_REASONS["orphan_recovered"] == "refused.interrupted"
-    assert catalog("en")["refused.interrupted"] == "{name}'s workspace was restarted, which stopped this answer. Your message is kept."
+    assert catalog("en")["refused.interrupted"] == "{name}'s reply stopped. Your message is kept."
     assert "{name}" in catalog("zh-CN")["refused.interrupted"]
     with pytest.raises(TypeError):
         module.RUN_STOP_REASONS["model-provided-retry"] = "busy.queued"

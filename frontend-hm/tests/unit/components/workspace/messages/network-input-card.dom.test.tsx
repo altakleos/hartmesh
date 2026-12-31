@@ -1,5 +1,12 @@
 import { afterEach, expect, test, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { useState } from "react";
 
 rs.mock("@/components/workspace/messages/markdown-content", () => ({
   MarkdownContent: ({ content }: { content: string }) => <div>{content}</div>,
@@ -9,7 +16,9 @@ import {
   type ConversationFilesState,
 } from "@/components/workspace/chats/conversation-files";
 import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
-import { I18nProvider } from "@/core/i18n/context";
+import { I18nContext } from "@/core/i18n/context";
+import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 import type {
   HumanInputRequest,
   HumanInputResponse,
@@ -34,10 +43,10 @@ const request: HumanInputRequest = {
   input_mode: "single_choice",
   details: { host: "example.test", port: 443, ttl_seconds: 300 },
   options: [
-    { id: "deny", value: "deny", label: "Server deny" },
+    { id: "deny", value: "Deny network access", label: "Server deny" },
     {
       id: "allow_temporary",
-      value: "allow_temporary",
+      value: "Allow network access for 5 minutes",
       label: "Server temporary",
     },
   ],
@@ -47,10 +56,18 @@ function show({
   body = request,
   answered = null as HumanInputResponse | null,
   refused = "",
+  locale = "en-US" as "en-US" | "zh-CN",
+  outcome = undefined as "expired" | "unapplied" | undefined,
 } = {}) {
   const submit = rs.fn(() => true);
   render(
-    <I18nProvider initialLocale="en-US">
+    <I18nContext.Provider
+      value={{
+        locale,
+        t: locale === "en-US" ? enUS : zhCN,
+        setLocale: () => undefined,
+      }}
+    >
       <ConversationFilesContext.Provider
         value={{
           locked: false,
@@ -58,6 +75,7 @@ function show({
           agent,
           providerLabel: "Example provider",
           refusedNetworkRequests: new Set(refused ? [refused] : []),
+          networkOutcomes: new Map(outcome ? [["request", outcome]] : []),
         }}
       >
         <HumanInputCard
@@ -66,23 +84,26 @@ function show({
           onSubmit={submit}
         />
       </ConversationFilesContext.Provider>
-    </I18nProvider>,
+    </I18nContext.Provider>,
   );
   return submit;
 }
 test("agent network cards name the agent and preserve exact option values", () => {
   const submit = show();
-  expect(screen.getByText("A site is blocked")).toBeDefined();
+  expect(screen.getByText("Website access request")).toBeDefined();
   expect(
     screen.getByText(/Researcher tried to reach example.test/).textContent,
   ).toContain("Example provider");
   expect(screen.queryByText("Server context")).toBeNull();
-  expect(screen.getByRole("button", { name: "Keep blocked" })).toBeDefined();
+  expect(
+    screen.getByRole("button", { name: "Deny this request" }),
+  ).toBeDefined();
+  expect(screen.getByText(/other permissions/)).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Allow for 5 minutes" }));
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
       option_id: "allow_temporary",
-      value: "allow_temporary",
+      value: "Allow network access for 5 minutes",
       request_id: "request",
     }),
   );
@@ -110,13 +131,108 @@ test("an ordinary chat keeps the server's three-option card", () => {
     screen.getByRole("button", { name: "Allow for this sandbox" }),
   ).toBeDefined();
 });
-test("a request without typed details keeps its server wording in an agent conversation", () => {
-  show({ body: { ...request, details: undefined } });
-  expect(screen.getByText("Server question")).toBeDefined();
-  expect(
-    screen.getByRole("button", { name: "Server temporary" }),
-  ).toBeDefined();
+test("a busy choice gets focus back and an expired choice leaves focus on the card", async () => {
+  function Attempt() {
+    const [pending, setPending] = useState(false);
+    const [expired, setExpired] = useState(false);
+    return (
+      <I18nContext.Provider
+        value={{ locale: "en-US", t: enUS, setLocale: () => undefined }}
+      >
+        <ConversationFilesContext.Provider
+          value={{
+            locked: false,
+            sentence: null,
+            agent: binding,
+            networkOutcomes: new Map(expired ? [["request", "expired"]] : []),
+          }}
+        >
+          <HumanInputCard
+            request={request}
+            showSubmitFailure
+            pending={pending}
+            onSubmit={async (response) => {
+              setPending(true);
+              await Promise.resolve();
+              setExpired(
+                response.response_kind === "option" &&
+                  response.option_id === "deny",
+              );
+              setPending(false);
+              return false;
+            }}
+          />
+        </ConversationFilesContext.Provider>
+      </I18nContext.Provider>
+    );
+  }
+  render(<Attempt />);
+  const allow = screen.getByRole("button", { name: "Allow for 5 minutes" });
+  fireEvent.click(allow);
+  await waitFor(() => expect(document.activeElement).toBe(allow));
+  fireEvent.click(screen.getByRole("button", { name: "Deny this request" }));
+  await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("region"));
 });
+test("an older card without host details also closes on proved expiry", () => {
+  show({ body: { ...request, details: undefined }, outcome: "expired" });
+  expect(screen.getByRole("alert").textContent).toContain(
+    "website request expired",
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+});
+test.each(["en-US", "zh-CN"] as const)(
+  "a synth card without host details keeps its question and scopes denial in %s",
+  (locale) => {
+    const body = { ...request, details: undefined };
+    const deny = locale === "en-US" ? "Deny this request" : "拒绝此请求";
+    const permissions = locale === "en-US" ? /other permissions/i : /其他权限/;
+    const submit = show({ body, locale });
+    expect(screen.getByText("Server question")).toBeDefined();
+    expect(screen.getByText(permissions)).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Server temporary" }),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: deny }));
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        option_id: "deny",
+        value: "Deny network access",
+      }),
+    );
+    cleanup();
+    for (const option of body.options!) {
+      show({
+        body,
+        locale,
+        answered: {
+          version: 1,
+          kind: "human_input_response",
+          source: "sandbox_network",
+          request_id: body.request_id,
+          response_kind: "option",
+          option_id: option.id,
+          value: option.value,
+        },
+      });
+      expect(screen.getByText("Server question")).toBeDefined();
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.getByRole("region").textContent).not.toContain(
+        option.value,
+      );
+      if (option.id === "deny")
+        expect(screen.getByText(permissions).textContent).toContain(deny);
+      else
+        expect(screen.getByRole("region").textContent).toContain(
+          locale === "en-US" ? "Allow" : "允许",
+        );
+      cleanup();
+    }
+    show({ body, locale, agent: null });
+    expect(screen.getByRole("button", { name: "Server deny" })).toBeDefined();
+    expect(screen.queryByText(permissions)).toBeNull();
+  },
+);
 test.each(["allow_temporary", "deny"])(
   "answered agent network card describes %s without printing its wire value",
   (value) => {
@@ -128,14 +244,14 @@ test.each(["allow_temporary", "deny"])(
         request_id: "request",
         response_kind: "option",
         option_id: value,
-        value,
+        value: request.options!.find((option) => option.id === value)!.value,
       },
     });
     expect(
       screen.getByText(
         value === "deny"
-          ? "example.test stays blocked."
-          : /example.test is allowed for 5 minutes/,
+          ? /Deny this request.*example.test/
+          : /Allow for 5 minutes.*example.test/,
       ),
     ).toBeDefined();
     expect(screen.queryByText(`You answered: ${value}`)).toBeNull();
@@ -165,3 +281,45 @@ test("a matching network refusal is visible before the answered message returns"
     "Only Researcher's owner can allow a site.",
   );
 });
+test.each(["en-US", "zh-CN"] as const)(
+  "closed website choices in %s",
+  (locale) => {
+    const submit = show({ locale });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: locale === "en-US" ? "Deny this request" : "拒绝此请求",
+      }),
+    );
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        option_id: "deny",
+        value: "Deny network access",
+      }),
+    );
+    cleanup();
+    show({ locale, outcome: "expired" });
+    expect(screen.getByRole("alert").textContent).toContain(
+      locale === "en-US" ? "website request expired" : "网站请求已过期",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/Answered|已回答/)).toBeNull();
+    cleanup();
+    show({
+      locale,
+      outcome: "unapplied",
+      answered: {
+        version: 1,
+        kind: "human_input_response",
+        source: "sandbox_network",
+        request_id: "request",
+        response_kind: "option",
+        option_id: "allow_temporary",
+        value: "allow_temporary",
+      },
+    });
+    expect(screen.getByRole("alert").textContent).toContain(
+      locale === "en-US" ? "new request" : "新请求",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  },
+);
