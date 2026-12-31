@@ -141,9 +141,10 @@ class Gateway:
         await self.residents.contained(attachment_id, [self.entry.home_id], reason)
         return True
 
-    async def prepare(self, execution, provider, attached, capture, config, *, validate, on_ready):
+    async def prepare(self, execution, provider, attached, capture, config, *, validate, on_ready, check_order):
         await self.ready.wait()
         on_ready()
+        await check_order()
 
         def execute(command, **kwargs):
             self.commands.append((attached.id, command))
