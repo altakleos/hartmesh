@@ -242,8 +242,12 @@ still finalizing. `ended` masks a worker only after its completion notification;
 it is pruned from current task snapshots. Work reservations bridge activation to
 that existing task state. Binding, cancellation and expiry use exact reservation
 identity; expired unowned admission cannot publish a late slot. Bound attempts and
-live launch promises do not expire before handoff or confirmed settlement. Workspace concurrency is
-two runs; deployment Work capacity is `max(1, replicas - 1)`.
+live launch promises do not expire before handoff or confirmed settlement.
+The registry and local Docker backend share the provider's startup snapshot of
+`sandbox.max_runs_per_synth_sandbox` (default 2). Deployment Work capacity
+remains `max(1, replicas - 1)`. Verify the primary container's persistent shell
+capacity before restoring or reusing it. Defer replacement while a peer or
+reservation still needs that sandbox.
 
 ## Uncertain preparation and containment
 

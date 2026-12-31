@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from deerflow.agent_instances.contract import ResidentBusy, ResidentRestarting, ResidentRunLimit, ResidentStartingElsewhere, ResidentWorkLimit
+from deerflow.config.sandbox_config import DEFAULT_RUNS_PER_SYNTH_SANDBOX
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError
 from deerflow.spaces.attachments import MAX_RETAINED_ATTACHMENTS, ResourceMount, RetainedAttachment
 from deerflow.spaces.runtime_owner import StorageRuntimeUnavailable
@@ -25,7 +26,6 @@ if TYPE_CHECKING:
     from deerflow.spaces.attachments import SpaceAttachments
 
 logger = logging.getLogger(__name__)
-MAX_RUNS_PER_WORKSPACE = 2
 RECYCLE_GRACE_SECONDS = {"outcome-uncertain": 300}
 
 
@@ -90,11 +90,13 @@ class ResidentRegistry:
         owner_of: Callable[[str], Awaitable[InstanceIdentity | None]],
         replicas: int,
         idle_timeout: float,
+        max_runs_per_synth_sandbox: int = DEFAULT_RUNS_PER_SYNTH_SANDBOX,
         clock: Callable[[], float] = time.monotonic,
     ):
         self.attachments, self.provider, self.run_manager = attachments, provider, run_manager
         self.settle, self.owner_of = settle, owner_of
         self.replicas, self.idle_timeout, self.clock = replicas, idle_timeout, clock
+        self.max_runs_per_synth_sandbox = max_runs_per_synth_sandbox
         self.homes: dict[str, ResidentEntry] = {}
         self.slots: set[str] = set()
         self.reservations: dict[str, WorkReservation] = {}
@@ -332,7 +334,8 @@ class ResidentRegistry:
         runs = self.in_flight(instance.id)
         active_attempts = {item["attempt_id"] for item in attempts if item["run_id"] is not None}
         promised = sum(1 for reservation in self.reservations.values() if reservation.instance_id == instance.id and (reservation.attempt_id is None or reservation.attempt_id not in active_attempts))
-        if (run_id is None and len(runs) + promised >= MAX_RUNS_PER_WORKSPACE) or (run_id in runs and runs.index(run_id) >= MAX_RUNS_PER_WORKSPACE):
+        limit = self.max_runs_per_synth_sandbox
+        if (run_id is None and len(runs) + promised >= limit) or (run_id in runs and runs.index(run_id) >= limit):
             raise ResidentRunLimit(instance.name)
         if work and len(attempts) >= self.work_max():
             raise ResidentWorkLimit(instance.name)

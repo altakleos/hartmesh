@@ -329,6 +329,9 @@ the real-image smoke check covers a pending command with a hard timeout.
 
 Shell capacity reserves `2 * subagent_runtime.max_running + 3`: persistent
 lead/subagent shells, their temporary snapshot controls, and an abort control.
+For a resident, multiply that budget by the provider's startup
+`max_runs_per_synth_sandbox` and keep the larger of that value, ten and
+the explicit persistent shell setting. Leave the Bash pool independent.
 Only a missing-session rejection before acceptance permits resubmission.
 After acceptance, a closed-session poll can confirm Stop when the same call's
 parent and descendant sweeps, session kill and cleanup all have receipts.

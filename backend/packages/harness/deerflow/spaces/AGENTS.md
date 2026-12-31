@@ -329,6 +329,8 @@ roots, never ordinary mount edges or grants. Company remains unreclaimable.
 Resident preparation and reuse check exact mounts/network; joint
 views require audience admission. An owned record (same CID, daemon, incarnation,
 roots) admitted under other RO mounts or network settings raises `ResidentSettingsChanged`.
+The same refusal applies to a qualified primary with insufficient `MAX_SHELL_SESSIONS`.
+Missing or ambiguous shell evidence blocks reuse without authorizing replacement.
 If an original member is proved absent and all survivors qualify, activation raises
 `ResidentGraphIncomplete`. Startup checks for that same condition before the full
 census. The Gateway can close an idle original through host containment after

@@ -224,6 +224,9 @@ Tests: `tests/test_secret_file.py`, `tests/test_credentials_key.py`.
 - `tools[]` - Tool configs with `use` variable path and `group`
 - `tool_groups[]` - Logical groupings for tools
 - `sandbox.use` - Sandbox provider class path
+- `sandbox.max_runs_per_synth_sandbox` - Strict positive integer, default 2.
+  Restart the Gateway to apply. Validate the derived persistent shell count
+  against the same limit in AppConfig, the bundle renderer and AIO startup.
 - `sandbox.python_libraries_profile` - Optional `hartmesh` declaration for a
   verified, digest-pinned local AIO image; null by default. It rejects other
   providers, remote provisioners and mutable images only when explicitly set.
