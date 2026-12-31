@@ -107,6 +107,64 @@ def test_project_store_reads_in_document_routes(caller, store):
 
 
 @pytest.mark.parametrize(
+    "caller, check",
+    [
+        ("list_project_documents", "_require_project"),
+        ("upload_project_document", "_require_active_project"),
+        ("promote_thread_file_to_shelf", "_require_active_project"),
+        ("attach_project_document_to_thread", "_require_project"),
+        ("get_project_document_content", "_require_project"),
+        ("delete_project_document", "_require_project"),
+    ],
+)
+def test_each_project_document_route_keeps_its_admission(caller, check):
+    tree = ast.parse((BACKEND / "app/gateway/routers/project_documents.py").read_text(encoding="utf-8"))
+    before = sites(tree)[caller]
+    route = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == caller)
+    statement = next(node for node in route.body if isinstance(node, ast.Expr) and ast.unparse(node) == f"await {check}(request, project_id)")
+    route.body.remove(statement)
+    assert sites(tree).get(caller) != before
+
+
+@pytest.mark.parametrize(
+    "module, caller, method",
+    [
+        ("app/gateway/routers/project_documents", "list_project_documents", "list_active"),
+        ("app/gateway/routers/project_documents", "list_project_documents", "count_active"),
+        ("packages/harness/deerflow/projects/context", "resolve_project_context", "shelf_snapshot"),
+        ("app/gateway/routers/trash", "list_trash_documents", "list_trashed"),
+        ("app/gateway/routers/trash", "list_trash_documents", "count_trashed"),
+        ("app/gateway/routers/project_documents", "delete_project_document", "trash"),
+    ],
+)
+def test_project_reader_cannot_drop_the_implicit_owner(module, caller, method):
+    tree = ast.parse((BACKEND / f"{module}.py").read_text(encoding="utf-8"))
+    before = sites(tree)[caller]
+    function = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == caller)
+    call = next(node for node in ast.walk(function) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == method)
+    assert not any(arg.arg == "user_id" for arg in call.keywords)
+    call.keywords.append(ast.keyword(arg="user_id", value=ast.Constant(None)))
+    assert sites(tree)[caller] != before
+
+
+def test_every_project_store_method_with_a_user_scope_pins_the_argument_on_local_receivers():
+    tree = ast.parse((BACKEND / "packages/harness/deerflow/persistence/projects/sql.py").read_text(encoding="utf-8"))
+    methods = {
+        method.name
+        for cls in tree.body
+        if isinstance(cls, ast.ClassDef) and cls.name in {"ProjectRepository", "ProjectDocumentRepository"}
+        for method in cls.body
+        if isinstance(method, ast.AsyncFunctionDef) and any(arg.arg == "user_id" for arg in method.args.kwonlyargs)
+    }
+    assert {"find_active_by_sha256", "set_summary", "trash"} <= methods
+    for method in sorted(methods):
+        code = f"async def read(): return await repo.{method}(user_id=owner)"
+        scoped = sites(ast.parse(code))
+        assert scoped != sites(ast.parse(code.replace("owner", "None"))), method
+        assert scoped != sites(ast.parse(code.replace("user_id=owner", ""))), method
+
+
+@pytest.mark.parametrize(
     "module, caller, question",
     [
         ("app/gateway/chat_storage", "prepare_chat_storage", "access.files.bound_owner"),
