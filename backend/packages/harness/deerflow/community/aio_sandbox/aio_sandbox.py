@@ -949,10 +949,10 @@ class AioSandbox(Sandbox):
         identities on a separate shell so the user's command stays unchanged.
         """
         options = self._bounded_cleanup_request_options()
+        if reader := getattr(self, "_job_reader", None):
+            return reader(f"{ABORT_TOKEN_ENV}={token}", timeout=options["timeout_in_seconds"])
         marker = shlex.quote(f"{ABORT_TOKEN_ENV}={token}")
         command = f'printf \'DF_ABORT_SNAPSHOT \'; {_ABORT_SCAN_START}{_ABORT_MATCH_TOKEN}{marker}; then if read -r s < "$d/stat" 2>/dev/null; then s=${{s##*) }}; set -- $s; printf "%s:%s " "$p" "${{20}}"; fi; fi; done; printf "\\n"'
-        if reader := getattr(self, "_job_reader", None):
-            return reader(command, timeout=options["timeout_in_seconds"])
         session_id = self._create_shell_session(client)
         try:
             # Concurrent /proc scans can stay quiet for several seconds. Leave

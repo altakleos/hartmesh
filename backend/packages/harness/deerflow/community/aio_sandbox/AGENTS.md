@@ -309,7 +309,9 @@ stopped child only under job control, so the shells of a command with secrets
 are also stopped parents first; other processes are not ordered. Before each later call, snapshot existing token-bearing PID/start-tick
 identities on a separate control shell. Exact Docker transports run that scan
 with a single noninteractive shell in the admitted container. Require its
-completion marker before dispatch. The abort sweep preserves those jobs
+completion marker before dispatch. A failed environment scan or unreadable
+matching identity for a still-present process invalidates the snapshot.
+The abort sweep preserves those jobs
 and their descendants, including jobs started just before the cancelled call.
 Age rounding cannot distinguish adjacent calls. An aborted in-flight command fences recovery,
 including missing-session 404s, and an already aborted call cannot dispatch.
