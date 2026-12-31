@@ -221,7 +221,6 @@ def helper_workspace_scope(execution):
     with execution_scope(execution) as child:
         child.run_record = parent.run_record
         child.attachment_id = parent.attachment_id
-        child.run_record = parent.run_record
         child.synth_start = parent.synth_start
         child.recycle_required = parent.recycle_required
         provider = parent.provider

@@ -42,6 +42,10 @@ class FirstTool:
         self.sandbox = client.sandbox
 
     async def _join(self):
+        # The last caller already sent Stop. Let that attempt settle before
+        # a later caller chooses between reuse and a new start.
+        while self.pending is not None and not self.pending.done() and not self.waiters:
+            await asyncio.wait({self.pending})
         if self.closed:
             raise SetupError("This reply has ended.")
         if self.sandbox is not None:

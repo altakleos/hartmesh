@@ -812,6 +812,8 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         """
         from deerflow.agent_instances.first_tool import deferred_provider
 
+        if isinstance(result, Command) and not isinstance(result.update, dict):
+            return result
         provider = deferred_provider()
         if provider is not None:
             # Parallel tools can all replace the same saved id. LangGraph

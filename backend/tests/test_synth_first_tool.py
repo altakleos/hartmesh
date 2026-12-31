@@ -57,6 +57,52 @@ async def test_first_use_shared_with_helper_and_sync_tool(tmp_path, monkeypatch)
         assert provider.binding.capture is None
 
 
+def test_non_mapping_command_leaves_the_next_tool_free_to_publish(monkeypatch):
+    import threading
+
+    from langgraph.types import Command
+
+    from deerflow.sandbox.middleware import SandboxMiddleware
+
+    provider = SimpleNamespace(get=lambda _: object(), state_published=threading.Lock())
+    monkeypatch.setattr("deerflow.agent_instances.first_tool.deferred_provider", lambda: provider)
+    original = Command(update=None)
+    assert SandboxMiddleware.attach_sandbox_update(original, "fresh") is original
+    assert "sandbox" in SandboxMiddleware.attach_sandbox_update(Command(update={}), "fresh").update
+
+
+@pytest.mark.asyncio
+async def test_join_during_cancelled_start_cleanup_retries(monkeypatch):
+    from deerflow.agent_instances.first_tool import FirstTool
+    from deerflow.sandbox.acquisition_stop import wait_unless_stopped
+
+    loop = asyncio.get_running_loop()
+    started, draining, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def acquire(*args, **kwargs):
+        if started.is_set():
+            assert release.is_set()
+            return SimpleNamespace(sandbox=SimpleNamespace(id="fresh"))
+        started.set()
+        await wait_unless_stopped(loop.create_future(), 3)
+        draining.set()
+        await release.wait()
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr("deerflow.agent_instances.first_tool.acquire_resident", acquire)
+    binding = FirstTool(SimpleNamespace(execution=None), SimpleNamespace(loop=loop, provider=None), None, None, "run")
+    helper = asyncio.create_task(binding.acquire())
+    await started.wait()
+    helper.cancel()
+    await asyncio.wait_for(draining.wait(), 1)
+    main = asyncio.create_task(binding.acquire())
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await helper
+    assert await main == "fresh"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("whole_run", [False, True])
 async def test_helper_timeout_spares_the_main_tool(monkeypatch, whole_run):
