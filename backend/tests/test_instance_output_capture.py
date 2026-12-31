@@ -89,7 +89,7 @@ async def test_instance_worker_seals_current_home_inventory(instances, capture_e
         from deerflow.agent_instances.public_skills import PublicSkillCapture
 
         (root / "outputs").rename(root / "previous")
-        residents = SimpleNamespace(provider=Mock(), run_ended=AsyncMock())
+        residents = SimpleNamespace(provider=Mock(), run_ended=AsyncMock(), run_manager=SimpleNamespace(check_operator_stop=AsyncMock()))
         monkeypatch.setattr(execution.authority.instances, "residents", residents)
         monkeypatch.setattr("deerflow.agent_instances.public_skills.capture_public_skills", lambda *_: PublicSkillCapture("a" * 64, frozenset(), ()))
         monkeypatch.setattr(instance_runtime, "qualified_attachments", AsyncMock(side_effect=AssertionError("Unexpected acquisition")))
