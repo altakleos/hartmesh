@@ -371,8 +371,9 @@ workers before scope cleanup; never inspect requester paths or upload contents.
 Public skill scope is read-only and excludes private/legacy/integration storage,
 including late activation and primed caches. Capture bounded public bytes and record
 their native revision separately from live host activation. Hold the packages
-directory lock through batch publication and clean only its reserved
-`.copy-pending` slot. Release it before fresh readback. Retry replaced
+directory lock through batch publication. Reserve `.copy-pending` for
+staging and `.copy-previous` for the old inode until the installed name
+is verified. Release the lock before fresh readback. Retry replaced
 inodes within a deadline and compare actual bytes on the host. Home copies are mutable
 data, not authority or immutable execution evidence. Instance DeerMem facts are rows
 of `persistence/memory_items.py`, reached through the portable storage port under current

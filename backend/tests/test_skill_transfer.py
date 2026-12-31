@@ -120,6 +120,23 @@ def test_replaced_staging_file_is_neither_published_nor_unlinked(home, monkeypat
     assert (root / ".copy-pending").read_bytes() == b"peer"
 
 
+def test_final_substitution_preserves_old_file(home, monkeypatch):
+    root, _ = home
+    file = root / REV / PATH
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"earlier")
+    peer = root / ".peer"
+    peer.symlink_to("elsewhere")
+    call = "os.replace(tmp, name, src_dir_fd=stage, dst_dir_fd=fd)"
+    assert call in skill_transfer._COPY
+    change = f"os.replace({str(peer)!r}, {str(root / '.copy-pending')!r})"
+    monkeypatch.setattr(skill_transfer, "_COPY", skill_transfer._COPY.replace(call, change + "; " + call))
+    with pytest.raises(skill_transfer.CopyRejected):
+        install(capture())
+    assert not file.is_symlink()
+    assert file.read_bytes() == b"earlier"
+
+
 def test_missing_home_is_never_created_by_the_transfer(home):
     root, _ = home
     root.parent.rmdir()

@@ -128,6 +128,7 @@ def read(fd, name, size):
 # One reserved sibling of revision directories. The directory lock survives
 # a rename and is automatically released even when the helper is killed.
 tmp = ".copy-pending"
+backup = ".copy-previous"
 
 @contextmanager
 def staging():
@@ -151,6 +152,13 @@ def staging():
             else:
                 require(stat.S_ISREG(pending.st_mode) and pending.st_nlink == 1)
                 os.unlink(tmp, dir_fd=stage)
+            try:
+                old = os.stat(backup, dir_fd=stage, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                require(stat.S_ISREG(old.st_mode))
+                os.unlink(backup, dir_fd=stage)
             yield stage
         finally:
             os.close(stage)
@@ -173,7 +181,31 @@ def publish(stage, fd, parent, name, content):
             with folder(parent) as current:
                 require(os.path.samestat(os.fstat(current), os.fstat(fd)))
                 require(info.st_nlink == 1 and os.path.samestat(info, os.stat(tmp, dir_fd=stage, follow_symlinks=False)))
-                os.replace(tmp, name, src_dir_fd=stage, dst_dir_fd=fd)
+                # A second writer can exchange the staging name after stat.
+                # Keep the old inode until the installed name has been checked.
+                previous = None
+                try:
+                    previous = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                if previous is not None:
+                    require(stat.S_ISREG(previous.st_mode) and previous.st_nlink == 1)
+                    os.link(name, backup, src_dir_fd=fd, dst_dir_fd=stage, follow_symlinks=False)
+                    require(os.path.samestat(previous, os.stat(backup, dir_fd=stage, follow_symlinks=False)))
+                try:
+                    os.replace(tmp, name, src_dir_fd=stage, dst_dir_fd=fd)
+                    installed = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    if not os.path.samestat(info, installed):
+                        if previous is not None:
+                            require(os.path.samestat(previous, os.stat(backup, dir_fd=stage, follow_symlinks=False)))
+                            os.replace(backup, name, src_dir_fd=stage, dst_dir_fd=fd)
+                            previous = None
+                        elif os.path.samestat(installed, os.stat(name, dir_fd=fd, follow_symlinks=False)):
+                            os.unlink(name, dir_fd=fd)
+                        raise ValueError()
+                finally:
+                    if previous is not None and os.path.samestat(previous, os.stat(backup, dir_fd=stage, follow_symlinks=False)):
+                        os.unlink(backup, dir_fd=stage)
     except BaseException:
         try:
             if os.path.samestat(created, os.stat(tmp, dir_fd=stage, follow_symlinks=False)):

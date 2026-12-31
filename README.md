@@ -172,6 +172,10 @@ English sentences capitalize unnamed providers and colleagues while preserving t
 The pause notice in Settings clears when the synth resumes.
 Chat and Telegram show when a synth is starting its sandbox, even partway
 through a reply. After 30 seconds the message explains the longer wait.
+When a synth needs its public skills, the Gateway copies them in batches
+and checks the installed bytes before use. The bundled slim sandbox loads
+the interactive terminal and notebook client when first used. A first
+terminal or notebook request can therefore take longer.
 
 An operator can [stop active replies](docs/STORAGE_SPACES.md) even when a synth has no open sandbox.
 In synth Settings, heavier labels distinguish rows from their values.
