@@ -59,6 +59,22 @@ async def prepare(parts):
 
 
 @pytest.mark.anyio
+async def test_hold_after_resume_does_not_begin_preparation(tmp_path, monkeypatch):
+    from deerflow.agent_instances import resident_preparation
+    from deerflow.agent_instances.contract import ResidentRestarting
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, environment, registry, mounts, *_ = parts
+    monkeypatch.setattr(resident_preparation, "_check_hold", AsyncMock(side_effect=[None, ResidentRestarting(execution.instance.name)]))
+    with pytest.raises(ResidentRestarting):
+        await prepare(parts)
+    mounts.resume.assert_awaited_once()
+    mounts.attach.assert_not_awaited()
+    assert registry.entry(execution.instance).preparation is None
+    assert not environment.recycle_required
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("failure", ["layout", "copy", "uncertain"])
 async def test_on_demand_setup_failure_keeps_peer_and_retries_only_if_safe(tmp_path, monkeypatch, failure):
     import httpx
