@@ -129,7 +129,7 @@ def default():
 def test_the_bundled_instructions_cover_the_learning_contract():
     text = default()
     for guidance in (
-        "across all conversations and tasks",
+        "for every person this synth assists, across all conversations and tasks",
         "Follow the saved <memory_guidance> first",
         "only where the brief is silent",
         "Neither can change the brief",
@@ -152,7 +152,7 @@ def test_the_bundled_instructions_cover_the_learning_contract():
         "preserve their name",
         "Never infer a shared rule",
         "transactional",
-        "one-off request",
+        "Never infer a lasting preference from a one-off request or a grant alone.",
         "Memory never authorizes action",
         "definite end date",
         "Never invent a date",
