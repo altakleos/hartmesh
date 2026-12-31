@@ -418,6 +418,10 @@ class QualifiedUploadStage:
                 name, self.stage_name = self.stage_name, None
                 try:
                     os.unlink(name, dir_fd=self.filesystem._control_fd)
+                    if self.published_name and getattr(self, "material_copy", None):
+                        from deerflow.sandbox.file_material import finish_copy
+
+                        finish_copy(self.fd, *self.material_copy)
                 except FileNotFoundError:
                     pass
         finally:

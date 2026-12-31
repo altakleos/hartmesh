@@ -408,7 +408,10 @@ def _externalize(
         with open(storage.entry(candidate_name), "x", encoding="utf-8", newline="", opener=storage.opener()) as f:
             tmp_name = candidate_name
             f.write(content)
-        os.replace(storage.entry(tmp_name), storage.entry(filename), **storage.rename_at())
+        from deerflow.runtime.tool_sources import save_output
+
+        with save_output(f"{_VIRTUAL_OUTPUTS_BASE}/{storage_subdir}/{filename}", content):
+            os.replace(storage.entry(tmp_name), storage.entry(filename), **storage.rename_at())
         tmp_name = None
         if not storage.still_published(filename):
             return None
@@ -495,7 +498,10 @@ def _externalize_to_sandbox(
         # verbatim (including an "Error: ..." string on failure) rather than
         # raising, so we cannot rely on exception propagation here.
         sandbox.execute_command(f"mkdir -p {shlex.quote(sandbox_dir)}")
-        sandbox.write_file(sandbox_path, content)
+        from deerflow.runtime.tool_sources import save_output
+
+        with save_output(sandbox_path, content):
+            sandbox.write_file(sandbox_path, content)
         # Validate the file landed completely: execute_command may have silently
         # failed to create the directory, or write_file may have truncated the
         # content (disk full, backend pipe error). Refuse to hand the model an
@@ -922,17 +928,20 @@ def _patch_tool_message(
     if text is None:
         return msg
 
-    budgeted = _budget_content(
-        text,
-        tool_name=tool_name,
-        tool_call_id=msg.tool_call_id or "",
-        outputs_path=outputs_path,
-        config=config,
-        sandbox=sandbox,
-        thread_id=thread_id,
-        sandbox_outputs_dir=sandbox_outputs_dir,
-        artifact=msg.artifact,
-    )
+    from deerflow.runtime.tool_sources import output_receipt
+
+    with output_receipt() as published:
+        budgeted = _budget_content(
+            text,
+            tool_name=tool_name,
+            tool_call_id=msg.tool_call_id or "",
+            outputs_path=outputs_path,
+            config=config,
+            sandbox=sandbox,
+            thread_id=thread_id,
+            sandbox_outputs_dir=sandbox_outputs_dir,
+            artifact=msg.artifact,
+        )
     update: dict[str, Any] = {}
     trigger = _effective_trigger(tool_name, config)
     citation_result = None
@@ -958,6 +967,16 @@ def _patch_tool_message(
     new_kwargs = dict(getattr(msg, "additional_kwargs", None) or {})
     if budgeted is not None and budgeted.blob_metadata is not None:
         new_kwargs[TOOL_OUTPUT_BLOB_KEY] = budgeted.blob_metadata
+        if published:
+            from deerflow.sandbox.file_material import remember_blob
+
+            path = budgeted.blob_metadata["virtual_path"]
+            digest = budgeted.blob_metadata["ref"]["sha256"]
+            origin = published.get((path, digest))
+            if origin is not None:
+                # Use the message ID delivery assigns, independent of repeated provider call IDs.
+                update["id"] = msg.id or str(uuid.uuid4())
+                remember_blob(path, digest, origin, receipt=update["id"])
     elif budgeted is None or budgeted.artifact is None or budgeted.transform_kind != "truncated":
         new_kwargs.pop(TOOL_OUTPUT_BLOB_KEY, None)
     # The replacement can name a per-call file, so record what it replaced:
@@ -1156,7 +1175,7 @@ def _has_tool_output_blob_refs(messages: list[Any]) -> bool:
     return any(isinstance(message, ToolMessage) and isinstance(getattr(message, "additional_kwargs", None), dict) and TOOL_OUTPUT_BLOB_KEY in message.additional_kwargs for message in messages)
 
 
-def _write_restored_output(filepath: str, data: bytes, *, storage: _StorageDir | None = None) -> bool:
+def _write_restored_output(filepath: str, data: bytes, *, storage: _StorageDir | None = None, receipt=None) -> bool:
     """Atomically publish restored bytes without exposing a partial file.
 
     Pass the *storage* handle that inspected the local copy, so the write
@@ -1177,6 +1196,17 @@ def _write_restored_output(filepath: str, data: bytes, *, storage: _StorageDir |
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+            if receipt and os.name == "posix":
+                os.replace(storage.entry(tmp_name), storage.entry(filename), **storage.rename_at())
+                tmp_name = None
+                from deerflow.runtime.result_history import active_history
+                from deerflow.sandbox import file_material
+
+                try:
+                    file_material.capture(receipt[0], data, receipt[1], active_history(), expected=file_material._stamp(handle.fileno()))
+                except Exception:
+                    pass
+                return True
         os.replace(storage.entry(tmp_name), storage.entry(filename), **storage.rename_at())
         tmp_name = None
         return True
@@ -1211,7 +1241,7 @@ def _discard_mismatched_output(storage: _StorageDir, filename: str, observed: os
         logger.warning("Failed to remove mismatched externalized tool output", exc_info=True)
 
 
-def _restore_tool_output_blobs(messages: list[Any], *, outputs_path: str) -> None:
+def _restore_tool_output_blobs(messages: list[Any], *, outputs_path: str, runtime=None) -> None:
     """Materialize durable host-externalized results under this Gateway.
 
     Existing digest-matching files are reused without touching the blob store.
@@ -1300,7 +1330,10 @@ def _restore_tool_output_blobs(messages: list[Any], *, outputs_path: str) -> Non
                 if storage is not None and mismatch is not None:
                     _discard_mismatched_output(storage, filename, mismatch)
                 continue
-            if not _write_restored_output(filepath, data, storage=storage) and storage is not None and mismatch is not None:
+            from deerflow.sandbox import file_material
+
+            receipt = file_material.restored(runtime, virtual_path, ref.sha256, receipt=message.id)
+            if not _write_restored_output(filepath, data, storage=storage, **({"receipt": receipt} if receipt else {})) and storage is not None and mismatch is not None:
                 _discard_mismatched_output(storage, filename, mismatch)
         finally:
             if storage is not None:
@@ -1546,7 +1579,7 @@ class ToolOutputBudgetMiddleware(AgentMiddleware[AgentState]):
             return request
         outputs_path = _model_outputs_path(request)
         if outputs_path is not None and _has_tool_output_blob_refs(original):
-            _restore_tool_output_blobs(original, outputs_path=outputs_path)
+            _restore_tool_output_blobs(original, outputs_path=outputs_path, runtime=getattr(request, "runtime", None))
         if not self._config.enabled:
             return request
         messages = original

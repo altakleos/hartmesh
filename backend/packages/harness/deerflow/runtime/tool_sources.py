@@ -22,6 +22,55 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 type Sink = Callable[[ToolMessage, tuple[CallObservation, ...]], None]
 _sink: ContextVar[Sink | None] = ContextVar("tool_sources", default=None)
+_saving = ContextVar("saving_result", default=None)
+_published = ContextVar("published_result", default=None)
+
+
+@contextmanager
+def output_receipt():
+    """Pair one successful host publication with its durable message, if any."""
+    published = {}
+    token = _published.set(published)
+    try:
+        yield published
+    finally:
+        _published.reset(token)
+
+
+@contextmanager
+def save_output(path, content):
+    pending = _saving.get()
+    if pending is None:
+        yield
+        return
+    from contextlib import nullcontext
+
+    from deerflow.runtime.result_history import Contribution, History, active_history, contribution
+    from deerflow.sandbox.file_material import locate, writing
+
+    scope = nullcontext()
+    value = None
+    try:
+        runtime, observations = pending
+        history = active_history()
+        if history is not None:
+            record = History(history.run)
+            record.receive(ToolMessage(id="saved", content="", tool_call_id="saved"), observations())
+            current = contribution()
+            value = Contribution(current.reads | frozenset(record.reads), current.unknown or record.unknown)
+            scope = writing(locate(runtime, path), content, prior=value)
+    except Exception:
+        pass
+    with scope:
+        yield
+    try:
+        published = _published.get()
+        if value is not None and published is not None:
+            import hashlib
+
+            published[path, hashlib.sha256(content.encode()).hexdigest()] = value
+    except Exception:
+        pass
 
 
 @contextmanager
@@ -61,23 +110,31 @@ def delivery(request):
         if event.outside:
             events[event.dispatch_id] = event
 
+    web = []
+
+    def observations(success=True):
+        if success:
+            web.extend(CallObservation(uuid4().hex, "web", name, True) for name in reads[len(web) :])
+        return [*events.values(), *(web if success else [])]
+
     def finish(result):
         for message in _messages(result):
             try:
                 if message.tool_call_id != str(request.tool_call.get("id") or ""):
                     continue
-                observations = list(events.values())
-                if message.status == "success":
-                    observations.extend(CallObservation(uuid4().hex, "web", name, True) for name in reads)
                 if not message.id:
                     message.id = str(uuid4())
-                sink(message, tuple(observations))
+                sink(message, tuple(observations(message.status == "success")))
             except (Exception, asyncio.CancelledError):
                 logger.warning("Could not associate a tool result with its sources")
         return result
 
     with observe_calls(capture), observe_web_reads() as reads:
-        yield finish
+        token = _saving.set((getattr(request, "runtime", None), observations))
+        try:
+            yield finish
+        finally:
+            _saving.reset(token)
 
 
 @contextmanager
@@ -113,6 +170,7 @@ def helper_sources() -> Iterator[Callable[[], None]]:
         yield lambda: None
         return
     from deerflow.mcp.call_checkpoint import _emit, observe_calls
+    from deerflow.runtime.result_history import Contribution, helper_history, inherit
 
     lock = threading.Lock()
     items = {}
@@ -122,12 +180,16 @@ def helper_sources() -> Iterator[Callable[[], None]]:
             items.update((event.dispatch_id, event) for event in events)
 
     def forward():
+        if child is not None:
+            with child.lock:
+                material = Contribution(frozenset(child.reads), child.unknown or child.incomplete)
+            if material.reads or material.unknown:
+                inherit(material)
+            return
         with lock:
             events = tuple(items.values())
         for event in events:
             _emit(event)
 
-    from deerflow.runtime.result_history import detached
-
-    with detached(), collect_sources(remember), observe_calls(lambda event: None), observe_web_reads():
+    with helper_history() as child, collect_sources(child.receive if child else remember), observe_calls(lambda event: None), observe_web_reads():
         yield forward

@@ -13,6 +13,7 @@ from app.gateway.native_directory_changes import NativeDirectoryChanges
 from app.gateway.storage_spaces import supports_storage_credentials
 from deerflow.access import files as files_access
 from deerflow.files.store import DescriptorSource, StoredFile, StoreError, normalize_relative_path
+from deerflow.sandbox import file_material
 from deerflow.spaces.backings import BackingUnavailable, VerifiedVolume
 from deerflow.spaces.chat_paths import ChatFilesFull
 from deerflow.spaces.contract import InvalidPrincipal, Permission, PrincipalRef, SpaceDenied
@@ -23,6 +24,7 @@ from deerflow.spaces.workflows import mark_effect
 from deerflow.uploads.manager import claim_unique_filename, normalize_filename
 from deerflow.utils.file_io import await_drained, run_file_io
 
+_material_source = ContextVar("material_source", default=None)
 _feature_input = ContextVar("native_feature_file_input", default=None)
 
 
@@ -223,7 +225,11 @@ class NativeFileSources:
 
         try:
             source = await await_drained(run_file_io(acquire))
-            yield source
+            token = _material_source.set((source, file_material.on_volume(self.user, relative)))
+            try:
+                yield source
+            finally:
+                _material_source.reset(token)
         finally:
             await await_drained(run_file_io(close))
 
@@ -255,10 +261,16 @@ class NativeFileSources:
         stage = None
         directories = None
 
+        active = _material_source.get()
+        location = active[1] if active and active[0] is source else None
+        origin = file_material.GAP
+
         def stage_copy():
+            nonlocal origin
             nonlocal stage, parent, directories
             descriptor = source.open()
             try:
+                stamp = file_material.before(location)
                 before = os.fstat(descriptor)
                 stage = QualifiedUploadStage(destination, parent, expected_bytes=before.st_size)
                 directories = NativeDirectoryChanges(stage.filesystem)
@@ -282,6 +294,11 @@ class NativeFileSources:
                     remaining -= len(chunk)
                 if os.read(descriptor, 1) or _revision(os.fstat(descriptor)) != _revision(before):
                     raise StoreError("The source changed while copying")
+                if stamp and stamp[:2] == [before.st_dev, before.st_ino] and before.st_size <= file_material.MAX_CHECK:
+                    try:
+                        origin = file_material.lookup(location, stamp, os.pread(stage.fd, before.st_size, 0))
+                    except OSError:
+                        pass
                 return digest.hexdigest()
             finally:
                 os.close(descriptor)
@@ -311,6 +328,8 @@ class NativeFileSources:
                     stage.publish(candidate, file_mode=file_mode)
                 except FileExistsError:
                     continue
+                if origin != file_material.GAP:
+                    stage.material_copy = (file_material.on_volume(destination, parent + "/" + candidate), digest, origin)
                 metadata = os.fstat(stage.fd)
                 return StoredFile(relative, candidate, metadata.st_size, metadata.st_mtime, digest)
 

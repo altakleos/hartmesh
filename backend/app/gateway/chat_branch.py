@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, nullcontext
 from app.gateway.chat_cleanup import purge_private_tree
 from app.gateway.chat_files import ChatFileAccess
 from deerflow.config.paths import _validate_thread_id
+from deerflow.sandbox.file_transfers import TreeCopy
 from deerflow.spaces import filesystem as filesystem_module
 from deerflow.spaces.chat_gate import conversation_gate
 from deerflow.spaces.chat_paths import ChatFilesFull
@@ -29,6 +30,7 @@ class NativeBranchClone:
         self.access = ChatFileAccess(prepared)
         self.target = target_thread_id
         self.filesystem = None
+        self.transfer = None
         self.private = None
         self.root_identity = None
         self.published = False
@@ -46,6 +48,7 @@ class NativeBranchClone:
             prepared = self.access.prepared
             prepared.paths.check_thread_capacity(self.target, user_id=prepared.mounts.user_id)
             self.filesystem = prepared.mounts.user.filesystem()
+            self.transfer = TreeCopy(self.filesystem, prepared.mounts.user, f"conversations/{source_thread_id}/user-data", f"conversations/{self.target}/user-data")
             self._capacity()
             name = "chat-branch-" + uuid.uuid4().hex
             os.mkdir(name, 0o700, dir_fd=self.filesystem._control_fd)
@@ -71,7 +74,7 @@ class NativeBranchClone:
                         target = os.open(leaf, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=user_data)
                         try:
                             os.fchmod(target, 0o770)
-                            self._copy_directory(f"conversations/{source_thread_id}/user-data/{leaf}", target, missing_ok=True)
+                            self._copy_directory(f"{self.transfer.source}/{leaf}", target, missing_ok=True)
                         finally:
                             os.close(target)
                     os.fsync(user_data)
@@ -142,12 +145,16 @@ class NativeBranchClone:
             if _revision(os.fstat(source)) != _revision(expected):
                 raise FilesystemUnavailable("Source file changed during branching")
             destination = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o660, dir_fd=target)
+            path = relative.removeprefix(self.transfer.source + "/")
+            proof = self.transfer.begin(path, source)
             remaining = expected.st_size
             while remaining:
                 chunk = os.read(source, min(65536, remaining))
                 if not chunk:
                     raise FilesystemUnavailable("Source file shortened during branching")
                 self._capacity(len(chunk))
+                if proof:
+                    proof[0].update(chunk)
                 offset = 0
                 while offset < len(chunk):
                     written = os.write(destination, chunk[offset:])
@@ -163,6 +170,8 @@ class NativeBranchClone:
                 os.close(current)
             os.fchmod(destination, stat.S_IMODE(expected.st_mode) & 0o770)
             os.fsync(destination)
+            if proof:
+                self.transfer.staged(path, proof, source, destination)
         finally:
             os.close(source)
             if destination is not None:
@@ -191,10 +200,16 @@ class NativeBranchClone:
             raise
 
     async def close(self):
+        # Rollback can leave an exposed tree if admission was lost. Only
+        # publish evidence for a branch that completed materialization.
+        committed = self.committed
+
         def close():
             if self.filesystem is None:
                 return
             try:
+                if self.published and committed:
+                    self.transfer.published()
                 if self.published and not self.committed:
                     parent = self.filesystem._open("conversations", os.O_RDONLY | os.O_DIRECTORY, follow_symlinks=False)
                     try:

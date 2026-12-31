@@ -143,12 +143,19 @@ async def test_native_copy_rechecks_before_publication_and_keeps_existing_names(
     with storage_actor_scope(actor):
         sources = await NativeFileSources.prepare(native_request(app), actor)
         root = sources.user.data_path / "files"
-        (root / "input.txt").write_bytes(b"new bytes")
+        from deerflow.runtime.result_history import Contribution
+        from deerflow.sandbox import file_material as material
+
+        note = material.on_volume(sources.user, "files/input.txt")
+        with material.copying(note, b"new bytes", Contribution(frozenset(), False)):
+            (root / "input.txt").write_bytes(b"new bytes")
         (root / "report.txt").write_bytes(b"keep existing")
         admission = AsyncMock()
         async with sources.open_file("files/input.txt") as source:
             copied = await sources.copy_to(source, sources.user, root_relative="files", name="report.txt", admission=admission)
         assert copied.path == "report_1.txt"
+        saved = material.on_volume(sources.user, "files/" + copied.path)
+        assert not material.lookup(saved, material.before(saved), b"new bytes").unknown
         assert copied.sha256 == hashlib.sha256(b"new bytes").hexdigest()
         assert (root / copied.path).read_bytes() == b"new bytes"
         assert (root / "report.txt").read_bytes() == b"keep existing"

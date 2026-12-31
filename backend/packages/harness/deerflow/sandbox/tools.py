@@ -2725,7 +2725,10 @@ def _execute_bash_command(
     cwd: str | None = None,
 ) -> str:
     """Route subagent bash calls through their isolated shell-session scope."""
+    from deerflow.runtime.result_history import inherit
+
     with command_owner(sandbox, sandbox_lease_owner(runtime.context)):
+        inherit()
         if cwd is not None and isinstance(sandbox, LocalSandbox):
             return sandbox.execute_command(command, env=env, timeout=timeout, cwd=cwd)
         scope_id = sandbox_command_scope(runtime.context)
@@ -3468,6 +3471,8 @@ def ls_tool(runtime: Runtime, path: str, description: str = "") -> str | ToolMes
                 if user_data_dirs is None:
                     path = _resolve_and_validate_user_data_path(path, thread_data)
             # Custom mount paths and skills/ACP paths are resolved by LocalSandbox._resolve_path()
+        from deerflow.runtime.result_history import inherit
+
         children = _list_user_data_root(sandbox, user_data_dirs) if user_data_dirs is not None else sandbox.list_dir(path)
         if not children:
             return "(empty)"
@@ -3479,6 +3484,7 @@ def ls_tool(runtime: Runtime, path: str, description: str = "") -> str | ToolMes
         entries = _drop_disabled_skill_paths(output.splitlines(), user_id=user_id, sandbox=sandbox)
         if not entries:
             return "(empty)"
+        inherit()
         output = "\n".join(entries)
         try:
             from deerflow.config.app_config import get_app_config
@@ -3491,6 +3497,9 @@ def ls_tool(runtime: Runtime, path: str, description: str = "") -> str | ToolMes
     except SandboxCapacityExceededError as exc:
         return sandbox_capacity_result(runtime, exc, "ls")
     except SandboxError as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return f"Error: {e}"
     except FileNotFoundError:
         return f"Error: Directory not found: {requested_path}"
@@ -3498,6 +3507,9 @@ def ls_tool(runtime: Runtime, path: str, description: str = "") -> str | ToolMes
         detail = _sanitize_error(e, runtime) if e.filename is not None else requested_path
         return f"Error: Permission denied: {detail}"
     except Exception as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return f"Error: Unexpected error listing directory: {_sanitize_error(e, runtime)}"
 
 
@@ -3552,16 +3564,23 @@ def glob_tool(
             if thread_data is None:
                 raise SandboxRuntimeError("Thread data not available for local sandbox")
             path = _resolve_local_read_path(path, thread_data)
+        from deerflow.runtime.result_history import inherit
+
         matches, truncated = sandbox.glob(path, pattern, include_dirs=include_dirs, max_results=effective_max_results)
         if thread_data is not None:
             matches = [mask_local_paths_in_output(match, thread_data) for match in matches]
         # The gate above only covers `path` itself; the search descends into it,
         # so a root above a disabled skill still surfaces its files.
         matches = _drop_disabled_skill_paths(matches, user_id=user_id, sandbox=sandbox)
+        if matches:
+            inherit()
         return _format_glob_results(requested_path, matches, truncated)
     except SandboxCapacityExceededError as exc:
         return sandbox_capacity_result(runtime, exc, "glob")
     except SandboxError as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return f"Error: {e}"
     except FileNotFoundError:
         return f"Error: Directory not found: {requested_path}"
@@ -3571,6 +3590,9 @@ def glob_tool(
         detail = _sanitize_error(e, runtime) if e.filename is not None else requested_path
         return f"Error: Permission denied: {detail}"
     except Exception as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return f"Error: Unexpected error searching paths: {_sanitize_error(e, runtime)}"
 
 
@@ -3645,6 +3667,8 @@ def grep_tool(
             if thread_data is None:
                 raise SandboxRuntimeError("Thread data not available for local sandbox")
             path = _resolve_local_read_path(path, thread_data)
+        from deerflow.runtime.result_history import inherit
+
         matches, truncated = sandbox.grep(
             path,
             pattern,
@@ -3666,10 +3690,15 @@ def grep_tool(
         # so a root above a disabled skill still surfaces its file contents.
         allowed = set(_drop_disabled_skill_paths([match.path for match in matches], user_id=user_id, sandbox=sandbox))
         matches = [match for match in matches if match.path in allowed]
+        if matches:
+            inherit()
         return _format_grep_results(requested_path, matches, truncated)
     except SandboxCapacityExceededError as exc:
         return sandbox_capacity_result(runtime, exc, "grep")
     except SandboxError as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return f"Error: {e}"
     except FileNotFoundError:
         return f"Error: Directory not found: {requested_path}"
@@ -3681,6 +3710,9 @@ def grep_tool(
         detail = _sanitize_error(e, runtime) if e.filename is not None else requested_path
         return f"Error: Permission denied: {detail}"
     except Exception as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return f"Error: Unexpected error searching file contents: {_sanitize_error(e, runtime)}"
 
 
@@ -3876,10 +3908,20 @@ def read_file_tool(
 
         requested_path = path
         use_line_range = start_line is not None or end_line is not None
+        from deerflow.agent_instances.run_paths import translate_path
+        from deerflow.runtime.result_history import inherit
+        from deerflow.sandbox import file_material
+
+        folders = _instance_run_paths(runtime)
+        location = file_material.locate(runtime, translate_path(path, folders) if folders else path)
         if use_line_range:
             content = _read_file_from_sandbox(runtime, path, start_line=start_line, end_line=end_line)
+            if content:
+                inherit()
         else:
-            content = read_current_file_content(runtime, path)
+            with file_material.reading(location) as verify:
+                content = read_current_file_content(runtime, path)
+                inherit(verify(content))
         # A blank line and a line past the end both read back as "".
         if not content and start_line is not None and start_line > 1 and not _ranged_read_hits_a_line(runtime, path, start_line):
             return _read_file_failure(runtime, READ_FILE_START_LINE_EXCEEDS)
@@ -3921,10 +3963,17 @@ def read_file_tool(
                     output = numbered
         return _read_file_result(runtime, output, status="partial_success" if max_chars != 0 and len(content) > max_chars else "success")
     except SandboxReadFailureError as exc:
+        from deerflow.runtime.result_history import inherit
+
+        if not exc.result.local_notice:
+            inherit()
         return _read_file_failure(runtime, str(exc.result), exc.result.error)
     except SandboxCapacityExceededError as exc:
         return sandbox_capacity_result(runtime, exc, "read_file")
     except SandboxError as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return _read_file_failure(runtime, f"Error: {e}", e)
     except FileNotFoundError as e:
         return _read_file_failure(runtime, f"Error: File not found: {requested_path}", e)
@@ -3935,6 +3984,9 @@ def read_file_tool(
     except UnicodeDecodeError as e:
         return _read_file_failure(runtime, _binary_file_error(requested_path), e)
     except Exception as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return _read_file_failure(runtime, f"Error: Unexpected error reading file: {_sanitize_error(e, runtime)}", e)
 
 
@@ -4101,11 +4153,18 @@ def write_file_tool(
                 path = _resolve_and_validate_user_data_path(path, thread_data)
             # Custom mount paths are resolved by LocalSandbox._resolve_path()
         with get_file_operation_lock(sandbox, path):
-            sandbox.write_file(path, content, append)
+            from deerflow.sandbox import file_material
+
+            save = file_material.appending if append else file_material.writing
+            with save(file_material.locate(runtime, path), content):
+                sandbox.write_file(path, content, append)
         return "OK"
     except SandboxCapacityExceededError as exc:
         return sandbox_capacity_result(runtime, exc, "write_file")
     except SandboxError as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return _format_write_file_error(requested_path, e, runtime)
     except PermissionError:
         return _truncate_write_file_error_detail(
@@ -4118,8 +4177,14 @@ def write_file_tool(
             _DEFAULT_WRITE_FILE_ERROR_MAX_CHARS,
         )
     except OSError as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return _format_write_file_error(requested_path, e, runtime)
     except Exception as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return _format_write_file_error(requested_path, e, runtime)
 
 
@@ -4361,7 +4426,12 @@ def str_replace_tool(
                 path = _resolve_and_validate_user_data_path(path, thread_data)
             # Custom mount paths are resolved by LocalSandbox._resolve_path()
         with get_file_operation_lock(sandbox, path):
-            content = _checked_read_content(sandbox, sandbox.read_file(path))
+            from deerflow.sandbox import file_material
+
+            location = file_material.locate(runtime, path)
+            with file_material.reading(location) as verify:
+                content = _checked_read_content(sandbox, sandbox.read_file(path))
+                retained = verify(content)
             if not old_str:
                 # A no-op edit. str.replace("", new_str) would insert new_str at
                 # every character boundary, so this cannot fall through.
@@ -4372,13 +4442,21 @@ def str_replace_tool(
                 if placeholder_error is not None:
                     return placeholder_error
                 return f"Error: String to replace not found in file: {requested_path}"
-            sandbox.write_file(path, replaced)
+            with file_material.writing(location, replaced, prior=retained):
+                sandbox.write_file(path, replaced)
         return "OK"
     except SandboxReadFailureError as exc:
+        from deerflow.runtime.result_history import inherit
+
+        if not exc.result.local_notice:
+            inherit()
         return _read_file_failure(runtime, str(exc.result), exc.result.error, tool_name="str_replace")
     except SandboxCapacityExceededError as exc:
         return sandbox_capacity_result(runtime, exc, "str_replace")
     except SandboxError as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return f"Error: {e}"
     except FileNotFoundError:
         return f"Error: File not found: {requested_path}"
@@ -4389,6 +4467,9 @@ def str_replace_tool(
         # would overwrite the original bytes with mojibake.
         return _binary_file_error(requested_path)
     except Exception as e:
+        from deerflow.runtime.result_history import inherit
+
+        inherit()
         return f"Error: Unexpected error replacing string: {_sanitize_error(e, runtime)}"
 
 

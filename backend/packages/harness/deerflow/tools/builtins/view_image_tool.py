@@ -32,8 +32,10 @@ def _is_allowed_image_virtual_path(image_path: str) -> bool:
 
 
 def _sanitize_image_error(error: Exception, thread_data: ThreadDataState | None) -> str:
+    from deerflow.runtime.result_history import inherit
     from deerflow.sandbox.tools import mask_local_paths_in_output
 
+    inherit()
     return mask_local_paths_in_output(f"{type(error).__name__}: {error}", thread_data)
 
 
@@ -228,11 +230,16 @@ def _view_image_authorized(runtime: Runtime, image_path: str, tool_call_id: str)
     viewed_images = state.get("viewed_images")
     previous_view = viewed_images.get(image_path) if isinstance(viewed_images, dict) else None
     previous_source_id = previous_view.get("source_sandbox_id") if isinstance(previous_view, dict) else None
+    from deerflow.sandbox import delayed_material
+
+    source_path = actual_path if run_folders is not None else image_path
     read_source_sandbox_id: str | None = None
 
     if sandbox is not None:
         try:
-            image_data = sandbox.download_file(actual_path if run_folders is not None else image_path, max_bytes=_MAX_IMAGE_BYTES)
+            with delayed_material.reading_image(runtime, source_path) as verify:
+                image_data = sandbox.download_file(source_path, max_bytes=_MAX_IMAGE_BYTES)
+                origin = verify(image_data)
             read_source_sandbox_id = sandbox_id
         except IsADirectoryError:
             return Command(
@@ -248,15 +255,16 @@ def _view_image_authorized(runtime: Runtime, image_path: str, tool_call_id: str)
                 previous_size = previous_view.get("size")
                 previous_sha256 = previous_view.get("sha256")
                 if isinstance(previous_size, int) and isinstance(previous_sha256, str):
-                    recovered = _read_verified_host_copy(
-                        actual_path,
-                        expected_size=previous_size,
-                        expected_sha256=previous_sha256,
-                    )
-                    if recovered is not None:
+                    with delayed_material.reading_image(runtime, source_path) as verify:
+                        recovered = _read_verified_host_copy(
+                            actual_path,
+                            expected_size=previous_size,
+                            expected_sha256=previous_sha256,
+                        )
+                        if recovered is None:
+                            return _missing_image_result(image_path, tool_call_id)
                         image_data = recovered
-                    else:
-                        return _missing_image_result(image_path, tool_call_id)
+                        origin = verify(image_data)
                 else:
                     return _missing_image_result(image_path, tool_call_id)
             elif _is_file_not_found_error(e):
@@ -289,7 +297,9 @@ def _view_image_authorized(runtime: Runtime, image_path: str, tool_call_id: str)
             )
 
         try:
-            image_data = read_host_image(actual_path)
+            with delayed_material.reading_image(runtime, source_path) as verify:
+                image_data = read_host_image(actual_path)
+                origin = verify(image_data)
         except (FileNotFoundError, NotADirectoryError):
             return _missing_image_result(image_path, tool_call_id)
         except Exception as e:
@@ -350,6 +360,7 @@ def _view_image_authorized(runtime: Runtime, image_path: str, tool_call_id: str)
         )
     if read_source_sandbox_id is not None:
         image_metadata["source_sandbox_id"] = read_source_sandbox_id
+    delayed_material.saved_image(runtime, image_path, image_metadata, origin)
     new_viewed_images = {image_path: image_metadata}
 
     return Command(
