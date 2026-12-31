@@ -184,7 +184,7 @@ AccountExportService._conversations: search(user_id=user_id) | thread_store | th
 AccountExportService._expire: ?self._jobs.get(job.user_id) is job
 AccountExportService._plan: thread_dir x2 | user_files_dir
 AccountExportService._project_definitions: files.get | files.setdefault
-AccountExportService._projects: list(user_id=user_id) | project_document_repo | project_repo
+AccountExportService._projects: list(user_id=user_id) | list_active | list_active(user_id=user_id) | project_document_repo | project_repo
 AccountExportService._run: ?self._jobs.get(job.user_id) is not job
 AccountExportService._schedules: list_by_user_with_synths | scheduled_task_repo
 AccountExportService._synth_memories: reach.synths_with(user_id)
@@ -293,7 +293,7 @@ _start_scheduled_task_notification_delivery: RunRepository | scheduled_task_serv
 _start_scheduled_task_notification_delivery.resolve_human_input_pending: checkpointer x2 | get(user_id=owner_user_id) | thread_store x3 | thread_store.get
 _start_scheduled_task_notification_delivery.resolve_run_summary: get(user_id=user_id)
 _start_scheduled_task_notification_delivery.resolve_task_reader: access.tasks.may_be_told <- task_access.may_be_told(session, delivery.get('owner_user_id') or '', work_id=payload.get('work_id'), run_id=delivery.get('run_id'), group=payload.get('target_type') == 'group')
-create_app: agent_instances
+create_app: agent_instances | trash
 create_app._resolve_extension_principal: ?user is None
 [app/gateway/auth/account_acts.py]
 of_caller: ?(row.actor_kind, row.actor_id) == (kind, caller)
@@ -903,14 +903,15 @@ get_configuration: _owner(request)
 invoke_plugin_action: ?request.headers.get('x-deerflow-plugin-viewer') not in (None, principal.user_id) | _actor(request)
 plugin_asset: files.get
 [app/gateway/routers/project_documents.py]
+_require_active_project: _require_project(request, project_id)
 _require_project: get_project_repo | get_project_repo.get
 _resolve_thread_source: sandbox_outputs_dir | sandbox_uploads_dir | thread_dir
-attach_project_document_to_thread: get_project_document_repo | require_permission('threads', 'write', owner_check=True, require_existing=True) | storage_feature('hm.projects', write=True)
-delete_project_document: get_project_document_repo | get_project_document_repo.trash | storage_feature('hm.projects', write=True)
-get_project_document_content: get_project_document_repo | get_project_document_repo.get | storage_feature('hm.projects', write=False)
-list_project_documents: get_project_document_repo | storage_feature('hm.projects', write=False)
-promote_thread_file_to_shelf: get_project_document_repo | get_thread_store | get_thread_store.get | require_permission('threads', 'read') | storage_feature('hm.projects', write=True)
-upload_project_document: get_project_document_repo | storage_feature('hm.projects', write=True)
+attach_project_document_to_thread: _require_project(request, project_id) | get_project_document_repo | require_permission('threads', 'write', owner_check=True, require_existing=True) | storage_feature('hm.projects', write=True)
+delete_project_document: _require_project(request, project_id) | get_project_document_repo | get_project_document_repo.trash | storage_feature('hm.projects', write=True) | trash
+get_project_document_content: _require_project(request, project_id) | get_project_document_repo | get_project_document_repo.get | storage_feature('hm.projects', write=False)
+list_project_documents: _require_project(request, project_id) | count_active | get_project_document_repo | list_active | storage_feature('hm.projects', write=False)
+promote_thread_file_to_shelf: _require_active_project(request, project_id) | get_project_document_repo | get_thread_store | get_thread_store.get | require_permission('threads', 'read') | storage_feature('hm.projects', write=True)
+upload_project_document: _require_active_project(request, project_id) | get_project_document_repo | storage_feature('hm.projects', write=True)
 [app/gateway/routers/project_thread_files.py]
 _list_thread_files: sandbox_outputs_dir | sandbox_uploads_dir
 list_project_thread_files: get_project_repo | get_project_repo.get | get_thread_store | get_thread_store.search | require_conversation(request, thread_id) | require_permission('threads', 'read') | storage_feature('hm.projects', write=False)
@@ -1183,8 +1184,8 @@ synthesize_thread_goal_from_chat: batch_repo x2 | batch_repo.suppress_thread_con
 update_thread_state: require_conversation(request, thread_id) | require_permission('threads', 'write', owner_check=True, require_existing=True)
 [app/gateway/routers/trash.py]
 empty_trash: get_project_document_repo | storage_feature('hm.projects', write=True)
-list_trash_documents: get_project_document_repo | storage_feature('hm.projects', write=True)
-purge_trash_document: get_project_document_repo | storage_feature('hm.projects', write=True)
+list_trash_documents: count_trashed | get_project_document_repo | list_trashed | storage_feature('hm.projects', write=True)
+purge_trash_document: get_project_document_repo | purge | storage_feature('hm.projects', write=True)
 restore_trash_document: get_project_document_repo | get_project_repo | get_project_repo.get | storage_feature('hm.projects', write=True)
 [app/gateway/routers/uploads.py]
 _list_uploaded_files_for_thread: sandbox_uploads_dir
@@ -1538,7 +1539,7 @@ check_targets: ?UserRow.id == bot.owner_user_id | ?grant.c.user_id == link.owner
 source_basis: ?bot.owner_user_id == source.snapshot.owner_user_id
 validate_basis: ?target['owner_id'] is not None
 [app/telegram_bots/agent_list_source.py]
-_read_list: access.synths.manages <- agent_access.manages(view.access) | agent_instances | count_active(actor=actor) | get(actor=actor) x2 | get_agent_instances | list(actor=actor)
+_read_list: access.synths.manages <- agent_access.manages(view.access) | agent_instances | count_active | count_active(actor=actor) | get(actor=actor) x2 | get_agent_instances | list(actor=actor)
 _read_list.check: agent_instances
 [app/telegram_bots/agent_lists.py]
 present_list: ?bot.owner_user_id == snapshot.owner_user_id | ?snapshot.owner_user_id != link.owner_user_id
@@ -3836,6 +3837,7 @@ _scope_fingerprint: ?user_id is not None
 [packages/harness/deerflow/features/behaviors.py]
 MyFilesBehavior.execute: delete_user_file | keep_file | list_user_files
 ProjectsBehavior.bind: ProjectDocumentRepository | ProjectRepository
+ProjectsBehavior.execute: set_status(user_id=user_id)
 ProjectsBehavior.execute.invoke: ProjectMemoryRepository
 SharedBehavior.execute: access.files.may_remove <- files_access.may_remove(record, user_id=user_id, admin=values.get('admin', False)) | live_publication | live_publications
 [packages/harness/deerflow/features/execution.py]
@@ -4180,7 +4182,7 @@ ProjectDocumentRepository.trash: ?resolved_user_id is not None x3 | access.conve
 ProjectDocumentRepository.trash_all_for_project: ?user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, user_id) | project_documents x4
 ProjectRepository._row_to_dict: projects
 ProjectRepository.create: projects
-ProjectRepository.delete: ?resolved_user_id is not None x2 | ProjectDocumentRepository | ProjectDocumentRepository.trash_all_for_project | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) x2 | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, resolved_user_id) | projects x8 | threads_meta x7
+ProjectRepository.delete: ?resolved_user_id is not None x2 | ProjectDocumentRepository | ProjectDocumentRepository.trash_all_for_project | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) x2 | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, resolved_user_id) | projects x8 | threads_meta x7 | trash_all_for_project | trash_all_for_project(user_id=resolved_user_id)
 ProjectRepository.get: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | projects
 ProjectRepository.list: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) | projects x5
 ProjectRepository.patch: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | projects
@@ -4560,13 +4562,13 @@ UserPreferencesRepository.get: ?UserPreferenceRow.user_id == user_id
 UserPreferencesRepository.has_finished_reply: ?RunRow.user_id == user_id | runs x7
 UserPreferencesRepository.patch: ?UserRow.id == user_id
 [packages/harness/deerflow/projects/context.py]
-resolve_project_context: project_repo x2 | project_repo.get | thread_store x2 | thread_store.get
+resolve_project_context: project_repo x2 | project_repo.get | shelf_snapshot | thread_store x2 | thread_store.get
 [packages/harness/deerflow/projects/documents.py]
-_convert_and_publish: ProjectDocumentRepository | _publish | get(user_id=user_id)
-add_staged_document: ProjectDocumentRepository | get(user_id=user_id)
+_convert_and_publish: ProjectDocumentRepository | _publish | get(user_id=user_id) | publish_under_live_lock | publish_under_live_lock(user_id=user_id)
+add_staged_document: ProjectDocumentRepository | get(user_id=user_id) | insert_active | insert_active(user_id=user_id)
 ensure_converted_markdown: ProjectDocumentRepository
 read_text_serving_path: ProjectDocumentRepository
-stage_document_copy_for_attach: ProjectDocumentRepository
+stage_document_copy_for_attach: ProjectDocumentRepository | stage_live_copy | stage_live_copy(user_id=user_id)
 [packages/harness/deerflow/projects/memory.py]
 ProjectMemoryRepository._locked: access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, user_id) | projects x3
 ProjectMemoryRepository.apply: _eligible(item)
@@ -4577,15 +4579,17 @@ get_project_memory_repository: ProjectMemoryRepository x2
 prepare_project_extraction: get_project_memory_repository
 prepare_project_extraction.apply: _eligible(f)
 [packages/harness/deerflow/projects/summaries.py]
-SummaryGenerator._run_job: ProjectDocumentRepository | get(user_id=user_id)
+SummaryGenerator._run_job: ProjectDocumentRepository | get(user_id=user_id) | set_summary | set_summary(user_id=user_id)
 [packages/harness/deerflow/projects/tools.py]
+_list_project_documents_impl: count_active | count_active(user_id=user_id) | list_active | list_active(user_id=user_id)
 _read_project_document_impl: get(user_id=user_id)
 _resolve_pin_and_repo: ProjectDocumentRepository | access.files.bound_owner <- files_access.bound_owner(user_id, paths._feature_user) | project_document_repository
+_search_project_documents_impl: list_active | list_active(user_id=user_id)
 [packages/harness/deerflow/projects/trash.py]
 _reconcile_storage: ?user_id is None x2
-purge_all_trashed: ProjectDocumentRepository
-restore_document: ProjectDocumentRepository | get(user_id=user_id)
-run_trash_retention_sweep: ProjectDocumentRepository
+purge_all_trashed: ProjectDocumentRepository | list_all_trashed | list_all_trashed(user_id=user_id) | purge | purge(user_id=user_id)
+restore_document: ProjectDocumentRepository | get(user_id=user_id) | restore(user_id=user_id)
+run_trash_retention_sweep: ProjectDocumentRepository | list_all_for_sweep | list_all_for_sweep(user_id=user_id) | purge | purge(user_id=user_id) | purge_candidates | purge_candidates(user_id=user_id)
 [packages/harness/deerflow/runtime/capture_resources.py]
 _Facade._async: ?owner is None
 _Facade._sync: ?owner is None
@@ -5152,7 +5156,9 @@ SpaceFiles.run_workflow: access.files.can_mutate <- files_access.can_mutate(perm
 SpaceFiles.run_workflow.perform: ?(existing.phase, existing.actor_kind, existing.actor_id, existing.generation, existing.request) != ('complete', actor.kind, actor.subject_id, generation, request) | controller_admission(session, rows) x3 | self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id) if reconcile else None) | self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id)) x3 | storage_space_file_operations x5
 SpaceFiles.write: _mutate(actor=actor, controller_admission=controller_admission)
 [packages/harness/deerflow/spaces/trees.py]
-remove: filesystem._parent(path)
+copy: purge
+purge_all: purge
+remove: filesystem._parent(path) | purge
 remove_if_empty: filesystem._parent(path)
 [packages/harness/deerflow/storage/backends/local_fs/local_fs_store.py]
 LocalFsBlobStore.__init__: os.access(self._root, os.W_OK)
