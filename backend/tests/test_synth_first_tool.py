@@ -57,6 +57,42 @@ async def test_first_use_shared_with_helper_and_sync_tool(tmp_path, monkeypatch)
         assert provider.binding.capture is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", [False, True])
+async def test_first_lookup_keeps_context_off_loop(monkeypatch, read):
+    import threading
+
+    from deerflow.agent_instances import first_tool
+    from deerflow.sandbox import tools
+
+    class Found(Exception):
+        pass
+
+    marker = object()
+    thread = threading.get_ident()
+
+    def lookup(*args):
+        assert threading.get_ident() != thread
+        assert runtime.current_environment() is marker
+        raise Found
+
+    async def allow(**kwargs):
+        pass
+
+    monkeypatch.setattr(tools, "authorize_sandbox_execution_async", allow)
+    monkeypatch.setattr(first_tool, "is_capture_path" if read else "deferred_provider", lookup)
+    tool = SimpleNamespace(context={}, state={})
+    token = runtime._environment.set(marker)
+    try:
+        with pytest.raises(Found):
+            if read:
+                await tools._read_file_tool_async(tool, "/example")
+            else:
+                await tools._initialize_sandbox_async(tool, lazy_output=False)
+    finally:
+        runtime._environment.reset(token)
+
+
 def test_non_mapping_command_leaves_the_next_tool_free_to_publish(monkeypatch):
     import threading
 
