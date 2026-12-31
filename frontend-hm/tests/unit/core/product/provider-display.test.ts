@@ -162,7 +162,7 @@ function assertMemberCopy(t: Translations) {
     "sandboxNetwork.blocked": t.sandboxNetwork.blocked(
       name,
       host,
-      5,
+      t.sandboxNetwork.duration(300),
       providerLabel,
     ),
     "sandboxNetwork.denied": t.sandboxNetwork.denied(name, host, providerLabel),

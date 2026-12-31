@@ -442,12 +442,12 @@ TEXTS: dict[str, str] = {
     "clarify.form_done": "完成",
     "clarify.form_review": "是否发送这些回答？\n{label}：{value}",
     "clarify.form_answer": "{label}：{value}",
-    "net.ask_instance": "是否允许此 AI 访问 {host} {minutes} 分钟？此权限适用于它的所有对话和任务。拒绝此请求不会影响其他许可。",
-    "net.chose_allow": "你选择允许访问 {host} {minutes} 分钟。",
+    "net.ask_instance": "是否允许此 AI 访问 {host} {duration}？此权限适用于它的所有对话和任务。拒绝此请求不会影响其他许可。",
+    "net.chose_allow": "你选择允许访问 {host} {duration}。",
     "net.chose_deny": "你选择拒绝此次访问 {host} 的请求。",
     "net.cancelled_request": "你的新消息取消了此次访问 {host} 的请求。",
     "label.deny_request": "拒绝此请求",
-    "net.ask_plain": "一个步骤尝试访问被阻止的 {host}。允许访问 {host} {minutes} 分钟，还是继续阻止？",
+    "net.ask_plain": "一个步骤尝试访问被阻止的 {host}。允许访问 {host} {duration}，还是继续阻止？",
     "net.allowed": "已允许访问 {host} {minutes} 分钟。正在重试该步骤。",
     "net.kept": "继续阻止 {host}。",
     "net.cancelled": "由于发送了新消息，继续阻止 {host}。",
@@ -563,7 +563,7 @@ TEXTS: dict[str, str] = {
     "label.send": "发送",
     "label.change": "修改",
     "label.back": "返回",
-    "label.allow_site": "允许 {minutes} 分钟",
+    "label.allow_site": "允许 {duration}",
     "label.keep_blocked": "继续阻止",
     "label.start_new": "开始新对话",
     "label.keep_conversation": "保留此对话",
@@ -611,6 +611,7 @@ FORMS: dict[str, dict[str, str]] = {
 }
 
 WORDS = {"administrator": "管理员", "colleague": "一位同事", "provider": "你的服务提供方"}
+WORDS.update({"site_minute": "1 分钟", "site_minutes": "{n} 分钟", "site_seconds": "{n} 秒"})
 
 FORMS.update(
     {

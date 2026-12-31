@@ -65,6 +65,35 @@ def _choice_rows(options, *, thread_id, kind, payload, selected=None, cap=CLARIF
     return [buttons[index : index + width] for index in range(0, len(buttons), width)]
 
 
+def site_host(details):
+    return details["host"] + (f":{details['port']}" if details["port"] not in (80, 443) else "")
+
+
+def site_duration(details):
+    seconds = details["ttl_seconds"]
+    return {"seconds": seconds} if seconds % 60 else {"minutes": seconds // 60}
+
+
+def site_choice(details, option):
+    if option == "allow_temporary":
+        return "net.chose_allow", {"host": site_host(details), **site_duration(details)}
+    return "net.chose_deny", {"host": site_host(details)}
+
+
+def _stored_keyboard(view):
+    """Freeze the original integer-minute callback descriptor for older readers.
+
+    Its label values are part of the callback proof, not a source for display.
+    Sending always reads the duration anew from the verified request.
+    """
+    rows = [list(line) for line in view.keyboard]
+    for line in rows:
+        for index, button in enumerate(line):
+            if button["label"] == "label.allow_site" and "seconds" in button["label_values"]:
+                line[index] = {**button, "label_values": {"minutes": button["label_values"]["seconds"] // 60}}
+    return rows
+
+
 def present_request(raw, *, scope, reply_to_message_id, locale):
     """Render an already source-qualified request; this function grants no read."""
     try:
@@ -76,15 +105,15 @@ def present_request(raw, *, scope, reply_to_message_id, locale):
     thread_id = scope.thread_id
     if request["source"] == "sandbox_network":
         details = request["details"]
-        host = details["host"] + (f":{details['port']}" if details["port"] not in (80, 443) else "")
-        minutes = details["ttl_seconds"] // 60
+        host = site_host(details)
+        duration = site_duration(details)
         payload = {"thread_id": thread_id, "request_id": request["request_id"], "host": details["host"], "port": details["port"]}
         keyboard = [
-            [_button("network", thread_id, {**payload, "option_id": "allow_temporary"}, label="label.allow_site", values={"minutes": minutes})],
+            [_button("network", thread_id, {**payload, "option_id": "allow_temporary"}, label="label.allow_site", values=duration)],
             [_button("network", thread_id, {**payload, "option_id": "deny"}, label="label.deny_request" if scope.agent_kind == "instance" else "label.keep_blocked")],
         ]
         key = "net.ask_instance" if scope.agent_kind == "instance" else "net.ask_plain"
-        return _presentation(render(key, locale, host=host, minutes=minutes), keyboard, reply_to_message_id=reply_to_message_id)
+        return _presentation(render(key, locale, host=host, **duration), keyboard, reply_to_message_id=reply_to_message_id)
     body = request["question"]
     if request.get("context"):
         body += "\n\n" + request["context"]
@@ -347,7 +376,7 @@ class HumanInputs:
             else:
                 view = present_request(source.request, scope=record.scope, reply_to_message_id=anchor, locale=settings.locale)
             extra = {"file_plan": file_plan} if file_plan is not None else {}
-            identity = await self.services.outbox.plan_human_input_reply(record, source, parts=list(view.parts), keyboard=[list(row) for row in view.keyboard], callbacks=self.services.callbacks, guard=guard, session=writer, **extra)
+            identity = await self.services.outbox.plan_human_input_reply(record, source, parts=list(view.parts), keyboard=_stored_keyboard(view), callbacks=self.services.callbacks, guard=guard, session=writer, **extra)
             if form is not None:
                 await self._field_prompt(link, source, form, identity, guard=guard, writer=writer)
             return identity
@@ -482,12 +511,7 @@ class HumanInputs:
                     session=writer,
                 )
                 if row.kind == "network":
-                    details = request["details"]
-                    host = details["host"] + (f":{details['port']}" if details["port"] not in (80, 443) else "")
-                    key = "net.allowed" if option["id"] == "allow_temporary" else "net.kept"
-                    if link.agent_kind == "instance":
-                        key = "net.chose_allow" if option["id"] == "allow_temporary" else "net.chose_deny"
-                    values = {"host": host, "minutes": details["ttl_seconds"] // 60} if option["id"] == "allow_temporary" else {"host": host}
+                    key, values = site_choice(request["details"], option["id"])
                 else:
                     key, values = "clarify.answer_line", {"label": option["label"]}
                 await self._receipt(link, item, source, key, values, step_id="answer:" + row.id, guard=guard, writer=writer, locale=settings.locale)
@@ -545,7 +569,7 @@ class HumanInputs:
                 for part in [item.payload["reply_basis"]["parts"][-1]]
             ]
             await self.services.outbox.plan_human_input_step(source.record, source, step_id="clear:" + step_id, parts=cleared, keyboard=[], callbacks=self.services.callbacks, guard=guard, session=writer)
-        return await self.services.outbox.plan_human_input_step(source.record, source, step_id=step_id, parts=parts, keyboard=[list(row) for row in view.keyboard], callbacks=self.services.callbacks, guard=guard, session=writer)
+        return await self.services.outbox.plan_human_input_step(source.record, source, step_id=step_id, parts=parts, keyboard=_stored_keyboard(view), callbacks=self.services.callbacks, guard=guard, session=writer)
 
     async def _receipt(self, link, item, source, key, values, *, step_id, guard, writer, locale):
         original = present_request(source.request, scope=source.record.scope, reply_to_message_id=source.record.origins[0].message_id, locale=locale)
@@ -1004,7 +1028,7 @@ class HumanInputs:
                         raise ValueError("human-input-settings-missing") from None
                     locale = settings.locale
                     details = request["details"]
-                    host = details["host"] + (f":{details['port']}" if details["port"] not in (80, 443) else "")
+                    host = site_host(details)
                     key = "net.cancelled_request" if link.agent_kind == "instance" else "net.cancelled"
                     view = _presentation(render(key, locale, host=host), (), reply_to_message_id=source.record.origins[0].message_id)
                     await self._view(link, item, source, view, step_id=f"closed:{reason}:{update_id}:{item.id}", guard=guard, writer=writer)

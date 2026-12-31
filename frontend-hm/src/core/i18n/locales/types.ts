@@ -297,16 +297,20 @@ export interface Translations {
     blocked: (
       name: string,
       host: string,
-      minutes: number,
+      duration: string,
       provider: string | null,
     ) => string;
     neverAllowed: string;
-    allow: (minutes: number) => string;
+    duration: (seconds: number) => string;
+    chat: (host: string, duration: string) => string;
+    untilClosed: string;
+    choseLifetime: (host: string) => string;
+    allow: (duration: string) => string;
     denyRequest: string;
     denyEffect: string;
     selectedAllow: string;
     selectedDeny: string;
-    choseAllow: (host: string, minutes: number) => string;
+    choseAllow: (host: string, duration: string) => string;
     choseDeny: (host: string) => string;
     expired: string;
     expiredBeforeDecision: string;

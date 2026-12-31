@@ -323,18 +323,29 @@ export function createEnUS(product: string): Translations {
     },
     sandboxNetwork: {
       title: "Website access request",
-      blocked: (name, host, minutes, provider) =>
-        `${name} tried to reach ${host}. Allowing access covers all of ${name}'s conversations and tasks for ${minutes} minutes. Denying this request leaves other permissions in place. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
+      blocked: (name, host, duration, provider) =>
+        `${name} tried to reach ${host}. Allowing access covers all of ${name}'s conversations and tasks for ${duration}. Denying this request leaves other permissions in place. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
       neverAllowed:
-        "Addresses inside the company network can never be allowed.",
-      allow: (minutes) => `Allow for ${minutes} minutes`,
+        "Private, loopback, link-local, multicast and cloud metadata addresses can never be allowed.",
+      duration: (seconds) =>
+        seconds === 60
+          ? "1 minute"
+          : seconds % 60 === 0
+            ? `${seconds / 60} minutes`
+            : `${seconds} seconds`,
+      chat: (host, duration) =>
+        `This chat runs code in a sandbox. It can stay open across replies or close while the chat continues. Allow access to ${host} for ${duration} or until this sandbox closes?`,
+      untilClosed: "Allow until this sandbox closes",
+      choseLifetime: (host) =>
+        `“Allow until this sandbox closes” was selected for ${host}.`,
+      allow: (duration) => `Allow for ${duration}`,
       denyRequest: "Deny this request",
       denyEffect: "Denying this request leaves other permissions in place.",
       selectedAllow: "“Allow” was selected for this request.",
       selectedDeny:
         "“Deny this request” was selected. Other permissions are unchanged.",
-      choseAllow: (host, minutes) =>
-        `“Allow for ${minutes} minutes” was selected for ${host}.`,
+      choseAllow: (host, duration) =>
+        `“Allow for ${duration}” was selected for ${host}.`,
       choseDeny: (host) =>
         `“Deny this request” was selected for ${host}. Other permissions are unchanged.`,
       expired: "This website request expired.",

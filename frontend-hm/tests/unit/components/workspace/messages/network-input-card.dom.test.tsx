@@ -108,11 +108,84 @@ test("agent network cards name the agent and preserve exact option values", () =
     }),
   );
 });
-test("an ordinary chat keeps the server's three-option card", () => {
+test.each(["en-US", "zh-CN"] as const)(
+  "website choices and receipts use the request's seconds and keep exact answers in %s",
+  (locale) => {
+    const zh = locale === "zh-CN";
+    for (const agent of [null, binding]) {
+      const body: HumanInputRequest = {
+        ...request,
+        details: { host: "api.example.test", port: 8443, ttl_seconds: 90 },
+        options: [
+          request.options![0]!,
+          {
+            id: "allow_temporary",
+            label: "Allow for 90 seconds",
+            value: "Allow network access for 90 seconds",
+          },
+          ...(!agent
+            ? [
+                {
+                  id: "allow_sandbox",
+                  label: "Allow for this sandbox",
+                  value: "Allow network access for this sandbox",
+                },
+              ]
+            : []),
+        ],
+      };
+      const labels = [
+        zh ? "拒绝此请求" : "Deny this request",
+        zh ? "允许 90 秒" : "Allow for 90 seconds",
+        zh ? "允许访问，直到此沙箱关闭" : "Allow until this sandbox closes",
+      ];
+      for (const [index, option] of body.options!.entries()) {
+        const submit = show({ agent, body, locale });
+        const card = screen.getByRole("region").textContent;
+        expect(card).toContain("api.example.test:8443");
+        expect(card).toContain(
+          agent
+            ? zh
+              ? "所有对话和任务"
+              : "conversations and tasks"
+            : zh
+              ? "此对话在沙箱中运行代码"
+              : "This chat runs code in a sandbox.",
+        );
+        expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(
+          labels.slice(0, body.options!.length),
+        );
+        fireEvent.click(screen.getByRole("button", { name: labels[index]! }));
+        const answered: HumanInputResponse = {
+          version: 1,
+          kind: "human_input_response",
+          source: "sandbox_network",
+          request_id: "request",
+          response_kind: "option",
+          option_id: option.id,
+          value: option.value,
+        };
+        expect(submit).toHaveBeenCalledWith(answered);
+        cleanup();
+        show({ agent, body, locale, answered });
+        expect(screen.queryByRole("button")).toBeNull();
+        expect(screen.getByRole("region").textContent).toContain(
+          labels[index]!,
+        );
+        expect(screen.getByRole("region").textContent).toContain(
+          "api.example.test:8443",
+        );
+        cleanup();
+      }
+    }
+  },
+);
+test("unrelated choices retain the author's text", () => {
   show({
     agent: null,
     body: {
       ...request,
+      source: "ask_clarification",
       options: [
         ...request.options!,
         {

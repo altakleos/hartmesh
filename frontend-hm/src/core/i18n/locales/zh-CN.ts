@@ -320,16 +320,24 @@ export function createZhCN(product: string): Translations {
     },
     sandboxNetwork: {
       title: "网站访问请求",
-      blocked: (name, host, minutes, provider) =>
-        `${name} 尝试访问 ${host}。允许后，${name} 的所有对话和任务都可在 ${minutes} 分钟内访问该网站。拒绝此请求不会影响其他权限。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
-      neverAllowed: "公司内部网络中的地址始终不能被允许。",
-      allow: (minutes) => `允许 ${minutes} 分钟`,
+      blocked: (name, host, duration, provider) =>
+        `${name} 尝试访问 ${host}。允许后，${name} 的所有对话和任务都可在 ${duration}内访问该网站。拒绝此请求不会影响其他权限。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
+      neverAllowed:
+        "无法允许访问私有地址、环回地址、链路本地地址、组播地址或云元数据地址。",
+      duration: (seconds) =>
+        seconds % 60 === 0 ? `${seconds / 60} 分钟` : `${seconds} 秒`,
+      chat: (host, duration) =>
+        `此对话在沙箱中运行代码。沙箱可以在多次回复之间保持开启，也可能在对话继续时关闭。是否允许访问 ${host} ${duration}，或允许访问直到此沙箱关闭？`,
+      untilClosed: "允许访问，直到此沙箱关闭",
+      choseLifetime: (host) =>
+        `当时为 ${host} 选择了“允许访问，直到此沙箱关闭”。`,
+      allow: (duration) => `允许 ${duration}`,
       denyRequest: "拒绝此请求",
       denyEffect: "拒绝此请求不会影响其他权限。",
       selectedAllow: "当时为此请求选择了“允许”。",
       selectedDeny: "当时选择了“拒绝此请求”。其他权限不受影响。",
-      choseAllow: (host, minutes) =>
-        `当时为 ${host} 选择了“允许 ${minutes} 分钟”。`,
+      choseAllow: (host, duration) =>
+        `当时为 ${host} 选择了“允许 ${duration}”。`,
       choseDeny: (host) =>
         `当时为 ${host} 选择了“拒绝此请求”。其他权限不受影响。`,
       expired: "此网站请求已过期。",

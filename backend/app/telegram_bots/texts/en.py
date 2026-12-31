@@ -467,12 +467,12 @@ TEXTS: dict[str, str] = {
     "clarify.form_done": "Done",
     "clarify.form_review": "Send these answers?\n{label}: {value}",
     "clarify.form_answer": "{label}: {value}",
-    "net.ask_instance": "Allow the synth to reach {host} for {minutes} minutes? This would allow access from all its conversations and tasks. Denying this request leaves any other permission in place.",
-    "net.chose_allow": "You chose to allow access to {host} for {minutes} minutes.",
+    "net.ask_instance": "Allow the synth to reach {host} for {duration}? This would allow access from all its conversations and tasks. Denying this request leaves any other permission in place.",
+    "net.chose_allow": "You chose to allow access to {host} for {duration}.",
     "net.chose_deny": "You chose to deny this request for {host}.",
     "net.cancelled_request": "Your new message cancelled this request for {host}.",
     "label.deny_request": "Deny this request",
-    "net.ask_plain": "A step tried to reach {host}, which is blocked. Allow {host} for {minutes} minutes, or keep {host} blocked.",
+    "net.ask_plain": "A step tried to reach {host}, which is blocked. Allow {host} for {duration}, or keep {host} blocked.",
     "net.allowed": "{host} is allowed for {minutes} minutes. The step is being tried again.",
     "net.kept": "{host} stays blocked.",
     "net.cancelled": "{host} stays blocked, because a new message was sent.",
@@ -590,7 +590,7 @@ TEXTS: dict[str, str] = {
     "label.send": "Send",
     "label.change": "Change",
     "label.back": "Back",
-    "label.allow_site": "Allow for {minutes} minutes",
+    "label.allow_site": "Allow for {duration}",
     "label.keep_blocked": "Keep blocked",
     "label.start_new": "Start new",
     "label.keep_conversation": "Keep this one",
@@ -644,6 +644,7 @@ FORMS: dict[str, dict[str, str]] = {
 }
 
 WORDS = {"administrator": "an administrator", "colleague": "a colleague", "provider": "your service provider"}
+WORDS.update({"site_minute": "1 minute", "site_minutes": "{n} minutes", "site_seconds": "{n} seconds"})
 
 FORMS.update(
     {
