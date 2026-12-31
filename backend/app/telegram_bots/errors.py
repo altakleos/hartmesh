@@ -60,7 +60,7 @@ def _refuse():
 
 async def read_error_evidence(run, scope, facade):
     """Enrich only an unclassified error, using its original facade: an instance's host facts first, then its failed model call."""
-    if run is None or run.row.get("status") != "error" or classify_run(run, scope).text_key != "error.generic":
+    if run is None or run.row.get("status") != "error" or classify_run(run, scope).text_key not in {"error.generic", "net.unapplied"}:
         return run
     if scope.instance_id is not None:
         run = replace(run, error_evidence=await facade.get_run_error(run.row["run_id"]))
@@ -140,6 +140,8 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
         if status == "success":
             return None
         if status in {"interrupted", "error"} and scope.instance_id is not None and reason == "network-allow-unapplied":
+            if status == "error" and facts is not None and (facts["name"], facts["reason"]) == ("ResidentInterrupted", "operator"):
+                return TurnFailure("refused.interrupted")
             return TurnFailure("net.unapplied")
         if reason in {"orphan_recovered", "gateway_stopped"}:
             return TurnFailure(RUN_STOP_REASONS[reason])

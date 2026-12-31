@@ -1513,7 +1513,7 @@ class Outbox:
             controls = keyboard
             from app.telegram_bots.network import interrupted_choice, is_temporary_allow
 
-            if controls and link.agent_kind == "instance" and record.owner_callback_id is not None and interrupted_choice(basis["proof"].get("row", {})):
+            if controls and link.agent_kind == "instance" and record.owner_callback_id is not None and interrupted_choice(basis["proof"]):
                 # Live and recovered interruptions can lack a decision receipt.
                 # The original input still proves which choice must not be retried.
                 _, kwargs, _, _ = await self.inbox.read_publication_message(record, guard=guard)

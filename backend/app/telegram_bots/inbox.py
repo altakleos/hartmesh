@@ -1665,7 +1665,7 @@ class InboxRepository:
                             from app.telegram_bots.network import interrupted_choice, is_temporary_allow
 
                             proof = parent.payload.get("turn_outcome_basis", {}).get("proof", {})
-                            if interrupted_choice(proof.get("row", {})) and is_temporary_allow(source_data["submission"]["human_message_kwargs"]):
+                            if interrupted_choice(proof) and is_temporary_allow(source_data["submission"]["human_message_kwargs"]):
                                 raise ValueError("interrupted-network-answer")
                     elif source_owner_id is not None:
                         closed_source = True

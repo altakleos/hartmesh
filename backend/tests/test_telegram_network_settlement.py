@@ -82,6 +82,29 @@ async def saved_outcome(e):
     return validate_publication_outcome(item).source_ref["key"], bool(item.payload["product_keyboard_basis"])
 
 
+@pytest.mark.parametrize("reason", [None, "network-allow-unapplied"])
+async def test_operator_evidence_keeps_interruption_and_suppresses_retry(dispatched, reason):
+    from dataclasses import replace
+
+    from app.channels.run_errors import _issue_run_error
+    from app.telegram_bots.publication import channel_execution_scope
+
+    e = dispatched
+    record, run = await interrupt(e, reason, "error")
+    facts = dict(name="ResidentInterrupted", reason="operator", cause=None, status=None)
+    evidence = _issue_run_error(channel_execution_scope(record), record.run_id, facts)
+    e.turns.observer.read_run.return_value = replace(run, error_evidence=evidence)
+    await asyncio.wait_for(e.turns._drive(e.turn), 4)
+    assert await saved_outcome(e) == ("refused.interrupted", False)
+    e.request.enqueue("editMessageText", result=sent(e, identity=701))
+    e.request.enqueue("sendMessage", result=sent(e, identity=702))
+    await drain(e)
+    await drain(e)
+    messages = [call.parameters["text"] for call in e.request.calls if call.endpoint == "sendMessage"]
+    assert len(messages) == 2
+    assert ("didn’t take effect" in messages[-1]) == bool(reason)
+
+
 @pytest.mark.parametrize("restart", [False, True])
 async def test_operator_stopped_before_allow(dispatched, restart):
     e = dispatched
