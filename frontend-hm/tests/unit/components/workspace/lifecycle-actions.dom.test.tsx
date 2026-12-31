@@ -171,7 +171,7 @@ test("a pending server operation appears on every tab with retry and explicit gi
   show([{ ...body, complete: false, retry: body }]);
   expect(
     screen.getByText(
-      "This change is not finished: it is not yet confirmed that Researcher's workspace is closed. Researcher cannot work until the change is finished.",
+      "We cannot confirm that Researcher has stopped. Researcher cannot work until this change is complete.",
     ),
   ).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Give up this change" }));

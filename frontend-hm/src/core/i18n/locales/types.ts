@@ -231,7 +231,7 @@ export interface Translations {
       hostReplaced: (name: string) => string;
       unknown: (name: string) => string;
       kept: string;
-      candidate: string;
+      candidate: (name: string) => string;
     };
   } & Record<
     | "accept"
@@ -1136,7 +1136,7 @@ export interface Translations {
     residentStartingLong: (name: string) => string;
     residentStartFailed: (name: string, support: string) => string;
     preparing: string;
-    workspaceStarting: string;
+    sandboxStarting: string;
     thinking: string;
   };
 

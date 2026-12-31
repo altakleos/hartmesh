@@ -281,7 +281,7 @@ def test_every_selected_fixed_key_exists_in_both_catalogs_and_is_not_a_startup_c
     for locale in ["en", "zh-CN"]:
         assert keys <= catalog(locale).keys()
     assert module.RUN_STOP_REASONS["orphan_recovered"] == "refused.interrupted"
-    assert catalog("en")["refused.interrupted"] == "{name}'s reply stopped. Your message is kept."
+    assert catalog("en")["refused.interrupted"] == "{name}'s reply stopped. Your message is kept. Ask {name} to continue."
     assert "{name}" in catalog("zh-CN")["refused.interrupted"]
     with pytest.raises(TypeError):
         module.RUN_STOP_REASONS["model-provided-retry"] = "busy.queued"

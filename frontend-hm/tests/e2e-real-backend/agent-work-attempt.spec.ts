@@ -75,7 +75,7 @@ test("shows Interrupted with its reason and Resume", async ({ page }) => {
     page.getByRole("region", { name: "Researcher's work" }),
   ).toBeVisible();
   await expect(
-    page.getByText(/Researcher's workspace stopped unexpectedly/),
+    page.getByText(/Researcher stopped working unexpectedly/),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Resume", exact: true }),

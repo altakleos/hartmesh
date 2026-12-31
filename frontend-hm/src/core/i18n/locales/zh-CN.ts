@@ -120,9 +120,9 @@ export function createZhCN(product: string): Translations {
       stopNothing: (name) => `没有需要停止的工作：${name}已经停止处理此任务。`,
       stopFailed: "无法停止工作，请重试。",
       reconcileAttempt: "手动关闭此工作",
-      containmentReceipt: (name) => `关闭${name}工作环境的更改`,
+      containmentReceipt: (name) => `使 ${name} 停止工作的更改`,
       containmentNotice: (name) =>
-        `仅在工作持续未确认时使用。此操作记录${name}的工作环境已关闭，不会将工作标为完成，也不会重新启动${name}。`,
+        `仅在工作仍未解决时使用。此操作会记录 ${name} 已停止处理这项任务。任务仍未完成，也不会重新开始。`,
       responsibilities: "职责",
       currentWork: "本页当前工作",
       needsInput: "本页待关注工作",
@@ -134,7 +134,7 @@ export function createZhCN(product: string): Translations {
       openConversation: "打开任务的对话",
       candidate: "完成报告正在等待确认；尚未提交审核。",
       uncertain: (name) =>
-        `${name}的最后一步没有返回结果。正在安全关闭${name}的工作环境，通常不到一分钟。`,
+        `${name} 的上一步没有返回结果。正在停止这项工作。通常不到一分钟。`,
       suggestion: "建议的后续工作",
       delegateSuggestion: "准备委派",
       attemptStatus: {
@@ -223,7 +223,7 @@ export function createZhCN(product: string): Translations {
         `服务重启或维护导致工作停止。${name}已经完成的内容保留在其文件中。点击“恢复执行”以继续。`,
       stoppedPlain: "已停止。点击“恢复执行”以继续。",
       uncertainWaiting: (name) =>
-        `${name}的最后一步没有返回结果。待${name}的其他工作结束后，将关闭${name}的工作环境；之后可恢复此任务。`,
+        `${name} 的上一步没有返回结果。等 ${name} 的其他工作结束后，我们会停止这项工作。之后可恢复执行此任务。`,
       attemptFailed: (name, support) =>
         `${name}因错误停止了此任务。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
       endedWithoutReport: (name, mayEdit) =>
@@ -244,11 +244,11 @@ export function createZhCN(product: string): Translations {
         runLimit: (name, action) =>
           `${name} 正忙于其他工作。请稍后再次点击${action}。`,
         restarting: (name, action) =>
-          `${name} 需要重新启动。请几分钟后再次点击${action}。`,
+          `${name} 尚未准备好。请几分钟后再次点击${action}。`,
         startingElsewhere: (name, action) =>
-          `${name} 正在为其他工作启动。请稍后再次点击${action}。`,
+          `${name} 尚未准备好。请稍后再次点击${action}。`,
         startFailed: (name, action, support) =>
-          `${name}的工作环境无法启动，未执行任何工作。请点击${action}重试；如果持续发生，请联系${support}。`,
+          `${name} 未能为这项任务做好准备。请点击${action}重试；如果持续发生，请联系${support}。`,
         stepLimit: (name, action, mayEdit) =>
           `${name} 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“${action}”继续${mayEdit ? "，或编辑任务以减少工作内容" : ""}。`,
       },
@@ -291,31 +291,29 @@ export function createZhCN(product: string): Translations {
         other: "已更新",
       },
       contained: {
-        containerAbsent: (name) =>
-          `${name}的工作环境在它处理此任务时意外停止。`,
+        containerAbsent: (name) => `${name} 意外停止了工作。`,
         runOrphaned: (name) => `${name}处理此任务时，服务已重启。`,
         runNeverStarted: (name) =>
           `启动${name}的请求未完成，没有更改任何内容。`,
         startFailed: (name, support) =>
-          `${name}的工作环境无法启动，未执行任何工作。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
+          `${name} 未能为这项任务做好准备。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
         outcomeUncertain: (name) =>
-          `${name}的最后一步没有返回结果，因此已关闭其工作环境以保护文件。继续前请检查文件。`,
+          `${name} 的上一步没有返回结果。为保护文件，工作已停止。继续前请检查文件。`,
         idle: (name) =>
-          `${name}没有完成此任务，且其工作环境在一段时间未使用后关闭。`,
-        lifecycle: (name) =>
-          `${name}工作期间，其所有者暂停了它或修改了职责说明，因此这项工作停止了。`,
+          `一段时间没有活动后，${name} 停止了工作。任务尚未完成。`,
+        lifecycle: (name) => `因所有者的更改，${name} 停止了这项工作。`,
         storageRecovery: (name) =>
-          `这项任务期间，${name} 的工作区已关闭。请先检查文件，再继续。`,
+          `${name} 在处理这项任务时停止了工作。继续前请检查文件。`,
         operator: (name, provider) =>
           provider
-            ? `${name}处理此任务时，${provider}关闭了它的工作环境以进行维护。`
-            : `${name}处理此任务时，它的工作环境因维护而关闭。`,
+            ? `${provider} 为了维护而停止了 ${name} 的工作。`
+            : `${name} 的工作因维护而停止。`,
         hostReplaced: (name) =>
           `${name}处理此任务时，服务已迁移到新服务器。其文件为上次备份时的版本；继续前请检查文件。`,
         unknown: (name) => `${name}处理此任务的工作已中断。`,
         kept: "它已完成的内容保留在其文件中，未提交审核。",
-        candidate:
-          "中断前它已写下完成报告，但未提交。请点击“恢复执行”，让它检查工作并再次报告。",
+        candidate: (name) =>
+          `工作意外停止。${name} 已写好结果，但报告尚未提交。请点击“恢复执行”，让它检查工作并再次报告。`,
       },
     },
     sandboxNetwork: {
@@ -423,10 +421,8 @@ export function createZhCN(product: string): Translations {
         `同时运行的工作过多，因此 ${name} 未能启动。请稍后再次发送消息。`,
       conversationLimit: (name) =>
         `${name} 正忙于其他工作。请稍后再次发送消息。`,
-      restarting: (name) =>
-        `${name} 需要重新启动，正在等待其他工作完成。请几分钟后再次发送消息。`,
-      startingElsewhere: (name) =>
-        `${name} 正在为其他工作启动。请稍后再次发送消息。`,
+      restarting: (name) => `${name} 尚未准备好。请几分钟后再次发送消息。`,
+      startingElsewhere: (name) => `${name} 尚未准备好。请稍后再次发送消息。`,
       interruptedByManager: (name) =>
         `因所有者的操作，${name} 的回复已停止。已保存的文件没有丢失。请再次发送消息以继续。`,
       commandOutcomeUnknown: (name) =>
@@ -582,7 +578,7 @@ export function createZhCN(product: string): Translations {
       settings: {
         renamed: "已重命名。",
         briefNote: (name) =>
-          `保存职责说明会停止 ${name} 当前的工作，下一条消息会让它重新开始。之后，未完成的任务需要你在任务标签页确认后才能继续。`,
+          `保存职责说明会停止 ${name} 当前的工作。如需继续对话，请发送新消息。未完成的任务需要你在任务标签页确认后才能继续。`,
         briefApplied: "职责说明已保存。",
         runningNow: (name) => `${name} 正在工作，这项工作会停止。`,
         deleteUnverified: (name, provider) =>
@@ -628,7 +624,7 @@ export function createZhCN(product: string): Translations {
       rename: "重命名",
       delete: "删除",
       pending: (name) =>
-        `这项更改尚未完成：尚未确认 ${name} 的工作环境已关闭。更改完成前，${name} 无法工作。`,
+        `尚未确认 ${name} 已停止工作。更改完成前，${name} 无法工作。`,
       retry: "重试",
       refresh: "刷新",
       loading: "加载中…",
@@ -870,7 +866,7 @@ export function createZhCN(product: string): Translations {
       settings: {
         memorySwitch: (name) => `${name} 在对话之间保留记忆`,
         memorySwitchHelp: (name) =>
-          `关闭后，${name} 既不会学习新内容，也不会使用已记住的内容。已记住的内容会一直保留，直到你清除。更改此设置会停止 ${name} 当前的工作，下一条消息会让它重新开始。`,
+          `关闭后，${name} 既不会学习新内容，也不会使用已记住的内容。已记住的内容会一直保留，直到你清除。更改此设置会停止 ${name} 当前的工作。如需继续对话，请发送新消息。`,
         saveBrief: "保存职责说明",
         briefKeepHelp: (name) =>
           `${name} 会遵循职责说明中关于哪些内容不外传的要求，但仍有可能说漏。`,
@@ -1362,9 +1358,9 @@ export function createZhCN(product: string): Translations {
       residentStartingLong: (name) =>
         `${name} 仍在准备中。一段时间未使用后，准备工作可能会久一些。`,
       residentStartFailed: (name, support) =>
-        `${name} 的工作环境未能启动。请再次发送消息；如果持续发生，请联系 ${support}。`,
-      preparing: "正在准备工作区…",
-      workspaceStarting: "正在启动新的工作区…",
+        `${name} 未能准备就绪。请重试。如果持续发生，请联系 ${support}。`,
+      preparing: "准备中…",
+      sandboxStarting: "正在为下一步做准备…",
       thinking: "思考中…",
     },
 
@@ -2078,7 +2074,8 @@ export function createZhCN(product: string): Translations {
           consecutive_unmet: "任务连续三次未达到目标。请检查目标后再恢复。",
           schedule_invalid: "无法计算下次运行时间。请修正计划后再恢复。",
           stopped_early: "任务在完成前停止。请检查任务后重试。",
-          sandbox_capacity_exceeded: "没有可用的任务执行空间。请稍后重试。",
+          sandbox_capacity_exceeded:
+            "同时进行的工作过多，任务无法使用所需的工具。请稍后重试。",
           loop_capped: "任务反复执行相同操作后停止。请修改指令后重试。",
           token_capped: "任务用完了可用的文本额度。请缩短指令后重试。",
           safety_capped: "模型拒绝继续。请检查指令后再试。",
@@ -2495,7 +2492,7 @@ export function createZhCN(product: string): Translations {
       branchCreated: "已创建分叉对话",
       branchFailed: "创建分叉对话失败。",
       streamReplayGap: "部分实时更新已过期，已从持久化状态恢复对话。",
-      sandboxBusy: "沙箱暂时不可用，请稍后重试。",
+      sandboxBusy: "同时进行的工作过多。请稍后重试。",
       streamServerError: (status) =>
         `服务暂时不可用（HTTP ${status}），请稍后重试。`,
       outlineLabel: "对话章节",
