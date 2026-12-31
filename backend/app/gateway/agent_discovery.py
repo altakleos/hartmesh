@@ -74,7 +74,7 @@ async def _home(service, instance, actor):
         await service.files.registry.get(actor=host, space_id=instance.home_id)
         async with service._sf() as session:
             phases = set((await session.execute(select(SpaceAttachmentRow.phase).join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id).where(SpaceMountRow.space_id == instance.home_id))).scalars())
-        workspace = "running" if "active" in phases else "starting" if phases & {"pending", "fence_pending"} else "absent"
+        sandbox = "running" if "active" in phases else "starting" if phases & {"pending", "fence_pending"} else "absent"
         capacity = {}
         try:
             quota = await service.files.quota(actor=host, space_id=instance.home_id)
@@ -86,10 +86,10 @@ async def _home(service, instance, actor):
         except BackingUnavailable:
             state = "unverified"
         except AttachmentPending:
-            state, workspace = "available", "starting"
+            state, sandbox = "available", "starting"
     except SpaceDenied:
         return None
-    return {"state": state, "workspace": workspace, **capacity}
+    return {"state": state, "workspace": sandbox, **capacity}
 
 
 def working(service, instance) -> bool:

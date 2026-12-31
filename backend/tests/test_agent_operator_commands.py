@@ -574,7 +574,7 @@ async def test_operator_stops_only_the_active_replies_even_without_a_container(v
     document = await operator.run(verb, instance_id=agent.id, end_running_work=True, wait_seconds=0)
     assert document["runs_unconfirmed"] == ["first"]
     await begin("after")
-    from deerflow.agent_instances.runtime import ExecutionEnvironment, require_live_workspace
+    from deerflow.agent_instances.runtime import ExecutionEnvironment, require_live_sandbox
     from deerflow.runtime.runs.manager import RunManager
 
     manager = RunManager(operator.runs)
@@ -582,11 +582,11 @@ async def test_operator_stops_only_the_active_replies_even_without_a_container(v
     record = manager._record_from_store(await operator.runs.get("first", user_id=None))
     env = ExecutionEnvironment(execution, run_record=record)
     with pytest.raises(asyncio.CancelledError):
-        await require_live_workspace(execution, env)
+        await require_live_sandbox(execution, env)
     assert record.abort_event.is_set() and record.cancel_actor_kind == "operator"
     record = env.run_record = manager._record_from_store(await operator.runs.get("after", user_id=None))
     record.abort_event.clear()
-    await require_live_workspace(execution, env)
+    await require_live_sandbox(execution, env)
     assert not record.abort_event.is_set()
     decision = await operator.runs.finalize_if_not_cancelled("first", status="success")
     assert not decision.finalized and decision.cancel_action == "interrupt" and decision.cancel_actor_kind == "operator"

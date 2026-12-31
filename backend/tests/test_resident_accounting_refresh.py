@@ -1,4 +1,4 @@
-"""Concurrent ordinary teardown must not strand a healthy resident workspace."""
+"""Concurrent ordinary teardown must not strand a healthy resident sandbox."""
 
 import asyncio
 import json
@@ -34,7 +34,7 @@ async def test_healthy_live_resident_refreshes_only_stale_accounting(execution, 
     bridge = install(provider, owner)
     admitted = execution[1]
     assert await module.reconcile_residents(app, deadline=time.monotonic() + 10) == []
-    host.workspace_qualified = True
+    host.sandbox_qualified = True
     entry = host.registry.entry(admitted.instance)
     running = asyncio.create_task(asyncio.Event().wait())
     local = SimpleNamespace(
@@ -176,14 +176,14 @@ async def test_healthy_live_resident_refreshes_only_stale_accounting(execution, 
             pending = await module.reconcile_residents(app, attachment_ids=(claim.id,) if uncertainty == "filtered" else None, deadline=time.monotonic() + 10)
         if uncertainty in (None, "filtered"):
             assert pending == [], caplog.text
-            assert host.workspace_qualified and bridge.ready
+            assert host.sandbox_qualified and bridge.ready
             assert len(qualifications) == 1 and len(failures) == 1
             assert len(calls) == 3  # Failed post-guard, then fresh ID AND name.
             host.registry.replicas = 2
             with pytest.raises(ResidentWorkLimit):
                 await host.registry.admit(admitted.instance, work=True)
         else:
-            assert pending == [claim.id] and not host.workspace_qualified
+            assert pending == [claim.id] and not host.sandbox_qualified
             assert len(qualifications) == (0 if uncertainty in {"unknown", "closing", "bridge", "backend", "daemon", "deadline", "snapshot-budget"} else 1)
             if uncertainty == "snapshot-budget":
                 assert scans == 2 and len(calls) == 1
@@ -212,7 +212,7 @@ async def test_containment_never_replays_through_accounting_refresh(execution, f
     provider, owner = fixture
     bridge = install(provider, owner)
     assert await module.reconcile_residents(app, deadline=time.monotonic() + 10) == []
-    host.workspace_qualified = True
+    host.sandbox_qualified = True
     adapter.containers.pop(claim.container_id)
     containment = AsyncMock(side_effect=_NativeAccountingStale(bridge))
     qualification = Mock(wraps=bridge.qualify)
@@ -221,6 +221,6 @@ async def test_containment_never_replays_through_accounting_refresh(execution, f
     assert await module.reconcile_residents(app, deadline=time.monotonic() + 10) == [claim.id]
     containment.assert_awaited_once_with(claim.id, "container-absent")
     qualification.assert_not_called()
-    assert not host.workspace_qualified
+    assert not host.sandbox_qualified
     assert host.registry.external_slots() == 1
     assert (await attachments.retained_attachment(claim.id)).phase == "active"

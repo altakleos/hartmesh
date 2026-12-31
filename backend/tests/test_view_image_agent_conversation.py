@@ -1,10 +1,10 @@
 """A photo in an AI assistant or AI employee conversation reaches the model.
 
-The agent's Home is only reachable through its workspace, which the run starts
-before the graph. A conversation may have no saved workspace id yet, or one from
-a replaced workspace. A real graph runs the sandbox and image middleware, the
+The agent's Home is only reachable through its sandbox, which the run starts
+before the graph. A conversation may have no saved sandbox id yet, or one from
+a replaced sandbox. A real graph runs the sandbox and image middleware, the
 image tool and the thread-state reducers over a real AI assistant execution, with
-two photos viewed in one step. The workspace is a stand-in that reads the Home
+two photos viewed in one step. The sandbox is a stand-in that reads the Home
 directory, as its mount does.
 """
 
@@ -67,15 +67,15 @@ def _data_url(content):
     return "data:image/jpeg;base64," + base64.b64encode(content).decode()
 
 
-class Workspace:
-    """The agent's running workspace: its Home holds what the tool asks for."""
+class Sandbox:
+    """The agent's running sandbox: its Home holds what the tool asks for."""
 
     def __init__(self, home):
         self.id, self.home = CURRENT, home
 
     def download_file(self, path, *, max_bytes=None):
         # Sandbox.download_file's contract: honour the ceiling, never return a prefix.
-        # The workspace has no link for the name the model gave: only the Home
+        # The sandbox has no link for the name the model gave: only the Home
         # path the host translates it to exists here.
         relative = path.removeprefix("/mnt/spaces/home/")
         if relative == path or not relative.startswith("conversations/") or "/../" in relative:
@@ -112,14 +112,14 @@ async def _agent_chat(instances):
 
 
 async def _turn(execution, home, saved, *, sync):
-    """One turn as the worker runs it: the workspace is started before the graph."""
+    """One turn as the worker runs it: the sandbox is started before the graph."""
     context = {AGENT_EXECUTION_CONTEXT_KEY: execution, "thread_id": execution.thread_id, "user_id": ALICE.subject_id}
     model = _viewing_both_photos()
     graph = _graph(model)
     inputs = {"messages": [HumanMessage(content="What are these?")], "thread_data": execution.thread_paths, **saved}
     config = {"configurable": {"thread_id": execution.thread_id}}
     with execution_scope(execution) as environment:
-        provider = environment.provider = InstanceSandboxProvider(execution, Workspace(home))
+        provider = environment.provider = InstanceSandboxProvider(execution, Sandbox(home))
         try:
             if sync:
                 # A synchronous graph runs off the authority loop, as embedded callers do.
@@ -143,9 +143,9 @@ async def _turn(execution, home, saved, *, sync):
 @pytest.mark.parametrize(
     "saved",
     [{}, {"sandbox": {"sandbox_id": "attachment-replaced"}}, {"sandbox": {"sandbox_id": CURRENT}}],
-    ids=["new-conversation", "workspace-replaced", "workspace-current"],
+    ids=["new-conversation", "sandbox-replaced", "sandbox-current"],
 )
-async def test_two_photos_reach_the_model_whatever_workspace_the_conversation_saved(instances, saved, sync):
+async def test_two_photos_reach_the_model_whatever_sandbox_the_conversation_saved(instances, saved, sync):
     execution, home = await _agent_chat(instances)
 
     state, model = await _turn(execution, home, saved, sync=sync)
@@ -195,7 +195,7 @@ async def test_parallel_tools_after_replacement_on_first_use(instances, monkeypa
 
         async def after_first_model(*args, **kwargs):
             assert len(model.received) == 1
-            return SimpleNamespace(sandbox=Workspace(home))
+            return SimpleNamespace(sandbox=Sandbox(home))
 
         start = AsyncMock(side_effect=after_first_model)
         monkeypatch.setattr("deerflow.agent_instances.first_tool.acquire_resident", start)

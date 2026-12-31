@@ -1,4 +1,4 @@
-"""Owning-loop workspace accounting; installation belongs to the Gateway."""
+"""Owning-loop sandbox accounting; installation belongs to the Gateway."""
 
 from __future__ import annotations
 

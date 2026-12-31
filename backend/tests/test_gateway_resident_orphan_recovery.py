@@ -206,7 +206,7 @@ async def test_pending_original_recovery_cannot_publish_even_when_primary_is_abs
         with pytest.raises(StorageRuntimeUnavailable, match="recovery remains pending"):
             await host.account_native(object())
         assert host.provider._native_creation.residents.for_attachment(record.attachment_id) == record
-        assert not host.workspace_qualified
+        assert not host.sandbox_qualified
     finally:
         close(host)
 
@@ -381,11 +381,11 @@ async def test_startup_reconciles_verified_missing_proxy_before_strict_census(in
             row = await session.get(SpaceAttachmentRow, saved.attachment_id)
         if case in ("missing", "pending"):
             assert result is not None, repr(host.coordinator.last_error)
-            assert result.workspace_qualified and (row.phase, row.fence_reason) == ("fenced", "container-absent")
+            assert result.sandbox_qualified and (row.phase, row.fence_reason) == ("fenced", "container-absent")
             assert not objects and not provider._native_creation.residents.records()
         else:
             if case == "healthy":
-                assert result is not None and result.workspace_qualified, repr(host.coordinator.last_error)
+                assert result is not None and result.sandbox_qualified, repr(host.coordinator.last_error)
             else:
                 assert result is None
             assert row.phase == "active"

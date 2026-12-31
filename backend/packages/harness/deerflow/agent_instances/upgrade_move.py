@@ -37,7 +37,7 @@ from deerflow.utils.file_io import await_drained, run_file_io
 
 OPEN, UNVERIFIED, FULL, FILE_CHANGE, OPERATION, HELD = "open", "unverified", "full", "file-change", "operation", "held"
 WAITS = {
-    OPEN: "its workspace is still open",
+    OPEN: "its sandbox is still open",
     UNVERIFIED: "its space is unverified",
     HELD: "another operation holds its files; the move goes on when it ends",
     FULL: "its space is full; grow it with si resize --kind synth <GiB>",
@@ -228,7 +228,7 @@ class HomeMove:
         self.agents, self.files, self.instance, self.step = agents, agents.files, instance, step
 
     async def _guard(self, session, rows):
-        """The Home is this synth's, the synth still has it, and no workspace could be writing to it."""
+        """The Home is this synth's, the synth still has it, and no sandbox could be writing to it."""
         row = await session.get(AgentInstanceRow, self.instance.id, with_for_update=True, populate_existing=True)
         if row is None or row.home_id != self.instance.home_id or row.status not in _READABLE:
             raise _Waits(None)

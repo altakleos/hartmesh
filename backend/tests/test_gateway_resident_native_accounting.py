@@ -274,7 +274,7 @@ async def test_a_writer_beside_a_pending_record_still_closes_admission(fixture):
 
 
 @pytest.mark.anyio
-async def test_a_set_under_a_workspace_claim_stays(fixture):
+async def test_a_set_under_a_sandbox_claim_stays(fixture):
     host, provider, admission, local, _calls = runtime(fixture)
     with_relay(local)
     host.registry.retained["orphan"] = SimpleNamespace(container_id="c" * 64, host_id="daemon-A", resources=())

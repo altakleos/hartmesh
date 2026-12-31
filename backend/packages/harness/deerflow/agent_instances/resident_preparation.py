@@ -58,7 +58,7 @@ def home_is_full(quota):
 
 
 async def require_free_room(files, instance, reader_id=None):
-    """Refuse a run whose Home is too full to work in, warm workspace or not.
+    """Refuse a run whose Home is too full to work in, warm sandbox or not.
 
     The refusal says what frees room in the form for *reader_id*, the person the run answers.
     """
@@ -246,7 +246,7 @@ async def _attachment(execution, environment, residents, mounts, run_id, startup
         except AttachmentPending:
             # resume inspects that same durable intent and decides its outcome.
             pass
-        # A workspace that an older release left open is not used again either.
+        # A sandbox that an older release left open is not used again either.
         await require_moved(execution.authority.instances.files, instance)
         try:
             if environment.network_answer is not None:

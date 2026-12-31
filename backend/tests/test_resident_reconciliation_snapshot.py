@@ -49,7 +49,7 @@ async def test_waiting_refresh_does_not_treat_the_fenced_snapshot_as_its_running
     module, app, host, attachments, adapter, old = await build(execution, fixture, monkeypatch)
     admitted = execution[1]
     assert await module.reconcile_residents(app, deadline=time.monotonic() + 10) == []
-    host.workspace_qualified = True
+    host.sandbox_qualified = True
     old_claim = host.registry.retained[old.id]
     entry = host.registry.entry(admitted.instance)
     await entry.lock.acquire()
@@ -166,10 +166,10 @@ async def test_waiting_refresh_does_not_treat_the_fenced_snapshot_as_its_running
             pending = await refreshing
         if uncertainty in (None, "delayed-snapshot", "cancelled"):
             assert pending == [], caplog.text
-            assert host.workspace_qualified is True
+            assert host.sandbox_qualified is True
             assert old.id not in host.registry.retained
         else:
-            assert pending and host.workspace_qualified is False
+            assert pending and host.sandbox_qualified is False
         assert bool(host.foreign_run_blocks) is (uncertainty == "foreign")
         assert entry.attachment_id == replacement.id
         assert (replacement.container_id in adapter.containers) is (uncertainty != "replacement-gone")

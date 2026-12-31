@@ -61,12 +61,12 @@ async def test_a_share_records_who_shared_it_unseen_and_an_unshare_leaves_nothin
 
 
 @pytest.mark.asyncio
-async def test_sharing_and_removing_leave_the_workspace_and_everybody_elses_work_alone(instances):
+async def test_sharing_and_removing_leave_the_sandbox_and_everybody_elses_work_alone(instances):
     agents, authority, sf, _lifecycle, attachments, provider, _memory = await lifecycle_fixture(instances)
     people(agents)
     agent = await create(agents, shared_with=BOB)
     home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
-    workspace = await attachments.attach(actor=agent.principal, incarnation=operation(), resources=[ResourceMount(home.id, home.generation, "home", writable=True)])
+    sandbox = await attachments.attach(actor=agent.principal, incarnation=operation(), resources=[ResourceMount(home.id, home.generation, "home", writable=True)])
     chats = {person: await authority.create(actor=person, instance_id=agent.id) for person in (ALICE, BOB)}
     running = {person: await authority.execution(actor=person, thread_id=chat["thread_id"]) for person, chat in chats.items()}
     async with sf() as session:
@@ -79,7 +79,7 @@ async def test_sharing_and_removing_leave_the_workspace_and_everybody_elses_work
     await running[ALICE].validate()
     row, rows, operations, after = await stored(sf, agent)
     assert (row.generation, row.status, after.generation, rows, operations) == (agent.generation, "active", home.generation, {}, [])
-    assert workspace.container_id in provider.containers
+    assert sandbox.container_id in provider.containers
     async with sf() as session:
         assert await session.scalar(select(func.count()).select_from(SpaceEventRow)) == events
         assert [held.subject_id for held in await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == agent.home_id))] == [agent.principal.subject_id]

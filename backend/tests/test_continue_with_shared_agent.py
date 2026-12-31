@@ -70,11 +70,11 @@ async def test_continue_seeds_its_own_conversation_under_strict_fencing(instance
     monkeypatch.setattr(deps, "get_config", lambda: config)
     admitted = asyncio.get_running_loop().create_future()
 
-    async def observe_workspace_admission(execution, *, app_config, run_id):
+    async def observe_sandbox_admission(execution, *, app_config, run_id):
         admitted.set_result((execution, run_id))
-        raise RuntimeError("Test ends at native workspace allocation")
+        raise RuntimeError("Test ends at native sandbox allocation")
 
-    monkeypatch.setattr(runtime, "prepare_environment", observe_workspace_admission)
+    monkeypatch.setattr(runtime, "prepare_environment", observe_sandbox_admission)
     app.state.store = InMemoryStore()
     app.state.stream_bridge = MemoryStreamBridge()
     app.state.run_events_config = config.run_events

@@ -22,7 +22,7 @@ from test_compose_instance_acceptance import (
     eventually,
     held_attempt,
     new_conversation,
-    read_workspace_attachment,
+    read_sandbox_attachment,
     required,
     sql,
     synth_artifact,
@@ -157,7 +157,7 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     eventually(settled, timeout=max(1, eligible + bound - time.monotonic()), interval=1)
     confirmed = time.monotonic()
     assert confirmed - eligible < bound
-    original = read_workspace_attachment(compose, identity["attachment_id"], timeout=10)
+    original = read_sandbox_attachment(compose, identity["attachment_id"], timeout=10)
     assert original["phase"] == "fenced" and original["fence_reason"] == "outcome-uncertain"
     assert container_absent(compose, identity["container_id"])
     await_execution_ready(session)

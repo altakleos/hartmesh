@@ -170,7 +170,7 @@ app/subagent_batches/continuation.py: BatchContinuations._suppress_source_follow
 app/subagent_batches/execution.py: BoundBatchItems.run_items
 app/subagent_batches/recovery.py: recover_unavailable_batches
 h/agent_instances/residents.py: ResidentRegistry.__init__ ResidentRegistry._run_ended ResidentRegistry.attempts_in_flight ResidentRegistry.in_flight
-h/agent_instances/runtime.py: complete_environment require_live_workspace
+h/agent_instances/runtime.py: complete_environment require_live_sandbox
 h/agent_instances/timed_acts.py: TimedTasks.__init__
 h/agent_instances/timed_pieces.py: TimedPieces.discard TimedPieces.make TimedPieces.read TimedPieces.recover
 h/agent_instances/timed_tasks.py: forget newest settles
@@ -189,7 +189,7 @@ h/extensions/completed_run_evidence.py: HostCompletedRunEvidenceReader.__init__ 
 h/skills/mutations/service.py: HostSkillMutationService._sources_locked
 
 [operator]
-app/gateway/resident_runtime.py: ResidentRuntime._contain_held_workspaces
+app/gateway/resident_runtime.py: ResidentRuntime._contain_held_sandboxes
 # Commands on the machine: ids, states and numbers.
 app/connections/model_recipients.py: read_use
 app/gateway/agent_operator_actions.py: OperatorActions._close OperatorActions._unfinished_attempts OperatorActions._wait_closed_work
@@ -440,5 +440,5 @@ h/agent_instances/ownership.py: accounts_turned_off seat_released set_owner
 h/agent_instances/timed_pieces.py: TimedPieces._bring TimedPieces._claimed TimedPieces.goes_on_admission
 h/agent_instances/timed_task_views.py: _time state_of
 h/agent_instances/work.py: AgentWork._admit_sources AgentWork._redact_all
-h/agent_instances/work_execution.py: WorkAttempt.observe_run WorkExecution.bind WorkExecution.validate WorkExecution.workspace_ready
+h/agent_instances/work_execution.py: WorkAttempt.observe_run WorkExecution.bind WorkExecution.validate WorkExecution.sandbox_ready
 h/extensions/run_evidence.py: StoreRunEvidenceReader._shown

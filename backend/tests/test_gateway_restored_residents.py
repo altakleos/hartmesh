@@ -387,13 +387,13 @@ async def test_real_bootstrap_opens_only_after_acknowledged_restoration_and_fres
         host.app.state.storage_spaces_enabled = True
         result = await host.coordinator.poll(timeout=30)
         if mapped:
-            assert result is not None and result.workspace_qualified, repr(host.coordinator.last_error)
-            assert host.workspace_qualified
+            assert result is not None and result.sandbox_qualified, repr(host.coordinator.last_error)
+            assert host.sandbox_qualified
             host.provider.external_changed(lambda: host.admission.require(host.provider))
             assert host.provider._native_creation.residents.records() == ()
         else:
             assert result is None and host.coordinator.last_error is not None
-            assert not host.workspace_qualified
+            assert not host.sandbox_qualified
             with pytest.raises(SandboxRuntimeAdmissionError):
                 host.provider.external_changed(lambda: host.admission.require(host.provider))
             assert host.provider._native_creation.residents.records() == (case.original,)
@@ -573,7 +573,7 @@ async def test_gateway_keeps_unacknowledged_foreign_original_and_closed_admissio
             async with instances[2]() as session:
                 assert (await session.get(SpaceAttachmentRow, case.original.attachment_id)).phase == "active"
             assert case.original.attachment_id in host.registry.retained
-            assert not host.workspace_qualified
+            assert not host.sandbox_qualified
             assert not any(command[1] in {"stop", "rm", "create", "start", "run"} for command in case.calls)
         finally:
             provider._end_bootstrap_accounting(permit)

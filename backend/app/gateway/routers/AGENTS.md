@@ -44,7 +44,7 @@ including project attachments. `ChatFilesFull` uses the central refusal handler.
 Ordinary upload/list/delete/edit refuses instance conversations. `agent_home.py`
 owns conversation upload and `/home/content`, `/home/files`: direct writes recheck
 human rights under mutation SQL and drain spool workers. Operation-status GETs
-read attributed receipts with current rights and no workspace admission. The
+read attributed receipts with current rights and no sandbox admission. The
 operations routes derive private IDs from the persisted signing key, requester,
 Home and conversation incarnation. Key rotation makes prior lookups unknown.
 Home imports use the same scoped operation lookup with the originally picked name.

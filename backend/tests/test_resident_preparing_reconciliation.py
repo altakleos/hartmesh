@@ -33,7 +33,7 @@ async def test_preparation_snapshot_waits_for_exact_completion_before_readiness(
     await entry.lock.acquire()
     preparation = host.registry.preparing(admitted.instance, incarnation=original.incarnation, generation=admitted.home_generation, host_id=original.host_id)
     host.registry.slots.add(entry.home_id)
-    host.workspace_qualified = True
+    host.sandbox_qualified = True
     host.coordinator.result = BootstrapResult(True)
     host._startup_settled = True
     host.apply_hold = AsyncMock()
@@ -129,7 +129,7 @@ async def test_preparation_snapshot_waits_for_exact_completion_before_readiness(
             else:
                 assert result is False
         if outcome not in {"during", "before-lock", "busy"}:
-            assert host.workspace_qualified is False
+            assert host.sandbox_qualified is False
         if outcome == "cid":
             assert host.registry.restoration_complete is False
             assert len(host.registry.retained) == 1 and entry.home_id in host.registry.slots

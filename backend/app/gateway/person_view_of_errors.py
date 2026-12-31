@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 from app.gateway.hidden_context import administrator_session
-from deerflow.agent_instances.contract import WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable, LeftConversation, ResidentUnavailable
+from deerflow.agent_instances.contract import SANDBOX_OUTCOME_UNVERIFIED, ExecutionUnavailable, LeftConversation, ResidentUnavailable
 from deerflow.agents.middlewares.model_length_finish_reason_middleware import interrupted_reply_notice
 from deerflow.models.call_failures import CLASSES, is_sentence, scrub, sentence
 from deerflow.persistence.scheduled_task_runs.finalization import AGENT_STOP_LAST_ERROR_PREFIX, AUTO_PAUSE_LAST_ERROR, CHECK_FAILURE_CODES, STOPPED_EARLY_ERROR, STOPPED_EARLY_ERRORS
@@ -88,7 +88,7 @@ _NOTES = frozenset(
         "The worker exited without an attributable terminal acknowledgment.",
         # An agent's refusals that end its run (``agent_instances.runtime.run_error``).
         ExecutionUnavailable(None).detail,
-        ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED).detail,
+        ExecutionUnavailable(SANDBOX_OUTCOME_UNVERIFIED).detail,
         LeftConversation().detail,
     }
 )

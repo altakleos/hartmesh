@@ -38,7 +38,7 @@ async def put(agents, agent, content=b"document", **kwargs):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["active", "fenced"])
-async def test_apply_writes_on_the_host_as_the_agent_whether_or_not_a_workspace_runs(instances, monkeypatch, phase):
+async def test_apply_writes_on_the_host_as_the_agent_whether_or_not_a_sandbox_runs(instances, monkeypatch, phase):
     agents, agent, files, sf = await setup(instances, monkeypatch)
     home = await files.registry.get(actor=agent.principal, space_id=agent.home_id)
     attachment = operation()
@@ -47,11 +47,11 @@ async def test_apply_writes_on_the_host_as_the_agent_whether_or_not_a_workspace_
         await session.flush()
         session.add(SpaceMountRow(attachment_id=attachment, space_id=agent.home_id, generation=home.generation, alias="home", writable=1))
 
-    class NoWorkspaceCalls:
+    class NoSandboxCalls:
         def __getattr__(self, name):
-            raise AssertionError("A host file write must not inspect a workspace")
+            raise AssertionError("A host file write must not inspect a sandbox")
 
-    agents.residents = NoWorkspaceCalls()
+    agents.residents = NoSandboxCalls()
     result = await put(agents, agent)
     assert (result.path, result.size, result.sha256, result.deduplicated) == ("conversations/chat/uploads/report.pdf", 8, hashlib.sha256(b"document").hexdigest(), False)
     assert await files.read(actor=agent.principal, space_id=agent.home_id, path=result.path, max_bytes=20) == b"document"

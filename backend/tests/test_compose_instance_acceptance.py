@@ -397,7 +397,7 @@ def workspace(compose, employee, *, timeout=180):
     return identity, entry
 
 
-def read_workspace_attachment(compose, attachment_id, *, timeout):
+def read_sandbox_attachment(compose, attachment_id, *, timeout):
     value = compose.psql(
         "SELECT json_build_object("
         "'attachment_id',a.id,'incarnation',a.incarnation,'actor_kind',a.actor_kind,'actor_id',a.actor_id,"
@@ -419,7 +419,7 @@ def read_workspace_attachment(compose, attachment_id, *, timeout):
 
 def capture_workspace_retirement(compose, employee):
     identity, _entry = workspace(compose, employee, timeout=10)
-    row = read_workspace_attachment(compose, identity["attachment_id"], timeout=10)
+    row = read_sandbox_attachment(compose, identity["attachment_id"], timeout=10)
     if not isinstance(row, dict):
         raise AssertionError("Workspace retirement capture is missing its exact attachment scope")
     entries = compose.containers(timeout=10)
@@ -461,7 +461,7 @@ def capture_workspace_retirement(compose, employee):
 def await_workspace_retirement(compose, session, captured):
     wait_for_workspace_retirement(
         captured,
-        read_attachment=lambda timeout: read_workspace_attachment(compose, captured.attachment_id, timeout=timeout),
+        read_attachment=lambda timeout: read_sandbox_attachment(compose, captured.attachment_id, timeout=timeout),
         is_absent=lambda reference, timeout: container_absent(compose, reference, timeout=timeout),
         read_execution=lambda timeout: session.request("GET", "/api/features", timeout=timeout).json()["agent_instances"],
     )

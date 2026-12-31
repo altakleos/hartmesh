@@ -1530,7 +1530,7 @@ nginx answers a `GET` or `HEAD` whose host is `127.0.0.1` or `[::1]` with a
 jar. `curl -fsS` does not follow it and prints the redirect page. The front
 door forwards the public host name, so it never meets the redirect.
 
-An AI agent workspace and its relay publish no host port: the Gateway reaches
+An AI agent sandbox and its relay publish no host port: the Gateway reaches
 them through `docker exec`. Each ordinary chat sandbox does publish one host port by design: its proxy's under
 `allowlist`, its own under `open`. Those bind the daemon's host-gateway
 address (`host.docker.internal` from the Gateway's side; resolved by
@@ -1713,9 +1713,9 @@ decision: it is the trusted policy enforcement point, runs no model-authored
 code, is already `--cap-drop=ALL --read-only` as uid 65532, and gVisor's
 netstack under a policy proxy is unproven here.
 
-An AI agent workspace uses the same restricted network pieces, keyed by its
+An AI agent sandbox uses the same restricted network pieces, keyed by its
 attachment ID. Its relay runs under the daemon default runtime; the configured
-sandbox runtime applies to the workspace itself.
+sandbox runtime applies to the sandbox itself.
 
 ### `SANDBOX_EGRESS=open`
 
@@ -1972,7 +1972,7 @@ sandbox is built the moment the chat opens, before the first message
 says what a prewarmed first turn looks like), because the tenant-class runs
 measured the container -- 4 to 19 s to create and 5 to 10 s to answer its
 readiness probe -- as the whole of the first turn's pre-model wait, paid while
-the person watched "workspace starting". The prewarm takes a free slot or
+the person waited for the sandbox to start. The prewarm takes a free slot or
 nothing: it never evicts a parked sandbox some thread will reclaim, and one no
 sandbox-backed tool call claims within about 300 s is stopped rather than
 holding the slot for the 1800 s idle timeout. Only a sandbox-backed
@@ -4517,7 +4517,7 @@ The evidence tiers establish different facts. Each is recorded separately:
   ordinary chats, files/publication, full-storage refusals, resident persistence,
   Work/restart containment, live/closed file transfers and 40 MiB integrity,
   Stop, count refusals, slot reuse, denied egress, questions to the owner and
-  operator/killed-workspace settlement. Its `hartmesh-ci` runtime is a runc alias:
+  operator/killed-sandbox settlement. Its `hartmesh-ci` runtime is a runc alias:
   this proves runtime selection, not gVisor behavior or model judgment.
 - A per-release `tenant_class` receipt is a person’s qualification on the actual
   VM class under `runsc`, covering default preparation/timing, real transfers,

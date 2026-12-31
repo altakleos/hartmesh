@@ -144,7 +144,7 @@ def _network_approval_is_non_interactive(context: Mapping[str, object]) -> bool:
     return network_card_allowed(context) is False or not resolve_run_interaction_policy({"context": context}).allows_clarification
 
 
-def _run_started_its_workspace() -> bool:
+def _run_started_its_sandbox() -> bool:
     """An AI agent's run starts its workspace before the graph does.
 
     The conversation's saved id may be missing or name a replaced workspace. Settle
@@ -462,7 +462,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         self._record_shared_thread_skill_view(runtime, shared_view)
         owner_id = sandbox_lease_owner(runtime.context)
 
-        if self._can_defer_sandbox_acquisition(state, runtime, projection) and not _run_started_its_workspace():
+        if self._can_defer_sandbox_acquisition(state, runtime, projection) and not _run_started_its_sandbox():
             # Bind the execution lease only when a sandbox-backed tool actually
             # touches the persisted sandbox. Runs that only answer or return a
             # terminal Command must not leave an unused owner behind when the
@@ -616,7 +616,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         self._record_shared_thread_skill_view(runtime, shared_view)
         owner_id = sandbox_lease_owner(runtime.context)
 
-        if self._can_defer_sandbox_acquisition(state, runtime, projection) and not _run_started_its_workspace():
+        if self._can_defer_sandbox_acquisition(state, runtime, projection) and not _run_started_its_sandbox():
             return await super().abefore_agent(state, runtime)
 
         existing_sandbox_id = self._read_sandbox_id_from_state(state)

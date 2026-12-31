@@ -1,7 +1,7 @@
 """Sharing a synth with people, and removing them.
 
 A change is plain rows in one transaction under the synth's row lock. It moves no
-generation and touches no file and no workspace, so nobody else's work notices it.
+generation and touches no file and no sandbox, so nobody else's work notices it.
 Only a shared synth has rows: whether it is one is read under that lock, after the
 owner check, so that only the owner learns a synth is private.
 """

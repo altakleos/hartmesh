@@ -21,7 +21,7 @@ from test_compose_instance_acceptance import (
     delegate,
     eventually,
     new_conversation,
-    read_workspace_attachment,
+    read_sandbox_attachment,
     required,
     sql,
     synth_artifact,
@@ -137,7 +137,7 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
             predicate = f"space_id={sql(home)} AND operation_id={sql(operation)} AND generation={generation}"
             outcome = compose.psql("SELECT phase,result->>'resolution',result->>'actor_kind',result->>'actor_id' FROM storage_space_file_operations WHERE " + predicate)
             assert outcome == "failed|owner-accepted-current-state|human|" + session.user["id"]
-            closed = read_workspace_attachment(compose, original["attachment_id"], timeout=10)
+            closed = read_sandbox_attachment(compose, original["attachment_id"], timeout=10)
             assert closed["phase"] == "fenced" and closed["fence_reason"] == "storage-recovery" and container_absent(compose, original["container_id"])
             assert (closed["fenced_by_kind"], closed["fenced_by_id"]) == ("human", session.user["id"])
             facts.update(operation=operation, outcome=outcome, attachment=closed["phase"])
