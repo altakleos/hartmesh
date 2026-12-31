@@ -283,7 +283,7 @@ async def synth_jobs_export_document(user_id: str) -> list[dict[str, Any]] | Non
     query = (
         select(AgentInstanceRow.name, AgentInstanceJobRow)
         .join(AgentInstanceJobRow, AgentInstanceJobRow.instance_id == AgentInstanceRow.id)
-        .where(AgentInstanceRow.owner_id == user_id, AgentInstanceRow.status != "deleted")
+        .where(agent_access.owned_by(AgentInstanceRow, user_id), AgentInstanceRow.status != "deleted")
         .order_by(AgentInstanceRow.created_at, AgentInstanceRow.id)
     )
     async with sessions() as session:

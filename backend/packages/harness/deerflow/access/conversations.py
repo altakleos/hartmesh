@@ -46,6 +46,11 @@ def requested_by(run, user_id):
     return run.user_id == user_id
 
 
+def may_stop(conversation, run, user_id):
+    """After conversation admission. A rollback separately requires the original sender."""
+    return conversation.kind != "assignment" or user_id in (run.user_id, conversation.owner_id)
+
+
 def unclaimed_run(run, thread_id, internal_owner):
     """Internal workers on unclaimed threads must match the original run's owner stamp."""
     return run.thread_id == thread_id and (getattr(run, "user_id", None) or "default") == (internal_owner or "default")

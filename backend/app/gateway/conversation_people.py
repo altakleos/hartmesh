@@ -126,7 +126,7 @@ async def admit_cancel(request: Request, authority, thread_id: str, record, acto
     conversation = await authority.described(thread_id)
     if conversation is None:
         return
-    if conversation.kind == "assignment" and actor.subject_id not in (record.user_id, conversation.owner_id):
+    if not conversations_access.may_stop(conversation, record, actor.subject_id):
         raise await not_owner(conversation)
     if rollback and not conversations_access.requested_by(record, actor.subject_id):
         raise not_your_message()

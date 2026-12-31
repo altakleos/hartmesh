@@ -73,3 +73,23 @@ def test_internal_unclaimed_run():
     assert conversations.unclaimed_run(run, "t", None)
     assert not conversations.unclaimed_run(run, "t", "a")
     assert not conversations.unclaimed_run(run, "other", None)
+
+
+def test_stop_on_a_task_after_opening_the_conversation():
+    from deerflow.access import conversations
+
+    run = SimpleNamespace(user_id="sender")
+    chat = SimpleNamespace(kind="assignment", owner_id="owner")
+    assert conversations.may_stop(chat, run, "sender")
+    assert conversations.may_stop(chat, run, "owner")
+    assert not conversations.may_stop(chat, run, "reader")
+    chat.kind = "conversation"
+    assert conversations.may_stop(chat, run, "reader")
+
+
+def test_current_grant_for_notifications():
+    from deerflow.access import synths
+
+    grant = SimpleNamespace(user_id="reader")
+    assert synths.granted_to(grant, "reader")
+    assert not synths.granted_to(grant, "owner")
