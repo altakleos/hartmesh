@@ -1,6 +1,6 @@
 """Conversation and run filters, including ordinary conversations without a synth."""
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, bindparam, column, or_, select
 
 READABLE = ("active", "suspended")
 
@@ -47,6 +47,16 @@ def wrote_all(runs, person):
 def owned_by(row, user_id):
     """An owner filter on a row or SQL model. Binding and proof are separate."""
     return row.user_id == user_id
+
+
+def background_task_thread(owner, user_id):
+    """MCP allows an unclaimed thread. Match its incarnation and the task owner separately."""
+    return or_(owner == user_id, owner.is_(None))
+
+
+# The SQLite writer lock uses raw SQL to avoid updating the thread timestamp.
+# Render the same predicate with a placeholder, never a caller's value.
+BACKGROUND_TASK_THREAD_SQL = str(background_task_thread(column("user_id"), bindparam("user_id")))
 
 
 def only_participant(people, user_id):
