@@ -28,6 +28,7 @@ from deerflow.config import synth_start
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
+from deerflow.config.prompt_pack import read_prompts
 from deerflow.config.search_catalog import load_searches
 from deerflow.config.sign_in_service import SignInServiceSettings, missing_for_chat_app, return_address
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
@@ -121,6 +122,7 @@ class ConnectionService:
         self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification, chat_app_missing)
         self.model_providers = load_providers(self.catalog.report.source, model_verification)
         self.searches = load_searches(self.catalog.report.source, model_verification)
+        self.prompts = read_prompts(self.catalog.report.source)
         self.store = store
         store.return_address = return_address
         store.sign_in_settings = sign_in_settings
@@ -843,6 +845,7 @@ class ConnectionService:
         channels = self.channel_report(catalogue)
         providers = self.model_providers if catalogue is self.catalog else load_providers(report.source, self.model_providers.verification)
         searches = self.searches if catalogue is self.catalog else load_searches(report.source, self.searches.verification)
+        prompts = self.prompts if catalogue is self.catalog else read_prompts(report.source)
         counts = self._theme_counts()
         themes = self.themes.report(counts) if catalogue is self.catalog else load_themes(report.source).report(counts, self.themes)
         snap = self._snapshot(operator=True)
@@ -870,11 +873,13 @@ class ConnectionService:
             "identity_lines": identity,
             "model_providers": list(providers.lines()),
             "searches": list(searches.lines()),
+            "prompts": prompts.lines(),
             "verdict": "attention"
             if report.state == "unreadable"
             or attention
             or providers.problems
             or searches.problems
+            or prompts.invalid
             or channels["verdict"] == "attention"
             or themes["verdict"] == "attention"
             or report.left_out

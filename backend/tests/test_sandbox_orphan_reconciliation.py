@@ -1069,6 +1069,7 @@ def test_load_config_carries_the_stream_bridge_section():
     deployment silently fell back to `memory` — #4206 reopened on exactly the
     deployments the inference exists for.
     """
+    from deerflow.config.sandbox_config import SandboxConfig
     from deerflow.config.stream_bridge_config import StreamBridgeConfig
 
     aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
@@ -1077,7 +1078,7 @@ def test_load_config_carries_the_stream_bridge_section():
     bridge = StreamBridgeConfig(type="redis", redis_url="redis://bridge:6379/0")
     app_config = MagicMock()
     app_config.stream_bridge = bridge
-    app_config.sandbox = MagicMock(ownership=None, image=None, port=None, container_prefix=None, idle_timeout=600, ready_timeout=None, replicas=3, mounts=[], environment={})
+    app_config.sandbox = SandboxConfig(use="deerflow.community.aio_sandbox:AioSandboxProvider", replicas=3, idle_timeout=600)
 
     with patch.object(aio_mod, "get_app_config", return_value=app_config):
         loaded = provider._load_config()
@@ -1093,6 +1094,7 @@ def test_init_infers_redis_ownership_from_a_redis_stream_bridge():
     between them — the same reason `test_init_always_starts_lease_renewal` drives
     `__init__` instead of calling `_start_lease_renewal` directly.
     """
+    from deerflow.config.sandbox_config import SandboxConfig
     from deerflow.config.stream_bridge_config import StreamBridgeConfig
 
     aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
@@ -1100,7 +1102,7 @@ def test_init_infers_redis_ownership_from_a_redis_stream_bridge():
     app_config = MagicMock()
     app_config.stream_bridge = StreamBridgeConfig(type="redis", redis_url="redis://bridge:6379/0")
     # No sandbox.ownership section at all: the deployment never configured one.
-    app_config.sandbox = MagicMock(ownership=None, image=None, port=None, container_prefix=None, idle_timeout=600, ready_timeout=None, replicas=3, mounts=[], environment={})
+    app_config.sandbox = SandboxConfig(use="deerflow.community.aio_sandbox:AioSandboxProvider", replicas=3, idle_timeout=600)
 
     built: list = []
 

@@ -49,6 +49,11 @@ Modes:
 | `memory.signal_classification.mode` | `off` / `shadow` / `hints` | `hints` merges `reinforcement` / `correction` labels into the extraction hint text and, only while the pre-screen is `enforce`, vetoes a skip |
 | `memory.signal_classification.combine` | `auto` / `always` / `never` | Whether the two sides share one request. `auto` shares only when every effective client setting matches (model, base URL, credential fingerprint, timeouts, retries, `max_state_chars`, cache settings); `always` fails at construction on a mismatch; `never` always splits |
 
+The pre-screen asks about people. A synth learning work facts in its own
+database memory runs the same eligible checks but always proceeds to extraction,
+even after a cached `skip`. Only successful extraction advances its watermark.
+The legacy template path retains its previous skip behaviour.
+
 Both `mode` values are written quoted in `config.example.yaml` (`mode: "off"`).
 Unquoted `off` is still accepted — YAML parses it as a boolean and both fields
 normalize that back to `off` — but a quoted value says what an operator means.
@@ -94,6 +99,16 @@ gate fails. `scripts/eval_memory_prescreen.py` reads
 shadow records and reports those populations and gates, and reports a gate that
 lacks evidence as `INSUFFICIENT` rather than passing it. `skip_threshold` (0.2)
 and `hint_threshold` (0.5) are provisional and unmeasured.
+
+Keep the top-level `synth_memory_always_extract` flag when collecting JSONL.
+The evaluator reports marked pre-screen records separately as `always_extract`
+in both modes. Their verdicts, cache hits, latency, extraction failures, tokens
+and costs remain visible. They contribute nothing to estimated savings or
+misses, either side of the baseline comparison, review counts or enablement.
+Older records without the flag retain their previous classification.
+Use the extraction model's USD rates per million tokens for `--price-in` and
+`--price-out`. The pre-screen supplies no token counts. A recorded `cost_usd`
+takes precedence over estimates. Without prices or a recorded cost, cost is unknown.
 
 **Online `hints` is a different gate.** The signal-classification design §6
 requires its own independently human-reviewed dataset, a pre-registered maximum

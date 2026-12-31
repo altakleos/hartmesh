@@ -1451,11 +1451,9 @@ def _host_default_extraction_callback(payload: Any) -> None:
             )
     prescreen = payload.get("prescreen")
     if isinstance(prescreen, dict):
-        # The pre-screen record is the only trace a *skip* leaves (no LLM call
-        # runs), so it carries the digest and the fallback reason rather than a
-        # probability for every batch.
+        # Keep the original verdict visible even when the destination requires extraction.
         logger.info(
-            "Memory pre-screen: thread=%s mode=%s verdict=%s p=%s cached=%s digest=%s fallback=%s",
+            "Memory pre-screen: thread=%s mode=%s verdict=%s p=%s cached=%s digest=%s fallback=%s%s",
             thread_id,
             prescreen.get("mode"),
             prescreen.get("verdict"),
@@ -1463,6 +1461,7 @@ def _host_default_extraction_callback(payload: Any) -> None:
             prescreen.get("cached"),
             prescreen.get("digest"),
             prescreen.get("fallback_reason"),
+            " synth_memory_always_extract=True" if payload.get("synth_memory_always_extract") is True else "",
         )
     signal_classification = payload.get("signal_classification")
     if isinstance(signal_classification, dict):
