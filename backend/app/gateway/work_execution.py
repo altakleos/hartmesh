@@ -202,9 +202,14 @@ async def activate_work_run(request, service, execution, work_id, body, *, admis
                     async with residents.entry(execution.instance).lock:
                         promise = residents.reservation_for(execution.instance, scope.attempt_id)
                         if promise is None:
-                            reservation = await residents.admit(execution.instance, work=True)
-                            retain(reservation)
-                            residents.bind(reservation, scope.attempt_id, owner=owner)
+                            # A worker can consume the promise between the
+                            # replay read and this lock. Recover only if the
+                            # exact attempt still needs a launch.
+                            scope = await exact_replay()
+                            if not scope.retired and scope.run_id is None:
+                                reservation = await residents.admit(execution.instance, work=True)
+                                retain(reservation)
+                                residents.bind(reservation, scope.attempt_id, owner=owner)
                         else:
                             retain(promise)
             if not scope.retired:

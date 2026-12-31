@@ -357,6 +357,30 @@ def _aio_sandbox():
     return sandbox, shell, bash
 
 
+@pytest.mark.parametrize("scan_seconds", [3, 6])
+def test_existing_jobs_scan_shares_the_cleanup_budget_without_retry(scan_seconds):
+    sandbox, shell, _ = _aio_sandbox()
+    del sandbox._snapshot_existing_abort_processes
+
+    def scan(*, command, no_change_timeout, request_options, **kwargs):
+        assert _is_sweep(command)
+        assert request_options == {"timeout_in_seconds": 5, "max_retries": 0}
+        assert no_change_timeout < request_options["timeout_in_seconds"]
+        shell.commands.append((kwargs["id"], command))
+        if no_change_timeout <= scan_seconds:
+            return SimpleNamespace(data=SimpleNamespace(output="DF_ABORT_SNAPSHOT", status="no_change_timeout", exit_code=-1))
+        return SimpleNamespace(data=SimpleNamespace(output="DF_ABORT_SNAPSHOT 42:108", status="completed", exit_code=0))
+
+    shell.exec_command = scan
+    if scan_seconds == 3:
+        assert sandbox._snapshot_existing_abort_processes(sandbox._client, "token") == {(42, 108)}
+    else:
+        with pytest.raises(RuntimeError, match="Could not identify existing sandbox background jobs"):
+            sandbox._snapshot_existing_abort_processes(sandbox._client, "token")
+    assert len(shell.commands) == 1
+    assert shell.cleaned == shell.sessions == [shell.commands[0][0]]
+
+
 def _run_in_call(sandbox, command: str, call_id: str, *, env=None) -> threading.Thread:
     """Run one command in the context of one tool call, as the wrapper does."""
     from deerflow.sandbox.sandbox import SANDBOX_COMMAND_CALL

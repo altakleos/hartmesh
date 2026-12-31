@@ -1503,6 +1503,7 @@ async def initialize_storage_spaces(app, config: StorageSpacesConfig, *, session
         thread_store.instance_authority = app.state.agent_conversations
     counts = None if status.mount_pending else await _metadata_step(app, timeout=max(0, entered + STARTUP_BUDGET_SECONDS - time.monotonic()))
     app.state.agent_instances.execution_probe = lambda instance_id=None: execution_state(app, instance_id)
+    app.state.agent_instances.operator_hold = hold_present
     # The creation path still asks by the older agent kinds; there is one synth allowance.
     app.state.agent_instances.allowance_of = lambda kind, *, session=None: allowance(app, kind, session=session)
     if status.storage_reason is None and status.metadata_task is None and not status.mount_pending:

@@ -246,7 +246,7 @@ export function createEnUS(product: string): Translations {
         busy: (name, action) =>
           `Too much is running at once, so ${name} could not start. Press ${action} again in a minute.`,
         runLimit: (name, action) =>
-          `${name} is already working on two things. Press ${action} when one of them finishes.`,
+          `${name} is busy with other work. Press ${action} again shortly.`,
         restarting: (name, action) =>
           `${name} has to restart. Press ${action} again in a few minutes.`,
         startingElsewhere: (name, action) =>
@@ -322,16 +322,26 @@ export function createEnUS(product: string): Translations {
       },
     },
     sandboxNetwork: {
-      title: "A site is blocked",
+      title: "Website access request",
       blocked: (name, host, minutes, provider) =>
-        `${name} tried to reach ${host}, which is not on the list of sites allowed here. Allow ${host} for ${minutes} minutes for all of ${name}'s conversations and tasks, or keep ${host} blocked. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
+        `${name} tried to reach ${host}. Allowing access covers all of ${name}'s conversations and tasks for ${minutes} minutes. Denying this request leaves other permissions in place. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
       neverAllowed:
         "Addresses inside the company network can never be allowed.",
       allow: (minutes) => `Allow for ${minutes} minutes`,
-      keepBlocked: "Keep blocked",
-      allowed: (host, minutes, name) =>
-        `${host} is allowed for ${minutes} minutes. Ask ${name} to try again, or press Resume on a task that needed ${host}.`,
-      kept: (host) => `${host} stays blocked.`,
+      denyRequest: "Deny this request",
+      denyEffect: "Denying this request leaves other permissions in place.",
+      selectedAllow: "“Allow” was selected for this request.",
+      selectedDeny:
+        "“Deny this request” was selected. Other permissions are unchanged.",
+      choseAllow: (host, minutes) =>
+        `“Allow for ${minutes} minutes” was selected for ${host}.`,
+      choseDeny: (host) =>
+        `“Deny this request” was selected for ${host}. Other permissions are unchanged.`,
+      expired: "This website request expired.",
+      expiredBeforeDecision:
+        "This website request expired before the choice took effect.",
+      unapplied: (name) =>
+        `The reply stopped before this approval took effect. Ask ${name} to try the step again and choose Allow on the new request.`,
       managersOnly: (name) => `Only ${name}'s owner can allow a site.`,
       deniedAsk: (name, host, owner, support) =>
         `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask ${owner} to allow ${host} for a short time, or ask ${support ?? "an administrator"} to have ${host} added to the list.`,
@@ -422,19 +432,19 @@ export function createEnUS(product: string): Translations {
       busy: (name) =>
         `Too much is running at once, so ${name} could not start. Send your message again in a minute.`,
       conversationLimit: (name) =>
-        `${name} is already working on two things. Send your message again when one of them finishes.`,
+        `${name} is busy with other work. Send your message again shortly.`,
       restarting: (name) =>
         `${name} has to restart and waits for other work to finish. Send your message again in a few minutes.`,
       startingElsewhere: (name) =>
         `${name} is starting for other work. Send your message again in a moment.`,
       interruptedByManager: (name) =>
-        `${name}'s owner changed ${name}'s settings, which restarted ${name}'s workspace and stopped this reply. Nothing saved in ${name}'s files was lost. Send your message again to continue.`,
+        `${name}'s reply stopped because of an action by its owner. Your saved files are safe. Send your message again to continue.`,
       commandOutcomeUnknown: (name) =>
-        `Work in ${name}'s workspace was interrupted. A command may already have taken effect. Check its saved files or the service it used before running it again.`,
+        `${name}'s reply stopped. A command may already have taken effect. Check its saved files or the service it used before running it again.`,
       interruptedByRecovery: (name) =>
-        `${name}'s workspace closed during this reply. Check the files before continuing.`,
+        `${name}'s reply stopped. Check the files before continuing.`,
       interrupted: (name) =>
-        `${name}'s workspace was restarted, which stopped this reply. Send your message again.`,
+        `${name}'s reply stopped. Send your message again.`,
       interruptedByService:
         "The service was restarted, which stopped this reply. Send your message again.",
       files: {
@@ -551,9 +561,9 @@ export function createEnUS(product: string): Translations {
       interrupt: {
         title: (name) => `${name} is working right now`,
         body: (change, name, list) =>
-          `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now: ${list}. Files already saved in ${name}'s files are kept.`,
+          `${change} now would stop ${name}'s current work, including ${list}. Files already saved are kept.`,
         bodyUnknown: (change, name) =>
-          `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now. Files already saved in ${name}'s files are kept.`,
+          `${change} now would stop ${name}'s current work. Files already saved are kept.`,
         adopt: "Saving the instructions",
         memory: "Changing the memory setting",
         work: (objective) => `the task “${objective}”`,
@@ -1435,9 +1445,9 @@ export function createEnUS(product: string): Translations {
 
     runProgress: {
       residentPreparing: (name) => `Getting ${name} ready…`,
-      residentStarting: (name) => `Starting ${name}'s workspace…`,
+      residentStarting: (name) => `${name} is getting ready for the next step…`,
       residentStartingLong: (name) =>
-        `Still starting ${name}'s workspace. After a quiet period this can take up to two minutes.`,
+        `${name} is still getting ready. This can take longer after a quiet period.`,
       residentStartFailed: (name, support) =>
         `${name}'s workspace did not start. Send your message again; if this keeps happening, ask ${support}.`,
       preparing: "Preparing your workspace…",

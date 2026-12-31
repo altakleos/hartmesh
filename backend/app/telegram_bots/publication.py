@@ -211,7 +211,7 @@ def _plain_origins(link, origins, *, thread_id, endpoint_id):
 
 
 def retries_message(key):
-    return key not in {"answer.on_web", "net.blocked_ask", "error.model_rejected", "error.model_too_long", "error.no_model"}
+    return key not in {"answer.on_web", "net.blocked_ask", "net.expired", "net.unapplied", "error.model_rejected", "error.model_too_long", "error.no_model"}
 
 
 def _try_again(record):

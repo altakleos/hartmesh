@@ -131,12 +131,12 @@ class ThreadCoordinator:
                 return "instance", binding
         return self._validate(response, attempt.link, identity)
 
-    async def _target(self, attempt, origin, *, owner_callback_id=None):
+    async def _target(self, attempt, origin, *, owner_callback_id=None, message_kwargs=None):
         link = attempt.link
         if link.agent_kind == "lead_agent" and link.agent_ref == "lead_agent":
             return
         if link.agent_kind == "instance":
-            await await_drained(self.authority.admit_instance(link))
+            await await_drained(self.authority.admit_instance(link, message_kwargs=message_kwargs))
             await self._guard(attempt)
             return
         if link.agent_kind != "custom_agent":
@@ -305,7 +305,7 @@ class ThreadCoordinator:
             fresh = await self._callback_input(attempt, callback_id)
             if fresh.thread_id != stage.thread_id or fresh.route_complete:
                 raise ValueError("thread-attempt-changed")
-            await self._target(attempt, fresh.origins[0], owner_callback_id=callback_id)
+            await self._target(attempt, fresh.origins[0], owner_callback_id=callback_id, message_kwargs=fresh.human_message_kwargs)
             self._check(attempt)
 
         await authorize()

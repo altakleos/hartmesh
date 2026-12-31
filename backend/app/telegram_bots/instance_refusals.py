@@ -36,7 +36,7 @@ async def describe_send_refusal(authority, link, error: Refusal) -> SendFailure:
 
 
 _CREATION_ISSUER = object()
-_CREATION_KEYS = frozenset({"busy.thread", *_SEND_KEYS.values(), "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
+_CREATION_KEYS = frozenset({"busy.thread", "net.expired", *_SEND_KEYS.values(), "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
 _REFERENCE_KEYS = frozenset({"unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
 
 
@@ -90,8 +90,8 @@ async def recheck_creation_refusal(host, link, record, original):
     """Recheck the original bound conversation; this creates/reserves nothing."""
     from app.channels.execution import ChannelExecutionProtocolError
     from app.channels.outcomes import validate_creation_refusal
+    from app.telegram_bots.authority import check_reply_resources
     from app.telegram_bots.publication import channel_execution_scope
-    from deerflow.agent_instances.resident_preparation import require_free_room
     from deerflow.spaces.contract import PrincipalRef
 
     scope = channel_execution_scope(record)
@@ -110,16 +110,21 @@ async def recheck_creation_refusal(host, link, record, original):
             execution = await conversations.execution(actor=PrincipalRef("human", link.owner_user_id), thread_id=scope.thread_id, require_ready=True)
             if execution.instance.id != scope.instance_id:
                 raise ChannelExecutionProtocolError()
-            residents = conversations.instances.residents
-            if residents is not None:
-                await residents.admit(execution.instance, work=False)
-                await require_free_room(conversations.instances.files, execution.instance)
+            kwargs = None
+            expired = False
+            if record.owner_callback_id is not None:
+                from app.telegram_bots.network import expired_choice
+
+                _, kwargs, _, _ = await host.outbox.inbox.read_publication_message(record, guard=attempt.read_guard)
+                expired = await expired_choice(host.authority, link, scope.thread_id, kwargs)
+            if not expired:
+                await check_reply_resources(conversations.instances, execution.instance, kwargs)
         except Refusal as error:
             if error.status != 409:
                 raise
             failure = await describe_send_refusal(host.authority, link, error)
         else:
-            failure = SendFailure("busy.thread", True)
+            failure = SendFailure("net.expired") if expired else SendFailure("busy.thread", True)
         await attempt.admission.authorize("run_read")
         result = object.__new__(RecheckedCreationRefusal)
         for name, value in {"_issuer": _CREATION_ISSUER, "_original": original, "_scope": scope, "_key": failure.text_key, "_code": failure.values.get("code")}.items():

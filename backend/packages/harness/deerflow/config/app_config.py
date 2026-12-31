@@ -48,7 +48,7 @@ from deerflow.config.run_events_config import RunEventsConfig
 from deerflow.config.run_ownership_config import RunOwnershipConfig
 from deerflow.config.runtime_paths import existing_project_file
 from deerflow.config.safety_finish_reason_config import SafetyFinishReasonConfig
-from deerflow.config.sandbox_config import SandboxConfig
+from deerflow.config.sandbox_config import SandboxConfig, required_shell_sessions, resident_shell_sessions
 from deerflow.config.scheduler_config import SchedulerConfig
 from deerflow.config.skill_evolution_config import SkillEvolutionConfig
 from deerflow.config.skill_scan_config import SkillScanConfig
@@ -530,6 +530,11 @@ class AppConfig(BaseModel):
     _models_by_name: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     _tools_by_name: dict[str, ToolConfig] = PrivateAttr(default_factory=dict)
     _tool_groups_by_name: dict[str, ToolGroupConfig] = PrivateAttr(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check_resident_capacity(self) -> "AppConfig":
+        resident_shell_sessions(self.sandbox.max_runs_per_synth_sandbox, required_shell_sessions(self.subagent_runtime.max_running))
+        return self
 
     @model_validator(mode="after")
     def _public_identity_ownership(self) -> "AppConfig":

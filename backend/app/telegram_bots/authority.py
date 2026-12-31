@@ -148,6 +148,22 @@ def internal_request(app, owner_user_id: str):
     return SimpleNamespace(app=app, headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: owner_user_id}, state=SimpleNamespace(user=get_internal_user(), auth_source=AUTH_SOURCE_INTERNAL), cookies={})
 
 
+async def check_reply_resources(instances, view, message_kwargs):
+    """The Gateway owns reservation. Only a network choice needs an early use check."""
+    from deerflow.agent_instances.resident_preparation import require_free_room
+    from deerflow.agents.human_input import read_human_input_response
+
+    residents = getattr(instances, "residents", None)
+    if residents is None:
+        return
+    reply = read_human_input_response(message_kwargs)
+    if reply and reply["source"] == "sandbox_network" and reply["response_kind"] == "option":
+        await residents.admit(view, work=False)
+    else:
+        residents.require_eligible(view)
+    await require_free_room(instances.files, view)
+
+
 class TelegramAuthority:
     """One collaborator shared by claim, part and final raw-dispatch checks.
 
@@ -332,23 +348,19 @@ class TelegramAuthority:
 
         return await await_drained(read())
 
-    async def admit_instance(self, link: BotLink):
-        """The Gateway order: current Use, execution readiness, resident admission, free room."""
-        return await self.admit_synth(await self.instance_view(link))
+    async def admit_instance(self, link: BotLink, *, message_kwargs=None):
+        """Check current Use before readiness, sandbox lifecycle and free file space."""
+        return await self.admit_synth(await self.instance_view(link), message_kwargs=message_kwargs)
 
-    async def admit_synth(self, view: InstanceIdentity) -> InstanceIdentity:
+    async def admit_synth(self, view: InstanceIdentity, *, message_kwargs=None) -> InstanceIdentity:
         """The same for a synth that was just read. The machine reads and may wait on its own: lend it no session."""
         from app.gateway.storage_spaces import require_execution
         from deerflow.agent_instances.contract import AgentDenied
-        from deerflow.agent_instances.resident_preparation import require_free_room
 
         if view.status != "active":
             raise AgentDenied("The agent is not active")
         await require_execution(self.app, view.id)
-        residents = getattr(self.app.state.agent_instances, "residents", None)
-        if residents is not None:
-            await residents.admit(view, work=False)
-            await require_free_room(self.app.state.agent_instances.files, view)
+        await check_reply_resources(self.app.state.agent_instances, view, message_kwargs)
         return view
 
     async def prepare_live_owner(self, owner_user_id: str) -> LiveOwnerCheck:

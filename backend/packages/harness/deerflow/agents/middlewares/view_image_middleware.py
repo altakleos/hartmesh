@@ -272,6 +272,12 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         if blob_data_url is not None:
             return blob_data_url
 
+        from deerflow.agent_instances.first_tool import deferred_provider
+
+        provider = deferred_provider()
+        if provider is not None and provider.sandbox is None:
+            return None
+
         from deerflow.sandbox.overwrite import unwrap_sandbox
         from deerflow.sandbox.sandbox_provider import get_sandbox_provider
 

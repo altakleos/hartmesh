@@ -10,10 +10,12 @@ import { formatRunDuration } from "@/core/messages/run-duration";
 export function RunActivity({
   startTime,
   label,
+  notice,
   plain = false,
 }: {
   startTime: number | null;
   label?: string | null;
+  notice?: string | null;
   plain?: boolean;
 }) {
   const { t } = useI18n();
@@ -33,7 +35,7 @@ export function RunActivity({
     return () => clearInterval(interval);
   }, [startTime]);
 
-  if (plain) {
+  if (plain || notice) {
     return (
       <div
         className="text-muted-foreground flex min-w-0 items-start gap-2 text-sm"
@@ -45,7 +47,7 @@ export function RunActivity({
         />
         <span className="min-w-0 wrap-anywhere">
           <span role="status" aria-atomic="true">
-            {label ? t.reply.workingStep(label) : t.reply.working}
+            {notice ?? (label ? t.reply.workingStep(label) : t.reply.working)}
           </span>{" "}
           <span aria-hidden="true" className="whitespace-nowrap tabular-nums">
             {t.reply.elapsedSeconds(elapsed)}

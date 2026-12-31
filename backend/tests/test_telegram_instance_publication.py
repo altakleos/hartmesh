@@ -53,7 +53,7 @@ async def test_instance_publication_keeps_authoritative_binding_and_owner_timezo
     assert sent.execution_context.scope.instance_id == e.link.agent_ref
     assert sent.execution_context.scope.agent_name is None
     assert sent.metadata["human_message_kwargs"]["person_timezone"] == (await e.db.settings.get(e.link.owner_user_id)).timezone
-    assert e.admissions and all(value == ("execution", e.link.agent_ref) or value == ("resident", e.link.agent_ref, False) for value in e.admissions)
+    assert e.admissions and all(value == ("execution", e.link.agent_ref) or value == ("eligible", e.link.agent_ref) for value in e.admissions)
 
 
 @pytest.mark.parametrize("change", ["use", "binding", "authority"])

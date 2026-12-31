@@ -218,11 +218,25 @@ Workspace refusal types in `contract.py` use the existing `Refusal` HTTP envelop
 All eight `ResidentUnavailable` subclasses default to 409, including workspace
 `files-full`, distinct from the personal-chat 507. `require_free_room` raises it at
 the admission of every new reply and assignment, warm workspace or not, and again
-before a container is created; recorded retries skip it. Preserve cause metadata and
+before creating or reusing a container after waiting. Recorded retries skip it. Preserve cause metadata and
 stable fallback sentences. `RESIDENT_INTERRUPTED` names a frame, never an exception.
 
 Managed Gateway startup installs `residents.py`; preparation/worker hooks use the owning loop;
 provider-locked slots include exact preparation claims through uncertain outcomes.
+Use the provider's startup `max_runs_per_synth_sandbox` for admission and
+worker checks. Preserve independent Work limits and count launch promises
+once. `in_flight` still tracks every reply for lifecycle and recovery. Only
+`ResidentEntry.users` and outstanding reservations count toward sandbox use.
+Ordinary replies bind an admitted output folder and host skill capture before
+assembly. `FirstTool` shares that capture and one pending acquisition across
+the graphs and threads of the run. A failed attempt may be retried. Keep
+network decisions, Work and jobs on the early reservation path. A saved id
+never authorizes access to a client or its proxy without a current binding.
+Claim on the owning loop under the Home lock. A wait for a use and the subsequent
+provider wait share one monotonic deadline and release the Home lock. Allow Stop
+while reacquiring the lock and recheck the deadline after validation. Keep the
+claim until client cleanup or failed acquisition has drained. Never retire an
+undersized resident over a peer or outstanding promise.
 Restoration retains each durable attachment; incomplete snapshots never open admission.
 Private `bootstrap.py` retains startup tasks through timeout/cancellation,
 checks exact census evidence before atomic callback/readiness publication, and seals
@@ -279,6 +293,10 @@ reaper or a holder of the current attachment may deliver its queued recycle.
 Each run gets its own `InstanceSandboxProvider`, and the sandbox middleware binds
 a lease on every agent turn, so `close()` discards that provider's lease manager. Children
 inherit the full Home mount; tool filtering is not a narrower filesystem boundary.
+An operator stop records an interrupt against live runs under the Home lock
+before closing any container. Check the run identity on the next step and
+honor the winning order at terminal commit, including an output inventory.
+Keep the uncertain command outcome ahead of an operator interruption.
 An external operator closure needs exact historical fenced SQL plus canonical host
 containment before replacement. Recheck its actor, incarnation, host, CID and full
 mount scope in the borrowed parent transaction; uncertainty retains its charge.

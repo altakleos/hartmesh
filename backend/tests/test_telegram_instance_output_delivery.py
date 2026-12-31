@@ -44,7 +44,7 @@ async def delivery(exports, monkeypatch, request):
     # Once the record exists, exports must never consult either dependency.
     execution, residents = storage_spaces.require_execution, e.file_service.residents
     monkeypatch.setattr(storage_spaces, "require_execution", AsyncMock())
-    e.file_service.residents = SimpleNamespace(admit=AsyncMock())
+    e.file_service.residents = SimpleNamespace(require_eligible=lambda view: None)
     try:
         saved = await e.coordinator.dispatch(e.link, [e.origin], thread_id=e.thread_id)
     finally:

@@ -88,6 +88,9 @@ class Workspace:
     def release_command_scope(self, scope_id):
         """The run's lease ends; this stand-in keeps no shell sessions."""
 
+    def execute_command(self, command, **options):
+        return "probe result"
+
     def close(self):
         """The run ends; this stand-in holds no client."""
 
@@ -167,6 +170,63 @@ class RefusingProvider:
 
     async def acquire_async(self, *args, **kwargs):
         return self.acquire()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("images", [0, 1, 2])
+@pytest.mark.parametrize("sync", [False, True])
+async def test_parallel_tools_after_replacement_on_first_use(instances, monkeypatch, images, sync):
+    from unittest.mock import AsyncMock
+
+    from deerflow.agent_instances.first_tool import FirstTool
+    from deerflow.sandbox.tools import bash_tool
+
+    execution, home = await _agent_chat(instances)
+    calls = [{"name": "view_image", "id": name, "args": {"image_path": "/mnt/user-data/uploads/" + name}} for name in list(PHOTOS)[:images]]
+    calls.extend({"name": "bash", "id": str(i), "args": {"command": "echo sample"}} for i in range(2 - images))
+    model = RecordingModel(responses=[AIMessage(content="", tool_calls=calls), AIMessage(content="Done")])
+    graph = create_agent(model=model, tools=[bash_tool, view_image_tool], middleware=[SandboxMiddleware(), ViewImageMiddleware()], state_schema=ThreadState)
+    context = {AGENT_EXECUTION_CONTEXT_KEY: execution, "thread_id": execution.thread_id, "user_id": ALICE.subject_id}
+    inputs = {"messages": [HumanMessage(content="Inspect")], "thread_data": execution.thread_paths, "sandbox": {"sandbox_id": "old"}}
+    config = {"configurable": {"thread_id": execution.thread_id}}
+    with execution_scope(execution) as environment:
+        binding = FirstTool(environment, SimpleNamespace(loop=asyncio.get_running_loop(), provider=None), None, None, "run")
+        environment.provider = InstanceSandboxProvider(execution, None, binding=binding)
+
+        async def after_first_model(*args, **kwargs):
+            assert len(model.received) == 1
+            return SimpleNamespace(sandbox=Workspace(home))
+
+        start = AsyncMock(side_effect=after_first_model)
+        monkeypatch.setattr("deerflow.agent_instances.first_tool.acquire_resident", start)
+        try:
+            state = await asyncio.to_thread(graph.invoke, inputs, config, context=context) if sync else await graph.ainvoke(inputs, config, context=context)
+            assert state["sandbox"] == {"sandbox_id": CURRENT}
+            start.assert_awaited_once()
+            results = [message.content for message in state["messages"] if isinstance(message, ToolMessage)]
+            assert results.count("Successfully read image") == images
+            assert sum("probe result" in result for result in results) == 2 - images
+            assert len(_image_urls(model.received[1])) == images
+        finally:
+            await release_sandbox_execution_lease_async(context)
+            environment.provider.close()
+
+
+@pytest.mark.asyncio
+async def test_prepare_output_root_preserves_contents_and_refuses_a_link(instances):
+    from deerflow.agent_instances.presentation import prepare_outputs
+    from deerflow.spaces.filesystem import UnsafeSpacePath
+
+    execution, home = await _agent_chat(instances)
+    folder = home / "conversations" / execution.thread_id / "outputs"
+    await prepare_outputs(execution)
+    (folder / "note").write_text("kept")
+    await prepare_outputs(execution)
+    assert (folder / "note").read_text() == "kept"
+    folder.rename(folder.with_name("existing"))
+    folder.symlink_to("existing")
+    with pytest.raises((UnsafeSpacePath, OSError)):
+        await prepare_outputs(execution)
 
 
 @pytest.mark.asyncio

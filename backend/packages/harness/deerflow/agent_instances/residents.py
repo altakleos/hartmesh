@@ -7,12 +7,14 @@ import logging
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from deerflow.agent_instances.contract import ResidentBusy, ResidentRestarting, ResidentRunLimit, ResidentStartingElsewhere, ResidentWorkLimit
+from deerflow.config.sandbox_config import DEFAULT_RUNS_PER_SYNTH_SANDBOX
+from deerflow.sandbox.acquisition_stop import acquisition_stopped, wait_unless_stopped
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError
 from deerflow.spaces.attachments import MAX_RETAINED_ATTACHMENTS, ResourceMount, RetainedAttachment
 from deerflow.spaces.runtime_owner import StorageRuntimeUnavailable
@@ -25,7 +27,6 @@ if TYPE_CHECKING:
     from deerflow.spaces.attachments import SpaceAttachments
 
 logger = logging.getLogger(__name__)
-MAX_RUNS_PER_WORKSPACE = 2
 RECYCLE_GRACE_SECONDS = {"outcome-uncertain": 300}
 
 
@@ -44,12 +45,58 @@ class ResidentEntry:
     instance_id: str
     home_id: str
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    users: set[str] = field(default_factory=set)
+    waiters: set[asyncio.Future] = field(default_factory=set)
     attachment_id: str | None = None
     preparation: PreparationClaim | None = None
     last_release: float = 0.0
     recycle_due_since: float | None = None
     recycle_reason: str | None = None
     reconciling: bool = False
+    start_watchers: dict[str, tuple[Callable[[], Callable[[], None]], str | None, dict[str, WorkReservation] | None]] = field(default_factory=dict, repr=False)
+    start_endings: dict[str, Callable[[], None]] | None = field(default=None, repr=False)
+
+    def _notify_start(self, run_id, limit):
+        begin, _, reservations = self.start_watchers[run_id]
+        watching = self.start_endings.keys() | {run_id}
+        attempts = {self.start_watchers[key][1] for key in watching}
+        promised = sum(promise.home_id == self.home_id and (promise.attempt_id is None or promise.attempt_id not in attempts) for promise in (reservations or {}).values())
+        if len(self.users | watching) + promised <= limit:
+            self.start_endings[run_id] = begin()
+
+    @contextmanager
+    def watch_start(self, run_id, begin, limit, *, reservations=None, attempt_id=None):
+        """Observe a start even while waiting for its owner to drop the lock."""
+        if begin is None:
+            yield
+            return
+        self.start_watchers[run_id] = (begin, attempt_id, reservations)
+        try:
+            if self.start_endings is not None:
+                self._notify_start(run_id, limit)
+            yield
+        finally:
+            self.start_watchers.pop(run_id, None)
+            if self.start_endings is not None and run_id in self.start_endings:
+                self.start_endings.pop(run_id)()
+
+    @contextmanager
+    def announce_start(self, limit):
+        endings = self.start_endings = {}
+        try:
+            for run_id in self.start_watchers:
+                self._notify_start(run_id, limit)
+            yield
+        finally:
+            if self.start_endings is endings:
+                self.start_endings = None
+            for finish in endings.values():
+                finish()
+
+    def wake_waiters(self) -> None:
+        for waiter in self.waiters:
+            if not waiter.done():
+                waiter.set_result(None)
 
 
 @dataclass
@@ -90,11 +137,13 @@ class ResidentRegistry:
         owner_of: Callable[[str], Awaitable[InstanceIdentity | None]],
         replicas: int,
         idle_timeout: float,
+        max_runs_per_synth_sandbox: int = DEFAULT_RUNS_PER_SYNTH_SANDBOX,
         clock: Callable[[], float] = time.monotonic,
     ):
         self.attachments, self.provider, self.run_manager = attachments, provider, run_manager
         self.settle, self.owner_of = settle, owner_of
         self.replicas, self.idle_timeout, self.clock = replicas, idle_timeout, clock
+        self.max_runs_per_synth_sandbox = max_runs_per_synth_sandbox
         self.homes: dict[str, ResidentEntry] = {}
         self.slots: set[str] = set()
         self.reservations: dict[str, WorkReservation] = {}
@@ -322,20 +371,94 @@ class ResidentRegistry:
     def work_max(self) -> int:
         return max(1, self.replicas - 1)
 
-    def require_room(self, instance: InstanceIdentity, *, work: bool, run_id: str | None = None) -> None:
-        """Refuse what ``admit`` would refuse before it asks the provider for a place; reserves nothing."""
+    def require_eligible(self, instance: InstanceIdentity) -> None:
+        """Lifecycle checks shared by every reply, independent of capacity."""
         self._require_restored(instance)
         entry = self.entry(instance)
-        attempts = self.attempts_in_flight()
         if self._closing or (entry.recycle_due_since is not None and self.clock() - entry.recycle_due_since >= RECYCLE_GRACE_SECONDS.get(entry.recycle_reason, 0)):
             raise ResidentRestarting(instance.name)
-        runs = self.in_flight(instance.id)
-        active_attempts = {item["attempt_id"] for item in attempts if item["run_id"] is not None}
-        promised = sum(1 for reservation in self.reservations.values() if reservation.instance_id == instance.id and (reservation.attempt_id is None or reservation.attempt_id not in active_attempts))
-        if (run_id is None and len(runs) + promised >= MAX_RUNS_PER_WORKSPACE) or (run_id in runs and runs.index(run_id) >= MAX_RUNS_PER_WORKSPACE):
+
+    def require_room(self, instance: InstanceIdentity, *, work: bool, run_id: str | None = None) -> None:
+        """Check demand including launch promises. A preliminary check reserves nothing."""
+        self.require_eligible(instance)
+        entry = self.entry(instance)
+        attempts = self.attempts_in_flight()
+        promised = sum(reservation.home_id == entry.home_id for reservation in self.reservations.values())
+        if run_id not in entry.users and len(entry.users) + promised >= self.max_runs_per_synth_sandbox:
             raise ResidentRunLimit(instance.name)
         if work and len(attempts) >= self.work_max():
             raise ResidentWorkLimit(instance.name)
+
+    def claim_use(self, instance: InstanceIdentity, run_id: str, *, attempt_id: str | None = None) -> None:
+        """Check and charge on the owning loop without yielding during handover."""
+        entry = self.entry(instance)
+        promise = self.reservation_for(instance, attempt_id) if attempt_id is not None else None
+        if promise is None:
+            self.require_room(instance, work=False, run_id=run_id)
+        else:
+            self.require_eligible(instance)
+            del self.reservations[promise.id]
+        entry.users.add(run_id)
+        if entry.start_endings is not None and run_id in entry.start_watchers and run_id not in entry.start_endings:
+            entry._notify_start(run_id, self.max_runs_per_synth_sandbox)
+
+    @asynccontextmanager
+    async def _retry_lock(self, entry, instance, deadline):
+        """After a wake-up the Home can be busy again. Only wait out the remaining budget."""
+        pending = self.loop.create_task(entry.lock.acquire())
+        try:
+            await wait_unless_stopped(pending, max(0, deadline - time.monotonic()))
+            if acquisition_stopped():
+                raise asyncio.CancelledError
+            if not pending.done():
+                raise ResidentRunLimit(instance.name)
+            pending.result()
+            yield
+        finally:
+            if not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+            elif not pending.cancelled() and pending.exception() is None:
+                entry.lock.release()
+
+    async def wait_for_use(self, instance, run_id, *, attempt_id, deadline, validate):
+        """Register the waiter before dropping the Home lock to avoid a lost wakeup."""
+        entry = self.entry(instance)
+        retry = False
+
+        def check_wait():
+            if acquisition_stopped():
+                raise asyncio.CancelledError
+            if retry and time.monotonic() >= deadline:
+                raise ResidentRunLimit(instance.name)
+
+        while True:
+            async with self._retry_lock(entry, instance, deadline) if retry else entry.lock:
+                check_wait()
+                await validate()
+                check_wait()
+                try:
+                    self.claim_use(instance, run_id, attempt_id=attempt_id)
+                    return
+                except ResidentRunLimit:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise
+                    waiter = self.loop.create_future()
+                    entry.waiters.add(waiter)
+            try:
+                await wait_unless_stopped(waiter, remaining)
+            finally:
+                entry.waiters.discard(waiter)
+            retry = True
+            check_wait()
+
+    def release_use(self, home_id: str, run_id: str) -> None:
+        self._owning_loop()
+        entry = self.homes.get(home_id)
+        if entry is not None and run_id in entry.users:
+            entry.users.remove(run_id)
+            self._drop_slot(home_id)
 
     async def admit(self, instance: InstanceIdentity, *, work: bool, run_id: str | None = None) -> WorkReservation | None:
         self.require_room(instance, work=work, run_id=run_id)
@@ -394,13 +517,11 @@ class ResidentRegistry:
             del self.reservations[reservation.id]
             self._drop_slot(reservation.home_id)
 
-    async def take_slot(self, instance: InstanceIdentity, *, wait: bool, reservation: WorkReservation | None = None) -> None:
+    async def take_slot(self, instance: InstanceIdentity, *, wait: bool, reservation: WorkReservation | None = None, deadline: float | None = None) -> None:
         entry = self.entry(instance)
 
         def check_current():
-            self._require_restored(instance)
-            if self._closing:
-                raise ResidentRestarting(instance.name)
+            self.require_eligible(instance)
             if reservation is not None and (self.reservations.get(reservation.id) is not reservation or reservation.expires_at <= self.clock()):
                 raise ResidentBusy(instance.name)
 
@@ -414,7 +535,8 @@ class ResidentRegistry:
 
         check_current()
         try:
-            await self.provider.admit_external_async(entry.home_id, reserve, wait=wait, is_reserved=reserved)
+            options = {} if deadline is None else {"deadline": deadline}
+            await self.provider.admit_external_async(entry.home_id, reserve, wait=wait, is_reserved=reserved, **options)
             check_current()
         except (ResidentRestarting, ResidentBusy):
             self._drop_slot(entry.home_id)
@@ -479,7 +601,9 @@ class ResidentRegistry:
     def _drop_slot(self, home_id: str) -> None:
         self._owning_loop()
         entry = self.homes.get(home_id)
-        can_drop = entry is not None and entry.attachment_id is None and entry.preparation is None and not self.in_flight(entry.instance_id) and not self._has_reservation(home_id)
+        can_drop = entry is not None and entry.attachment_id is None and entry.preparation is None and not entry.users and not self._has_reservation(home_id)
+        if entry is not None:
+            entry.wake_waiters()
         # Becoming idle is also a capacity event: a waiter can now evict the
         # retained attachment even though its slot has not yet been released.
         self.provider.external_changed(lambda: self.slots.discard(home_id) if can_drop else None)
@@ -492,11 +616,12 @@ class ResidentRegistry:
         async with entry.lock:
             if entry.attachment_id != attachment_id:
                 return False
-            others = tuple(run_id for run_id in self.in_flight(instance_id) if run_id != exclude_run_id)
-            if not defer and not others and not self._has_reservation(home_id) and entry.preparation is None:
-                return await self.attachments.contain_host(attachment_id, reason)
-            if entry.recycle_due_since is None:
+            others = entry.users - {exclude_run_id}
+            if entry.recycle_due_since is None or RECYCLE_GRACE_SECONDS.get(reason, 0) < RECYCLE_GRACE_SECONDS.get(entry.recycle_reason, 0):
                 entry.recycle_due_since, entry.recycle_reason = self.clock(), reason
+                entry.wake_waiters()
+            if not defer and not others and not self._has_reservation(home_id) and entry.preparation is None:
+                return await self.attachments.contain_host(attachment_id, entry.recycle_reason)
             return False
 
     async def _recycle_if_idle(self, entry: ResidentEntry) -> None:
@@ -528,6 +653,7 @@ class ResidentRegistry:
             self._forget_attempt(instance_id, attempt_id)
             entry = self.homes.get(home_id)
             if entry is not None and entry.instance_id == instance_id:
+                entry.users.discard(run_id)
                 if attachment_id is not None and entry.attachment_id == attachment_id:
                     entry.last_release = self.clock()
                 if recycle and attachment_id is not None and not await self._contain_if_gone(entry, attachment_id):
@@ -594,9 +720,11 @@ class ResidentRegistry:
         )
 
     def _evictable(self, entry: ResidentEntry) -> bool:
-        return entry.attachment_id is not None and entry.preparation is None and entry.recycle_due_since is None and not self.in_flight(entry.instance_id) and not self._has_reservation(entry.home_id)
+        return entry.attachment_id is not None and entry.preparation is None and entry.recycle_due_since is None and not entry.users and not self._has_reservation(entry.home_id)
 
     async def _evict_idle(self) -> bool:
+        from deerflow.community.aio_sandbox.native_removal_wait import current_capacity_wait
+
         self._owning_loop()
         task = asyncio.current_task()
         self._evictions.add(task)
@@ -608,10 +736,33 @@ class ResidentRegistry:
                 return False
             entry = min(entries, key=lambda candidate: candidate.last_release)
             attachment_id = entry.attachment_id
-            async with entry.lock:
+            budget = current_capacity_wait()
+            if budget is None:
+                await entry.lock.acquire()
+            else:
+                # Stop can originate on another loop. Bound only the lock wait,
+                # never cancel containment once it has started.
+                while not budget.stopped():
+                    remaining = budget.until - time.monotonic()
+                    if remaining <= 0 and not budget.immediate:
+                        return False
+                    try:
+                        async with asyncio.timeout(max(0, min(remaining, 0.05))):
+                            await entry.lock.acquire()
+                        break
+                    except TimeoutError:
+                        if budget.immediate:
+                            return False
+                else:
+                    return False
+            try:
+                if budget is not None and (budget.stopped() or (not budget.immediate and time.monotonic() >= budget.until)):
+                    return False
                 if self._closing or entry.attachment_id != attachment_id or not self._evictable(entry):
                     return False
                 return await self.attachments.contain_host(attachment_id, "idle")
+            finally:
+                entry.lock.release()
         finally:
             self._evictions.discard(task)
 
@@ -664,5 +815,7 @@ class ResidentRegistry:
         """Close new eviction admission and drain all owned physical effects."""
         self._owning_loop()
         self._closing = True
+        for entry in self.homes.values():
+            entry.wake_waiters()
         if self._evictions:
             await await_drained(asyncio.gather(*self._evictions, return_exceptions=True))

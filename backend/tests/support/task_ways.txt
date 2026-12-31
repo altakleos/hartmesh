@@ -172,7 +172,7 @@ app/subagent_batches/continuation.py: BatchContinuations._suppress_source_follow
 app/subagent_batches/execution.py: BoundBatchItems.run_items
 app/subagent_batches/recovery.py: recover_unavailable_batches
 h/agent_instances/residents.py: ResidentRegistry.__init__ ResidentRegistry._run_ended ResidentRegistry.attempts_in_flight ResidentRegistry.in_flight
-h/agent_instances/runtime.py: complete_environment
+h/agent_instances/runtime.py: complete_environment require_live_workspace
 h/agent_instances/timed_acts.py: TimedTasks.__init__
 h/agent_instances/timed_pieces.py: TimedPieces.discard TimedPieces.make TimedPieces.read TimedPieces.recover
 h/agent_instances/timed_tasks.py: forget newest settles
@@ -191,6 +191,7 @@ h/extensions/completed_run_evidence.py: HostCompletedRunEvidenceReader.__init__ 
 h/skills/mutations/service.py: HostSkillMutationService._sources_locked
 
 [operator]
+app/gateway/resident_runtime.py: ResidentRuntime._contain_held_workspaces
 # Commands on the machine: ids, states and numbers.
 app/connections/model_recipients.py: read_use
 app/gateway/agent_operator_actions.py: OperatorActions._close OperatorActions._unfinished_attempts OperatorActions._wait_closed_work
@@ -283,7 +284,7 @@ app/telegram_bots/file_refusals.py: _RefusalGuard.check
 app/telegram_bots/instance_file_authority.py: _FileWrite._check_snapshot
 app/telegram_bots/instance_file_exports.py: _FileExport._admit prepare_file_export
 app/telegram_bots/links.py: BotLinkRepository.removed_for_owner
-app/telegram_bots/network.py: check_network_manager
+app/telegram_bots/network.py: check_network_manager expired_choice
 app/telegram_bots/notification_authority.py: authorize_notification
 app/telegram_bots/notification_disposition.py: retire_anothers_task retire_obsolete_question retire_obsolete_status
 app/telegram_bots/pages.py: page_address
@@ -387,6 +388,7 @@ app/telegram_bots/work_views.py: work_buttons
 app/telegram_bots/source_state.py: source_state
 
 [uses a step]
+app/gateway/services.py: _verify_or_reuse_network_reply
 # These use a step, or what reads a conversation, after the person was asked about, for the host, or to refuse. They hand out nothing of a task that the reader may not read.
 app/gateway/account_export.py: AccountExportService._build
 app/gateway/agent_conversations.py: execution_for_run inspection_for_read refuse_typing require_conversation
@@ -414,7 +416,7 @@ app/gateway/routers/scheduled_tasks.py: _with_words_beside
 app/gateway/routers/shared.py: private_snapshot_origins
 app/gateway/routers/shared_conversations.py: share
 app/gateway/routers/synth_tasks.py: withdraw_synth_task
-app/gateway/routers/thread_runs.py: _find_base_checkpoint_before_human _prepare_regenerate_payload _resend_source
+app/gateway/routers/thread_runs.py: _find_base_checkpoint_before_human _network_card_history _prepare_regenerate_payload _resend_source
 app/gateway/routers/threads.py: _create_thread_locked _delete_thread_data_impl
 app/gateway/run_inputs.py: thread_awaiting_reply
 app/gateway/scheduled_task_access.py: _SchedulerCapability._with_done_when

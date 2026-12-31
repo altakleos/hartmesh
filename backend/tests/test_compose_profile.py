@@ -111,6 +111,7 @@ PASSTHROUGH_KEYS = {
     "HARTMESH_PRODUCT_NAME",
     "SANDBOX_READY_TIMEOUT",
     "SANDBOX_CAPACITY_WAIT_TIMEOUT",
+    "SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX",
     "HARTMESH_SIGN_ON_ADMINS",
     "HARTMESH_SIGN_ON_SCOPES",
     "HARTMESH_SIGN_ON_CLIENT_AUTH",
@@ -1227,6 +1228,51 @@ def test_render_selects_the_network_block_from_sandbox_egress(render_config: Mod
     for bad in ("isolated", "ALLOWLIST", "yes"):
         with pytest.raises(render_config.RenderError, match="SANDBOX_EGRESS"):
             render_config.render_text(template, fragments, {**_base_environ(), "SANDBOX_EGRESS": bad})
+
+
+@pytest.mark.parametrize(("raw", "limit"), [(None, 2), ("1", 1), ("3", 3)])
+def test_render_synth_run_limit_reaches_the_provider(render_config, tmp_path, monkeypatch, raw, limit):
+    from deerflow.community.aio_sandbox import aio_sandbox_provider as aio
+    from deerflow.config.app_config import AppConfig
+
+    environ = _base_environ()
+    if raw is not None:
+        environ["SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX"] = raw
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    rendered, _ = render_config.render_text(TEMPLATE.read_text(encoding="utf-8"), render_config.load_catalog(CATALOG), environ)
+    path = tmp_path / "config.yaml"
+    path.write_text(rendered, encoding="utf-8")
+    app = AppConfig.from_file(str(path))
+    monkeypatch.setattr(aio, "get_app_config", lambda: app)
+    provider = aio.AioSandboxProvider.__new__(aio.AioSandboxProvider)
+    loaded = provider._load_config()
+    assert loaded["max_runs_per_synth_sandbox"] == limit
+    assert loaded["replicas"] == SANDBOX_SLOTS
+    assert loaded["max_bash_sessions"] == 50
+    assert "MAX_SHELL_SESSIONS" not in loaded["environment"]
+    provider._config = loaded
+    monkeypatch.setattr(aio.LocalContainerBackend, "_detect_runtime", lambda _: "docker")
+    monkeypatch.setattr(aio.LocalContainerBackend, "_require_restricted_network_support", lambda _: None)
+    monkeypatch.setattr(aio.LocalContainerBackend, "_docker_server_is_desktop", lambda _: False)
+    local = provider._create_backend()
+    assert local.resident_shell_capacity() == max(10, 9 * limit)
+    assert local._environment["AIO_BASH_MAX_SESSIONS"] == "50"
+
+
+@pytest.mark.parametrize("bad", ["", " ", "0", "-1", "1.5", "true", "1e2", "bad", "2147483648", "300000000", pytest.param("9" * 5000, id="overlong")])
+def test_render_rejects_invalid_synth_run_limits(render_config, bad):
+    key = "SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX"
+    with pytest.raises(render_config.RenderError, match=key):
+        render_config.render_text(TEMPLATE.read_text(encoding="utf-8"), (), {**_base_environ(), key: bad})
+
+
+@pytest.mark.parametrize("bad", [None, "", 0, -1, True, 1.5, "3", 2**31])
+def test_synth_run_limit_is_a_strict_positive_integer(bad):
+    from deerflow.config.sandbox_config import SandboxConfig
+
+    with pytest.raises(ValueError, match="max_runs_per_synth_sandbox"):
+        SandboxConfig(use="test", max_runs_per_synth_sandbox=bad)
 
 
 def test_render_takes_the_readiness_budget_from_the_template_or_the_optional_key(render_config: ModuleType) -> None:

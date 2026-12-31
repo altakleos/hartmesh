@@ -14,7 +14,7 @@ STAGE_ONE_KEYS = frozenset(
     hello.account_taken hello.again stranger help.chat help.custom_agent privacy.full privacy.voice
     activity.read activity.write activity.edit activity.list activity.command activity.search activity.fetch
     activity.browser activity.image activity.subtask activity.present activity.work activity.other answer.thinking
-    busy.followup busy.followup_full busy.queued busy.cancelled busy.gave_up busy.thread error.generic refused.interrupted
+    busy.followup busy.followup_full busy.queued busy.cancelled busy.gave_up busy.thread error.generic error.command_uncertain refused.interrupted
     service.approval chat.restarted chat.conversation_deleted chat.files_full stop.answer stop.nothing stop.failed file.saved_ask_plain file.saved_ask_photo
     file.saved_ask_many answer.on_web file.too_large_in file.not_saved file.own_full file.own_preparing file.own_no_seat file.own_unchecked file.own_unavailable
     file.too_large_out file.out_failed file.out_busy voice.unavailable voice.too_long voice.daily_limit voice.first_notice
@@ -43,7 +43,7 @@ INSTANCE_PRESENTATION_KEYS = frozenset(
     "hello.synth hello.connections privacy.connections privacy.connections_more privacy.connections_unavailable help.agent privacy.synth privacy.memory privacy.protected "
     "new.confirm new.done_instance profile.short.agent profile.description.agent".split()
 )
-INSTANCE_PRESENTATION_KEYS |= {"net.ask_instance"}
+INSTANCE_PRESENTATION_KEYS |= {"net.ask_instance", "net.expired", "net.unapplied", "net.chose_allow", "net.chose_deny", "net.cancelled_request"}
 POLICY_KEYS = frozenset({"policy.off", "policy.on", "policy.on_protected", "policy.protected", "policy.unprotected"})
 
 
@@ -265,12 +265,22 @@ def test_chat_texts_use_no_internal_term():
     ("key", "en", "zh"),
     [
         ("interrupted.reason.storage-recovery", "{name}'s workspace closed during this task. Check the files before continuing.", "{name}的工作区在这项任务期间关闭了。继续前请检查文件。"),
-        ("refused.interrupted_recovery", "{name}'s workspace closed during this reply. Your message is kept. Check the files before continuing.", "{name}的工作区在这次回复期间关闭了。你的消息已保留。继续前请检查文件。"),
+        ("refused.interrupted_recovery", "{name}'s reply stopped. Your message is kept. Check the files before continuing.", "{name} 的回复已停止。你的消息已保留。继续前请检查文件。"),
     ],
 )
 def test_file_recovery_reports_the_observed_interruption(key, en, zh):
     assert catalog("en")[key] == en
     assert catalog("zh-CN")[key] == zh
+
+
+@pytest.mark.parametrize("key", ["busy.two_conversations", "start.refused.run-limit", "attempt.failed.run-limit"])
+def test_busy_synth_does_not_guess_how_many_conversations_it_has(key):
+    from app.telegram_bots.render import render_plain
+
+    for locale, phrase in [("en", "busy with other work"), ("zh-CN", "忙于其他工作")]:
+        text = render_plain(key, locale, name="Aster", objective="Totals")
+        assert "Aster" in text and phrase in text
+        assert "two" not in text and "两" not in text
 
 
 # Two of these are about something else than a piece of work, one asks for that piece by a sentence of its own,

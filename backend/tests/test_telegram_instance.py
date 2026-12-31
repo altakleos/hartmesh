@@ -85,13 +85,16 @@ async def instance_environment(db, monkeypatch):
     async def execution(app, identity):
         e.admissions.append(("execution", identity))
 
+    def eligible(view):
+        e.admissions.append(("eligible", view.id))
+
     async def admit(view, *, work):
         e.admissions.append(("resident", view.id, work))
 
     from app.gateway import storage_spaces
 
     monkeypatch.setattr(storage_spaces, "require_execution", execution)
-    agents.residents = SimpleNamespace(admit=admit, in_flight=lambda _instance_id: ())
+    agents.residents = SimpleNamespace(require_eligible=eligible, admit=admit, in_flight=lambda _instance_id: ())
     return e
 
 
@@ -202,7 +205,7 @@ async def test_instance_admission_runs_use_execution_and_resident_checks_in_orde
     try:
         view = await e.live.authority.admit_instance(e.link)
         assert view.access == "owner"
-        assert e.admissions == [("execution", e.link.agent_ref), ("resident", e.link.agent_ref, False)]
+        assert e.admissions == [("execution", e.link.agent_ref), ("eligible", e.link.agent_ref)]
         assert (await e.http_app.state.agent_instances.get(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.link.agent_ref)).id == view.id
     finally:
         await close(e)

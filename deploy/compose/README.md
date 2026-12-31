@@ -163,6 +163,7 @@ get explicit `environment:` entries and never see a provider key.
 | `HARTMESH_AGENT_CONNECTIONS` | Bundles with this switch accept `on` (default) or `off`. It controls all service connection calls by synths. [Operation and rollback](#agent-connection-grants). |
 | `SANDBOX_READY_TIMEOUT` | The cold-start readiness budget, `sandbox.ready_timeout` in the rendered `config.yaml`: whole seconds from 60 to 600. Absent -- which is what every existing tenant `.env` is -- the template's 120 applies. Anything else (zero, a negative or fractional number, text, a value outside the range) refuses to render and the Gateway does not start, so no value can turn the deadline off (§ "Sandbox readiness budget"). |
 | `SANDBOX_CAPACITY_WAIT_TIMEOUT` | How long an acquisition waits for one of the two sandbox slots when both are in active use and nothing is parked to evict, `sandbox.capacity_wait_timeout` in the rendered `config.yaml`: whole seconds from 0 to 60, where 0 refuses at once. Absent, the template's 5 applies. Anything else refuses to render, so no value makes the wait unbounded (§ "Memory budget"). |
+| `SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX` | Concurrent runs per synth sandbox, rendered as `sandbox.max_runs_per_synth_sandbox`. Omit for 2. Use a positive decimal integer, with no blank value. The derived shell count must fit a signed 32-bit integer. See [Memory budget](#memory-budget). |
 | `HARTMESH_SIGN_ON_ADMINS` | Sign-on only. Comma-separated email addresses that become the provider's `admin_emails`, looked up at every sign-in, which gives the role or ends it (§ "The list of administrators"). Absent, a new deployment has **no administrator** (§ "Sign-in"). |
 | `HARTMESH_SIGN_ON_SCOPES` | Sign-on only. Extra scopes to request, separated by spaces or commas, appended to the default `openid email profile`; some providers emit a claim only when its scope is asked for. Absent, the default three. |
 | `HARTMESH_SIGN_ON_CLIENT_AUTH` | Sign-on only. How the Gateway authenticates at the token endpoint: `client_secret_post` (absent) or `client_secret_basic`. The deployer registers the client to match. |
@@ -190,7 +191,7 @@ They reach the stack by different routes, on purpose. Both `HARTMESH_APP_SUBNET`
 uses are the same `${HARTMESH_APP_SUBNET:-...}` reference, so an override
 cannot move the network without moving the Gateway's trust with it.
 `HARTMESH_MODELS_FILE`, `HARTMESH_PRODUCT_NAME`, `SANDBOX_READY_TIMEOUT`,
-`SANDBOX_CAPACITY_WAIT_TIMEOUT`, the sign-in keys and the
+`SANDBOX_CAPACITY_WAIT_TIMEOUT`, `SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX`, the sign-in keys and the
 `HARTMESH_SIGN_ON_*` options are not interpolated by `compose.yaml` at all:
 they reach the Gateway through `env_file` and are read inside the container by
 `gateway/render_config.py`, so leaving one unset is simply an unset variable
@@ -2516,8 +2517,19 @@ with a retryable capacity outcome. The slot is reserved before any container
 work and released only once the container, its sidecar and its networks are
 confirmed absent, so concurrent acquisitions cannot each take the last slot.
 
-A running AI agent workspace, with its relay, takes one of these same two slots.
-Work attempts are globally limited to one while replies may share a workspace.
+A synth sandbox and its relay take one of these same two slots. To change how
+many runs can share that sandbox, set `SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX` in
+the installation's `.env`, then run `hm up -d --wait gateway` to recreate the Gateway
+with the new environment. Removing the key restores the default of two.
+An invalid value stops startup. The bundle reserves nine persistent shell
+sessions per run with a minimum of ten per sandbox and a maximum of
+2,147,483,647. A higher count gives each run less headroom within the same
+memory and CPU limits. Check peak usage under representative load.
+Startup keeps an otherwise compatible sandbox with enough sessions and
+retires an undersized one when idle. A lower run limit applies immediately
+after restart even when the existing sandbox has more sessions.
+
+Work attempts are globally limited to one while replies may share a sandbox.
 Scheduled tasks share these two slots and add no container and no limit to the
 budget: `scheduler.max_concurrent_runs` is 1, so unattended work holds at most
 one of them (§ "Scheduled tasks" says what that does and does not leave a
@@ -3613,9 +3625,9 @@ A remote runner’s exit code may differ from the command’s; inspect `returnco
 
 Ids of synths, Spaces, slots, attachments, a synth's tasks, attempts and file operations are 32 hexadecimal characters. Ids of people and of runs are UUIDs. A Docker host is named by the engine's ID, the value `docker info --format '{{.ID}}'` prints. A kind is one of `user`, `synth`, `company`; `ai verify` shows a slot an earlier release prepared, not yet relabelled, with its recorded kind `assistant` or `employee`.
 
-`close-workspace`, `export` and `delete` act on a workspace that may be in use. Each refuses while a reply or a task of that synth is in flight. A run counts as in flight while the run store holds it unfinished under a lease that has not expired. `--end-running-work` lifts the refusal, and it cancels nothing. The verb closes the workspace first, with the reason `operator`, and the Gateway ends each run of that workspace at the run's next model call: a reply ends with the error `ResidentInterrupted` and the reason `operator`, and a task's attempt is settled as failed with the same reason. `--wait-seconds <n>` bounds how long the verb waits for those runs to end and for those attempts to be settled; the default is 120. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that, and is listed as unconfirmed until then. A run whose model was already writing its last answer makes no further model call: it ends with that answer, and its conversation shows no notice. The two flags have the names the account commands use (§ "Sign-in"); only the bound on the wait means the same.
+`close-workspace`, `export` and `delete` refuse to proceed while the synth has unfinished work with a valid lease. With `--end-running-work`, the command records stop orders for the current runs before closing any sandbox. This works even if no sandbox is open. A committed stop prevents a later success. A run may take time to leave its current model or tool call. The command waits up to 120 seconds by default, adjustable with `--wait-seconds <n>`, and reports any runs or attempts still unconfirmed. New runs are outside that wait.
 
-What people read after `--end-running-work`: in a conversation whose reply was cut, "{name}'s workspace was restarted, which stopped this reply. Send your message again."; on a task that was running, "Interrupted", "{name}'s workspace was closed for maintenance by {provider} while {name} was working on this.", "What {name} had done is kept in {name}'s files; nothing was submitted for review." and the button Resume. Without the flag nothing is in flight and nobody notices: the next message starts a workspace.
+A reply stopped this way reports `ResidentInterrupted` with reason `operator`. If a command might already have run, check its effects before trying again. A later reply starts a sandbox only when needed.
 
 #### `python -m app.gateway.agent_instances`
 
@@ -3777,7 +3789,7 @@ It removes one synth's workspace container. It starts nothing: the next message 
 Example, with `--end-running-work` while a synth's task was running:
 
 ```json
-{"attachments": [{"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "fence_reason": "operator", "fenced_at": "2026-11-03T09:20:41+00:00"}], "attachments_unconfirmed": [], "attempts_settled": [{"attempt_id": "77aa0b1c2d3e4f5a8b6c7d8e9f0a1b2c", "reason": "operator", "run_id": "0c3e9a1b-2d4f-4a6c-8e0b-1d3f5a7c9e2b", "work_id": "5d10a2b3c4d54e6f8a7b9c0d1e2f3a4b"}], "attempts_unconfirmed": [], "command": "close-workspace", "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "workspace of 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f closed: 1 container removed; 1 run ended; 1 attempt settled as failed (operator); the next message starts a new workspace", "returncode": 0, "runs_ended": 1, "runs_found": 1, "runs_unconfirmed": [], "verdict": "closed", "waited_seconds": 3.4}
+{"attachments": [{"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "fence_reason": "operator", "fenced_at": "2026-11-03T09:20:41+00:00"}], "attachments_unconfirmed": [], "attempts_settled": [{"attempt_id": "77aa0b1c2d3e4f5a8b6c7d8e9f0a1b2c", "reason": "operator", "run_id": "0c3e9a1b-2d4f-4a6c-8e0b-1d3f5a7c9e2b", "work_id": "5d10a2b3c4d54e6f8a7b9c0d1e2f3a4b"}], "attempts_unconfirmed": [], "command": "close-workspace", "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "the sandbox for 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f closed. 1 container removed. 1 run ended. A later reply starts a new sandbox if needed.", "returncode": 0, "runs_ended": 1, "runs_found": 1, "runs_unconfirmed": [], "verdict": "closed", "waited_seconds": 3.4}
 ```
 
 Refusals, exit 1, beside the common ones:

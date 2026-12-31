@@ -4,6 +4,15 @@
 resident exact-replay probes too. An existing runless promise may still launch;
 its original consent must pass the final borrowed Work transaction.
 
+For synth website answers check the original checkpoint and attachment before
+capacity, again through admission, and in the worker. Only a fresh submission
+holds authority to apply. Explicit regeneration checks a matching relay receipt.
+Never map a missing receipt or uncertain application to confirmed expiry.
+On authorized synth message pages, `network_outcome` is a read-only field on
+the history row. Use the original checkpoint and proved closure for an open
+card. A saved choice needs its own terminal reason or the exact retirement
+receipt for an interrupted Allow. A history read never retires a choice.
+
 [Storage and CLI](../../../docs/STORAGE_SPACES.md), [snapshot reads](../../../docs/STORAGE_SPACES.md#workspace-files).
 Startup and periodic storage maintenance may repair a bound Home directory
 under lifecycle exclusion. After settlement, each pass carries on Homes' moves of

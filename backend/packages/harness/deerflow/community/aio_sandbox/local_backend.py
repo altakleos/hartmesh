@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
 from deerflow.config.paths import is_skill_sandbox_scope, sandbox_data_thread_id
+from deerflow.config.sandbox_config import DEFAULT_RUNS_PER_SYNTH_SANDBOX, resident_shell_sessions
 from deerflow.spaces.backings import BackingUnavailable
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.native_create_evidence import _unique_object
@@ -869,6 +870,7 @@ class LocalContainerBackend(SandboxBackend):
         environment: dict[str, str],
         network_config: dict[str, object] | None = None,
         required_shell_sessions: int = 0,
+        max_runs_per_synth_sandbox: int = DEFAULT_RUNS_PER_SYNTH_SANDBOX,
     ):
         """Initialize the local container backend.
 
@@ -879,6 +881,7 @@ class LocalContainerBackend(SandboxBackend):
             config_mounts: Volume mount configurations from config (list of VolumeMountConfig).
             environment: Environment variables to inject into containers.
             required_shell_sessions: Minimum usable capacity, independent of image environment overrides.
+            max_runs_per_synth_sandbox: Resident runs sharing one persistent shell pool.
         """
         self._image = image
         self._base_port = base_port
@@ -886,6 +889,7 @@ class LocalContainerBackend(SandboxBackend):
         self._config_mounts = config_mounts
         self._environment = environment
         self._required_shell_sessions = required_shell_sessions
+        self._max_runs_per_synth_sandbox = max_runs_per_synth_sandbox
         self._network_config = network_config or {"mode": "open"}
         self._network_mode = str(self._network_config.get("mode", "open"))
         self._allow_synthetic_dns = False
@@ -1672,13 +1676,16 @@ class LocalContainerBackend(SandboxBackend):
         except RuntimeError:
             return False
 
+    def resident_shell_capacity(self) -> int:
+        return resident_shell_sessions(self._max_runs_per_synth_sandbox, self._required_shell_sessions, int(self._environment.get("MAX_SHELL_SESSIONS", 0)))
+
     def prepare_resident(self, sandbox_id, container_name, extra_mounts, labels):
         """Prepare one stopped workspace through the existing native builder."""
         from .resident_preparation import capture_resident_resources, resident_submission
 
         if self._runtime != "docker":
             raise ValueError("Stopped environment preparation requires Docker")
-        environment = {"MAX_SHELL_SESSIONS": str(max(2 * self._required_shell_sessions, _AIO_DEFAULT_MAX_SHELL_SESSIONS))}
+        environment = {"MAX_SHELL_SESSIONS": str(self.resident_shell_capacity())}
         with resident_submission(self, sandbox_id, container_name, extra_mounts, labels) as proof:
             owner = dict(proof.labels)
             if self.network_mode == "open":
@@ -3227,17 +3234,17 @@ class LocalContainerBackend(SandboxBackend):
             elif "not found" not in stderr.lower():
                 logger.warning("Failed to remove sandbox network %s: %s", identifier, stderr)
 
-    def _run_proxy_command(self, sandbox_id: str, purpose: str, *args: str) -> subprocess.CompletedProcess[str] | None:
+    def _run_proxy_command(self, sandbox_id: str, purpose: str, *args: str, proxy_id: str | None = None) -> subprocess.CompletedProcess[str] | None:
         """Run one command in the sandbox's proxy, or return None when it gives no answer.
 
         The outcome is then unknown: a timeout can follow a command that the
         proxy already carried out. The log names the *purpose* only. A timeout
         quotes the whole command line, with the request id a client sent.
         """
-        proxy_name, _ = self._resource_names(sandbox_id)
+        proxy = proxy_id if proxy_id is not None else self._resource_names(sandbox_id)[0]
         try:
             return self._run(
-                ["docker", "exec", proxy_name, "python", *args],
+                ["docker", "exec", proxy, "python", *args],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -3294,6 +3301,35 @@ print("pending" if row else "closed")
         if result is None or result.returncode or result.stdout.strip() not in {"pending", "closed"}:
             raise RuntimeError("Could not read the sandbox network request")
         return result.stdout.strip() == "pending"
+
+    def resident_network_decision(self, sandbox_id: str, request_id: str, decision: str, *, action: str) -> str:
+        """Operate only on the relay retained for this prepared attachment."""
+        from .resident_network import DECISION_COMMAND
+
+        pending_result = {"inspect": "pending", "apply": "applied", "retire": "retired"}
+        if decision not in {"allow_temporary", "deny"} or action not in pending_result:
+            raise ValueError("Invalid resident network operation")
+        bridge = self._native_creation
+        if bridge is None or not bridge.ready:
+            raise RuntimeError("Resident accounting is unavailable")
+        bridge.assert_current()
+        record = bridge.residents.for_attachment(sandbox_id)
+        if (
+            record is None
+            or record.phase != "prepared"
+            or record.network_mode != "allowlist"
+            or self._network_mode != "allowlist"
+            or self._network_config.get("approval", "prompt") != "prompt"
+            or record.policy_digest != self._network_policy_digest()
+        ):
+            raise RuntimeError("Cannot verify the resident network policy")
+        (proxy_id,) = (member.identity for member in record.resources if member.role == "network-proxy")
+        ttl = int(self._network_config.get("temporary_grant_ttl", 300))
+        result = self._run_proxy_command(sandbox_id, "resident decision", "-c", DECISION_COMMAND, request_id, decision, str(ttl), action, proxy_id=proxy_id)
+        outcome = result.stdout.strip() if result is not None and result.returncode == 0 else None
+        if outcome is None or outcome not in {"confirmed", "conflict", "retired", "missing", pending_result[action]}:
+            raise RuntimeError("Could not confirm the resident network decision")
+        return outcome
 
     def decide_network_policy_request(self, sandbox_id: str, request_id: str, decision: str) -> bool:
         if self._network_mode != "allowlist" or decision not in {"deny", "allow_temporary", "allow_sandbox"}:
@@ -3685,9 +3721,7 @@ print("pending" if row else "closed")
                 cmd.extend(["--add-host", f"{host}:{address}"])
 
         # Environment variables
-        for key, value in self._environment.items():
-            cmd.extend(["-e", f"{key}={value}"])
-        for key, value in (extra_environment or {}).items():
+        for key, value in {**self._environment, **(extra_environment or {})}.items():
             cmd.extend(["-e", f"{key}={value}"])
 
         # Config-level volume mounts. A policy-scoped skills view owns its

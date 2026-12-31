@@ -137,10 +137,10 @@ async def test_lowercase_absence_resumes_through_sql_fence_and_journal_before_re
     adapter.containers.pop(saved.container_id)
     root = saved.roots[0]
     instance = SimpleNamespace(id=operation(), home_id=root.space_id, principal=ALICE, name="Qualification AI employee")
-    execution = SimpleNamespace(instance=instance, home_generation=root.generation)
+    execution = SimpleNamespace(instance=instance, home_generation=root.generation, authority=SimpleNamespace(instances=SimpleNamespace()))
     residents = SimpleNamespace(_restoration_started=False, claimed=Mock())
     resources = [ResourceMount(root.space_id, root.generation, "home", True)]
-    assert await _resume(execution, residents, mounts, resources) is None
+    assert await _resume(execution, residents, mounts, resources, run_id="resume") is None
     residents.claimed.assert_called_once_with(instance, saved.attachment_id, attempt_id=None)
     async with storage[1]() as session:
         assert (await session.get(SpaceAttachmentRow, saved.attachment_id)).phase == "fenced"

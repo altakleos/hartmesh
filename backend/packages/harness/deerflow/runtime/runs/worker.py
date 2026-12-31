@@ -965,6 +965,7 @@ class RunContext:
     # Recheck a web card after acquiring the durable thread slot, before the
     # answer is journaled, a sandbox policy is changed or inference starts.
     verify_network_reply: Callable[[str], Coroutine[Any, Any, None]] | None = None
+    network_answer: object | None = None
 
 
 def _install_runtime_context(config: dict, runtime_context: dict[str, Any]) -> None:
@@ -1486,7 +1487,11 @@ async def _run_agent_measured(bridge: StreamBridge, run_manager: RunManager, rec
             run_id=record.run_id,
             publish=lambda payload: bridge.publish(record.run_id, "custom", payload),
         )
-        journal.observe(progress)
+        if instance_environment is not None and getattr(instance_environment.execution.authority.instances, "residents", None) is not None:
+            instance_environment.synth_start = progress.synth_start
+            journal.observe(lambda phase, at_ms: progress(phase, at_ms) if phase != TurnPhase.SANDBOX_CREATE else None)
+        else:
+            journal.observe(progress)
         journal.mark(TurnPhase.ADMISSION)
         # Submit-to-first-rendered-text belongs to the browser: it includes
         # ingress, transfer and render, none of which a server timestamp can
@@ -1709,7 +1714,7 @@ async def _run_agent(
         *,
         restore_checkpoint: bool = True,
     ) -> InventoryCleanupOutcome | None:
-        nonlocal checkpoint_rollback_completed, execution_cancelled, inventory_cleanup
+        nonlocal checkpoint_rollback_completed, execution_cancelled, inventory_cleanup, terminal_error_frame
         if inventory_capture is not None:
             inventory_cleanup = InventoryCleanupOutcome.unconfirmed()
         if capture_requested and (io_retired() or record.terminal_confirmed):
@@ -1778,9 +1783,31 @@ async def _run_agent(
             shutdown_reason = None
             if ctx.bound_batch_items is not None and record.stop_reason == GATEWAY_STOP_REASON:
                 shutdown_reason = MODEL_STREAM_INTERRUPTED_STOP_REASON if ctx.bound_batch_items.unsettled_interruption else GATEWAY_STOP_REASON
+            if ctx.network_answer is not None and action == "interrupt" and accessor is not None:
+                from deerflow.agent_instances.network_answers import interrupted_allow
+
+                try:
+                    if await interrupted_allow(ctx.agent_execution, record, accessor):
+                        shutdown_reason = "network-allow-unapplied"
+                except Exception:
+                    logger.warning("Could not verify the interrupted website decision for run %s", run_id)
+            operator_stop = record.cancel_actor_kind == "operator"
+            if operator_stop:
+                from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable
+                from deerflow.agent_instances.runtime import current_environment
+
+                sandbox = getattr(getattr(current_environment(), "provider", None), "sandbox", None)
+                if getattr(sandbox, "command_outcome_uncertain", False) or (terminal_error_frame or {}).get("execution_reason") == WORKSPACE_OUTCOME_UNVERIFIED:
+                    failure = ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)
+                    cleanup_error = str(failure)
+                    terminal_error_frame = {"message": cleanup_error, "name": type(failure).__name__, "reason": failure.reason, "status": failure.status, **failure.extra}
+                    shutdown_reason = failure.reason
+                else:
+                    cleanup_error = "The operator stopped this reply."
+                    terminal_error_frame = {"message": cleanup_error, "name": RESIDENT_INTERRUPTED, "reason": "operator"}
             await run_manager.set_status(
                 run_id,
-                RunStatus.interrupted,
+                RunStatus.error if operator_stop else RunStatus.interrupted,
                 error=cleanup_error,
                 stop_reason=shutdown_reason,
                 **terminal_status_kwargs,
@@ -1792,7 +1819,13 @@ async def _run_agent(
                 not io_retired()
                 and not record.ownership_lost
                 and output_capture is not None
-                and (action == "interrupt" and record.status is RunStatus.interrupted or action == "rollback" and checkpoint_rollback_completed and record.status is RunStatus.error)
+                and (
+                    action == "interrupt"
+                    and record.status is (RunStatus.error if record.cancel_actor_kind == "operator" else RunStatus.interrupted)
+                    or action == "rollback"
+                    and checkpoint_rollback_completed
+                    and record.status is RunStatus.error
+                )
             ):
                 cancelled_receipt = output_capture.receipt(status=record.status, cancelled=True)
                 inventory_cleanup = InventoryCleanupOutcome.interrupt_completed(cancelled_receipt) if action == "interrupt" else InventoryCleanupOutcome.rollback_completed(cancelled_receipt)
@@ -2063,9 +2096,12 @@ async def _run_agent(
         if start_outcome is not RunStartOutcome.started:
             if capture_requested and record.startup_phase is RunStartupPhase.closed and record.prestart_outcome is not None:
                 # A host-authoritative prestart failure/cancel has already been
-                # settled (or fenced). Its abort bit cannot reinterpret failure
-                # as executed cancellation or request a conflicting second seal.
-                pass
+                # settled (or fenced). Report a confirmed operator stop without
+                # attempting a second seal.
+                if record.prestart_outcome.confirmed and record.cancel_actor_kind == "operator" and record.prestart_outcome.reason == "cancelled":
+                    from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED
+
+                    terminal_error_frame = {"message": record.error, "name": RESIDENT_INTERRUPTED, "reason": "operator"}
             elif record.abort_event.is_set():
                 await _finish_cancellation(
                     record.abort_action,
@@ -2077,6 +2113,13 @@ async def _run_agent(
         from deerflow.agent_instances.runtime import validate_bound_job
 
         validate_bound_job(record, ctx.agent_execution, ctx.bound_batch_items)
+
+        async def publish_metadata():
+            await bridge.publish(run_id, "metadata", {"run_id": run_id, "thread_id": thread_id})
+            if progress is not None:
+                await progress.open()
+
+        published_early = False
         if ctx.agent_execution is not None:
             from deerflow.agent_instances.runtime import current_environment, prepare_environment
 
@@ -2085,6 +2128,11 @@ async def _run_agent(
                 raise ValueError("Instance execution is missing its trusted host scope")
             environment.bound_batch_items = ctx.bound_batch_items
             environment.run_record = record
+            if getattr(environment, "synth_start", None) is not None:
+                await publish_metadata()
+                published_early = True
+            environment.network_answer = ctx.network_answer
+            environment.defer_sandbox = ctx.agent_execution.work is None and ctx.bound_batch_items is None and ctx.verify_network_reply is None and getattr(ctx, "network_answer", None) is None
             environment.provider = await prepare_environment(ctx.agent_execution, app_config=ctx.app_config, run_id=record.run_id)
             if ctx.agent_execution.work is not None and getattr(ctx.agent_execution.authority.instances, "residents", None) is not None:
                 await ctx.agent_execution.work.workspace_ready(ctx.agent_execution, environment.provider.sandbox.id)
@@ -2106,7 +2154,7 @@ async def _run_agent(
                         "definition_revision": ctx.agent_execution.definition.revision,
                         "public_package_capture_revision": revision,
                         "home_id": ctx.agent_execution.instance.home_id,
-                        "native_package_copy": "mutable_home_data",
+                        "native_package_copy": "deferred" if getattr(environment.provider, "binding", None) is not None else "mutable_home_data",
                     },
                 )
 
@@ -2244,18 +2292,8 @@ async def _run_agent(
                 logger.warning("Could not capture pre-run workspace snapshot for run %s", run_id, exc_info=True)
 
         # 2. Publish metadata — useStream needs both run_id AND thread_id
-        await bridge.publish(
-            run_id,
-            "metadata",
-            {
-                "run_id": run_id,
-                "thread_id": thread_id,
-            },
-        )
-        # The client can place a progress label only once it has the ids:
-        # the stages held since admission go out now, in order.
-        if progress is not None:
-            await progress.open()
+        if not published_early:
+            await publish_metadata()
 
         # 3. Build the agent
         from langchain_core.runnables import RunnableConfig

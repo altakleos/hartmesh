@@ -10,6 +10,7 @@ from test_batch_dependencies import create
 from test_batch_dependencies import repo as _repo
 from test_batch_scope_repository import KNOWN
 from test_failed_model_call_privacy import real_executor as _real_executor
+from test_resident_registry import registry as registry
 
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow
 from deerflow.persistence.models.run_event import RunEventRow
@@ -112,6 +113,61 @@ async def start(repo, *, max_attempts=1):
 
 async def items(repo, run_id):
     return await repo.claim_bound_items("batch", **CTX, run_id=run_id, lease_owner="execution", limit=3, now=datetime.now(UTC))
+
+
+async def test_job_reserves_one_use_for_its_items_and_followup(repo, registry):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from _storage_spaces_test_support import EveryHomeMoved
+    from test_resident_registry import instance, running
+
+    import app.gateway.routers  # noqa: F401
+    from app.gateway.agent_conversations import resident_run_admission
+    from app.subagent_batches.execution import BoundBatchItems
+    from deerflow.agent_instances.contract import ResidentRunLimit
+    from deerflow.spaces.contract import PrincipalRef
+
+    residents, _, records, _ = registry(max_runs_per_synth_sandbox=1)
+    agent = instance(KNOWN["instance_id"])
+    agent.principal = PrincipalRef("nonhuman", "agent:" + agent.id)
+    files = SimpleNamespace(quota=AsyncMock(return_value={"available_bytes": 1 << 30, "available_inodes": 10000}), moved_homes=EveryHomeMoved())
+    authority = SimpleNamespace(instances=SimpleNamespace(residents=residents, files=files, execution_probe=None), admit=AsyncMock())
+    execution = SimpleNamespace(authority=authority, instance=agent, thread_id="thread", requester=PrincipalRef("human", "owner"), work=None)
+    manager = SimpleNamespace(find_idempotent_run=AsyncMock(return_value=None))
+    await seed_source(repo)
+    await submit(repo)
+    assert not residents.slots
+    await mark(repo, "run", "success")
+    dispatch = await claim(repo)
+    residents.claim_use(agent, "busy")
+
+    def admission():
+        return resident_run_admission(execution, manager, idempotency_key=dispatch["idempotency_key"], run_id="first-run")
+
+    with pytest.raises(ResidentRunLimit):
+        async with admission():
+            pytest.fail("A busy job must wait before admission")
+    residents.release_use(agent.home_id, "busy")
+    async with admission():
+        await admit(repo, dispatch, "first-run")
+        running(records, "first-run", agent)
+    job = BoundBatchItems(repo, "batch", "first-run", **CTX, instance_id=agent.id)
+    calls = []
+
+    async def execute(item):
+        assert residents.entry(agent).users == {"first-run"}
+        calls.append(item["item_key"])
+        return dict(succeeded=True, result="done", result_preview="done", result_truncated=False, error=None, stop_reason=None, token_usage=None, model_name="offline")
+
+    await job.run_items(execute, stopped=lambda: False)
+    assert calls == ["first", "second"]
+    with pytest.raises(ResidentRunLimit):
+        residents.claim_use(agent, "other")
+    await record_reply(repo)
+    await mark(repo, "first-run", "success")
+    await residents.run_ended(agent.id, agent.home_id, "first-run", None, False)
+    assert not residents.entry(agent).users and not residents.slots
 
 
 async def finish(repo, id, run_id, *, succeeded=True, stop_reason=None):

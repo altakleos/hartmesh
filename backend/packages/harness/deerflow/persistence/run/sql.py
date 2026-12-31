@@ -718,7 +718,7 @@ class RunRepository(RunStore):
                                 return False
                         elif saved is not None:
                             return False
-                        elif intent.version == 2 and not self._inventory_transition_authorized(inventory_evidence, wanted, expected_cancel_action, owner_worker_id, expected_change_seq, expected_status, status):
+                        elif intent.version == 2 and not self._inventory_transition_authorized(inventory_evidence, wanted, expected_cancel_action, owner_worker_id, expected_change_seq, expected_status, status, row.cancel_actor_kind):
                             return False
                         values["kwargs_json"] = {**deepcopy(row.kwargs_json), OUTPUT_EVIDENCE_KEY: receipt_to_dict(wanted)}
                         if intent.version == 2:
@@ -769,7 +769,7 @@ class RunRepository(RunStore):
             raise TerminalWriteFailure("unknown", exception_classification(exc)) from None
 
     @staticmethod
-    def _inventory_transition_authorized(inventory, output, action, owner_worker_id, change_seq, status, terminal_status):
+    def _inventory_transition_authorized(inventory, output, action, owner_worker_id, change_seq, status, terminal_status, actor_kind=None):
         if inventory.kind == "event":
             return True
         from deerflow.runtime.runs.inventory_finalization import InventoryFinalizationAttempt, _current_inventory_authority
@@ -791,7 +791,7 @@ class RunRepository(RunStore):
             and (owner_worker_id, change_seq, status) == authority._decision._basis[:3]
             and authority._cleanup is not None
             and authority._cleanup.action == authority._decision.action
-            and terminal_status == ("interrupted" if authority._cleanup.action == "interrupt" else "error")
+            and terminal_status == ("interrupted" if authority._cleanup.action == "interrupt" and actor_kind != "operator" else "error")
             and authority._action_bound
             and action == authority._action_basis
             and authority._output == output
@@ -1319,6 +1319,54 @@ class RunRepository(RunStore):
         if target is None:
             return ()
         return (RunRow.operation_kind == "run", RunRow.thread_id == target.thread_id, RunRow.user_id == target.user_id, RunRow.run_incarnation == target.run_incarnation, RunRow.owner_worker_id == target.owner_worker_id)
+
+    async def interrupt_held_synth_runs(self, instance_id, worker_id, run_ids):
+        async with self._sf() as session, session.begin():
+            return await self.interrupt_synth_runs(session, instance_id, held=(worker_id, run_ids))
+
+    @classmethod
+    def _live_synth_runs(cls, session, instance_id: str):
+        from deerflow.persistence.agent_instances.model import AgentConversationRow
+
+        # Older run metadata may contain a caller's choice of synth. Require
+        # the durable conversation binding even for worker-held targets.
+        return (
+            select(RunRow.run_id, RunRow.cancel_action)
+            .join(AgentConversationRow, AgentConversationRow.thread_id == RunRow.thread_id)
+            .where(
+                AgentConversationRow.instance_id == instance_id,
+                RunRow.operation_kind == "run",
+                RunRow.metadata_json["agent_instance_id"].as_string() == instance_id,
+                RunRow.status.in_(("pending", "running")),
+                cls._live_lease_predicate(session),
+            )
+            .order_by(RunRow.run_id)
+        )
+
+    @classmethod
+    async def live_synth_run_ids(cls, session, instance_id: str) -> list[str]:
+        return list(await session.scalars(cls._live_synth_runs(session, instance_id)))
+
+    @classmethod
+    async def interrupt_synth_runs(cls, session, instance_id: str, *, held=None) -> list[str]:
+        """Order an interrupt while the caller holds the synth's home.
+
+        Take the clock before the run locks, as in request_cancel. A worker
+        that committed its result first is no longer a target. Preserve any
+        prior cancellation, including a rollback still being settled.
+        """
+        sequence = await cls._next_change_seq(session)
+        query = cls._live_synth_runs(session, instance_id).with_for_update()
+        if held is not None:
+            worker, ids = held
+            query = query.where(RunRow.owner_worker_id == worker, RunRow.run_id.in_(ids))
+        rows = (await session.execute(query)).all()
+        now = datetime.now(UTC)
+        for identifier, action in rows:
+            if action is None:
+                await session.execute(update(RunRow).where(RunRow.run_id == identifier).values(cancel_action="interrupt", cancel_actor_kind="operator", cancel_requested_at=now, change_seq=sequence, updated_at=now))
+                sequence = await cls._next_change_seq(session)
+        return [identifier for identifier, _ in rows]
 
     async def request_cancel(
         self, run_id: str, *, action: str, execution_fence=None, user_id=None, requested_by: str | None = None, return_details: bool = False, require_live_lease: bool = False, target: CancelTarget | None = None, batch_shutdown: bool = False

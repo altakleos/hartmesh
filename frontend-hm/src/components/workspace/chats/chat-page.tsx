@@ -49,6 +49,7 @@ import {
 } from "@/core/agent-instances/conversation-presentation";
 import {
   hasFinalAgentAnswer,
+  operatorStopWithUnappliedAllow,
   useNewestAgentRun,
 } from "@/core/agent-instances/newest-run";
 import {
@@ -72,6 +73,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import {
   buildHumanInputResponseText,
   hasOpenHumanInputRequest,
+  latestNetworkOutcome,
   type HumanInputRequest,
   type HumanInputResponse,
 } from "@/core/messages/human-input";
@@ -261,6 +263,7 @@ export default function ChatPage() {
     runRefusal,
     agentRunRefusal,
     refusedNetworkRequests,
+    networkOutcomes,
     sendInput,
     isSendingRunInput,
     runInputs,
@@ -370,6 +373,28 @@ export default function ChatPage() {
     finalAnswer: hasFinalAgentAnswer(thread.messages),
   });
   newestRunCallbacks.current = newestRun;
+  const cardOutcome =
+    binding &&
+    latestNetworkOutcome(
+      thread.messages,
+      networkOutcomes,
+      isHiddenFromUIMessage,
+    );
+  const ending =
+    newestRun.notice?.kind === "refusal"
+      ? newestRun.notice.refusal.reason
+      : undefined;
+  const stoppedNetworkAnswer =
+    ending === "network-allow-unapplied" ||
+    ending === "network-request-expired";
+  const showApprovalGuidance = operatorStopWithUnappliedAllow(
+    agentRunRefusal?.refusal,
+    cardOutcome,
+    ending,
+  );
+  const refusedChoice =
+    agentRunRefusal?.refusal.reason === "network-request-expired" ||
+    agentRunRefusal?.refusal.reason === "network-allow-unapplied";
   const ownerName = usePersonName(instance?.owner_id ?? "", true);
   const reader = {
     name: binding?.name ?? "",
@@ -662,6 +687,7 @@ export default function ChatPage() {
         providerLabel: branding.providerLabel,
         supportURL: branding.supportURL,
         refusedNetworkRequests,
+        networkOutcomes,
       }}
     >
       <ThreadContext.Provider value={{ thread, isMock }}>
@@ -850,6 +876,9 @@ export default function ChatPage() {
                                 isHistoryLoading={isHistoryLoading}
                                 tokenUsageInlineMode={tokenUsageInlineMode}
                                 canRegenerate={
+                                  !cardOutcome &&
+                                  !stoppedNetworkAnswer &&
+                                  !refusedChoice &&
                                   !isNewThread &&
                                   !isMock &&
                                   env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !==
@@ -968,6 +997,11 @@ export default function ChatPage() {
                             {binding &&
                               parts &&
                               agentRunRefusal &&
+                              !showApprovalGuidance &&
+                              !(
+                                refusedChoice &&
+                                (agentRunRefusal.requestId ?? cardOutcome)
+                              ) &&
                               agentRunRefusal.refusal.reason !== "files-full" &&
                               sendBlock !== "files-full" && (
                                 <parts.InstanceRunNotice
@@ -978,8 +1012,9 @@ export default function ChatPage() {
                               )}
                             {binding &&
                               parts &&
-                              !agentRunRefusal &&
+                              (!agentRunRefusal || showApprovalGuidance) &&
                               newestRun.notice &&
+                              !(cardOutcome && stoppedNetworkAnswer) &&
                               (newestRun.notice.kind !== "refusal" ||
                                 newestRun.notice.refusal.reason !==
                                   "files-full" ||

@@ -69,6 +69,18 @@ async def test_fenced_attachment_never_promotes_success_and_unresolved_attempt_r
 
 
 @pytest.mark.anyio
+async def test_no_acquisition_has_no_client_or_recycle_obligation():
+    execution, environment, manager, record, residents, _ = setup()
+    execution = replace(execution, work=None)
+    environment.execution = execution
+    environment.provider.sandbox = None
+    environment.attachment_id = None
+    await runtime.complete_environment(execution, environment, manager, record)
+    environment.provider.close.assert_called_once()
+    residents.run_ended.assert_awaited_once_with(execution.instance.id, execution.instance.home_id, record.run_id, None, recycle=False, attempt_id=None)
+
+
+@pytest.mark.anyio
 async def test_preparation_without_client_still_retains_actual_attachment_in_completion():
     execution, environment, manager, record, residents, _order = setup()
     environment.provider = None

@@ -644,5 +644,8 @@ test("superseded sandbox network cards stay closed after the next decision", () 
     const state = deriveHumanInputThreadState([...requests, answer as Message]);
     expect(state.latestOpenRequestId).toBeNull();
     expect(state.answeredResponses.has("old-destination")).toBe(false);
+    expect(state.answeredResponses.has("current-destination")).toBe(
+      "additional_kwargs" in answer,
+    );
   }
 });

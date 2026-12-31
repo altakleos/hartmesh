@@ -59,12 +59,11 @@ async def busy(admission):
         ("execution-unavailable", "unavailable.paused", False),
         ("restarting", "refused.restarting", False),
         ("storage-busy", "refused.files_busy", False),
-        ("run-limit", "busy.two_conversations", True),
         ("files-full", "refused.files_full", False),
         ("start-failed", "start.ws_failed", False),
     ],
 )
-async def test_recheck_uses_actual_execution_then_resident_admission(busy, reason, key, retry):
+async def test_recheck_uses_actual_execution_then_lifecycle_checks(busy, reason, key, retry):
     from app.telegram_bots.instance_refusals import recheck_creation_refusal, validate_rechecked_refusal
 
     e = busy
@@ -74,17 +73,17 @@ async def test_recheck_uses_actual_execution_then_resident_admission(busy, reaso
         calls.append(("execution", identity))
         return SimpleNamespace(execution="unavailable" if reason == "execution-unavailable" else "available", reason="operator-hold")
 
-    async def resident(view, *, work):
-        calls.append(("resident", view.id, work))
+    def resident(view):
+        calls.append(("eligible", view.id))
         if reason:
             raise Refusal("Host wording is not presentation", reason=reason, cause="lifecycle")
 
     e.http_app.state.agent_instances.execution_probe = readiness
-    e.http_app.state.agent_instances.residents.admit = resident
+    e.http_app.state.agent_instances.residents.require_eligible = resident
     proof = await recheck_creation_refusal(e.channel._services, e.link, e.turn.record, e.refusal)
     failure = validate_rechecked_refusal(proof, e.scope)
     assert (failure.text_key, failure.retry_later) == (key, retry)
-    assert calls == [("execution", e.link.agent_ref)] + ([] if reason == "execution-unavailable" else [("resident", e.link.agent_ref, False)])
+    assert calls == [("execution", e.link.agent_ref)] + ([] if reason == "execution-unavailable" else [("eligible", e.link.agent_ref)])
     assert e.bus.inbound_queue.empty()
     with pytest.raises(ChannelExecutionProtocolError):
         validate_rechecked_refusal(proof, replace(e.scope, publication_id="a" * 32))
@@ -94,24 +93,24 @@ async def test_recheck_uses_actual_execution_then_resident_admission(busy, reaso
 async def test_run_only_refusals_do_not_become_creating_evidence(busy, reason):
     from app.telegram_bots.instance_refusals import recheck_creation_refusal
 
-    async def resident(view, *, work):
+    def resident(view):
         raise Refusal("Not a send refusal", reason=reason)
 
-    busy.http_app.state.agent_instances.residents.admit = resident
+    busy.http_app.state.agent_instances.residents.require_eligible = resident
     with pytest.raises(Refusal):
         await recheck_creation_refusal(busy.channel._services, busy.link, busy.turn.record, busy.refusal)
 
 
-@pytest.mark.parametrize("reason,key", [("storage-busy", "refused.files_busy"), ("restarting", "refused.restarting"), ("run-limit", "busy.gave_up"), ("execution-unavailable", "unavailable.moved")])
+@pytest.mark.parametrize("reason,key", [("storage-busy", "refused.files_busy"), ("restarting", "refused.restarting"), ("execution-unavailable", "unavailable.moved")])
 async def test_rechecked_manual_outcome_is_saved_with_original_publication(busy, reason, key):
     from app.telegram_bots.instance_refusals import recheck_creation_refusal
 
     e = busy
 
-    async def resident(view, *, work):
+    def resident(view):
         raise Refusal("Private diagnostic wording", reason=reason, cause="lifecycle", execution_reason="host-replaced")
 
-    e.http_app.state.agent_instances.residents.admit = resident
+    e.http_app.state.agent_instances.residents.require_eligible = resident
     proof = await recheck_creation_refusal(e.channel._services, e.link, e.turn.record, e.refusal)
     identity = await e.turns._publication_outcome(e.turn, key, refusal=proof)
     item = _item(await _primary(e.db, identity))
@@ -194,8 +193,8 @@ async def test_chat_driver_uses_rechecked_manual_failure_without_retrying_public
     e = busy
     calls = []
 
-    async def resident(view, *, work):
-        calls.append((view.id, work))
+    def resident(view):
+        calls.append(view.id)
         raise Refusal("Manager wording is never a source", reason="restarting")
 
     async def already_prepared(turn):
@@ -210,14 +209,14 @@ async def test_chat_driver_uses_rechecked_manual_failure_without_retrying_public
     async def watch(record, link, *, turn_done, **kwargs):
         await turn_done.wait()
 
-    e.http_app.state.agent_instances.residents.admit = resident
+    e.http_app.state.agent_instances.residents.require_eligible = resident
     monkeypatch.setattr(e.turns, "_prepare", already_prepared)
     monkeypatch.setattr(e.turns, "_view", no_preview)
     monkeypatch.setattr(e.turns.observer, "read_run", no_run)
     monkeypatch.setattr(e.turns.observer, "watch", watch)
     await asyncio.wait_for(e.turns._drive(e.turn), 5)
     assert e.turn.done.is_set() and e.bus.inbound_queue.empty()
-    assert calls == [(e.link.agent_ref, False)]
+    assert calls == [e.link.agent_ref]
     async with e.db.sessions() as reader:
         rows = list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.dedupe_key == "reply:" + e.turn.record.turn_id)))
         assert len(rows) == 1
