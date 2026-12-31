@@ -10,6 +10,7 @@ from langchain.tools import tool
 from deerflow.community.search_guard import IMAGE_SEARCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE, SearchUnavailable, kind_for_status, waiting_for_slot
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 from .searxng_client import SearxngClient, SearxngResponseError
@@ -158,6 +159,7 @@ async def web_search_tool(query: str, time_range: SearchTimeRange | None = None)
     if time_range is not None:
         search_kwargs["time_range"] = time_range
 
+    web_read("web_search")
     results, partial = await _search(client, query, "general", **search_kwargs)
     normalized = normalize_results(results, max_results)
     if partial and not normalized:
@@ -210,6 +212,7 @@ async def image_search_tool(query: str, max_results: int | None = None) -> str:
     limit = configured if max_results is None else max(1, min(int(max_results), configured))
     client = _get_searxng_client("image_search", cfg)
 
+    web_read("image_search")
     results, partial = await _search(client, query, "images", max_results=limit)
     normalized = normalize_image_results(results, limit)
     if not normalized:

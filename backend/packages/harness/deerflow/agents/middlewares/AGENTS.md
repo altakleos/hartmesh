@@ -101,6 +101,14 @@ No match: skip inspection, log ID. Tests: `test_read_mark_tool_call_correlation.
    notes are user data, including when followed only by literal entities.
 
    **KnowledgeScopeMiddleware** follows input sanitization: it exposes only Gateway-admitted execution scope, removes scope/display data from model messages, and blocks `knowledge_search`, `knowledge_entries_search` and `entity_relations_search` when disabled without reading storage or RAGFlow.
+   Its outer tool wrapper also calls `runtime.tool_sources.delivery` around the
+   full shared chain so the run's `collect_sources` callback gets the final
+   sanitized, budgeted ToolMessage. Keep observations in the invocation context.
+   The synth's unissued-tool refusal bypasses this chain and reports locally.
+   A helper captures its own observations when scheduled and forwards them
+   when it returns a report. Discovery and deferred promotion expose metadata
+   to the model without delivering a service result. An empty source list says
+   nothing about that exposure. See `tests/test_tool_sources.py`.
 2. **ToolOutputBudgetMiddleware** - Budgets model-bound text/JSON with limits/exemptions; externalizes to thread outputs (`tool_output.storage_subdir`, default `.tool-results`, `TOOL_RESULTS_DIRNAME`) with synopsis/`read_file` refs. Preserve mixed-result media. Restore blob refs across hosts using the recovering Gateway's normal umask; hash/write failures fall back inline. Internal files bypass workspace/delivery scans. Publication/elision/bash exit marker: [contract](TOOL_OUTPUT_PERSISTENCE.md). Elision: `tool_call_args`; retain newest `keep_recent_writes` writes. The placeholder comes from `WRITE_ELISION_PLACEHOLDER_TEMPLATE` (`constants.py`) and `write_file` rejects a payload that *is* that placeholder (whole payload, up to surrounding whitespace), so an imitated placeholder cannot become a deliverable (#7319). Controls: `elide_superseded_writes`, `superseded_write_min_chars`.
    Superseded-write elision is opt-in: enabling it reduces context but rewrites
    earlier model-request prefixes when later actions supersede writes (#7319).

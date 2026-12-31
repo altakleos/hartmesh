@@ -24,6 +24,7 @@ from deerflow.community.search_guard import SearchUnavailable, kind_for_status, 
 from deerflow.community.search_signs import inspect_error
 from deerflow.community.search_time_range import BRAVE_FRESHNESS_BY_TIME_RANGE, SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url as _safe_public_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,7 @@ async def web_search_tool(query: str, max_results: int = 5, time_range: SearchTi
     if time_range is not None:
         params["freshness"] = BRAVE_FRESHNESS_BY_TIME_RANGE[time_range]
 
+    web_read("web_search")
     data = await _brave_get(_BRAVE_WEB_ENDPOINT, api_key, params)
 
     if "error" in data or "message" in data or not data.keys() & {"web", "query", "mixed"}:
@@ -209,6 +211,7 @@ async def image_search_tool(query: str, max_results: int = 5) -> str:
         if key in extra:
             params[key] = extra[key]
 
+    web_read("image_search")
     data = await _brave_get(_BRAVE_IMAGES_ENDPOINT, api_key, params)
 
     if "error" in data or "message" in data or not data.keys() & {"results", "query"}:

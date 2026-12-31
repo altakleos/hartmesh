@@ -14,6 +14,9 @@ computed `service-moved` leaves the stored credentials intact.
 
 Inline `AudioContent` raises `NotImplementedError`. Never stringify its base64 payload into text; `ToolErrorHandlingMiddleware` reports a recoverable tool error. Coverage: `tests/test_mcp_audio_content.py`.
 
+Preserve retry diagnostic sources separately from the latest task result in
+the fenced write. Cancellation retains the last poll diagnostic. Preserve both
+sources through retries when a reserved notification includes both results.
 Log fenced poll and cancel discards without changing retries. `McpTaskService._apply_cancel_snapshot`
 checks the control lease for both remote results and local missing-connection failures.
 

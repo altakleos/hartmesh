@@ -15,6 +15,7 @@ from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_guard import Kind, SearchUnavailable, kind_for_status, request_timeout
 from deerflow.community.search_signs import current_check, inspect_error
 from deerflow.community.url_safety import safe_public_result_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -293,6 +294,7 @@ async def web_search_tool(query: str, max_results: int = _DEFAULT_MAX_RESULTS) -
     if request_count is not None:
         payload["Cnt"] = request_count
 
+    web_read("web_search")
     data = await _search(api_key, payload)
     response, request_id = _get_response(data)
     results = _parse_results(response, max_results=max_results)

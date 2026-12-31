@@ -13,6 +13,7 @@ from typing import Self
 import httpx
 
 from deerflow.community.provider_credentials import resolve_api_key
+from deerflow.community.web_reads import LocalWebFailure
 
 from .request_admission import JinaAdmissionError, get_admission
 
@@ -309,7 +310,7 @@ class JinaClient:
                     outcome, reason = "error", "request_failure"
                 error_message = f"Local Jina request admission rejected: {e}"
                 logger.warning(error_message)
-                return f"Error: {error_message}"
+                return LocalWebFailure(f"Error: {error_message}")
             except Exception as e:
                 # Cleanup can override a pending success or Error return.
                 if pending_return:
@@ -320,6 +321,8 @@ class JinaClient:
                 else:
                     error_message = f"Request to Jina API failed: {type(e).__name__}: {e}"
                 logger.warning(error_message)
+                if not attempts or isinstance(e, _RetryBudgetExhausted):
+                    return LocalWebFailure(f"Error: {error_message}")
                 return f"Error: {error_message}"
         except asyncio.CancelledError:
             outcome, reason = "cancelled", "cancellation"

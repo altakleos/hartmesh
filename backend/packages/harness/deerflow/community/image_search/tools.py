@@ -10,6 +10,7 @@ from langchain.tools import tool
 
 from deerflow.community.search_max_results import DEFAULT_MAX_RESULTS, coerce_max_results
 from deerflow.community.url_safety import safe_public_result_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,7 @@ async def image_search_tool(
         )
 
     try:
+        web_read("image_search")
         results = await asyncio.to_thread(search_with_config)
     except Exception as exc:
         logger.exception("Failed to search images")

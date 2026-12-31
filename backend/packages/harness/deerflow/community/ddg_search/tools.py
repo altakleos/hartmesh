@@ -11,6 +11,7 @@ from deerflow.community.search_filters import domain_list, matches_domain_scope
 from deerflow.community.search_max_results import DEFAULT_MAX_RESULTS, coerce_max_results
 from deerflow.community.search_time_range import DDGS_TIMELIMIT_BY_TIME_RANGE, SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -213,6 +214,7 @@ def web_search_tool(
         return json.dumps({"error": str(exc), "query": query}, ensure_ascii=False)
 
     try:
+        web_read("web_search")
         results = _search_text(
             query=query,
             max_results=coerce_max_results(max_results, provider="DDG Search", logger=logger),

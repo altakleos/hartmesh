@@ -54,6 +54,7 @@ from deerflow.community.search_filters import domain_list, matches_domain_scope
 from deerflow.community.search_guard import SearchUnavailable
 from deerflow.community.search_max_results import coerce_max_results
 from deerflow.community.url_safety import safe_public_result_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -181,6 +182,7 @@ async def web_search_tool(query: str, max_results: int | None = None) -> str:
     count = _DEFAULT_MAX_RESULTS if max_results is None else _count_for_request(max_results)
 
     try:
+        web_read("web_search")
         data = await _search(api_key, query, count)
     except httpx.HTTPStatusError as e:
         status = e.response.status_code

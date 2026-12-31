@@ -7,6 +7,7 @@ from urllib.parse import quote, quote_plus
 import httpx
 
 from deerflow.community.provider_credentials import redact_secret
+from deerflow.community.web_reads import LocalWebFailure
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +209,7 @@ class BrowserlessClient:
             payload["rejectRequestPattern"] = reject_request_pattern
 
         logger.debug(f"Fetching URL via Browserless: {url}")
+        client = None
         try:
             # Construction loads TLS trust synchronously, off the loop, and owns the
             # client even when this coroutine is cancelled mid-construction.
@@ -246,15 +248,17 @@ class BrowserlessClient:
                 )
 
         except httpx.TimeoutException:
-            return f"Error: Browserless request timed out after {self.timeout_s}s"
+            return LocalWebFailure(f"Error: Browserless request timed out after {self.timeout_s}s")
         except httpx.RequestError as e:
             detail = self.redact(e)
             logger.error("Browserless request failed: %s", detail)
-            return f"Error: Browserless request failed: {detail}"
+            message = f"Error: Browserless request failed: {detail}"
+            return LocalWebFailure(message) if client is None else message
         except Exception as e:
             detail = self.redact(e)
             logger.error("Browserless fetch failed: %s", detail)
-            return f"Error: Browserless fetch failed: {detail}"
+            message = f"Error: Browserless fetch failed: {detail}"
+            return LocalWebFailure(message) if client is None else message
 
     async def capture_screenshot(
         self,
@@ -306,6 +310,7 @@ class BrowserlessClient:
             payload["bestAttempt"] = True
 
         logger.debug(f"Capturing URL screenshot via Browserless: {url}")
+        client = None
         try:
             # Construction loads TLS trust synchronously, off the loop, and owns the
             # client even when this coroutine is cancelled mid-construction.
@@ -345,12 +350,14 @@ class BrowserlessClient:
                 )
 
         except httpx.TimeoutException:
-            return f"Error: Browserless screenshot request timed out after {self.timeout_s}s"
+            return LocalWebFailure(f"Error: Browserless screenshot request timed out after {self.timeout_s}s")
         except httpx.RequestError as e:
             detail = self.redact(e)
             logger.error("Browserless screenshot request failed: %s", detail)
-            return f"Error: Browserless screenshot request failed: {detail}"
+            message = f"Error: Browserless screenshot request failed: {detail}"
+            return LocalWebFailure(message) if client is None else message
         except Exception as e:
             detail = self.redact(e)
             logger.error("Browserless screenshot failed: %s", detail)
-            return f"Error: Browserless screenshot failed: {detail}"
+            message = f"Error: Browserless screenshot failed: {detail}"
+            return LocalWebFailure(message) if client is None else message

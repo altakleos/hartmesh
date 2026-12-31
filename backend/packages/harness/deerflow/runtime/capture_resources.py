@@ -16,6 +16,7 @@ from typing import Any, Literal
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.store.base import NOT_PROVIDED, BaseStore
 
+from deerflow.runtime import result_history
 from deerflow.runtime.runs.capture_io import CaptureIOCleanupError, CaptureIOClosed, CaptureIOOwner, CaptureIOUnsupported, current_capture_io_owner
 from deerflow.utils.file_io import await_drained
 
@@ -372,15 +373,16 @@ class OwnedCheckpointSaver(_Facade, BaseCheckpointSaver):
         return self._sync("get", config)
 
     def get_tuple(self, config):
-        return self._sync("get_tuple", config)
+        return result_history.remember_parent(config, self._sync("get_tuple", config))
 
     def list(self, config, *, filter=None, before=None, limit=None):
         return _OwnedSyncIterator(self, lambda: self._inner.list(config, filter=filter, before=before, limit=limit))
 
     def put(self, config, checkpoint, metadata, new_versions):
-        return self._sync("put", config, checkpoint, metadata, new_versions)
+        return self._sync("put", config, result_history.checkpoint_for_write(config, checkpoint), metadata, new_versions)
 
     def put_writes(self, config, writes, task_id, task_path=""):
+        result_history.record_writes(config, writes)
         return self._sync("put_writes", config, writes, task_id, task_path)
 
     def delete_thread(self, thread_id):
@@ -402,7 +404,7 @@ class OwnedCheckpointSaver(_Facade, BaseCheckpointSaver):
         return await self._async("aget", config)
 
     async def aget_tuple(self, config):
-        return await self._async("aget_tuple", config)
+        return result_history.remember_parent(config, await self._async("aget_tuple", config))
 
     def alist(self, config, *, filter=None, before=None, limit=None):
         return _OwnedAsyncIterator(self, lambda: self._inner.alist(config, filter=filter, before=before, limit=limit))
@@ -419,9 +421,10 @@ class OwnedCheckpointSaver(_Facade, BaseCheckpointSaver):
         return await call
 
     async def aput(self, config, checkpoint, metadata, new_versions):
-        return await self._write("aput", config, checkpoint, metadata, new_versions)
+        return await self._write("aput", config, result_history.checkpoint_for_write(config, checkpoint), metadata, new_versions)
 
     async def aput_writes(self, config, writes, task_id, task_path=""):
+        result_history.record_writes(config, writes)
         return await self._write("aput_writes", config, writes, task_id, task_path)
 
     async def adelete_thread(self, thread_id):

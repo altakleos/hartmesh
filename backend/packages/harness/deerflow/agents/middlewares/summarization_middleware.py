@@ -1169,6 +1169,9 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         result = self.compact_state(state, runtime, force=False)
         if result is None:
             return None
+        from deerflow.runtime.result_history import automatic_summary
+
+        automatic_summary(state, result)
         return {
             "messages": [
                 RemoveMessage(id=REMOVE_ALL_MESSAGES),
@@ -1183,6 +1186,9 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         result = await self.acompact_state(state, runtime, force=False)
         if result is None:
             return None
+        from deerflow.runtime.result_history import automatic_summary
+
+        automatic_summary(state, result)
         return {
             "messages": [
                 RemoveMessage(id=REMOVE_ALL_MESSAGES),

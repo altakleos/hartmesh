@@ -24,6 +24,7 @@ from deerflow.community.search_guard import SearchUnavailable, kind_for_status, 
 from deerflow.community.search_max_results import coerce_max_results
 from deerflow.community.search_signs import inspect_error
 from deerflow.community.url_safety import safe_public_result_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -207,6 +208,7 @@ async def web_search_tool(query: str, max_results: int = 5) -> str:
         if key in extra:
             params[key] = extra[key]
 
+    web_read("web_search")
     data = await _serply_get(path, api_key, params)
     rows = _response_rows(data, rows_key)
     if not rows:

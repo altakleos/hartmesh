@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from urllib.parse import urlparse
 
+from deerflow.community.web_reads import web_read
+
 from .egress import BrowserEgressProxy, EgressResolver
 
 if TYPE_CHECKING:
@@ -193,6 +195,10 @@ def ensure_browser_worker_compatibility() -> None:
     error = browser_multi_worker_error()
     if error is not None:
         raise RuntimeError(error)
+
+
+class _ClickRefused(RuntimeError):
+    """Local guidance replaces the browser's diagnostic."""
 
 
 class BrowserSessionCapacityError(RuntimeError):
@@ -551,10 +557,23 @@ class BrowserSession:
         except Exception as exc:
             logger.debug("browser live screencast rebind failed: %s", exc)
 
-    async def _navigate(self, url: str) -> PageSnapshot:
+    @contextlib.asynccontextmanager
+    async def _reading_page(self, tool: str):
+        # Startup errors and fixed local guidance disclose no page material.
         page = await self._ensure_page()
-        await page.goto(url, wait_until="domcontentloaded")
-        return await self._snapshot_impl(page)
+        try:
+            yield page
+        except _ClickRefused:
+            raise
+        except Exception:
+            # The tool includes the page operation's diagnostic in its result.
+            web_read(tool)
+            raise
+
+    async def _navigate(self, url: str) -> PageSnapshot:
+        async with self._reading_page("browser_navigate") as page:
+            await page.goto(url, wait_until="domcontentloaded")
+            return await self._snapshot_impl(page)
 
     async def _snapshot_impl(self, page: Page) -> PageSnapshot:
         data = await page.evaluate(_SNAPSHOT_JS)
@@ -562,65 +581,65 @@ class BrowserSession:
         return PageSnapshot(url=data["url"], title=data["title"], elements=elements)
 
     async def _snapshot(self) -> PageSnapshot:
-        page = await self._ensure_page()
-        return await self._snapshot_impl(page)
+        async with self._reading_page("browser_snapshot") as page:
+            return await self._snapshot_impl(page)
 
     async def _click(self, ref: int) -> PageSnapshot:
-        page = await self._ensure_page()
-        selector = f'[data-df-ref="{ref}"]'
-        base = page.locator(selector)
+        async with self._reading_page("browser_click") as page:
+            selector = f'[data-df-ref="{ref}"]'
+            base = page.locator(selector)
 
-        # Fast-fail on a stale ref instead of blocking on the 30s session
-        # default: after a SPA re-render the ref may no longer exist, and the
-        # model should re-snapshot and retry rather than the browsing loop
-        # stalling until it trips the agent loop-detection safety stop.
-        if await base.count() == 0:
-            raise RuntimeError(f"element [{ref}] is no longer on the page; call browser_snapshot to get fresh refs")
+            # Fast-fail on a stale ref instead of blocking on the 30s session
+            # default: after a SPA re-render the ref may no longer exist, and the
+            # model should re-snapshot and retry rather than the browsing loop
+            # stalling until it trips the agent loop-detection safety stop.
+            if await base.count() == 0:
+                raise _ClickRefused(f"element [{ref}] is no longer on the page; call browser_snapshot to get fresh refs")
 
-        locator = base.first
-        # Bring the target into view; harmless if it is already on-screen.
-        try:
-            await locator.scroll_into_view_if_needed(timeout=_CLICK_TIMEOUT_MS)
-        except Exception as exc:
-            if not _is_playwright_timeout_error(exc):
-                raise
+            locator = base.first
+            # Bring the target into view; harmless if it is already on-screen.
+            try:
+                await locator.scroll_into_view_if_needed(timeout=_CLICK_TIMEOUT_MS)
+            except Exception as exc:
+                if not _is_playwright_timeout_error(exc):
+                    raise
 
-        try:
-            await locator.click(timeout=_CLICK_TIMEOUT_MS)
-        except Exception as exc:
-            if not _is_playwright_timeout_error(exc):
-                raise
-            raise RuntimeError(f"element [{ref}] was not clickable within {_CLICK_TIMEOUT_MS // 1000}s; the page may have changed — call browser_snapshot and retry") from exc
+            try:
+                await locator.click(timeout=_CLICK_TIMEOUT_MS)
+            except Exception as exc:
+                if not _is_playwright_timeout_error(exc):
+                    raise
+                raise _ClickRefused(f"element [{ref}] was not clickable within {_CLICK_TIMEOUT_MS // 1000}s; the page may have changed — call browser_snapshot and retry") from exc
 
-        # SPA (client-side) navigations never fire a fresh load event, so this
-        # settle wait is best-effort and must never block the snapshot.
-        try:
-            await page.wait_for_load_state("domcontentloaded", timeout=_POST_CLICK_LOAD_TIMEOUT_MS)
-        except Exception as exc:
-            if not _is_playwright_timeout_error(exc):
-                raise
-
-        return await self._snapshot_impl(page)
-
-    async def _type(self, ref: int, text: str, submit: bool) -> PageSnapshot:
-        page = await self._ensure_page()
-        selector = f'[data-df-ref="{ref}"]'
-        await page.fill(selector, text)
-        if submit:
-            await page.press(selector, "Enter")
-            # Best-effort settle; a client-side search/submit may never fire a
-            # fresh load event, so this must not block the snapshot for 30s.
+            # SPA (client-side) navigations never fire a fresh load event, so this
+            # settle wait is best-effort and must never block the snapshot.
             try:
                 await page.wait_for_load_state("domcontentloaded", timeout=_POST_CLICK_LOAD_TIMEOUT_MS)
             except Exception as exc:
                 if not _is_playwright_timeout_error(exc):
                     raise
-        return await self._snapshot_impl(page)
+
+            return await self._snapshot_impl(page)
+
+    async def _type(self, ref: int, text: str, submit: bool) -> PageSnapshot:
+        async with self._reading_page("browser_type") as page:
+            selector = f'[data-df-ref="{ref}"]'
+            await page.fill(selector, text)
+            if submit:
+                await page.press(selector, "Enter")
+                # Best-effort settle; a client-side search/submit may never fire a
+                # fresh load event, so this must not block the snapshot for 30s.
+                try:
+                    await page.wait_for_load_state("domcontentloaded", timeout=_POST_CLICK_LOAD_TIMEOUT_MS)
+                except Exception as exc:
+                    if not _is_playwright_timeout_error(exc):
+                        raise
+            return await self._snapshot_impl(page)
 
     async def _get_text(self, max_chars: int) -> str:
-        page = await self._ensure_page()
-        text = await page.inner_text("body")
-        return text[:max_chars]
+        async with self._reading_page("browser_get_text") as page:
+            text = await page.inner_text("body")
+            return text[:max_chars]
 
     async def _screenshot_bytes(
         self,
@@ -628,10 +647,10 @@ class BrowserSession:
         image_type: ScreenshotType,
         quality: int | None,
     ) -> bytes:
-        page = await self._ensure_page()
-        if quality is None:
-            return await page.screenshot(full_page=full_page, type=image_type)
-        return await page.screenshot(full_page=full_page, type=image_type, quality=quality)
+        async with self._reading_page("browser_screenshot") as page:
+            if quality is None:
+                return await page.screenshot(full_page=full_page, type=image_type)
+            return await page.screenshot(full_page=full_page, type=image_type, quality=quality)
 
     async def _live_frame(self) -> bytes:
         page = await self._ensure_page()
@@ -695,9 +714,9 @@ class BrowserSession:
         self._spawn_background(self._flush_input_live_frames())
 
     async def _back(self) -> PageSnapshot:
-        page = await self._ensure_page()
-        await page.go_back(wait_until="domcontentloaded")
-        return await self._snapshot_impl(page)
+        async with self._reading_page("browser_back") as page:
+            await page.go_back(wait_until="domcontentloaded")
+            return await self._snapshot_impl(page)
 
     async def _current_url(self) -> str | None:
         page = await self._ensure_page()
