@@ -111,12 +111,14 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
     edit_run = run_id(rerun.value)
     card = transcript.get_by_test_id("human-input-card")
     approve = card.get_by_role("button", name=re.compile(r"^Allow for \d+ (minutes|seconds)$"))
-    decline = card.get_by_role("button", name=re.compile(r"^(Deny|Keep blocked)$"))
+    decline = card.get_by_role("button", name="Deny this request", exact=True)
+    lifetime = card.get_by_role("button", name="Allow until this sandbox closes", exact=True)
 
     def expect_open_card():
         expect(card).to_contain_text(HOST, timeout=90_000)
         expect(approve).to_be_enabled(timeout=90_000)
         expect(decline).to_be_enabled()
+        expect(lifetime).to_be_enabled()
         return expect_edited_history()
 
     before_refresh = expect_open_card()
@@ -135,8 +137,12 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
     if evidence:
         page.screenshot(path=evidence / f"edited-{decision}-request.png")
 
+    choice = approve if decision == "allow_temporary" else decline
+    receipt = f"“{choice.inner_text()}” was selected for {HOST}:{request['details']['port']}."
+    if decision == "deny":
+        receipt += " Other permissions are unchanged."
     with post_response(stream) as answered:
-        (approve if decision == "allow_temporary" else decline).click()
+        choice.click()
     answer = answered.value
     continuation = run_id(answer)
     answer_body = answer.request.post_data_json
@@ -163,8 +169,8 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
     page.reload(wait_until="domcontentloaded", timeout=30_000)
     expect_edited_history()
     expect(card.get_by_text("Answered", exact=True)).to_be_visible(timeout=30_000)
-    expect(approve).to_be_disabled()
-    expect(decline).to_be_disabled()
+    expect(card.get_by_text(receipt, exact=True)).to_be_visible()
+    expect(card.get_by_role("button", include_hidden=True)).to_have_count(0)
     expect(transcript.get_by_text(message_text(control_message), exact=True)).to_have_count(0)
     shows_presentation = None
     try:
