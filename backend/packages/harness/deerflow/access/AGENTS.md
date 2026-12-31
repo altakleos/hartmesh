@@ -19,6 +19,10 @@ the existing SQL policies. Keep the following services in the call path.
 | Files | The registry checks the grant with `files.granted` and validates generation. For synth files use `Area.admit` in the transaction. Direct task files use task access. Items presented in a conversation follow that conversation. Copies require separate source and destination checks. |
 | Run evidence | Pass the requester's allowlist and current authority to `conversations.evidence_scope`. For dictionary records use `record_of` when the owner field is optional and `stamped_for` when required. |
 | Token shares | Join the original thread and apply `conversations.live_share` for both text and artifacts. |
+| Projects | Apply `conversations.owned_by` to the project and document queries. Lock the project for memory writes. Validate the thread and the rule sender separately. |
+| Runs | Match the requester with `conversations.requested_by` inside the selected conversation. For events with a missing owner use `run_scope.evidence_events` only where the enclosing run has already been verified. |
+| File history | Match the current writer through `synths.library_writer` or `files.conversation_writer` before checking `files.receipt_for` against the generation and requester. |
+| Shared mounts | Check the bound owner and use `files.may_mount_with` and `files.may_disclose` before making a joint mount. |
 | File transfers | Apply `files.may_extend` when changing a grant and `files.may_copy` to the locked audiences when copying. Check `files.saved_by` separately for a library saver. |
 | File destinations | Check `files.chat_target` or `files.home_target` against the captured destination on upload. The registry uses `closed_homes` for ordinary grants and `host_permissions` for host grants. |
 

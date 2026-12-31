@@ -665,6 +665,7 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
 
 
 def validate_bound_job(record, execution, bound):
+    from deerflow.access import conversations
     from deerflow.runtime.run_origin import origin_kind_of
 
     is_job = execution is not None and origin_kind_of(record.metadata) == "subagent_batch"
@@ -678,7 +679,7 @@ def validate_bound_job(record, execution, bound):
         or getattr(execution.connection_origin, "kind", None) != "batch_followup"
         or record.run_id != bound.run_id
         or record.thread_id != bound.thread_id
-        or record.user_id != bound.user_id
+        or not conversations.requested_by(record, bound.user_id)
         or execution.requester.subject_id != bound.user_id
         or execution.thread_id != bound.thread_id
         or execution.instance.id != bound.instance_id
