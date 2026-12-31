@@ -517,6 +517,7 @@
     "/api/agent-instances/{instance_id}/connections",
     "/api/agent-instances/{instance_id}/connections/{connection_id}",
     "/api/agent-instances/{instance_id}/conversations",
+    "/api/agent-instances/{instance_id}/conversations/page",
     "/api/agent-instances/{instance_id}/conversations/{thread_id}/participants",
     "/api/agent-instances/{instance_id}/conversations/{thread_id}/participants/leave",
     "/api/agent-instances/{instance_id}/definition",
