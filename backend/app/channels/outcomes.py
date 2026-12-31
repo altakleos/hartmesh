@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionContext, ChannelExecutionNoModelError, ChannelExecutionProtocolError, ChannelExecutionScope
+from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionContext, ChannelExecutionNoModelError, ChannelExecutionProtocolError, ChannelExecutionScope, ChannelNetworkExpired
 from app.channels.message_bus import OutboundMessage
 
 _ISSUER = object()
@@ -17,7 +17,7 @@ class CreationRefusal:
 
     _scope: ChannelExecutionScope
     _issuer: object
-    _code: Literal["thread_busy", "no_model"]
+    _code: Literal["thread_busy", "no_model", "network_expired"]
 
     def __copy__(self):
         return self
@@ -26,19 +26,21 @@ class CreationRefusal:
         return self
 
 
-def capture_creation_refusal(context: ChannelExecutionContext, error: ChannelExecutionBusyError | ChannelExecutionNoModelError) -> CreationRefusal:
-    if type(context) is not ChannelExecutionContext or type(error) not in (ChannelExecutionBusyError, ChannelExecutionNoModelError):
+def capture_creation_refusal(context: ChannelExecutionContext, error: ChannelExecutionBusyError | ChannelExecutionNoModelError | ChannelNetworkExpired) -> CreationRefusal:
+    if type(context) is not ChannelExecutionContext or type(error) not in (ChannelExecutionBusyError, ChannelExecutionNoModelError, ChannelNetworkExpired):
+        raise ChannelExecutionProtocolError()
+    if type(error) is ChannelNetworkExpired and (context.scope != error.scope or context.scope.instance_id is None):
         raise ChannelExecutionProtocolError()
     if context.admission.current("run_read") is not True:
         raise ChannelExecutionProtocolError()
     result = object.__new__(CreationRefusal)
     object.__setattr__(result, "_scope", context.scope)
     object.__setattr__(result, "_issuer", _ISSUER)
-    object.__setattr__(result, "_code", "no_model" if type(error) is ChannelExecutionNoModelError else "thread_busy")
+    object.__setattr__(result, "_code", {ChannelExecutionNoModelError: "no_model", ChannelExecutionBusyError: "thread_busy", ChannelNetworkExpired: "network_expired"}[type(error)])
     return result
 
 
-def validate_creation_refusal(value: object, scope: ChannelExecutionScope) -> Literal["thread_busy", "no_model"]:
+def validate_creation_refusal(value: object, scope: ChannelExecutionScope) -> Literal["thread_busy", "no_model", "network_expired"]:
     if type(value) is not CreationRefusal or getattr(value, "_issuer", None) is not _ISSUER or getattr(value, "_scope", None) != scope:
         raise ChannelExecutionProtocolError()
     return value._code

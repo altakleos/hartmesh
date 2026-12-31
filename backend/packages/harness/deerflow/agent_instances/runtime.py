@@ -35,6 +35,7 @@ class ExecutionEnvironment:
     recycle_required: bool = False
     bound_batch_items: object | None = None
     run_record: object | None = None
+    network_answer: object | None = None
     # Where the files this conversation had before each had a folder of its own lie now, by their old names.
     earlier_files: dict[str, str] = field(default_factory=dict)
 
@@ -110,6 +111,17 @@ async def require_live_workspace(execution, environment) -> None:
 
 async def run_error(execution, record, exc: BaseException) -> dict:
     """Map host facts without mutating the winning run outcome."""
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired, require_original
+
+    environment = current_environment()
+    answer = getattr(environment, "network_answer", None)
+    if answer is not None and not answer.submitted and not answer.applied and not answer.replay:
+        try:
+            await require_original(execution, answer.sandbox_id)
+        except NetworkRequestExpired as expired:
+            return {"name": type(expired).__name__, "reason": expired.reason, "stop_reason": expired.reason, "refusal": expired}
+        except Exception:
+            pass
     plain = {"name": type(exc).__name__, "reason": None, "stop_reason": None}
     if isinstance(exc, Refusal):
         return {"name": type(exc).__name__, "reason": exc.reason, "stop_reason": exc.reason}
@@ -323,11 +335,31 @@ class InstanceSandboxProvider(SandboxProvider):
         return self.baseline.deny_pending_network_policy_events(sandbox_id)
 
     def network_policy_request_pending(self, sandbox_id, request_id):
-        return self.baseline is not None and sandbox_id == self.sandbox.id and self.baseline.network_policy_request_pending(sandbox_id, request_id)
+        if self.baseline is None or sandbox_id != self.sandbox.id:
+            return False
+        if self._uses_resident_relay():
+            return self.resident_network_decision(sandbox_id, request_id, "deny", action="inspect") == "pending"
+        return self.baseline.network_policy_request_pending(sandbox_id, request_id)
+
+    def _uses_resident_relay(self):
+        from deerflow.community.aio_sandbox.aio_sandbox_provider import AioSandboxProvider
+
+        return isinstance(self.baseline, AioSandboxProvider)
+
+    def resident_network_decision(self, sandbox_id, request_id, decision, *, action):
+        """Caller owns card and requester checks, including authority to retire."""
+        if self.baseline is None or sandbox_id != self.sandbox.id:
+            raise RuntimeError("The original sandbox is unavailable")
+        return self.baseline.resident_network_decision(sandbox_id, request_id, decision, action=action)
 
     def decide_network_policy_request(self, sandbox_id, request_id, decision):
         if self.baseline is None or sandbox_id != self.sandbox.id:
             return False
+        if self._uses_resident_relay():
+            try:
+                return self.resident_network_decision(sandbox_id, request_id, decision, action="apply") in {"applied", "confirmed"}
+            except (RuntimeError, ValueError):
+                return False
         return self.baseline.decide_network_policy_request(sandbox_id, request_id, decision)
 
     def acquire(self, thread_id=None, *, user_id=None):

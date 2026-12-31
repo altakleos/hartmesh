@@ -257,7 +257,7 @@ async def execution_for_run(request, thread_id, *, require_ready=False, work=Non
 
 
 @asynccontextmanager
-async def resident_run_admission(execution, run_manager, *, idempotency_key, run_id):
+async def resident_run_admission(execution, run_manager, *, idempotency_key, run_id, verify_network_reply=None):
     """Serialize one Home's check through durable admission/task attachment."""
     residents = execution.authority.instances.residents if execution is not None else None
     if residents is None:
@@ -269,6 +269,15 @@ async def resident_run_admission(execution, run_manager, *, idempotency_key, run
     async with residents.entry(execution.instance).lock:
         record = await run_manager.find_idempotent_run(execution.thread_id, idempotency_key, user_id=execution.requester.subject_id) if idempotency_key is not None else None
         await execution.authority.admit(execution, require_ready=record is None and execution.work is None)
+        if record is None and verify_network_reply is not None:
+            try:
+                await verify_network_reply(None)
+            except Exception:
+                if idempotency_key is None:
+                    raise
+                record = await run_manager.find_idempotent_run(execution.thread_id, idempotency_key, user_id=execution.requester.subject_id)
+                if record is None:
+                    raise
         if record is None:
             if execution.work is None:
                 probe = execution.authority.instances.execution_probe

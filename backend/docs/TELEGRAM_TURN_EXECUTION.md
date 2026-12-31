@@ -402,8 +402,13 @@ A retained request cannot keep manager authority after a grant changes:
 `HumanInputs` checks current Use/Manage, instance/link/account and policy in its
 borrowed action writer, including before commit. A refused press stages no answer
 and writes no network Act; `net.blocked_ask` uses current synth and owner and
-support values. Current manager responses retain the existing durable publication
-confirmation and next-run network middleware protocol.
+support values. A receipt acknowledges the selected option. Before enqueue,
+confirmed closure of the original sandbox settles the pending Act and its
+callback in the same writer. After enqueue, a refusal to start must carry the
+exact publication, thread, owner, assistant and instance. A missing run proves
+nothing. An admitted run reports confirmed expiry with `network-request-expired`.
+An interrupted run can report `network-allow-unapplied` after retiring its own
+saved choice at the original relay. Neither outcome offers a retry.
 
 After closed source validation, `network.is_network_card` selects request UI with
 network controls. Whole-row eligibility selects the next unfinished part in the current presentation,

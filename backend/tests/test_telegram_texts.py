@@ -43,7 +43,7 @@ INSTANCE_PRESENTATION_KEYS = frozenset(
     "hello.synth hello.connections privacy.connections privacy.connections_more privacy.connections_unavailable help.agent privacy.synth privacy.memory privacy.protected "
     "new.confirm new.done_instance profile.short.agent profile.description.agent".split()
 )
-INSTANCE_PRESENTATION_KEYS |= {"net.ask_instance"}
+INSTANCE_PRESENTATION_KEYS |= {"net.ask_instance", "net.expired", "net.unapplied", "net.chose_allow", "net.chose_deny", "net.cancelled_request"}
 POLICY_KEYS = frozenset({"policy.off", "policy.on", "policy.on_protected", "policy.protected", "policy.unprotected"})
 
 

@@ -28,6 +28,7 @@ INSTANCE_RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
         "storage-busy": "refused.files_busy",
         "start-failed": "start.ws_failed",
         "files-full": "refused.files_full",
+        "network-request-expired": "net.expired",
     }
 )
 # Why a saved action was refused for who the person is. "grant-required" and
@@ -138,6 +139,8 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
             _refuse()
         if status == "success":
             return None
+        if status == "interrupted" and scope.instance_id is not None and reason == "network-allow-unapplied":
+            return TurnFailure("net.unapplied")
         if reason in {"orphan_recovered", "gateway_stopped"}:
             return TurnFailure(RUN_STOP_REASONS[reason])
         if status == "error" and scope.instance_id is not None and reason in INSTANCE_RUN_STOP_REASONS:
@@ -169,7 +172,10 @@ def classify_creation_refusal(proof: CreationRefusal, scope: ChannelExecutionSco
     if type(proof) is RecheckedCreationRefusal:
         failure = validate_rechecked_refusal(proof, scope)
         return TurnFailure(failure.text_key, failure.retry_later)
-    if validate_creation_refusal(proof, scope) == "no_model":
+    code = validate_creation_refusal(proof, scope)
+    if code == "network_expired":
+        return TurnFailure("net.expired")
+    if code == "no_model":
         return TurnFailure("error.no_model")
     return TurnFailure("busy.thread", True)
 

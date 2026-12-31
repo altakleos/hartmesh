@@ -107,8 +107,8 @@ async def offer(e):
 @pytest.mark.parametrize(
     "locale,scope,labels",
     [
-        ("en-US", "all its conversations and tasks", ["Allow for 5 minutes", "Keep blocked"]),
-        ("zh-CN", "所有对话和任务", ["允许 5 分钟", "继续阻止"]),
+        ("en-US", "all its conversations and tasks", ["Allow for 5 minutes", "Deny this request"]),
+        ("zh-CN", "所有对话和任务", ["允许 5 分钟", "拒绝此请求"]),
     ],
 )
 async def test_manager_gets_only_the_actual_request_card(network, sharing, locale, scope, labels):
@@ -228,6 +228,16 @@ async def test_current_manager_answer_keeps_existing_act_and_resume_protocol(net
         act = await reader.get(TelegramActRow, identity)
         assert act.body["host"] == "example.test" and act.body["option_id"] == "allow_temporary"
         assert act.state != "done", "Only actual publication confirmation completes the action"
+    guard = (await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)).read_guard
+    outcome = await e.services.outbox.plan_input_outcome(
+        e.link, source_id="network-expired:" + identity, source_ref={"key": "net.expired", "values": {}}, keyboard=(), callbacks=e.services.callbacks, guard=guard, input_owner_callback_id=identity
+    )
+    assert outcome
+    saved = await e.inbox.read_callback_input(e.link, identity, guard=guard)
+    assert saved.route_complete and saved.record is None
+    async with e.db.sessions() as reader:
+        act = await reader.get(TelegramActRow, identity)
+        assert (act.state, act.reason, act.result, act.attempts) == ("refused", "network-request-expired", None, 0)
 
 
 async def test_unwitnessed_network_request_cannot_create_a_card(network):

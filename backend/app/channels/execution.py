@@ -41,6 +41,12 @@ class ChannelExecutionBusyError(RuntimeError):
         super().__init__("Channel execution thread busy")
 
 
+class ChannelNetworkExpired(RuntimeError):
+    def __init__(self, scope):
+        super().__init__("This website request expired.")
+        self.scope = scope
+
+
 @dataclass(frozen=True)
 class ChannelExecutionScope:
     publication_id: str

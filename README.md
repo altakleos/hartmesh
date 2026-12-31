@@ -384,6 +384,10 @@ Bounded details added by tool middleware remain in saved conversation results;
 the terminal output inventory confirms the enriched artifact when it is retained.
 Interactive agent conversations offer the owner temporary site approval;
 ordinary chats retain their existing network approval options.
+Each synth website request belongs to its original sandbox. Denying a request
+leaves other permissions in place. Regenerating a reply never renews access.
+If an interrupted approval did not take effect, ask the synth to try the step
+again and choose Allow on the new request.
 Synths read blocked-site events through their prepared
 workspace provider, so manager prompts and denied-result details reach the same
 conversation path without reading another workspace's events.

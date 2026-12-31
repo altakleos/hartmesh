@@ -245,6 +245,22 @@ async def _attachment(execution, environment, residents, mounts, run_id):
         # A workspace that an older release left open is not used again either.
         await require_moved(execution.authority.instances.files, instance)
         try:
+            if environment.network_answer is not None:
+                from deerflow.agent_instances.network_answers import require_original
+
+                original = await require_original(execution, environment.network_answer.sandbox_id)
+                await residents.admit(instance, work=False, run_id=run_id)
+                try:
+                    attached = await await_drained(mounts.resume(actor=instance.principal, resources=resources, incarnation=original.incarnation))
+                except AttachmentPending:
+                    await require_original(execution, original.id)
+                    raise
+                if attached is None or (attached.id, attached.container_id) != (original.id, original.container_id):
+                    await require_original(execution, original.id)
+                    raise AttachmentPending("The original relay is unavailable")
+                environment.attachment_id = attached.id
+                await _claim_existing(execution, residents, mounts, attached)
+                return attached
             await _refresh_closed(execution, residents, mounts)
             if entry.preparation is not None:
                 raise ResidentStartingElsewhere(instance.name)

@@ -12,6 +12,55 @@ from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
 
+async def expired_choice(authority, link, thread_id, kwargs):
+    """A queue entry can expire before it owns any publication or run."""
+    import asyncio
+
+    from fastapi import Request
+
+    from app.gateway.checkpoint_lineage import checkpoint_messages
+    from app.gateway.services import _open_network_card, build_checkpoint_state_accessor
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired, require_original
+    from deerflow.agent_instances.runtime import check_network_decision
+    from deerflow.agents.human_input import read_human_input_response
+    from deerflow.sandbox.overwrite import unwrap_sandbox
+    from deerflow.spaces.contract import PrincipalRef
+    from deerflow.utils.assembly_io import run_assembly
+    from deerflow.utils.file_io import await_drained
+
+    if link.agent_kind != "instance" or not thread_id:
+        return False
+    reply = read_human_input_response(kwargs)
+    if not reply or reply["source"] != "sandbox_network" or reply["response_kind"] != "option":
+        return False
+    try:
+        state = authority.app.state
+        await authority.instance_view(link)
+        execution = await state.agent_conversations.execution(actor=PrincipalRef("human", link.owner_user_id), thread_id=thread_id, require_ready=False)
+        if execution.instance.id != link.agent_ref or not agent_access.manages(execution.instance.access):
+            return False
+        await await_drained(asyncio.to_thread(check_network_decision, {AGENT_EXECUTION_CONTEXT_KEY: execution}, reply["option_id"]))
+        inspection = await state.agent_conversations.inspection(actor=execution.requester, thread_id=thread_id)
+        request = Request({"type": "http", "app": authority.app})
+        accessor, head = await run_assembly(build_checkpoint_state_accessor, request, thread_id=thread_id, agent_inspection=inspection)
+        residents = execution.authority.instances.residents
+        async with residents.entry(execution.instance).lock:
+            snapshot = await accessor.aget(head)
+            card = _open_network_card(checkpoint_messages(snapshot), reply)
+            if not any(option["id"] == reply["option_id"] and option["value"] == reply["value"] for option in card["options"]):
+                return False
+            sandbox, _ = unwrap_sandbox(snapshot.values["sandbox"])
+            await require_original(execution, sandbox["sandbox_id"])
+    except NetworkRequestExpired:
+        return True
+    except Exception:
+        # This read cannot admit a choice. An inconclusive read leaves the
+        # normal queue rules and the Gateway's mandatory verification in force.
+        return False
+    return False
+
+
 def is_network_card(item, part=None):
     """Called after closed reply-basis validation; file parts own no card authority."""
     basis = item.payload.get("reply_basis", {})
