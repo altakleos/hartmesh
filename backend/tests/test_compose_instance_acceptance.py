@@ -1506,7 +1506,7 @@ def test_file_given_while_the_workspace_runs_is_read_by_the_running_agent(compos
 
 def test_file_given_while_no_workspace_runs_is_present_at_the_next_run(compose, session, employee):
     previous, _entry = workspace(compose, employee)
-    assert compose.ai("close-workspace", employee["instance"]["id"])["verdict"] == "closed"
+    assert compose.ai("close-sandbox", employee["instance"]["id"])["verdict"] == "closed"
     content = MARKER + b"-while-closed"
     files = give_file(session, employee, content)
     assert not any(entry["Name"].startswith("/hartmesh-space-") for entry in compose.containers())
@@ -1701,7 +1701,7 @@ def contained_run(session, employee, held, reason, *, timeout):
 def test_closing_the_workspace_under_a_held_attempt_ends_its_run_with_the_reason_operator(compose, session, employee):
     held, _identity = held_attempt(compose, session, employee)
     started = time.monotonic()
-    closed = compose.ai("close-workspace", employee["instance"]["id"], "--end-running-work", "--wait-seconds", "60", timeout=75)
+    closed = compose.ai("close-sandbox", employee["instance"]["id"], "--end-running-work", "--wait-seconds", "60", timeout=75)
     assert closed["verdict"] == "closed" and closed["runs_found"] == closed["runs_ended"] == 1
     contained_run(session, employee, held, "operator", timeout=60 - (time.monotonic() - started))
     assert time.monotonic() - started <= 60

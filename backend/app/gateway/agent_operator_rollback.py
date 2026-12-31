@@ -71,17 +71,17 @@ async def _exclude_writers(session):
 
 def _check_roots(claim, record, bindings, owners, seen_homes, readonly):
     if len(claim.resources) != 1:
-        raise CommandRefused(f"Workspace {claim.id} has ambiguous Home mounts")
+        raise CommandRefused(f"Sandbox {claim.id} has ambiguous Home mounts")
     home = claim.resources[0]
     binding = bindings.get(home.space_id)
     if home.space_id in seen_homes or claim.actor.kind != "nonhuman" or owners.get(home.space_id) != claim.actor.subject_id or home.alias != "home" or not home.writable or binding is None or binding[0] != home.generation:
-        raise CommandRefused(f"Workspace {claim.id} cannot be associated with one active Home and owner")
+        raise CommandRefused(f"Sandbox {claim.id} cannot be associated with one active Home and owner")
     seen_homes.add(home.space_id)
     bound = binding[1]
     observed_home = verify_bound(bound.physical, bound.backing_handle, managed_home=True)
     current = (NativeResidentRoot.from_view(home, observed_home), *(NativeResidentRoot.from_readonly(root) for root in readonly))
     if record.roots != current:
-        raise CommandRefused(f"Workspace {claim.id} does not match its current storage roots")
+        raise CommandRefused(f"Sandbox {claim.id} does not match its current storage roots")
 
 
 def _check_host(files, adapter, pool, claims, bindings, owners, readonly):
@@ -89,16 +89,16 @@ def _check_host(files, adapter, pool, claims, bindings, owners, readonly):
     try:
         snapshot = reader.snapshot()
         if snapshot.pending_creates(adapter.host_id):
-            raise CommandRefused("The native journal still has unconfirmed workspace starts")
+            raise CommandRefused("The native journal still has unconfirmed sandbox starts")
         actuals = {item.attachment_id: item for item in adapter.bootstrap_residents(known_slots=tuple(files.catalog.volumes))}
         records = {record.attachment_id: record for record in snapshot.residents}
         if len(records) != len(snapshot.residents):
-            raise CommandRefused("The native journal repeats a workspace attachment ID")
+            raise CommandRefused("The native journal repeats a sandbox attachment ID")
         retained = {claim.id for claim in claims}
         mismatches = sorted((actuals.keys() | records.keys() | retained) - (actuals.keys() & records.keys() & retained))
         if mismatches:
             raise CommandRefused(
-                "Docker, the native journal and the database disagree on the retained workspaces. Keep writers paused and reconcile on the current Gateway before repeating the offline check.",
+                "Docker, the native journal and the database disagree on the retained sandboxes. Keep writers paused and reconcile on the current Gateway before repeating the offline check.",
                 workspace_mismatch_count=len(mismatches),
                 workspace_mismatches=[{"attachment_id": key, "in_docker": key in actuals, "in_native_journal": key in records, "in_retained_sql": key in retained} for key in mismatches[:PAGE_SIZE]],
             )
@@ -114,7 +114,7 @@ def _check_host(files, adapter, pool, claims, bindings, owners, readonly):
                 or actual.name != record.name
                 or frozenset(actual.resources) != frozenset(record.resources)
             ):
-                raise CommandRefused(f"Workspace {claim.id} has an unresolved identity or closure")
+                raise CommandRefused(f"Sandbox {claim.id} has an unresolved identity or closure")
             _check_roots(claim, record, bindings, owners, seen_homes, readonly)
         reader.assert_current()
         adapter._same_host()
@@ -162,7 +162,7 @@ async def _scan(command, session):
             raise CommandRefused("The pending inventory returned an incomplete page")
     if checked != total or total != await pending_count(session):
         raise CommandRefused("The pending inventory count changed or a page is missing")
-    note = f"{checked} pending operations checked; {blocked} still have a retained Home workspace"
+    note = f"{checked} pending operations checked; {blocked} still have a retained Home sandbox"
     return command._answer("check-rollback", note, returncode=2 if blocked else 0, total=total, checked=checked, pages=pages, blocked=blocked, blockers=blockers)
 
 

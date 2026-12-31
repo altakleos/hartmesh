@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import load_only
 
 from app.gateway.agent_operator_actions import OperatorActions
-from app.gateway.agent_operator_contract import CommandRefused
+from app.gateway.agent_operator_contract import CLOSE_COMMANDS, CONTAINMENT_COMMANDS, CommandRefused
 from app.gateway.agent_operator_owners import OperatorOwners
 from app.gateway.agent_operator_pending import pending_count, pending_page
 from app.gateway.agent_operator_settlement import OperatorSettlement
@@ -84,6 +84,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
 
         if command == "check-rollback":
             return await under_operator_lock(self.home, lambda: check_rollback(self), exclusive=True)
+        if command in CLOSE_COMMANDS:
+            return await under_operator_lock(self.home, lambda: self._close_sandbox(command, **options))
         method = getattr(self, "_" + command.replace("-", "_"))
         if command in ("list", "status", "pending", "verify"):
             return await method(**options)
@@ -194,7 +196,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
             output.append(entry)
         return output, allowances
 
-    async def _workspace(self, row):
+    async def _sandbox(self, row):
         result = dict(attachment_id=row.id, phase=row.phase, container_id=row.container_id, host_id=row.host_id, container="unknown")
         if row.host_id != self.adapter.host_id:
             return result
@@ -209,7 +211,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
                     self.adapter._owned(entry, row.id)
                     running = (entry.get("State") or {}).get("Running")
                     if type(running) is not bool:
-                        raise RuntimeError("Workspace container state is unconfirmed")
+                        raise RuntimeError("Sandbox container state is unconfirmed")
                     result["container"] = "running" if running else "exited"
                 self.adapter._same_host()
 
@@ -250,8 +252,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
             )
             open_rows = [item for item in snapshot["attachments"] if item.phase != "fenced" and any(mount.space_id == row.home_id and mount.attachment_id == item.id for mount in snapshot["mounts"])]
             if len(open_rows) > 1:
-                raise RuntimeError("The synth has multiple open workspace records")
-            workspace = await self._workspace(open_rows[0]) if open_rows else None
+                raise RuntimeError("The synth has multiple open sandbox records")
+            sandbox = await self._sandbox(open_rows[0]) if open_rows else None
             execution = reason = None
             if row.status not in ("provisioning", "deleted"):
                 execution = "ready"
@@ -279,7 +281,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
                     shared_with=snapshot["shared_with"].get(row.id, 0),
                     upgrade_moved=moves.get(row.id, False),
                     space=space,
-                    workspace=workspace,
+                    workspace=sandbox,
                     execution=execution,
                     execution_reason=reason,
                     runs_in_flight=live[row.id],
@@ -328,7 +330,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
         moves = {}
         slots, allowances = await self._slots(snapshot, moves)
         reason, text = self.storage_reason, self.storage_text
-        host, workspaces, chats = None, None, None
+        host, synth_sandboxes, chats = None, None, None
         try:
             await self._require_daemon()
 
@@ -344,7 +346,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
 
             names = await run_file_io(running_names)
             host = self.adapter.host_id
-            workspaces = sum(name.startswith("hartmesh-space-") for name in names)
+            synth_sandboxes = sum(name.startswith("hartmesh-space-") for name in names)
             chats = sum(name.startswith("deer-flow-sandbox-") for name in names)
         except Exception as exc:
             if reason is None:
@@ -397,7 +399,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
             # A Home that cannot be read now counts as not yet moved, as the Gateway treats it.
             upgrade_moves_pending=sum(row.status != "deleted" and row.home_id is not None and not moves.get(row.id, False) for row in snapshot["instances"]),
             releases={"pending": sum(row["use"] == "releasing" for row in slots)},
-            sandbox_slots={"limit": self.config.sandbox.replicas, "workspaces_running": workspaces, "chat_sandboxes_running": chats},
+            sandbox_slots={"limit": self.config.sandbox.replicas, "workspaces_running": synth_sandboxes, "chat_sandboxes_running": chats},
             runs_in_flight=len(runs),
             attachments_active=len(active),
             attempts_unresolved=snapshot["attempts_unresolved"],
@@ -520,7 +522,7 @@ async def operator_services(config, *, command, session_factory, discard=False):
             storage_text=text,
             home=get_paths().base_dir,
         )
-        if adapter is not None and command in ("close-workspace", "export", "delete"):
+        if adapter is not None and command in CONTAINMENT_COMMANDS:
 
             @asynccontextmanager
             async def containment(attachments, captured):

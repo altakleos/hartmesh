@@ -1477,3 +1477,20 @@ def main(argv: Sequence[str]) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
+
+
+def close_sandboxes(r, bundle, ai):
+    """Close the sandbox of every agent that ran; an agent that never ran has none.
+
+    An agent left paused by a pending change may refuse the command; what is still held is
+    refused by the quiesce that follows every stop, so the answers are kept, not judged here.
+    """
+    answers = {}
+    for name in r.ran_agents():
+        verb = "close-workspace" if bundle is r.older else "close-sandbox"
+        closed = ai(bundle, verb, r.instances[name]["id"], accept=(0, 1))
+        assert closed["command"] == verb
+        answers[name] = closed.get("verdict") or closed.get("error")
+        if closed["returncode"] == 0:
+            assert closed["verdict"] in ("closed", "already_closed"), closed
+    r.saved.setdefault("closed_workspaces", []).append(answers)

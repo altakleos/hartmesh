@@ -2908,19 +2908,19 @@ each conversation, which only the people in that conversation can open.
 
 **Qualification and operator hold.** With managed storage enabled, the Gateway
 keeps execution closed until it has reconciled durable run ownership, retained
-workspace attachments and the complete Docker resource census. A proxy or
+sandbox attachments and the complete Docker resource census. A proxy or
 network with no sandbox does not keep it closed: the census at Gateway start
-removes it and logs what it found, unless a pending record or a workspace
+removes it and logs what it found, unless a pending record or a sandbox
 claim still names it. A pending record refuses only its account. Other
 unknown containers or paired networks do keep it closed, as does a set that
 could hold storage. Recovery of
 original resident resources uses retained immutable identities and preserves
 live foreign leases; other unknown resources and unconfirmed cleanup remain charged.
 The existing maintenance task retries qualification every 60 seconds, and sooner
-while a workspace it left pending is keeping execution closed: after 5 seconds,
+while a sandbox it left pending is keeping execution closed: after 5 seconds,
 then 10, 20 and 40.
 Creating `/srv/hartmesh/operator/agents-hold` refuses new synth execution and
-causes maintenance to contain locally owned workspaces. A foreign Gateway's
+causes maintenance to contain locally owned sandboxes. A foreign Gateway's
 live lease remains protected. Remove the file to lift the hold; qualification
 must still succeed before execution resumes. The directory can be overridden
 with `HARTMESH_OPERATOR_DIR` in deployments that configure another operator
@@ -3004,7 +3004,7 @@ with no personal or Shared bind and no legacy-folder fallback. An unavailable
 company Space omits Shared while personal files remain usable. First-party file
 routes return a structured refusal when their own role is unavailable.
 
-**When a synth cannot reach a site.** A workspace reaches the sites of the standing list, `sandbox.network.allow_domains` of this profile's `config.yaml`, and no other (§ "`SANDBOX_EGRESS=allowlist` (the default)"). That list is the provider's, and nobody at the customer changes it. A person is asked about a blocked site in one case only: in a conversation of the synth's owner's own. The card "A site is blocked" then offers "Allow for 5 minutes" and "Keep blocked", and an allowance holds for every conversation and task of that synth for those minutes. Nobody is asked while a synth works on a task, nor in a conversation of anybody but its owner: the connection stays blocked, the work goes on, and the conversation shows one line that names the site. The owner reads "{name} tried to reach {host}, which is not on the list of sites allowed here. Allow {host} for {minutes} minutes for all of {name}'s conversations and tasks, or keep {host} blocked. The permanent list is set by {provider}." Every other reader reads a line that says "which is not on the list of sites allowed here" and whom to ask. A request to add a site therefore reaches the provider, and widening the standing list remains the operator's decision, as for every sandbox. Web search and web fetch are not governed by the list: they run from the Gateway, as they do for an ordinary chat.
+**When a synth cannot reach a site.** A sandbox reaches the sites of the standing list, `sandbox.network.allow_domains` of this profile's `config.yaml`, and no other (§ "`SANDBOX_EGRESS=allowlist` (the default)"). That list is the provider's, and nobody at the customer changes it. A person is asked about a blocked site in one case only: in a conversation of the synth's owner's own. The card "A site is blocked" then offers "Allow for 5 minutes" and "Keep blocked", and an allowance holds for every conversation and task of that synth for those minutes. Nobody is asked while a synth works on a task, nor in a conversation of anybody but its owner: the connection stays blocked, the work goes on, and the conversation shows one line that names the site. The owner reads "{name} tried to reach {host}, which is not on the list of sites allowed here. Allow {host} for {minutes} minutes for all of {name}'s conversations and tasks, or keep {host} blocked. The permanent list is set by {provider}." Every other reader reads a line that says "which is not on the list of sites allowed here" and whom to ask. A request to add a site therefore reaches the provider, and widening the standing list remains the operator's decision, as for every sandbox. Web search and web fetch are not governed by the list: they run from the Gateway, as they do for an ordinary chat.
 
 ### Fixed-image trim policy
 
@@ -3122,7 +3122,7 @@ chat. Creation respects the company's allowance and each person's limit,
 including administrators' (§ "Changing the counts and capacities"). Unfinished
 and paused synths count; exact creation retries preserve their identity and
 files. Each synth's files use a synth slot. Files and conversation uploads
-write directly while the workspace runs or is closed, and deletion reclaims the
+write directly while the sandbox runs or is closed, and deletion reclaims the
 slot after verified cleanup. A qualified nonzero `HARTMESH_SYNTHS` permits
 execution; holds and unavailable storage refuse new replies, activations and
 lifecycle changes. A successful qualification writes `storage: ready (…)` and
@@ -3255,9 +3255,9 @@ missing slots and does not cure a Gateway helper failure.
 | `agents: none (…)` | `HARTMESH_SYNTHS` is zero. |
 | `agents: ready (<n> attachments fenced at start; <n> work attempts settled)` | Resident restoration and containment completed. |
 | `agents: unavailable (…)` | Qualification remains closed; maintenance retries. |
-| `agents: attachment <id> of <id> contained (<reason>)` | Exact workspace containment confirmed. |
-| `agents: workspace <id> was started with settings this service no longer uses (…); closed it, …` | A workspace still running from before an upgrade or a settings change was closed (recorded as `container-absent`); the next turn starts a fresh one. |
-| `agents: workspace <id> remains pending, so AI agents stay unavailable (…)` | Why a workspace blocks readiness, repeated on every retry. |
+| `agents: attachment <id> of <id> contained (<reason>)` | Exact sandbox containment confirmed. |
+| `agents: sandbox <id> was started with settings this service no longer uses (…); closed it, …` | A sandbox still running from before an upgrade or a settings change was closed (recorded as `container-absent`); a later run starts a fresh one if needed. |
+| `agents: sandbox <id> remains pending, so AI agents stay unavailable (…)` | Why a sandbox blocks readiness, repeated on every retry. |
 | `agents: work attempt <id> of <id> settled failed (…)` | Interrupted attempt failed without promoting its candidate. |
 | `agents: held (…)` / `agents: hold lifted` | Operator hold found / removed. |
 
@@ -3340,7 +3340,7 @@ Gateway readiness instead of promising a fixed outage.
 
 ### Paths under `/mnt/user-data`
 
-From release 88 the workspace of a synth has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links. The synth's file tools and commands translate these names to the folders the links pointed to, so every file is where it was. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly. A Python virtual environment made under one of these names by an earlier release holds the old path in its `activate` and `pip` scripts: have the synth recreate it. A workspace that keeps running through the upgrade keeps its links, which lead where the translation leads. The previous release creates the links again when it is put back.
+From release 88 the sandbox of a synth has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links. The synth's file tools and commands translate these names to the folders the links pointed to, so every file is where it was. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly. A Python virtual environment made under one of these names by an earlier release holds the old path in its `activate` and `pip` scripts: have the synth recreate it. A sandbox that keeps running through the upgrade keeps its links, which lead where the translation leads. The previous release creates the links again when it is put back.
 
 ### Upgrading to synths
 
@@ -3372,7 +3372,7 @@ The installation must already run the release before this one, which every custo
 2. Snapshot the data disk at the platform, before `hm up`. Keep it: it is the only way back, because the first start relabels the storage and changes the database. Nothing may write to the disk until `hm up`.
 3. Move the old bundle aside with `mv /opt/hartmesh /opt/hartmesh-89`, keep it, and unpack the new bundle at `/opt/hartmesh`. With the stack down, `si status` must report that the plan fits.
 4. Run `hm up -d --wait`, with `HARTMESH_PROVIDER_KEYS_SECRET` in the command's environment when the tenant stores provider keys or Telegram bots in the product (§ "Provider keys in the product"). Without it the Gateway is recreated and the stored keys are not applied.
-5. Read `hm logs --no-log-prefix storage-init gateway`. Expect `storage-init: relabelled … spaces as synth`, the line `agents: upgrade to synths applied (0059_synths)` with its counts of private and shared synths, one `agents: files of synth … moved into its before-upgrade folder` line for each synth that had files, `storage: ready (…)` and `agents: ready (…)`. `ai status` must show `upgrade_moves_pending` 0. A move that waits says why, and the Gateway retries it every minute. A move that waits because its space is full does not finish on its own: grow the synth slots offline: `hm stop gateway`, remove the workspace containers as in § "Upgrading a guest that already runs sandboxes" (`si resize` refuses while any container holds a slot, and a Gateway-only restart leaves idle workspaces running), then `si resize --kind synth <GiB>` (§ "Changing the counts and capacities") and `hm up -d --wait`, with the secret as in step 4. The Gateway then moves that synth's files. A move that waits because a file change is pending, left unfinished before the upgrade, does not finish on its own either: the synth's owner accepts the change on the synth's Files tab, or, for a synth without an owner or when the owner cannot, you inspect it and settle it with `ai pending` and `ai settle --space <id> --operation <id>` (§ "`settle`"); when `ai settle` answers that it cannot be settled, as it does for an interrupted copy, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute. A move that waits because an operation that is not a file change is pending, such as a backup or a restore, is settled only by you: nobody in the product sees or accepts it. Inspect it and settle it with the same two commands; when `ai settle` answers that it cannot be settled, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute.
+5. Read `hm logs --no-log-prefix storage-init gateway`. Expect `storage-init: relabelled … spaces as synth`, the line `agents: upgrade to synths applied (0059_synths)` with its counts of private and shared synths, one `agents: files of synth … moved into its before-upgrade folder` line for each synth that had files, `storage: ready (…)` and `agents: ready (…)`. `ai status` must show `upgrade_moves_pending` 0. A move that waits says why, and the Gateway retries it every minute. A move that waits because its space is full does not finish on its own: grow the synth slots offline: `hm stop gateway`, remove the sandbox containers as in § "Upgrading a guest that already runs sandboxes" (`si resize` refuses while any container holds a slot, and a Gateway-only restart leaves idle sandboxes running), then `si resize --kind synth <GiB>` (§ "Changing the counts and capacities") and `hm up -d --wait`, with the secret as in step 4. The Gateway then moves that synth's files. A move that waits because a file change is pending, left unfinished before the upgrade, does not finish on its own either: the synth's owner accepts the change on the synth's Files tab, or, for a synth without an owner or when the owner cannot, you inspect it and settle it with `ai pending` and `ai settle --space <id> --operation <id>` (§ "`settle`"); when `ai settle` answers that it cannot be settled, as it does for an interrupted copy, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute. A move that waits because an operation that is not a file change is pending, such as a backup or a restore, is settled only by you: nobody in the product sees or accepts it. Inspect it and settle it with the same two commands; when `ai settle` answers that it cannot be settled, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute.
 6. Read any over-limit lines. Surplus synth slots are kept; § "Changing the counts and capacities" says how to remove free ones.
 7. Remove the old keys from `.env`. They are `HARTMESH_AI_ASSISTANTS_PER_USER`, `HARTMESH_AI_EMPLOYEES`, `HARTMESH_AI_ASSISTANT_STORAGE_GIB` and `HARTMESH_AI_EMPLOYEE_STORAGE_GIB`; the renderer warns while any remains.
 
@@ -3382,7 +3382,7 @@ The first start writes these lines, beside those of § "Reading the start-up lin
 storage-init: relabelled 20 spaces as synth (10 assistant, 10 employee)
 agents: upgrade to synths applied (0059_synths): 18 synths, 10 private and 8 shared; 15 with an owner, 3 without; 1 synth without an owner is shared with nobody (give it an owner with ai assign-owner, or remove it with ai delete); 22 people kept access; 214 conversations given participants, 6 of them Telegram; pending changes: 2 completed, 1 abandoned, 1 kept
 agents: files of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f moved into its before-upgrade folder (6 entries)
-agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its workspace is still open)
+agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its sandbox is still open)
 agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its space is unverified)
 agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (another operation holds its files; the move goes on when it ends)
 agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its space is full; grow it with si resize --kind synth <GiB>)
@@ -3392,16 +3392,16 @@ agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (an operation 
 
 The migration's line appears at the start that applied it only, and not after a start whose migration failed. It counts the synths that are not deleted. "Shared with nobody" counts the synths without an owner that nobody has access to, and the line names the two commands only when there is at least one. "People kept access" counts the people each synth is shared with. "Pending changes" counts the pending changes of the old release that the migration completed, gave up, and left for the synth's owner. While another database session holds a table the migration needs, such as an operator command started just before the Gateway, it writes `0059_synths: waiting for other database sessions to finish` once and tries again; an interrupted migration changed nothing, and the next start runs it again.
 
-After the upgrade `ai list` shows each synth's `sharing` (`private` or `shared`) and its owner, or, for a synth without an owner, `owner_id` null with `previous_owner_id` and `ownerless_reason`. A synth still being set up at the upgrade does not finish; the Gateway removes it 24 hours after it was created. A file move waits while the synth's workspace is open; the Gateway closes an idle workspace itself for it. Nobody opens that synth's files until its move is complete, and its runs are refused as busy meanwhile.
+After the upgrade `ai list` shows each synth's `sharing` (`private` or `shared`) and its owner, or, for a synth without an owner, `owner_id` null with `previous_owner_id` and `ownerless_reason`. A synth still being set up at the upgrade does not finish; the Gateway removes it 24 hours after it was created. A file move waits while the synth's sandbox is open; the Gateway closes an idle sandbox itself for it. Nobody opens that synth's files until its move is complete, and its runs are refused as busy meanwhile.
 
-A synth's workspace has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links, as since the release named in § "Paths under `/mnt/user-data`". From this release the synth's file tools and commands translate these names to the folder of the conversation or task it is working on, and no longer to the top of the synth's files. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly.
+A synth's sandbox has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links, as since the release named in § "Paths under `/mnt/user-data`". From this release the synth's file tools and commands translate these names to the folder of the conversation or task it is working on, and no longer to the top of the synth's files. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly.
 
 The configuration format moves up by one version, which the bundle's template carries and the Gateway renders by itself.
 
 ### Rolling back
 
 Before reusing current data on release 60 or 61, check for interrupted operations
-on Homes that still have retained workspaces. An older Gateway can hold up
+on Homes that still have retained sandboxes. An older Gateway can hold up
 unrelated synths when it encounters that combination during start-up. These
 steps apply between releases that both carry `0059_synths` and have the same
 database head. The `ai check-rollback` command checks synth operations.
@@ -3414,7 +3414,7 @@ secret to return to the earlier bundle.
 1. Take and verify a restorable pre-upgrade snapshot of the data disk and retain
    the matching bundle and environment. Enter a maintenance window. Pause public
    ingress, Telegram deliveries, scheduled submissions, integrations, and any
-   external workers or operator jobs that could write or start a workspace.
+   external workers or operator jobs that could write or start a sandbox.
    Inhibit automatic service restarts and deployment automation through the swap.
    The agent hold alone still permits file operations. Once admitted work has
    drained and these producer fences are in force, lift any supplemental agent
@@ -3423,9 +3423,9 @@ secret to return to the earlier bundle.
 2. On the current build, read `ai status`, then `ai pending`. Pass each non-null
    `next_after` to `ai pending --after "$cursor"` until it returns null.
    For a pending Home with a retained attachment, wait for admitted runs to finish,
-   then use `ai close-workspace <instance_id>` and confirm closure. The command
-   removes the workspace and fences its database record. The current Gateway
-   retires the matching native journal entry. If you closed any workspaces,
+   then use `ai close-sandbox <instance_id>` and confirm closure. The command
+   removes the sandbox and fences its database record. The current Gateway
+   retires the matching native journal entry. If you closed any sandboxes,
    keep producers paused, finish draining the admitted work, gracefully stop
    the current Gateway and start it again on the **current** bundle. Through
    the maintenance connection, wait for its authenticated `GET /api/features`
@@ -3452,7 +3452,7 @@ secret to return to the earlier bundle.
    The check excludes current Gateway starts, operator mutations and database
    writers while it verifies workflow locks and scans every pending operation.
    It correlates SQL attachments, native records and the Docker census by exact
-   workspace and mounted Space. Exit 0 requires a complete inventory with zero
+   sandbox and mounted Space. Exit 0 requires a complete inventory with zero
    pending Homes attached. Exit 2 names confirmed blockers. Exit 1 means the
    check could not prove drainage or inventory. Keep the maintenance window in
    force while resolving either outcome. If the current build must restart for
@@ -3486,35 +3486,35 @@ unmounted while restored; use a stopped guest if required by the platform.
 Restore the disk, restore the release-45 bundle at `/opt/hartmesh`, then start
 that bundle with its original environment and read readiness/logs.
 
-Synths can be stopped or their workspace containers removed without changing
+Synths can be stopped or their sandbox containers removed without changing
 storage. Files remain in their Space. Before a bundle swap, inspect and remove
-owned holders with the upgrade commands, including `hartmesh-space-` workspaces.
+owned holders with the upgrade commands, including `hartmesh-space-` sandboxes.
 
 ### After a reboot or a Gateway restart
 
 After a VM reboot, fstab and the Gateway's `mount-all` restore the pool mounts.
-Recorded missing workspaces are fenced; interrupted Work attempts settle failed
+Recorded missing sandboxes are fenced; interrupted Work attempts settle failed
 only after original-container absence and no run in flight are confirmed. The
 Gateway records attachment and attempt IDs with their reasons, then reports
 `agents: ready (…)`. Incomplete recovery stays unavailable and is retried every
 60 seconds; the health endpoint still exposes the actual state.
 
-A Gateway-only restart preserves a running idle workspace and its files. It
+A Gateway-only restart preserves a running idle sandbox and its files. It
 stops work in flight during graceful shutdown; a forced kill grants no drainage.
 
-An upgrade is different. A workspace left running was started with the previous
+An upgrade is different. A sandbox left running was started with the previous
 release's settings: its network policy covers the pinned proxy image, which
 every release changes. The new Gateway closes it at start, logs which settings
 changed and reaches `agents: ready`; its files stay in its Space and the next
-turn starts a fresh workspace. A workspace with work in flight is not closed.
+run that needs a sandbox starts a fresh one. A sandbox with work in flight is not closed.
 The same happens after a change to the sandbox mounts or network settings. From
 `v2.2.0+hartmesh.46` through `.51` such a start stayed `agents: unavailable`
 until the container was removed.
-On startup the host contains workspaces associated with orphaned runs and settles
+On startup the host contains sandboxes associated with orphaned runs and settles
 their attempts as failed. Work can then be explicitly resumed. Nothing restarts
 a synth's task that was running; one that comes again runs at its next set time.
 A set time that was still waiting in the queue starts after the restart.
-An idle workspace expires after 1800 seconds in this profile. Restart when people and synths are not working.
+An idle sandbox expires after 1800 seconds in this profile. Restart when people and synths are not working.
 
 ### Commands
 
@@ -3578,18 +3578,18 @@ retry the same account ID. The documents count what each command did to synths:
 
 | Synth command | Effect |
 | --- | --- |
-| `ai list [--all]` | Every synth with its sharing, owner, files, workspace and unresolved work; `--all` includes deleted and released synths. |
+| `ai list [--all]` | Every synth with its sharing, owner, files, sandbox and unresolved work; `--all` includes deleted and released synths. |
 | `ai status` | Pool plan, execution, hold, synth counts and actual Gateway-lifetime counts. |
-| `ai pending [--after CURSOR]` | List up to 200 pending operations of every kind and their durable workspace associations. Follow `next_after` to the end. |
-| `check-rollback` (offline invocation above) | Check all pending operations and retained workspaces before starting an older Gateway that carries `0059_synths`. |
-| `ai close-workspace <id> [--end-running-work] [--wait-seconds 120]` | Close exact workspaces and wait for captured run/attempt outcomes. |
+| `ai pending [--after CURSOR]` | List up to 200 pending operations of every kind and their durable sandbox associations. Follow `next_after` to the end. |
+| `check-rollback` (offline invocation above) | Check all pending operations and retained sandboxes before starting an older Gateway that carries `0059_synths`. |
+| `ai close-sandbox <id> [--end-running-work] [--wait-seconds 120]` | Close exact sandboxes and wait for captured run/attempt outcomes. |
 | `ai verify` | Verify catalogue slots and report their kind, use and unclaimed/surplus state. |
 | `ai export <id> [--end-running-work] [--wait-seconds 120]` | Quiesced tar export under `home/agent-exports`; operator retains/deletes it. |
 | `ai assign-owner <id> --email ADDRESS` | Give an owner to a synth that has none, when no administrator at the customer can sign in. |
 | `ai delete <id> [--end-running-work] [--wait-seconds 120]` | Delete a synth that has no owner, when no administrator at the customer can sign in; or delete a private synth of a person whose account is turned off, to free its place without releasing the seat. The running Gateway reclaims its storage. |
 | `ai adopt-host --from OLD_ID --acknowledge-old-host-gone` | Acknowledge replacement only after the old host is gone. |
 | `ai settle --space ID --operation ID [--discard]` | Inspect/reconcile one interrupted file operation or deliberately record failure. |
-
+It removes the container for one synth. A later run starts a new sandbox when it needs one. Use this command before resizing the synth's slot, to stop a malfunctioning sandbox or to make sure the Space is idle.
 #### Output and exit codes
 
 The three tools print exactly one JSON document on stdout for every invocation, on one line, produced by `json.dumps(document, sort_keys=True)`, which is what the account commands do. There is no `--json` flag and no other output format. Anything a tool writes besides the document goes to stderr; `storage-init`'s progress lines are there.
@@ -3606,7 +3606,7 @@ Every document has these fields.
 A document whose `returncode` is 0 or 2 carries every field of its verb's table; a field that does not apply is null, 0 or empty, as its type allows. An exit-1 document carries `command`, `returncode` 1, `error` and `note`, preserving applicable reason/diagnostic fields. A pre-effect refusal uses `refused; nothing was changed`. Known late refusals (`CommandFailed`) and unexpected failures use `failed; run the verb again`: effects may already be committed or unconfirmed. Inspect current state and retained evidence before retrying. For example, this pre-effect refusal changed nothing:
 
 ```json
-{"command": "close-workspace", "error": "no synth has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "refused; nothing was changed", "returncode": 1}
+{"command": "close-sandbox", "error": "no synth has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "refused; nothing was changed", "returncode": 1}
 ```
 
 Exit status 0 means the command completed or was already done. Exit status 1
@@ -3617,7 +3617,7 @@ invalid arguments) return one refusal JSON document, including when no command
 could be identified. Known late refusals preserve their error and diagnostic
 fields with `failed; run the verb again`; unexpected exceptions additionally
 write their exception type/text to stderr. Neither path erases retained evidence.
-For example, export may have closed a workspace before a later archive failure,
+For example, export may have closed a sandbox before a later archive failure,
 and deletion may be committed before a subsequent observation fails. Retry the
 same intent and re-read its recorded/current state rather than assuming rollback.
 A remote runner’s exit code may differ from the command’s; inspect `returncode`.
@@ -3625,7 +3625,7 @@ A remote runner’s exit code may differ from the command’s; inspect `returnco
 
 Ids of synths, Spaces, slots, attachments, a synth's tasks, attempts and file operations are 32 hexadecimal characters. Ids of people and of runs are UUIDs. A Docker host is named by the engine's ID, the value `docker info --format '{{.ID}}'` prints. A kind is one of `user`, `synth`, `company`; `ai verify` shows a slot an earlier release prepared, not yet relabelled, with its recorded kind `assistant` or `employee`.
 
-`close-workspace`, `export` and `delete` refuse to proceed while the synth has unfinished work with a valid lease. With `--end-running-work`, the command records stop orders for the current runs before closing any sandbox. This works even if no sandbox is open. A committed stop prevents a later success. A run may take time to leave its current model or tool call. The command waits up to 120 seconds by default, adjustable with `--wait-seconds <n>`, and reports any runs or attempts still unconfirmed. New runs are outside that wait.
+`close-sandbox`, `export` and `delete` refuse to proceed while the synth has unfinished work with a valid lease. With `--end-running-work`, the command records stop orders for the current runs before closing any sandbox. This works even if no sandbox is open. A committed stop prevents a later success. A run may take time to leave its current model or tool call. The command waits up to 120 seconds by default, adjustable with `--wait-seconds <n>`, and reports any runs or attempts still unconfirmed. New runs are outside that wait.
 
 A reply stopped this way reports `ResidentInterrupted` with reason `operator`. If a command might already have run, check its effects before trying again. A later reply starts a sandbox only when needed.
 
@@ -3646,7 +3646,7 @@ ai list
 ai list --all
 ```
 
-It reads every synth from the database, each one's Space, the record of its workspace, the state of that container at the Docker daemon, and its runs in flight. It changes nothing. Without `--all` it leaves out the deleted synths whose Space holds no slot any more, and counts them in `deleted_released`.
+It reads every synth from the database, each one's Space, the record of its sandbox, the state of that container at the Docker daemon, and its runs in flight. It changes nothing. Without `--all` it leaves out the deleted synths whose Space holds no slot any more, and counts them in `deleted_released`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -3674,7 +3674,7 @@ It reads every synth from the database, each one's Space, the record of its work
 | `instances[].space.verified` | boolean or null | Whether the Space verifies; null without a slot. |
 | `instances[].space.reason` | string or null | The verification text when `verified` is false. |
 | `instances[].space.release` | string or null | Null for a synth that is not deleted. For a deleted one: `pending`, the Space is deleted and still holds its slot, and the Gateway frees it by itself; `done`, the Space holds no slot. |
-| `instances[].workspace` | object or null | Null when no workspace record is open. Otherwise `attachment_id` (string), `phase` (`pending`, `active` or `fence_pending`), `container_id` (string or null), `container` (`running`, `exited`, `absent` or `unknown`), `host_id` (string: the Docker host that started it). `unknown` preserves a foreign host's unobservable container state or a preparation that returned no container ID; neither proves absence. Such records remain visible. |
+| `instances[].workspace` | object or null | Null when no sandbox record is open. Otherwise `attachment_id` (string), `phase` (`pending`, `active` or `fence_pending`), `container_id` (string or null), `container` (`running`, `exited`, `absent` or `unknown`), `host_id` (string: the Docker host that started it). `unknown` preserves a foreign host's unobservable container state or a preparation that returned no container ID; neither proves absence. Such records remain visible. |
 | `instances[].execution` | string or null | `ready` or `unavailable`, for this synth; null for a `provisioning` or `deleted` one. |
 | `instances[].execution_reason` | string or null | `host-replaced`, `space-unverified`, `operator-hold` or `storage-unavailable` when `execution` is `unavailable`. |
 | `instances[].runs_in_flight` | integer | Replies and tasks of the synth in flight. |
@@ -3740,14 +3740,14 @@ A Docker daemon that does not answer from inside the container is not a refusal 
 | `releases` | object | `pending` (integer: deleted Spaces of every kind whose slot the Gateway is still to free). |
 | `sandbox_slots` | object | `limit` (integer: `sandbox.replicas`), `workspaces_running` and `chat_sandboxes_running` (integers, or null when the daemon did not answer: running containers named `hartmesh-space-…` and `deer-flow-sandbox-…`). |
 | `runs_in_flight` | integer | Replies and tasks of synths in flight. |
-| `attachments_active` | integer | Workspace records that are not closed. |
+| `attachments_active` | integer | Sandbox records that are not closed. |
 | `attempts_unresolved` | integer | Attempts at synths' tasks neither finished nor settled. |
 | `file_operations_pending` | integer | File operations and publications on Spaces of every kind with no recorded outcome. |
 | `pending_operations` | array | First 200 pending operations, sorted by Space and operation ID. Each names the Space, operation, generation, action, owning instance (null for non-Homes), and all current attachment IDs with their mount generation, incarnation, Docker host, container and phase. |
 | `pending_operations_truncated` | boolean | True when more rows exist. Use `ai pending` for the full paginated inventory. Each page returns `total`, `operations` and `next_after`. |
 | `since_gateway_start` | object | `at` (string, ISO 8601: when the running Gateway started), `attachments_fenced` (object: fence reason to count, for records that the Gateway or an operator command closed since then), `work_attempts_settled` (integer), `file_operations_settled` (integer). |
 | `host_id` | string or null | This VM's Docker engine ID; null when the daemon did not answer. |
-| `foreign_hosts` | array of objects | Other Docker hosts named by workspace records that are not closed: `host_id` (string), `attachments` (integer), `adopted` (boolean: whether `adopt-host` has recorded that host as replaced by this one). Empty when `host_id` is null. |
+| `foreign_hosts` | array of objects | Other Docker hosts named by sandbox records that are not closed: `host_id` (string), `attachments` (integer), `adopted` (boolean: whether `adopt-host` has recorded that host as replaced by this one). Empty when `host_id` is null. |
 | `runtime` | string | The sandbox runtime, from `SANDBOX_RUNTIME`, or `default` when the key is unset. |
 
 Example:
@@ -3758,20 +3758,22 @@ Example:
 
 Refusals, exit 1: the common ones only.
 
-##### `close-workspace`
+##### `close-sandbox`
+
+Use `ai close-workspace` when calling an older bundle. Existing scripts can keep that spelling. Both spellings follow the same checks and echo the verb used in `command`.
 
 ```bash
-ai close-workspace 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f
-ai close-workspace 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --end-running-work --wait-seconds 60
+ai close-sandbox 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f
+ai close-sandbox 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --end-running-work --wait-seconds 60
 ```
 
-It removes one synth's workspace container. It starts nothing: the next message or task starts a new workspace, in about half a minute. Use it before `resize` of that synth's slot, when a workspace misbehaves, or when the synth's Space must be still. In order:
+It removes the container for one synth. A later run starts a new sandbox when it needs one. Use this command before resizing the synth's slot, to stop a malfunctioning sandbox or to make sure the Space is idle.
 
 1. It finds the synth, whatever its status.
-2. It reads the workspace records of its Space that are not closed. With none, it stops: verdict `already_closed`, exit 0.
+2. It reads the sandbox records of its Space that are not closed. With none, it stops: verdict `already_closed`, exit 0.
 3. It reads the runs of that synth that are in flight. With one or more and no `--end-running-work`, it refuses.
-4. For each record, it removes the workspace container, its relay and its two networks, requires the Docker daemon to confirm that the container is gone, and marks the record closed with the reason `operator`, this Docker host as the one that closed it, and the time. It cancels no run and starts no container.
-5. It waits, for at most `--wait-seconds`, until every run found in step 3 has ended and every unfinished attempt at a task of that synth is settled. It settles nothing itself. The Gateway does both: it ends each run of the closed workspace at the run's next model call and then settles its attempt as failed with the reason `operator`; an unfinished attempt that has no run in flight is settled at the Gateway's next pass, within 60 seconds. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that; when the wait runs out first, it is listed in `runs_unconfirmed`.
+4. For each record, it removes the sandbox container, its relay and its two networks, requires the Docker daemon to confirm that the container is gone, and marks the record closed with the reason `operator`, this Docker host as the one that closed it, and the time. It cancels no run and starts no container.
+5. It waits, for at most `--wait-seconds`, until every run found in step 3 has ended and every unfinished attempt at a task of that synth is settled. It settles nothing itself. The Gateway does both: it ends each run of the closed sandbox at the run's next model call and then settles its attempt as failed with the reason `operator`; an unfinished attempt that has no run in flight is settled at the Gateway's next pass, within 60 seconds. A run that is waiting for a long answer of the model, or for a tool that does not use the sandbox, ends only after that; when the wait runs out first, it is listed in `runs_unconfirmed`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -3789,7 +3791,7 @@ It removes one synth's workspace container. It starts nothing: the next message 
 Example, with `--end-running-work` while a synth's task was running:
 
 ```json
-{"attachments": [{"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "fence_reason": "operator", "fenced_at": "2026-11-03T09:20:41+00:00"}], "attachments_unconfirmed": [], "attempts_settled": [{"attempt_id": "77aa0b1c2d3e4f5a8b6c7d8e9f0a1b2c", "reason": "operator", "run_id": "0c3e9a1b-2d4f-4a6c-8e0b-1d3f5a7c9e2b", "work_id": "5d10a2b3c4d54e6f8a7b9c0d1e2f3a4b"}], "attempts_unconfirmed": [], "command": "close-workspace", "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "the sandbox for 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f closed. 1 container removed. 1 run ended. A later reply starts a new sandbox if needed.", "returncode": 0, "runs_ended": 1, "runs_found": 1, "runs_unconfirmed": [], "verdict": "closed", "waited_seconds": 3.4}
+{"attachments": [{"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "fence_reason": "operator", "fenced_at": "2026-11-03T09:20:41+00:00"}], "attachments_unconfirmed": [], "attempts_settled": [{"attempt_id": "77aa0b1c2d3e4f5a8b6c7d8e9f0a1b2c", "reason": "operator", "run_id": "0c3e9a1b-2d4f-4a6c-8e0b-1d3f5a7c9e2b", "work_id": "5d10a2b3c4d54e6f8a7b9c0d1e2f3a4b"}], "attempts_unconfirmed": [], "command": "close-sandbox", "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "the sandbox for 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f closed. 1 container removed. 1 run ended. A later reply starts a new sandbox if needed.", "returncode": 0, "runs_ended": 1, "runs_found": 1, "runs_unconfirmed": [], "verdict": "closed", "waited_seconds": 3.4}
 ```
 
 Refusals, exit 1, beside the common ones:
@@ -3801,7 +3803,7 @@ Refusals, exit 1, beside the common ones:
 
 Exit 2, with what was done in the document:
 
-- a run in `runs_unconfirmed` or an attempt in `attempts_unconfirmed`: the workspace is closed, and the note ends `1 run had not ended after 120 s; the Gateway settles its attempt when it ends; run the command again to see`. Such a run is waiting for the model or for a tool that does not use the workspace, and the Gateway ends it at its next model call.
+- a run in `runs_unconfirmed` or an attempt in `attempts_unconfirmed`: the sandbox is closed, and the note ends `1 run had not ended after 120 s; the Gateway settles its attempt when it ends; run the command again to see`. Such a run is waiting for the model or for a tool that does not use the sandbox, and the Gateway ends it at its next model call.
 - verdict `unconfirmed`, with the note `the Docker daemon did not confirm that container 9b0e6c1d2f3a is gone; its record is not marked closed; run the command again`: the removal was asked for and its outcome is unknown.
 
 ##### `verify`
@@ -3857,8 +3859,8 @@ It writes one synth's Space to a tar file on the data disk. It acts on synths al
 
 1. It finds the synth and its Space, requires a status other than `deleted`, and verifies the Space.
 2. It refuses unless the data disk keeps 1 GiB free after an archive as large as the Space's used bytes, which is the rule of the account export (§ "Download all my data").
-3. It closes the workspace exactly as `close-workspace` does in its steps 2 to 5, with the same refusal while a run is in flight and the same two flags.
-4. Holding the Space's row lock, so that no workspace starts meanwhile, it archives everything under `data/` into `/srv/hartmesh/home/agent-exports/<id>-<UTC time>.tar`, mode `0600`, owner 1000, without following a link out of the Space, and computes the SHA-256. New workspace admission and Gateway file publication serialize behind this Space lock. An upload may be received/spooled meanwhile, but its publication waits until the export’s lock is released; it is not promised inclusion in that archive.
+3. It closes the sandbox exactly as `close-sandbox` does in its steps 2 to 5, with the same refusal while a run is in flight and the same two flags.
+4. Holding the Space's row lock, so that no sandbox starts meanwhile, it archives everything under `data/` into `/srv/hartmesh/home/agent-exports/<id>-<UTC time>.tar`, mode `0600`, owner 1000, without following a link out of the Space, and computes the SHA-256. New sandbox admission and Gateway file publication serialize behind this Space lock. An upload may be received/spooled meanwhile, but its publication waits until the export’s lock is released; it is not promised inclusion in that archive.
 
 The directory is deliberately not `home/exports/`, which the Gateway empties at every start. Nothing deletes an export; remove it once it is copied.
 
@@ -3871,14 +3873,14 @@ The directory is deliberately not `home/exports/`, which the Gateway empties at 
 | `bytes` | integer | Its size. |
 | `files` | integer | Entries archived. |
 | `sha256` | string | Its SHA-256, 64 hexadecimal characters. |
-| `workspace_closed` | boolean | Whether a workspace record was open and this command closed it. |
-| `attachments` | array of objects | The records this command closed, as for `close-workspace`. |
+| `workspace_closed` | boolean | Whether a sandbox record was open and this command closed it. |
+| `attachments` | array of objects | The records this command closed, as for `close-sandbox`. |
 | `attachments_unconfirmed` | array of strings | Always empty in a document of this verb: a removal the daemon did not confirm is a refusal here. |
 | `runs_found` | integer | Runs in flight when the command started. |
 | `runs_ended` | integer | Of those, the runs that had ended when the command returned. |
 | `runs_unconfirmed` | array of strings | Ids of the runs that had not ended when the wait ran out. |
-| `attempts_settled` | array of objects | As for `close-workspace`. |
-| `attempts_unconfirmed` | array of strings | As for `close-workspace`. |
+| `attempts_settled` | array of objects | As for `close-sandbox`. |
+| `attempts_unconfirmed` | array of strings | As for `close-sandbox`. |
 | `waited_seconds` | number | How long the wait of step 3 lasted. |
 
 Example:
@@ -3887,7 +3889,7 @@ Example:
 {"attachments": [{"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "fence_reason": "operator", "fenced_at": "2026-11-03T09:25:01+00:00"}], "attachments_unconfirmed": [], "attempts_settled": [], "attempts_unconfirmed": [], "bytes": 432643891, "command": "export", "files": 1820, "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "files of 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f exported: 1820 entries, 412.6 MiB; nothing deletes this file", "path": "/srv/hartmesh/home/agent-exports/4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f-20261103T092502Z.tar", "returncode": 0, "runs_ended": 0, "runs_found": 0, "runs_unconfirmed": [], "sha256": "9d1f0a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7", "space": {"kind": "synth", "slot_id": "5b6c7d8e9f0a4b1c8d2e3f4a5b6c7d8e", "space_id": "8e21f4a6c0d94b7e8a5f3c1d2e6b9a70"}, "verdict": "exported", "waited_seconds": 0.0, "workspace_closed": true}
 ```
 
-Refusals, exit 1, beside the common ones; a refusal after step 3 leaves the workspace closed and no file:
+Refusals, exit 1, beside the common ones; a refusal after step 3 leaves the sandbox closed and no file:
 
 - `no synth has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f`
 - `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f has no files yet (status provisioning)`
@@ -3901,9 +3903,9 @@ Refusals, exit 1, beside the common ones; a refusal after step 3 leaves the work
 - `Backup does not support special filesystem nodes`: the Space holds a device file or a named pipe.
 - `Backup exceeds the supported entry count`: the Space holds more than 100,000 entries.
 
-Exit 2: a run in `runs_unconfirmed` or an attempt in `attempts_unconfirmed`. The archive is written and complete, because the workspace was closed before it was made; only the Gateway's settlement had not finished when the wait ran out.
+Exit 2: a run in `runs_unconfirmed` or an attempt in `attempts_unconfirmed`. The archive is written and complete, because the sandbox was closed before it was made; only the Gateway's settlement had not finished when the wait ran out.
 
-An exit-1 failure after workspace closure does not reopen it or roll back earlier
+An exit-1 failure after sandbox closure does not reopen it or roll back earlier
 effects. The operational-failure note preserves the original error and fields.
 A successfully published archive is retained even if later Gateway settlement
 remains unconfirmed; use its recorded path/hash and current command state.
@@ -3917,7 +3919,7 @@ ai assign-owner 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --issuer https://login.example.
 
 It is for one situation: a synth whose owner has left, at a customer where no administrator can sign in. An administrator who can sign in assigns owners in the product, one synth or several at once, and that is the usual way. The person named becomes the owner at once, even when that takes them above `HARTMESH_SYNTHS_PER_USER`, and can change, share or delete the synth in the product. The previous owner keeps access as a person the synth is shared with, unless their seat was released. The command gives nobody a right on the synth's files and restarts nothing.
 
-The person is named as the account commands name one: by the identity provider's issuer and subject, or by `--email`, which must resolve to exactly one account. It takes no `--end-running-work` or `--wait-seconds`: it closes no workspace and waits for nothing. By the host's authority it performs the product's owner assignment on one synth whose status is `active` or `suspended`, in one transaction that first holds the person's key, then the synth's row:
+The person is named as the account commands name one: by the identity provider's issuer and subject, or by `--email`, which must resolve to exactly one account. It takes no `--end-running-work` or `--wait-seconds`: it closes no sandbox and waits for nothing. By the host's authority it performs the product's owner assignment on one synth whose status is `active` or `suspended`, in one transaction that first holds the person's key, then the synth's row:
 
 1. If the synth's owner is already the person named, it answers `unchanged`, exit 0, and changes nothing, so a repeat is safe.
 2. It requires that the synth has no owner. A synth owned by someone else is refused with `not-ownerless`.
@@ -3972,13 +3974,13 @@ It is for two situations. The first is a synth that has no owner, at a customer 
 1. It finds the synth.
 2. It requires that the synth has no owner, or that it is a private synth whose owner's account is turned off; otherwise it refuses with the reason `owner-active`. That is a private synth whose owner can sign in, and every shared synth that has an owner, since a shared synth whose owner's account is turned off has no owner. An account that is on but cannot sign in yet counts as on. It does not check whether an administrator can sign in.
 3. It refuses a synth whose setting up did not finish. For one that is already deleted it goes on with step 6.
-4. It closes the workspace exactly as `close-workspace` does in its steps 2 to 5, with the reason `operator`, the same refusal while a run is in flight and the same two flags. When the wait runs out while a run has not ended or an attempt is not settled, it stops there: verdict `workspace_closed`, exit 2, and nothing is deleted. Running it again continues from there.
+4. It closes the sandbox exactly as `close-sandbox` does in its steps 2 to 5, with the reason `operator`, the same refusal while a run is in flight and the same two flags. When the wait runs out while a run has not ended or an attempt is not settled, it stops there: verdict `workspace_closed`, exit 2, and nothing is deleted. Running it again continues from there.
 5. By the host's authority, in one transaction, it marks the synth and its Space deleted. For a synth with an owner it first holds the owner's key, then checks again under the synth's row lock that the owner is the same and that the owner's account is still turned off, so turning the account on cannot slip in between the check and the deletion: it either finds the synth deleted, or the command refuses with `owner-active`. The deletion is recorded as an act of the host on behalf of the owner, or of the previous owner for a synth without an owner, not as an act of a person. From this moment the synth is in nobody's list and counts toward no number. With mem0 as the memory service it then has mem0 remove what the synth remembered, for at most 30 seconds. If something may be left, the document has `memory_left` and the synth is deleted all the same: remove those records in mem0 by hand, since a second run of the command does not ask again. A failure in a later step carries `memory_left` too. Before it asks mem0, the command writes every name to stderr, for the case that it is stopped while it waits.
 6. It does not free the slot itself. The running Gateway does, at the next pass of its 60-second task, exactly as it completes a deletion that a person started: it empties the slot and removes its tie to the Space, and the slot is then free for the next synth. The verb waits for that, for at most `--wait-seconds` again, and reports what it finds. When the Gateway has freed the slot it writes `agents: synth 9a8b… deleted by the operator; space 7d8e… released`.
 
 The Gateway frees the slot, and not the verb, because the Gateway keeps its own list of the slots in use: a slot freed behind it would stay taken until its next restart. For the same reason the release waits while storage is `unavailable` for the deployment (§ "Reading the start-up lines").
 
-A run in flight is treated as by every verb that closes a workspace. Without `--end-running-work` the verb refuses while a reply or a task of that synth is in flight, and nothing is changed. With it, the verb closes the workspace with the reason `operator`, the Gateway ends each run at the run's next model call and settles its attempt as failed with that reason, and the deletion goes ahead only once every such run has ended and every such attempt is settled. A private synth starts no run while its owner's account is turned off, so only work that was in flight at that moment is concerned.
+A run in flight is treated as by every verb that closes a sandbox. Without `--end-running-work` the verb refuses while a reply or a task of that synth is in flight, and nothing is changed. With it, the verb closes the sandbox with the reason `operator`, the Gateway ends each run at the run's next model call and settles its attempt as failed with that reason, and the deletion goes ahead only once every such run has ended and every such attempt is settled. A private synth starts no run while its owner's account is turned off, so only work that was in flight at that moment is concerned.
 
 Afterwards `list` shows the synth only with `--all`. While its slot is not free yet, `list` still shows it without the flag, with `"release": "pending"`.
 
@@ -3993,14 +3995,14 @@ Afterwards `list` shows the synth only with `--all`. While its slot is not free 
 | `space.slot_id` | string or null | The slot the Space held when the command started; null when it held none any more. |
 | `space.release` | string or null | As in `list`: `done`, the Space holds no slot any more; `pending`, the Gateway had not freed the slot when the wait ran out. Null with `workspace_closed`. |
 | `space.use` | string or null | What `verify` says of that slot when the command returns: `free` (or `surplus`), emptied and free for the next synth; `synth`, nothing was deleted, or another synth has taken the slot already; `releasing`, not freed yet; `unclaimed`, released without being emptied. Null without a slot. |
-| `workspace_closed` | boolean | Whether a workspace record was open and this command closed it. |
-| `attachments` | array of objects | The records this command closed, as for `close-workspace`. |
+| `workspace_closed` | boolean | Whether a sandbox record was open and this command closed it. |
+| `attachments` | array of objects | The records this command closed, as for `close-sandbox`. |
 | `attachments_unconfirmed` | array of strings | Always empty in a document of this verb: a removal the daemon did not confirm is a refusal here. |
 | `runs_found` | integer | Runs in flight when the command started. |
 | `runs_ended` | integer | Of those, the runs that had ended when the command returned. |
 | `runs_unconfirmed` | array of strings | Ids of the runs that had not ended when the wait ran out. |
-| `attempts_settled` | array of objects | As for `close-workspace`. |
-| `attempts_unconfirmed` | array of strings | As for `close-workspace`. |
+| `attempts_settled` | array of objects | As for `close-sandbox`. |
+| `attempts_unconfirmed` | array of strings | As for `close-sandbox`. |
 | `waited_seconds` | number | How long the waits of steps 4 and 6 lasted together. |
 | `memory_left` | array of strings | Only when the memory service may still hold something of the synth: under which `user_id`s. |
 
@@ -4012,7 +4014,7 @@ Example:
 
 Exit 0: verdict `deleted` or `already_deleted`, with `space.release` `done` and a `space.use` other than `unclaimed`.
 
-Refusals, exit 1, beside the common ones. A late failure can leave a workspace closed or deletion committed; `failed; run the verb again` preserves that uncertainty. Inspect the current synth and release state before retrying:
+Refusals, exit 1, beside the common ones. A late failure can leave a sandbox closed or deletion committed; `failed; run the verb again` preserves that uncertainty. Inspect the current synth and release state before retrying:
 
 - `no synth has id 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d`
 - `9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d has an owner who can sign in: its owner deletes it in the product`; the document also carries `reason` with the value `owner-active`
@@ -4031,7 +4033,7 @@ A refusal of the second kind carries `reason` beside the four fields of every re
 
 Exit 2, with what was done in the document:
 
-- verdict `workspace_closed`, with the note `workspace of 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d closed; 1 run had not ended after 120 s; nothing was deleted; run the command again`.
+- verdict `workspace_closed`, with the note `sandbox of 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d closed; 1 run had not ended after 120 s; nothing was deleted; run the command again`.
 - `space.release` `pending`, with a note that ends `the Gateway had not freed slot 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a after 120 s; ai list shows when it has`. The synth is deleted. The Gateway frees the slot at a later pass or at its next start; while it cannot, its journal says why (§ "Full Spaces, the data disk, and unverified Spaces").
 - `space.use` `unclaimed`, with a note that ends `slot 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a could not be verified and was released without being emptied; reclaim it with: storage-init forget 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a --discard`. The synth is deleted, and the Gateway has written its line for such a slot. Reclaim the slot as § "Full Spaces, the data disk, and unverified Spaces" says. A repeat of the command finds no slot tied to the Space and answers `already_deleted` with exit 0; `ai verify` goes on showing the slot until it is reclaimed.
 
@@ -4044,7 +4046,7 @@ ai adopt-host --from 0d6c2b1e-8f3a-4c7d-9e5b-2a1f0c3d4e6f --acknowledge-old-host
 It records the operator's statement that the Docker host named by `--from` no longer exists and that this VM has taken its place. It is used once after a restore onto a VM whose Docker engine has another identity, when the Gateway's line asks for it (§ "Backup and restore"). The value of `--from` is the id that line prints, which `ai status` repeats under `foreign_hosts`. It concerns synths alone: a chat sandbox is recorded by no attachment. In order:
 
 1. It reads this VM's Docker engine ID.
-2. It counts the workspace records that are not closed and name the old host.
+2. It counts the sandbox records that are not closed and name the old host.
 3. Without `--acknowledge-old-host-gone` it refuses and reports the count.
 4. With the flag it writes one row to `storage_host_replacements`: the old id, this id, the count and the time. A row that already exists gives verdict `already_adopted`, exit 0.
 
@@ -4055,7 +4057,7 @@ It closes nothing itself. At its next start the Gateway closes each of those rec
 | `from` | string | The old Docker host. |
 | `host_id` | string | This VM's Docker engine ID. |
 | `acknowledged` | boolean | Whether the flag was given. |
-| `attachments_named` | integer | Workspace records, not closed, that name the old host. |
+| `attachments_named` | integer | Sandbox records, not closed, that name the old host. |
 | `verdict` | string | `adopted` or `already_adopted`. |
 
 Example:
@@ -4145,7 +4147,7 @@ files and do not run.
 
 A larger `HARTMESH_SYNTH_STORAGE_GIB` applies to new slots. Existing slots grow
 with an offline `si resize --kind synth <GiB>`: stop the Gateway, remove the
-workspace containers that hold the slots, run the command and start again with
+sandbox containers that hold the slots, run the command and start again with
 `hm up -d --wait`. A smaller capacity affects future preparation only. An
 interrupted growth is continued with the same command; a smaller target cannot
 truncate an already extended image.
@@ -4302,7 +4304,7 @@ docker rm -f $(docker ps -aq --filter label=deerflow.sandbox_id=SANDBOX_ID)
 ### Stopping agents in an emergency
 
 Place the hold file to refuse new synth execution without restarting the
-stack. Maintenance closes locally owned workspaces at its next
+stack. Maintenance closes locally owned sandboxes at its next
 60-second pass. Ordinary chats and people's files remain available.
 
 ```bash
@@ -4338,7 +4340,7 @@ capacity/refusal affects Shared without closing personal file access.
 
 A synth whose Space is full refuses a new reply or task with `files-full`;
 commands already running can receive `No space left on device`. Its files and
-history remain. Free files through authorized Space controls while its workspace
+history remain. Free files through authorized Space controls while its sandbox
 is contained, or grow its identified slot after removing holders. An unverified
 Space retains its identity and refuses new execution until verification or
 qualified recovery succeeds. No folder is substituted for it.
@@ -4386,7 +4388,7 @@ A synth's Space is not backed up or restored on its own: nobody holds its
 administration, and the Spaces API refuses it. `ai export <id>` writes a
 quiesced archive of one synth's files, and the platform snapshot of the data
 disk is the backup of record. Export verifies the Space and disk headroom
-before closing its workspace. `--end-running-work` explicitly permits
+before closing its sandbox. `--end-running-work` explicitly permits
 interruption. User and company roles use the whole data-disk snapshot too.
 
 The Gateway attempts interrupted ordinary file and feature-workflow settlement
@@ -4485,7 +4487,7 @@ install -o 1000 -g 1000 -m 0640 roles.json /srv/hartmesh/operator/tenant/roles.j
 
 A job is used once, when the synth is added: its instructions become the synth's own and are edited by its owner afterwards. The owner goes on seeing what the job needs. Changing or removing a job changes no existing synth.
 
-**The provider's name.** Several sentences tell a person to ask the provider: when storage is unavailable, when files are full, when no seat is free, when the number of synths allowed is reached, when a workspace does not start. They take the name and the link from `provider.json` in the tenant bundle, the same file that already names the provider in About (§ "Tenant bundle"):
+**The provider's name.** Several sentences tell a person to ask the provider: when storage is unavailable, when files are full, when no seat is free, when the number of synths allowed is reached, when a sandbox does not start. They take the name and the link from `provider.json` in the tenant bundle, the same file that already names the provider in About (§ "Tenant bundle"):
 
 ```json
 {"display_name": "Example Hosting", "support_url": "https://support.example.com/help"}
@@ -4908,7 +4910,7 @@ Two Gateways using the same bot tokens can receive different parts of a person's
    `adopt` records the operator's statement and takes effect at the restart. It proves neither that the original was stopped nor that another deployment lacks the same tokens.
 4. A full VM clone can preserve the Docker engine ID, secret and database. An unreadable engine ID also leaves the host check unapplied, as `host_unreadable` reports. The broad-conflict latch below is a best-effort response to observed 409s, not a guarantee that the copy stays silent or the original keeps answering. Both may send before it triggers, either may pause, and interleaved successful polls may prevent it from triggering at all. The required protection for concurrent copies is step 1, not a bot-count threshold.
 
-This is the second operator statement required for a move, beside `ai adopt-host` (§ "Storage and agents", "Backup and restore"). One concerns workspaces and the other bots.
+This is the second operator statement required for a move, beside `ai adopt-host` (§ "Storage and agents", "Backup and restore"). One concerns sandboxes and the other bots.
 
 ### Another deployment polls the same bots
 
@@ -5644,11 +5646,11 @@ The operator reads these lines in the same three places:
 | `the provider's app is not offered until tested` | `verified` has no day, and this is no verification installation. |
 | `the provider's app is offered (tested 2026-12-01)` | Administrators see the button. |
 | `the pack has the provider's app, left out for a fault that cn pack names` | `shared` has a bad value. |
-| `the pack does not have the provider's app any more` | The company uses it, or it still has to leave a workspace. |
+| `the pack does not have the provider's app any more` | The company uses it, or it still has to leave a sandbox. |
 
 After it may follow: `the sign-in service last said open at …`; `the company
-uses it in workspace T1`, with `but it was removed in Slack`; `still to be taken
-out of 1 workspace (T1)`, which the Gateway repeats by itself for 30 days; and
+uses it in sandbox T1`, with `but it was removed in Slack`; `still to be taken
+out of 1 sandbox (T1)`, which the Gateway repeats by itself for 30 days; and
 `the sign-in service was asked and has not confirmed it for T1`.
 
 **What an administrator sees** under **Settings → Channels → Apps for the
@@ -5666,7 +5668,7 @@ company**:
   of `ended` are told on the row. Others only read that Slack does not work at
   the moment.
 
-One installation uses one Slack workspace, and a workspace belongs to one
+One installation uses one Slack sandbox, and a sandbox belongs to one
 installation.
 
 **Turning it off again.** To let nobody new in, have the sign-in service say

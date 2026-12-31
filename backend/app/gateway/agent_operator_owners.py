@@ -1,7 +1,7 @@
 """The operator gives an owner to a synth that has none, by the host's authority.
 
 It is the product's owner assignment for a customer where no administrator can
-sign in. It checks no limit, closes no workspace and gives nobody a file right,
+sign in. It checks no limit, closes no sandbox and gives nobody a file right,
 so it waits for nothing.
 """
 

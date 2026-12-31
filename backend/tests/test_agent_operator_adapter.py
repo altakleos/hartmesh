@@ -1,4 +1,4 @@
-"""Operator qualification uses an offline Docker double and never starts a workspace."""
+"""Operator qualification uses an offline Docker double and never starts a sandbox."""
 
 from types import SimpleNamespace
 
@@ -10,7 +10,7 @@ from deerflow.spaces.docker import DockerStorageAdapter, StorageAdapterUnsupport
 
 
 def backend(docker):
-    return SimpleNamespace(runtime="docker", _config_mounts=(), network_mode="open", _run=docker, _image=IMAGE, prepare_resident=lambda *args: pytest.fail("Operator must never prepare a workspace"))
+    return SimpleNamespace(runtime="docker", _config_mounts=(), network_mode="open", _run=docker, _image=IMAGE, prepare_resident=lambda *args: pytest.fail("Operator must never prepare a sandbox"))
 
 
 def test_operator_containment_factory_never_probes_or_starts_even_if_called_accidentally(tmp_path, monkeypatch):

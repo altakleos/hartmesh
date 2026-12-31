@@ -102,7 +102,7 @@ class OperatorActions:
             raise CommandRefused(f"no synth has id {instance_id}")
         return row
 
-    async def _open_workspace(self, instance):
+    async def _open_sandbox(self, instance):
         async with self.files.registry._sf() as session:
             query = (
                 select(SpaceAttachmentRow)
@@ -181,7 +181,7 @@ class OperatorActions:
         from app.gateway.agent_operator_services import utc_isoformat
 
         await self._require_daemon()
-        rows = await self._open_workspace(instance)
+        rows = await self._open_sandbox(instance)
         async with self.files.registry._sf() as session:
             run_ids = await RunRepository.live_synth_run_ids(session, instance.id)
         if run_ids and end_running_work is not True:
@@ -248,7 +248,7 @@ class OperatorActions:
 
         return await await_drained(perform())
 
-    async def _close_workspace(self, *, instance_id, end_running_work=False, wait_seconds=120):
+    async def _close_sandbox(self, command, *, instance_id, end_running_work=False, wait_seconds=120):
         instance = await self._agent(instance_id)
         result = await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds)
         if result["attachments_unconfirmed"]:
@@ -266,7 +266,7 @@ class OperatorActions:
         if result["runs_unconfirmed"] or result["attempts_unconfirmed"]:
             code = 2
             note += f"; {len(result['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; the Gateway settles its attempt when it ends; run the command again to see"
-        return self._answer("close-workspace", note, returncode=code, instance_id=instance_id, verdict=verdict, **result)
+        return self._answer(command, note, returncode=code, instance_id=instance_id, verdict=verdict, **result)
 
     async def _delete(self, *, instance_id, end_running_work=False, wait_seconds=120):
         instance = await self._agent(instance_id)
@@ -310,7 +310,7 @@ class OperatorActions:
         async def perform():
             closure = empty_closure() if instance.status == "deleted" else await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds, domain_admission=admission)
             effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"] or closure["runs_found"])
-            workspace_closed = bool(closure["attachments"])
+            sandbox_closed = bool(closure["attachments"])
             if closure["attachments_unconfirmed"]:
                 async with self.files.registry._sf() as session:
                     row = await session.get(SpaceAttachmentRow, closure["attachments_unconfirmed"][0])
@@ -319,14 +319,14 @@ class OperatorActions:
             if closure["runs_unconfirmed"] or closure["attempts_unconfirmed"]:
                 return self._answer(
                     "delete",
-                    f"workspace of {instance_id} closed; {len(closure['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; nothing was deleted; run the command again",
+                    f"sandbox of {instance_id} closed; {len(closure['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; nothing was deleted; run the command again",
                     returncode=2,
                     instance_id=instance_id,
                     verdict="workspace_closed",
                     owner=owner_document,
                     previous_owner=previous_document,
                     space={"space_id": instance.home_id, "slot_id": slot, "release": None, "use": "synth" if slot else None},
-                    workspace_closed=workspace_closed,
+                    workspace_closed=sandbox_closed,
                     **closure,
                 )
             if instance.status != "deleted":
@@ -370,7 +370,7 @@ class OperatorActions:
                 owner=owner_document,
                 previous_owner=previous_document,
                 space={"space_id": instance.home_id, "slot_id": slot, "release": "done" if released else "pending", "use": use},
-                workspace_closed=workspace_closed,
+                workspace_closed=sandbox_closed,
                 **closure,
             )
 
