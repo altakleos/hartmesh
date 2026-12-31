@@ -1,9 +1,9 @@
-"""The folders of one agent run, applied by the host to what each call sends its workspace.
+"""The folders of one agent run, applied by the host to what each call sends its sandbox.
 
-A workspace is one container, and two runs may use it at once, so no name inside
+A sandbox is one container. Concurrent runs can share it, so no name inside
 it can lead each of them to its own folder. The host therefore resolves the
 three compatibility names from the run's own execution on every call. The
-workspace holds no link for them: a path the host never saw, such as one
+sandbox holds no link for them: a path the host never saw, such as one
 written inside a script, fails there instead of reaching a place two runs share.
 """
 

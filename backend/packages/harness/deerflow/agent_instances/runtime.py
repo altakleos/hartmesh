@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 
 from deerflow.access import synths as agent_access
-from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, AgentDenied, AgentLifecycleChanged, ExecutionUnavailable, NotOwner, Ownerless, Refusal
+from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, SANDBOX_OUTCOME_UNVERIFIED, AgentDenied, AgentLifecycleChanged, ExecutionUnavailable, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.runtime.turn_phases import TurnPhase, phase_span
 from deerflow.sandbox.acquisition_stop import stoppable_acquisition
@@ -70,24 +70,24 @@ async def admit_storage(agents, instance, call, *, wait=False):
         raise refusal(instance.name) from exc
 
 
-def _workspace_identity(execution, environment):
+def _sandbox_identity(execution, environment):
     if environment is None:
         return None, None
     if environment.execution is not execution:
-        raise AgentDenied("The workspace environment belongs to another execution")
+        raise AgentDenied("The sandbox environment belongs to another execution")
     sandbox = getattr(getattr(environment, "provider", None), "sandbox", None)
     captured = getattr(environment, "attachment_id", None)
     client_id = getattr(sandbox, "id", None)
     if captured is not None and client_id is not None and captured != client_id:
-        raise AgentDenied("The workspace client does not match its captured attachment")
+        raise AgentDenied("The sandbox client does not match its captured attachment")
     return sandbox, captured or client_id
 
 
-async def require_live_workspace(execution, environment) -> None:
+async def require_live_sandbox(execution, environment) -> None:
     residents = getattr(execution.authority.instances, "residents", None)
     if residents is None:
         return
-    sandbox, attachment_id = _workspace_identity(execution, environment)
+    sandbox, attachment_id = _sandbox_identity(execution, environment)
     record = getattr(environment, "run_record", None)
     if record is not None:
         await residents.run_manager.check_operator_stop(record, execution.instance.id)
@@ -106,9 +106,9 @@ async def require_live_workspace(execution, environment) -> None:
                     await residents.attachments.contain_host(attachment_id, "container-absent")
         reason = await residents.attachments.fence_reason(attachment_id)
     if getattr(sandbox, "command_outcome_uncertain", False):
-        raise ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)
+        raise ExecutionUnavailable(SANDBOX_OUTCOME_UNVERIFIED)
     if reason is not None:
-        raise AgentDenied("The workspace of this run was closed (" + reason + ")")
+        raise AgentDenied("The sandbox of this run was closed (" + reason + ")")
     raise ExecutionUnavailable("space-unverified")
 
 
@@ -133,19 +133,19 @@ async def run_error(execution, record, exc: BaseException) -> dict:
     if execution is None:
         return plain
     try:
-        sandbox, attachment_id = _workspace_identity(execution, environment)
-        changed = isinstance(exc, AgentLifecycleChanged) and exc.workspace_identity is execution._workspace_identity
+        sandbox, attachment_id = _sandbox_identity(execution, environment)
+        changed = isinstance(exc, AgentLifecycleChanged) and exc.sandbox_identity is execution._sandbox_identity
         residents = getattr(execution.authority.instances, "residents", None)
         reason = await residents.attachments.fence_reason(attachment_id) if attachment_id is not None and residents is not None else None
         if reason is None and changed:
             reason = "lifecycle"
         if reason is not None:
             if getattr(sandbox, "command_outcome_uncertain", False):
-                refusal = ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)
+                refusal = ExecutionUnavailable(SANDBOX_OUTCOME_UNVERIFIED)
                 return {"name": type(refusal).__name__, "reason": refusal.reason, "stop_reason": refusal.reason, "refusal": refusal}
             return {"name": RESIDENT_INTERRUPTED, "reason": reason, "stop_reason": None}
     except Exception:
-        logger.warning("Workspace error diagnostics unavailable for run %s", record.run_id, exc_info=True)
+        logger.warning("Sandbox error diagnostics unavailable for run %s", record.run_id, exc_info=True)
     from deerflow.spaces.service import SpaceOperationPending
 
     if isinstance(exc, SpaceOperationPending):
@@ -210,14 +210,14 @@ async def complete_environment(execution, environment, run_manager, record):
 
 
 @contextmanager
-def helper_workspace_scope(execution):
-    """Carry the same workspace and attachment into the restricted helper scope."""
+def helper_sandbox_scope(execution):
+    """Carry the same sandbox and attachment into the restricted helper scope."""
     parent = current_environment()
     if execution is None or parent is None or execution is parent.execution:
         yield
         return
-    if execution.connection_origin is not None or execution._workspace_identity is not parent.execution._workspace_identity:
-        raise AgentDenied("The helper workspace belongs to another execution")
+    if execution.connection_origin is not None or execution._sandbox_identity is not parent.execution._sandbox_identity:
+        raise AgentDenied("The helper sandbox belongs to another execution")
     with execution_scope(execution) as child:
         child.run_record = parent.run_record
         child.attachment_id = parent.attachment_id
@@ -226,7 +226,7 @@ def helper_workspace_scope(execution):
         provider = parent.provider
         if provider is not None:
             if not isinstance(provider, InstanceSandboxProvider) or provider.execution is not parent.execution:
-                raise AgentDenied("The helper cannot use this workspace provider")
+                raise AgentDenied("The helper cannot use this sandbox provider")
             child.provider = InstanceSandboxProvider(execution, provider.sandbox, app_config=provider.app_config, skill_revision=provider.skill_revision, baseline=provider.baseline, binding=provider.binding)
         try:
             yield
@@ -632,7 +632,7 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
     )
     try:
         # The run's folder, by its real path: no link in the container leads to
-        # it, because a link would lead every run of the workspace to one place.
+        # it, because a link would lead every run of the sandbox to one place.
         wanted = " ".join(shlex.quote(paths[key]) for key in ("workspace_path", "uploads_path", "outputs_path"))
         if check_order is not None:
             await check_order()

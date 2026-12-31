@@ -27,7 +27,7 @@ from deerflow.spaces.operator_containment import OperatorResidentContainmentScop
 
 
 @pytest_asyncio.fixture
-async def workspace(operator, fixture, monkeypatch):
+async def sandbox(operator, fixture, monkeypatch):
     agent = await create(operator)
     provider = ContainedProvider()
     attachments = SpaceAttachments(operator.files, provider)
@@ -67,7 +67,7 @@ def note(error):
 
 
 @pytest.mark.asyncio
-async def test_export_late_headroom_failure_reports_the_actual_closed_workspace(workspace, monkeypatch):
+async def test_export_late_headroom_failure_reports_the_actual_closed_sandbox(sandbox, monkeypatch):
     count = 0
 
     def headroom(_path):
@@ -76,19 +76,19 @@ async def test_export_late_headroom_failure_reports_the_actual_closed_workspace(
         return SimpleNamespace(f_bavail=(1 << 50) if count == 1 else 0, f_frsize=1)
 
     monkeypatch.setattr("os.statvfs", headroom)
-    command, agent = workspace.command, workspace.agent
+    command, agent = sandbox.command, sandbox.agent
     with pytest.raises(CommandRefused, match="would leave the data disk under 1 GiB free") as failure:
         await command.run("export", instance_id=agent.id, end_running_work=False, wait_seconds=0)
     assert note(failure.value) == "failed; run the verb again"
-    assert not workspace.destination.exists()
+    assert not sandbox.destination.exists()
     async with command.fixture.sf() as session:
-        row = await session.get(SpaceAttachmentRow, workspace.attachment_id)
+        row = await session.get(SpaceAttachmentRow, sandbox.attachment_id)
         assert row.phase == "fenced" and row.fenced_at is not None
 
 
 @pytest.mark.asyncio
-async def test_delete_late_owner_reactivation_preserves_reason_and_reports_prior_closure(workspace, monkeypatch):
-    command, agent = workspace.command, workspace.agent
+async def test_delete_late_owner_reactivation_preserves_reason_and_reports_prior_closure(sandbox, monkeypatch):
+    command, agent = sandbox.command, sandbox.agent
     async with command.fixture.sf() as session, session.begin():
         (await session.get(UserRow, str(command.fixture.owner.id))).released_at = datetime.now(UTC)
     close = command._close
@@ -105,15 +105,15 @@ async def test_delete_late_owner_reactivation_preserves_reason_and_reports_prior
     assert note(failure.value) == "failed; run the verb again"
     assert failure.value.fields == {"reason": "owner-active"}
     async with command.fixture.sf() as session:
-        assert (await session.get(SpaceAttachmentRow, workspace.attachment_id)).phase == "fenced"
+        assert (await session.get(SpaceAttachmentRow, sandbox.attachment_id)).phase == "fenced"
         assert (await session.get(AgentInstanceRow, agent.id)).status == "active"
         assert (await session.get(SpaceRow, agent.home_id)).status == "active"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verb", ["delete", "export"])
-async def test_lost_closure_acknowledgement_never_reports_that_nothing_changed(workspace, monkeypatch, verb):
-    command, agent = workspace.command, workspace.agent
+async def test_lost_closure_acknowledgement_never_reports_that_nothing_changed(sandbox, monkeypatch, verb):
+    command, agent = sandbox.command, sandbox.agent
     if verb == "delete":
         async with command.fixture.sf() as session, session.begin():
             (await session.get(UserRow, str(command.fixture.owner.id))).released_at = datetime.now(UTC)
@@ -130,26 +130,26 @@ async def test_lost_closure_acknowledgement_never_reports_that_nothing_changed(w
     ) as failure:
         await command.run(verb, instance_id=agent.id, end_running_work=False, wait_seconds=0)
     assert note(failure.value) == "failed; run the verb again"
-    assert not workspace.destination.exists()
+    assert not sandbox.destination.exists()
     async with command.fixture.sf() as session:
-        assert (await session.get(SpaceAttachmentRow, workspace.attachment_id)).phase == "fenced"
+        assert (await session.get(SpaceAttachmentRow, sandbox.attachment_id)).phase == "fenced"
         assert (await session.get(AgentInstanceRow, agent.id)).status == "active"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verb", ["delete", "export"])
-async def test_operator_preflight_refusals_remain_effect_free(workspace, monkeypatch, verb):
-    command, agent = workspace.command, workspace.agent
+async def test_operator_preflight_refusals_remain_effect_free(sandbox, monkeypatch, verb):
+    command, agent = sandbox.command, sandbox.agent
     if verb == "export":
         monkeypatch.setattr("os.statvfs", lambda _path: SimpleNamespace(f_bavail=0, f_frsize=1))
     with pytest.raises(CommandRefused) as failure:
         await command.run(verb, instance_id=agent.id, end_running_work=False, wait_seconds=0)
     assert note(failure.value) == "refused; nothing was changed"
     async with command.fixture.sf() as session:
-        row = await session.get(SpaceAttachmentRow, workspace.attachment_id)
+        row = await session.get(SpaceAttachmentRow, sandbox.attachment_id)
         assert row.phase == "active" and row.fenced_at is None
-    assert not any(call[1] in ("stop", "rm") for call in workspace.calls)
-    assert not workspace.destination.exists()
+    assert not any(call[1] in ("stop", "rm") for call in sandbox.calls)
+    assert not sandbox.destination.exists()
 
 
 @pytest.mark.parametrize("after_effects", [False, True])
@@ -179,9 +179,9 @@ def test_operator_json_preserves_known_error_fields_and_distinguishes_post_effec
 
 @pytest.mark.asyncio
 async def test_delete_rechecks_owner_after_held_native_proof_before_any_closure_effect(
-    workspace,
+    sandbox,
 ):
-    command, agent = workspace.command, workspace.agent
+    command, agent = sandbox.command, sandbox.agent
     async with command.fixture.sf() as session, session.begin():
         (await session.get(UserRow, str(command.fixture.owner.id))).released_at = datetime.now(UTC)
     scope = command.adapter._containment_scope
@@ -206,9 +206,9 @@ async def test_delete_rechecks_owner_after_held_native_proof_before_any_closure_
         assert note(failure.value) == "refused; nothing was changed"
         assert failure.value.fields == {"reason": "owner-active"}
         async with command.fixture.sf() as session:
-            row = await session.get(SpaceAttachmentRow, workspace.attachment_id)
+            row = await session.get(SpaceAttachmentRow, sandbox.attachment_id)
             assert row.phase == "active" and row.fenced_at is None
-        assert not any(call[1] in ("stop", "rm") for call in workspace.calls)
+        assert not any(call[1] in ("stop", "rm") for call in sandbox.calls)
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)

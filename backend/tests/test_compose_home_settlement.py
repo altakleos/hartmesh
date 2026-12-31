@@ -22,12 +22,12 @@ from test_compose_instance_acceptance import (
     eventually,
     held_attempt,
     new_conversation,
-    read_workspace_attachment,
+    read_sandbox_attachment,
     required,
     sql,
     synth_artifact,
+    synth_sandbox,
     work_path,
-    workspace,
 )
 from test_compose_instance_acceptance import compose as compose
 from test_compose_instance_acceptance import session as session
@@ -76,13 +76,13 @@ def interrupt_during_chat(compose, session, context, identity, space, interval):
             reply = client.submit(session.run, thread, message="acceptance:file:final:" + token)
             eventually(waiting.is_file, timeout=45, interval=0.1)
             run_id = compose.psql("SELECT run_id FROM runs WHERE " + active)
-            assert run_id and workspace(compose, context)[0] == identity
+            assert run_id and synth_sandbox(compose, context)[0] == identity
             operation, predicate, cutoff = interrupt_write(compose, session, context["instance"]["id"], space, identity["container_id"])
             # Keep the same chat live across two normal maintenance intervals.
             time.sleep(held_window(interval))
             assert compose.psql("SELECT run_id FROM runs WHERE " + active) == run_id
             assert compose.psql("SELECT phase FROM storage_space_file_operations WHERE " + predicate) == "pending"
-            assert not reply.done() and workspace(compose, context)[0] == identity
+            assert not reply.done() and synth_sandbox(compose, context)[0] == identity
         finally:
             # Include the client's remaining delivery and terminal polling time.
             eligible = time.monotonic()
@@ -109,7 +109,7 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification synth'"))
     context = new_conversation(session, {"instance": agent})
     session.run(context["thread_id"])
-    identity, _ = workspace(compose, context)
+    identity, _ = synth_sandbox(compose, context)
     held = None
     if workload == "assignment":
         held, active = held_attempt(compose, session, context)
@@ -123,13 +123,13 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         eligible = cutoff
     if workload == "restart":
         compose.run("kill", "-s", "KILL", "gateway")
-        assert workspace(compose, context)[0] == identity
+        assert synth_sandbox(compose, context)[0] == identity
         compose.run("up", "-d", "--wait", "--no-deps", "gateway", timeout=240)
         eligible = restart_eligibility(interval, cutoff=cutoff, ready=time.monotonic())
     if held:
         # Let two ordinary maintenance ticks pass with the assignment active.
         time.sleep(held_window(interval))
-        assert workspace(compose, context)[0] == identity
+        assert synth_sandbox(compose, context)[0] == identity
         assert compose.psql("SELECT phase FROM storage_space_file_operations WHERE " + predicate) == "pending"
         stopped = session.request(
             "POST",
@@ -157,7 +157,7 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     eventually(settled, timeout=max(1, eligible + bound - time.monotonic()), interval=1)
     confirmed = time.monotonic()
     assert confirmed - eligible < bound
-    original = read_workspace_attachment(compose, identity["attachment_id"], timeout=10)
+    original = read_sandbox_attachment(compose, identity["attachment_id"], timeout=10)
     assert original["phase"] == "fenced" and original["fence_reason"] == "outcome-uncertain"
     assert container_absent(compose, identity["container_id"])
     await_execution_ready(session)
@@ -168,13 +168,13 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         turn = session.run(thread)
         return submitted, time.monotonic(), turn
 
-    def fresh_workspace():
+    def fresh_sandbox():
         identifier = compose.psql("SELECT id FROM storage_space_attachments WHERE actor_kind='nonhuman' AND actor_id=" + sql("agent:" + agent["id"]) + " AND phase='active'")
-        return workspace(compose, context)[0] if identifier else None
+        return synth_sandbox(compose, context)[0] if identifier else None
 
     with ThreadPoolExecutor(max_workers=1) as client:
         future = client.submit(fresh_turn)
-        fresh = eventually(fresh_workspace, timeout=120, interval=0.25)
+        fresh = eventually(fresh_sandbox, timeout=120, interval=0.25)
         ready = time.monotonic()
         submitted, answered, run = future.result(timeout=120)
     synth_artifact(session, thread)

@@ -11,7 +11,7 @@ from app.channels.execution_client import ValidatedRun
 from app.channels.outcomes import CreationRefusal, validate_creation_refusal
 from app.channels.run_errors import MODEL_FAILURE
 from app.gateway.channel_execution import ChannelExecutionReceipt, receipt_from_run_kwargs
-from deerflow.agent_instances.contract import WORKSPACE_OUTCOME_UNVERIFIED
+from deerflow.agent_instances.contract import SANDBOX_OUTCOME_UNVERIFIED
 from deerflow.runtime.runs.terminal import MODEL_REFUSED_STOP_REASON
 
 logger = logging.getLogger(__name__)
@@ -163,7 +163,7 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
             # The sentence the web shows for the class the run recorded.
             return TurnFailure("error.model_rejected" if facts["reason"] == "rejected_request" else "error.model_unanswered")
         if status == "error" and scope.instance_id is not None and facts is not None:
-            if (facts["name"], facts["reason"], facts["cause"]) == ("ExecutionUnavailable", "execution-unavailable", WORKSPACE_OUTCOME_UNVERIFIED):
+            if (facts["name"], facts["reason"], facts["cause"]) == ("ExecutionUnavailable", "execution-unavailable", SANDBOX_OUTCOME_UNVERIFIED):
                 return TurnFailure("error.generic", command_uncertain=True)
             if facts["name"] == "ResidentInterrupted":
                 return TurnFailure({"lifecycle": "refused.interrupted_manager", "storage-recovery": "refused.interrupted_recovery"}.get(facts["reason"], "refused.interrupted"))

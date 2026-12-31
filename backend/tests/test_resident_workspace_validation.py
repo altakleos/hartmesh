@@ -1,4 +1,4 @@
-"""Captured workspace validation and error mapping, with no native effects."""
+"""Captured sandbox validation and error mapping, with no native effects."""
 
 import asyncio
 import queue
@@ -46,7 +46,7 @@ async def test_captured_attachment_refuses_even_after_registry_replacement():
 
 
 @pytest.mark.anyio
-async def test_workspace_validation_rejects_mismatched_execution_environment():
+async def test_sandbox_validation_rejects_mismatched_execution_environment():
     execution, environment, residents = scope()
     environment.execution = make_execution()
     with pytest.raises(AgentDenied):
@@ -75,7 +75,7 @@ async def test_client_needing_recycle_contains_only_after_double_gone_proof_unde
 
 @pytest.mark.parametrize("states", [("unknown",), ("gone", "unknown"), ("gone", "running"), ("gone", "gone")])
 @pytest.mark.anyio
-async def test_unverified_workspace_refuses_tool_after_uncertain_effect(monkeypatch, states):
+async def test_unverified_sandbox_refuses_tool_after_uncertain_effect(monkeypatch, states):
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
     from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware
 
@@ -110,7 +110,7 @@ async def test_uncertain_liveness_without_a_lost_command_receipt_reports_storage
 
 
 @pytest.mark.anyio
-async def test_running_captured_workspace_allows_next_turn_and_retains_uncertainty():
+async def test_running_captured_sandbox_allows_next_turn_and_retains_uncertainty():
     execution, environment, residents = scope(failed=True)
     await execution.validate(environment)
     sandbox = environment.provider.sandbox
@@ -127,7 +127,7 @@ async def test_healthy_client_skips_physical_liveness_inspection():
 
 
 @pytest.mark.anyio
-async def test_child_loop_workspace_decisions_run_on_original_authority_loop():
+async def test_child_loop_sandbox_decisions_run_on_original_authority_loop():
     execution, environment, residents = scope()
     execution = replace(execution, owner_loop=asyncio.get_running_loop())
     environment.execution = execution
@@ -188,7 +188,7 @@ async def test_unbound_error_mapping_stays_plain():
 
 
 @pytest.mark.anyio
-async def test_authority_middleware_checks_captured_workspace_before_model_or_tool(monkeypatch):
+async def test_authority_middleware_checks_captured_sandbox_before_model_or_tool(monkeypatch):
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
     from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware
 
@@ -215,7 +215,7 @@ async def test_pending_mapping_survives_failed_diagnostics_and_keeps_its_cause(m
 
 @pytest.mark.parametrize("child_loop", [False, True])
 @pytest.mark.anyio
-async def test_workspace_validation_drains_held_containment_before_cancellation(child_loop):
+async def test_sandbox_validation_drains_held_containment_before_cancellation(child_loop):
     execution, environment, residents = scope(failed=True)
     execution = replace(execution, owner_loop=asyncio.get_running_loop())
     environment.execution = execution

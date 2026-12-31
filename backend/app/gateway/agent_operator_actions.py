@@ -30,7 +30,7 @@ _UNRESOLVED = ("starting", "running", "stopping", "uncertain")
 _ENDED = ("success", "error", "timeout", "interrupted")
 
 
-class _WorkspaceChanged(Exception):
+class _SandboxChanged(Exception):
     """Retry native proof before committing any stop or containment intent."""
 
 
@@ -106,7 +106,7 @@ class OperatorActions:
             raise CommandRefused(f"no synth has id {instance_id}")
         return row
 
-    async def _open_workspace(self, session, instance):
+    async def _open_sandbox(self, session, instance):
         # Keep scalar identities usable after a rejected admission rolls back.
         query = (
             select(SpaceAttachmentRow.id, SpaceAttachmentRow.host_id)
@@ -186,7 +186,7 @@ class OperatorActions:
 
         await self._require_daemon()
         async with self.files.registry._sf() as session:
-            rows = await self._open_workspace(session, instance)
+            rows = await self._open_sandbox(session, instance)
             run_ids = await RunRepository.live_synth_run_ids(session, instance.id)
         if run_ids and end_running_work is not True:
             count = len(run_ids)
@@ -200,12 +200,12 @@ class OperatorActions:
                 # Native proof can await filesystem/daemon I/O. Re-read the
                 # durable run set under the actual Home containment transaction.
                 if identities and not result["attachments"] and not result["attachments_unconfirmed"]:
-                    current = await self._open_workspace(session, instance)
+                    current = await self._open_sandbox(session, instance)
                     if any(row not in rows for row in current):
                         # Proof for a fenced predecessor cannot cover a new
                         # mount. Abort this transaction and prove the new set.
                         rows[:] = current
-                        raise _WorkspaceChanged
+                        raise _SandboxChanged
                 live = await RunRepository.live_synth_run_ids(session, instance.id)
                 if live and end_running_work is not True:
                     count = len(live)
@@ -237,7 +237,7 @@ class OperatorActions:
                             raise CommandRefused("The synth's files are unavailable")
                         # A mount may have committed while we waited for Home.
                         # In that case let containment admit the stop as usual.
-                        rows.extend(await self._open_workspace(session, instance))
+                        rows.extend(await self._open_sandbox(session, instance))
                         if not rows:
                             await admission(session, ())
                 except CommandRefused:
@@ -254,7 +254,7 @@ class OperatorActions:
                 reason = "host-replaced" if original.host_id != self.adapter.host_id else "operator"
                 try:
                     confirmed = await self.attachments.contain_host(original.id, reason, admission=admission)
-                except _WorkspaceChanged:
+                except _SandboxChanged:
                     continue
                 rows.pop(0)
                 async with self.files.registry._sf() as session:
@@ -268,7 +268,7 @@ class OperatorActions:
 
         return await await_drained(perform())
 
-    async def _close_workspace(self, *, instance_id, end_running_work=False, wait_seconds=120):
+    async def _close_sandbox(self, command, *, instance_id, end_running_work=False, wait_seconds=120):
         instance = await self._agent(instance_id)
         result = await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds)
         if result["attachments_unconfirmed"]:
@@ -286,7 +286,7 @@ class OperatorActions:
         if result["runs_unconfirmed"] or result["attempts_unconfirmed"]:
             code = 2
             note += f"; {len(result['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; the Gateway settles its attempt when it ends; run the command again to see"
-        return self._answer("close-workspace", note, returncode=code, instance_id=instance_id, verdict=verdict, **result)
+        return self._answer(command, note, returncode=code, instance_id=instance_id, verdict=verdict, **result)
 
     async def _delete(self, *, instance_id, end_running_work=False, wait_seconds=120):
         instance = await self._agent(instance_id)
@@ -330,7 +330,7 @@ class OperatorActions:
         async def perform():
             closure = empty_closure() if instance.status == "deleted" else await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds, domain_admission=admission)
             effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"] or closure["runs_found"])
-            workspace_closed = bool(closure["attachments"])
+            sandbox_closed = bool(closure["attachments"])
             if closure["attachments_unconfirmed"]:
                 async with self.files.registry._sf() as session:
                     row = await session.get(SpaceAttachmentRow, closure["attachments_unconfirmed"][0])
@@ -339,14 +339,14 @@ class OperatorActions:
             if closure["runs_unconfirmed"] or closure["attempts_unconfirmed"]:
                 return self._answer(
                     "delete",
-                    f"workspace of {instance_id} closed; {len(closure['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; nothing was deleted; run the command again",
+                    f"sandbox of {instance_id} closed; {len(closure['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; nothing was deleted; run the command again",
                     returncode=2,
                     instance_id=instance_id,
                     verdict="workspace_closed",
                     owner=owner_document,
                     previous_owner=previous_document,
                     space={"space_id": instance.home_id, "slot_id": slot, "release": None, "use": "synth" if slot else None},
-                    workspace_closed=workspace_closed,
+                    workspace_closed=sandbox_closed,
                     **closure,
                 )
             if instance.status != "deleted":
@@ -390,7 +390,7 @@ class OperatorActions:
                 owner=owner_document,
                 previous_owner=previous_document,
                 space={"space_id": instance.home_id, "slot_id": slot, "release": "done" if released else "pending", "use": use},
-                workspace_closed=workspace_closed,
+                workspace_closed=sandbox_closed,
                 **closure,
             )
 

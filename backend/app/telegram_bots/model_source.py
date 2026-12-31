@@ -29,6 +29,7 @@ class PreparedModelPart:
     page_keys: tuple[str, ...] = ()
     network_denial_host: str | None = None
     assignment_proposal: bool = False
+    website_request: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -510,14 +511,9 @@ class ModelSource:
                 if qualified is None or _canonical_primary(check_qualified_request(qualified, proof.record)) != _canonical_primary(private.item.payload["reply_basis"]["outcome"]["request_basis"]):
                     raise SourceGone
                 html, plain = private.part["html"], private.part["visible_text"]
-                if private.link.agent_kind == "instance" and (step_id := private.item.payload["reply_basis"].get("step_id")):
-                    from app.telegram_bots.network import legacy_network_receipt
-                    from app.telegram_bots.split import visible_text
-
-                    corrected = legacy_network_receipt(qualified.request, step_id, html)
-                    if corrected is not None:
-                        html, plain = corrected, visible_text(corrected)
-                return PreparedModelPart(html, plain, True, _page_keys(private.item, private.part, proof.output))
+                request = qualified.request
+                website = request if request.get("source") == "sandbox_network" else None
+                return PreparedModelPart(html, plain, True, _page_keys(private.item, private.part, proof.output), website_request=website)
             fresh = await self._read_output(proof.record, private.link)
 
             def compare():

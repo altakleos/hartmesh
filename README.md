@@ -389,8 +389,10 @@ questions go through `report_work` to the owner, and blocked workspace
 connections are denied and marked on the tool result while the attempt continues.
 Bounded details added by tool middleware remain in saved conversation results;
 the terminal output inventory confirms the enriched artifact when it is retained.
-Interactive agent conversations offer the owner temporary site approval;
-ordinary chats retain their existing network approval options.
+Interactive synth conversations offer the owner temporary site approval.
+In ordinary web chats, you can deny the request, allow the site for the time
+shown or choose **Allow until this sandbox closes**. This chat runs code in
+a sandbox. It can stay open across replies or close while the chat continues.
 Each synth website request belongs to its original sandbox. Denying a request
 leaves other permissions in place. Regenerating a reply never renews access.
 In the web conversation, an expired website request closes without recording
@@ -2917,7 +2919,9 @@ gets a plain answer instead.
 **Questions.** Bots present clarification choices, typed alternatives and forms with a
 review step before Send. Free-text questions accept an ordinary chat reply. A
 blocked-site request offers temporary permission or refusal. For a synth, the prompt explains that allowing the site covers all of its conversations
-and tasks for the time shown. `/new` and `/stop` close
+and tasks for the time shown. Telegram accepts requests for at least one minute
+and shows the exact duration from the original request. A receipt records your choice. It cannot
+confirm whether the choice took effect. `/new` and `/stop` close
 the current input, while other commands leave forms and cards open. A reply to an old
 prompt asks first before it becomes new input, and a button press that cannot act says
 why.

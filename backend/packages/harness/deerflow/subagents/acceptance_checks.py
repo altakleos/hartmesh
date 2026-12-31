@@ -502,7 +502,7 @@ def _probe_paths(runtime: Any, resolved: str) -> tuple[str, str]:
     """The file and its root as the sandbox holds them.
 
     The root is the ``/mnt/user-data/{workspace|outputs}`` mount of *resolved*.
-    An agent's workspace has no link for those names, so both are the folders
+    An agent's sandbox has no link for those names, so both are the folders
     of the run's own execution there.
     """
     from deerflow.agent_instances.run_paths import run_paths, translate_path

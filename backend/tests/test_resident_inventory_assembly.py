@@ -64,7 +64,7 @@ async def test_census_rereads_assembly_after_its_owner_commits(output_store, mon
         await asyncio.wait_for(publishing, 5)
         deliver.set()
         rows = await asyncio.wait_for(inventory, 5)
-        assert host.foreign_run_blocks == frozenset() and host.workspace_qualified
+        assert host.foreign_run_blocks == frozenset() and host.sandbox_qualified
         assert rows[0]["metadata"] == record.metadata and rows[0]["metadata"][EVIDENCE_KEY] == evidence
         get.assert_awaited_once_with(record.run_id, user_id=None)
         monkeypatch.setattr(repository, "list_inflight", list_inflight)
@@ -114,7 +114,7 @@ async def test_assembly_reread_never_qualifies_unproven_owners(output_store, mon
     else:
         assert await host.inventory_runs() == stale
         assert host.foreign_run_blocks == {record.run_id}
-    assert not host.workspace_qualified and host.accounting_retry
+    assert not host.sandbox_qualified and host.accounting_retry
 
 
 @pytest.mark.asyncio
@@ -134,4 +134,4 @@ async def test_census_refuses_a_new_binding_even_with_no_inflight_rows(monkeypat
     app.state.run_store = store
     with pytest.raises(StorageRuntimeUnavailable):
         await host.inventory_runs()
-    assert not host.workspace_qualified and host.accounting_retry
+    assert not host.sandbox_qualified and host.accounting_retry

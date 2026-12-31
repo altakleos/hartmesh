@@ -428,9 +428,7 @@ function AttemptBox({
       {lines ? null : attempt.contained &&
         attempt.candidate &&
         !record.outcome ? (
-        <p>
-          {copy.contained.containerAbsent(name)} {copy.contained.candidate}
-        </p>
+        <p>{copy.contained.candidate(name)}</p>
       ) : (
         attempt.contained && (
           <WorkContainedNotice

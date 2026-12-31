@@ -1793,12 +1793,12 @@ async def _run_agent(
                     logger.warning("Could not verify the interrupted website decision for run %s", run_id)
             operator_stop = record.cancel_actor_kind == "operator"
             if operator_stop:
-                from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable
+                from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, SANDBOX_OUTCOME_UNVERIFIED, ExecutionUnavailable
                 from deerflow.agent_instances.runtime import current_environment
 
                 sandbox = getattr(getattr(current_environment(), "provider", None), "sandbox", None)
-                if getattr(sandbox, "command_outcome_uncertain", False) or (terminal_error_frame or {}).get("execution_reason") == WORKSPACE_OUTCOME_UNVERIFIED:
-                    failure = ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)
+                if getattr(sandbox, "command_outcome_uncertain", False) or (terminal_error_frame or {}).get("execution_reason") == SANDBOX_OUTCOME_UNVERIFIED:
+                    failure = ExecutionUnavailable(SANDBOX_OUTCOME_UNVERIFIED)
                     cleanup_error = str(failure)
                     terminal_error_frame = {"message": cleanup_error, "name": type(failure).__name__, "reason": failure.reason, "status": failure.status, **failure.extra}
                     shutdown_reason = failure.reason
@@ -2135,7 +2135,7 @@ async def _run_agent(
             environment.defer_sandbox = ctx.agent_execution.work is None and ctx.bound_batch_items is None and ctx.verify_network_reply is None and getattr(ctx, "network_answer", None) is None
             environment.provider = await prepare_environment(ctx.agent_execution, app_config=ctx.app_config, run_id=record.run_id)
             if ctx.agent_execution.work is not None and getattr(ctx.agent_execution.authority.instances, "residents", None) is not None:
-                await ctx.agent_execution.work.workspace_ready(ctx.agent_execution, environment.provider.sandbox.id)
+                await ctx.agent_execution.work.sandbox_ready(ctx.agent_execution, environment.provider.sandbox.id)
             from dataclasses import replace
 
             ctx = replace(ctx, app_config=environment.provider.app_config)

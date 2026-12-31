@@ -2294,21 +2294,30 @@ class TelegramBotChannel(TelegramChannel):
                 rendered_disclosure = text
         else:
             text = model_part.plain_text if part.get("plain_fallback", False) else model_part.html
-        rendered_body = text
         settings = await self._services.settings.get(saved.link.owner_user_id)
         if settings is None:
             raise PermanentDeliveryError("missing-settings")
+        website_labels = ()
+        if model_part is not None and model_part.website_request is not None:
+            from app.telegram_bots.network import website_presentation
+
+            text, website_labels = await website_presentation(self._services.callbacks, saved, model_part.website_request, settings.locale)
+        rendered_body = text
         markup = None
         stored_urls = tuple(button.url for line in stored_keyboard or () for button in line if button.url is not None)
         if stored_keyboard is not None:
             try:
                 rendered_rows = [
                     [
-                        InlineKeyboardButton(render_plain(button.label, settings.locale, **{**part["source_ref"].get("values", {}), **dict(button.label_values or {})}), callback_data=button.callback_data, url=button.url)
-                        for button in line
+                        InlineKeyboardButton(
+                            website_labels[i][j] if website_labels else render_plain(button.label, settings.locale, **{**part["source_ref"].get("values", {}), **dict(button.label_values or {})}),
+                            callback_data=button.callback_data,
+                            url=button.url,
+                        )
+                        for j, button in enumerate(line)
                         if not (part.get("url_button_fallback") and button.url is not None)
                     ]
-                    for line in stored_keyboard
+                    for i, line in enumerate(stored_keyboard)
                 ]
                 rows = [line for line in rendered_rows if line]
                 # The SDK drops empty sequences from TelegramObject.to_dict().
@@ -2418,6 +2427,8 @@ class TelegramBotChannel(TelegramChannel):
                     raise DeliveryClaimRetired()
                 refreshed = await self._services.model_source.read_part(latest_input)
                 if refreshed != model_part or stored_keyboard is not None and await self._services.callbacks.read_keyboard(latest_input) != stored_keyboard:
+                    raise DeliveryClaimRetired()
+                if model_part.website_request is not None and await website_presentation(self._services.callbacks, latest_input, model_part.website_request, settings.locale) != (rendered_body, website_labels):
                     raise DeliveryClaimRetired()
                 if model_part.assignment_proposal:
                     step_current = True

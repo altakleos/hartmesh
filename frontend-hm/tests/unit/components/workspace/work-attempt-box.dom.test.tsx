@@ -168,7 +168,9 @@ test("a contained attempt without a report explains the interruption and links t
   props.record.attempt!.contained = { reason: "outcome-uncertain", at: "now" };
   show(props);
   expect(
-    screen.getByText(/its workspace was closed to keep the files safe/i),
+    screen.getByText(
+      /Work stopped to protect the files. Check the files before you continue/i,
+    ),
   ).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open its files" })).toBeTruthy();
   expect(screen.queryByText("outcome-uncertain")).toBeNull();
@@ -187,7 +189,7 @@ test("an unsubmitted report explains how to recover without showing it as a resu
   show(props);
   expect(
     screen.getByText(
-      "Researcher's workspace stopped unexpectedly while it was working on this. It had written a completion report before this happened; the report was not submitted. Press Resume so it can check the work and report again.",
+      "Work stopped unexpectedly. Researcher wrote up the result, but the report was not submitted. Press Resume so it can check the work and report again.",
     ),
   ).toBeTruthy();
   expect(screen.queryByText("Draft complete")).toBeNull();
@@ -462,11 +464,11 @@ test("a retired conflict read cannot issue a follow-up Stop or update its old vi
 test.each([
   [
     "en-US",
-    "Researcher's workspace closed during this task. Check the files before continuing.",
+    "Researcher stopped during this task. Check the files before continuing.",
   ],
-  ["zh-CN", "这项任务期间，Researcher 的工作区已关闭。请先检查文件，再继续。"],
+  ["zh-CN", "Researcher 在处理这项任务时停止了工作。继续前请检查文件。"],
 ] as const)(
-  "shows the observed workspace closure for an interrupted assignment in %s",
+  "shows the interruption during file recovery in %s",
   async (locale, message) => {
     const props = options();
     props.record.attempt!.status = "failed";

@@ -38,7 +38,7 @@ function turnHasModelOutput(messages: Message[]): boolean {
 /**
  * What the activity row says while the turn runs, or null for "Working…".
  *
- * The stage the run reported (preparing, starting a workspace, thinking)
+ * The stage the run reported (preparing, starting a sandbox, thinking)
  * covers the stretch before the model has produced anything, which is where
  * the person had only "Working…" for up to tens of seconds. Once a tool card
  * or answer text is on screen, that content says what is happening and the
@@ -51,20 +51,20 @@ export function runActivityLabel({
   progress,
   t,
   agentName,
-  workspaceStartingLong = false,
+  sandboxStartingLong = false,
 }: {
   isLoading: boolean;
   messages: Message[];
   progress: TurnProgress | null;
   t: Translations;
   agentName?: string;
-  workspaceStartingLong?: boolean;
+  sandboxStartingLong?: boolean;
 }): string | null {
   if (!isLoading || !progress) return null;
   if (progress.startSequence !== undefined) {
     if (!agentName) return null;
     if (progress.stage === "workspace_starting")
-      return workspaceStartingLong
+      return sandboxStartingLong
         ? t.runProgress.residentStartingLong(agentName)
         : t.runProgress.residentStarting(agentName);
   }
@@ -82,10 +82,10 @@ export function runActivityLabel({
         : t.runProgress.preparing;
     case "workspace_starting":
       return agentName
-        ? workspaceStartingLong
+        ? sandboxStartingLong
           ? t.runProgress.residentStartingLong(agentName)
           : t.runProgress.residentStarting(agentName)
-        : t.runProgress.workspaceStarting;
+        : t.runProgress.sandboxStarting;
     case "thinking":
       return t.runProgress.thinking;
     default:

@@ -391,7 +391,7 @@ async def test_use_wait_spends_the_same_deadline_as_external_capacity(tmp_path, 
 @pytest.mark.anyio
 @pytest.mark.parametrize("managed", [False, True])
 @pytest.mark.parametrize("resume", [False, True])
-async def test_fresh_attach_marks_workspace_starting_before_the_container_is_created(tmp_path, monkeypatch, managed, resume):
+async def test_fresh_attach_marks_sandbox_starting_before_the_container_is_created(tmp_path, monkeypatch, managed, resume):
     from contextlib import contextmanager
 
     from deerflow.agent_instances import resident_preparation
@@ -675,7 +675,7 @@ async def test_readiness_failure_requests_exact_recycle_outside_home_lock(tmp_pa
 
 
 @pytest.mark.anyio
-async def test_final_authorization_denial_closes_client_and_never_recycles_workspace(tmp_path, monkeypatch):
+async def test_final_authorization_denial_closes_client_and_never_recycles_sandbox(tmp_path, monkeypatch):
     parts = setup(tmp_path, monkeypatch)
     execution, environment, _registry, mounts, _attached, _config, client = parts
     execution.authority.validate.side_effect = [None, None, AgentDenied("late revoked")]
@@ -826,7 +826,7 @@ async def test_final_denial_survives_client_close_failure_and_records_cleanup_un
 
 
 @pytest.mark.anyio
-async def test_two_first_preparations_serialize_attachment_selection_then_share_one_workspace(tmp_path, monkeypatch):
+async def test_two_first_preparations_serialize_attachment_selection_then_share_one_sandbox(tmp_path, monkeypatch):
     parts = setup(tmp_path, monkeypatch)
     execution, first_environment, registry, mounts, attached, config, _client = parts
     second_environment = runtime.ExecutionEnvironment(execution)

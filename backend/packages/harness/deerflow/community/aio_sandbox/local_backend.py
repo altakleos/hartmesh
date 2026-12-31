@@ -1680,7 +1680,7 @@ class LocalContainerBackend(SandboxBackend):
         return resident_shell_sessions(self._max_runs_per_synth_sandbox, self._required_shell_sessions, int(self._environment.get("MAX_SHELL_SESSIONS", 0)))
 
     def prepare_resident(self, sandbox_id, container_name, extra_mounts, labels):
-        """Prepare one stopped workspace through the existing native builder."""
+        """Prepare one stopped sandbox through the existing native builder."""
         from .resident_preparation import capture_resident_resources, resident_submission
 
         if self._runtime != "docker":

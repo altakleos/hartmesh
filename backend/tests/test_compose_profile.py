@@ -1975,7 +1975,7 @@ def test_readme_documents_agent_commands_with_the_entrypoints_privilege_drop():
     assert '--reuid=1000 --regid=1000 --groups="$(stat -c %g /var/run/docker.sock)"' in function
     assert "--inh-caps=-all --no-new-privs" in function
     assert "HOME=/tmp/gateway-home DOCKER_CONFIG=/tmp/gateway-home/.docker PYTHONPATH=. uv run --no-sync python -m app.gateway.agent_instances" in function
-    for command in ("list", "status", "close-workspace", "verify", "export", "assign-owner", "delete", "adopt-host", "settle"):
+    for command in ("list", "status", "close-sandbox", "verify", "export", "assign-owner", "delete", "adopt-host", "settle"):
         assert f"##### `{command}`" in section
     assert "##### `supervise`" not in section
     assert "### Roles and the provider's name" in section

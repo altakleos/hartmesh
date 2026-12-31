@@ -33,7 +33,7 @@ async def test_failed_bootstrap_logs_sources_and_state_without_exception_values(
     except RuntimeError as error:
         failure = error
     coordinator = SimpleNamespace(task=None, result=None, last_error=failure, poll=AsyncMock(return_value=None), invalidate=Mock())
-    runtime = SimpleNamespace(accounting_retry=False, coordinator=coordinator, workspace_qualified=False)
+    runtime = SimpleNamespace(accounting_retry=False, coordinator=coordinator, sandbox_qualified=False)
     app = SimpleNamespace(state=SimpleNamespace(resident_runtime=runtime, agent_execution=SimpleNamespace(pending_reconcile=[])))
     caplog.set_level(logging.WARNING, logger=ss.__name__)
     assert await ss._resident_step(app, timeout=0) is False
@@ -46,7 +46,7 @@ async def test_failed_bootstrap_logs_sources_and_state_without_exception_values(
 @pytest.mark.asyncio
 async def test_unfinished_bootstrap_does_not_log_a_failure(caplog):
     coordinator = SimpleNamespace(task=object(), result=None, last_error=None, poll=AsyncMock(return_value=None))
-    runtime = SimpleNamespace(accounting_retry=False, coordinator=coordinator, workspace_qualified=False)
+    runtime = SimpleNamespace(accounting_retry=False, coordinator=coordinator, sandbox_qualified=False)
     app = SimpleNamespace(state=SimpleNamespace(resident_runtime=runtime))
     assert await ss._resident_step(app, timeout=0) is False
     assert "bootstrap unavailable" not in caplog.text
@@ -55,7 +55,7 @@ async def test_unfinished_bootstrap_does_not_log_a_failure(caplog):
 @pytest.mark.asyncio
 async def test_failed_accounting_retry_is_logged_before_invalidation(caplog):
     coordinator = SimpleNamespace(task=object(), result=None, last_error=None, invalidate=Mock())
-    runtime = SimpleNamespace(accounting_retry=False, coordinator=coordinator, workspace_qualified=False)
+    runtime = SimpleNamespace(accounting_retry=False, coordinator=coordinator, sandbox_qualified=False)
 
     async def poll(*, timeout):
         coordinator.task = None
@@ -74,7 +74,7 @@ async def test_failed_accounting_retry_is_logged_before_invalidation(caplog):
 @pytest.mark.asyncio
 async def test_unfinished_retry_does_not_report_the_previous_failure(caplog):
     coordinator = SimpleNamespace(task=object(), result=None, last_error=RuntimeError("previous-failure"), poll=AsyncMock(return_value=None))
-    runtime = SimpleNamespace(accounting_retry=False, coordinator=coordinator, workspace_qualified=False)
+    runtime = SimpleNamespace(accounting_retry=False, coordinator=coordinator, sandbox_qualified=False)
     app = SimpleNamespace(state=SimpleNamespace(resident_runtime=runtime, agent_execution=SimpleNamespace(pending_reconcile=[])))
     caplog.set_level(logging.WARNING, logger=ss.__name__)
     assert await ss._resident_step(app, timeout=0) is False

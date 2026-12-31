@@ -24,7 +24,7 @@ def _run_calls(node):
 
 
 @pytest.mark.parametrize("case_name", _LOSS_CASES)
-def test_loss_recovery_awaits_captured_workspace_retirement(case_name):
+def test_loss_recovery_awaits_captured_sandbox_retirement(case_name):
     # Parse source only. Never import, compile or execute the acceptance module.
     source = Path(__file__).with_name("test_compose_instance_acceptance.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -53,7 +53,7 @@ def _assert_loss_order(case):
     barriers = [
         statement.value
         for statement in body[index + 1 : run_index]
-        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call) and isinstance(statement.value.func, ast.Name) and statement.value.func.id == "await_workspace_retirement"
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call) and isinstance(statement.value.func, ast.Name) and statement.value.func.id == "await_sandbox_retirement"
     ]
     assert len(barriers) == 1, f"{case.name}: native removal at line {kill.lineno} reaches model POST at line {run.lineno} without observing captured retirement and fresh qualification"
     captured = barriers[0].args[-1]
@@ -65,7 +65,7 @@ def _assert_loss_order(case):
         and any(isinstance(target, ast.Name) and target.id == captured.id for target in statement.targets)
         and isinstance(statement.value, ast.Call)
         and isinstance(statement.value.func, ast.Name)
-        and statement.value.func.id == "capture_workspace_retirement"
+        and statement.value.func.id == "capture_sandbox_retirement"
     ]
     assert len(captures) == 1, "Capture the current scope within this exact function/loop body before its kill"
     assert ast.unparse(kill.args[0].elts[-1]) == captured.id + ".container_id"
@@ -74,10 +74,10 @@ def _assert_loss_order(case):
 def test_conditional_dead_barrier_cannot_satisfy_the_source_order_guard():
     case = ast.parse("""
 def example():
-    captured = capture_workspace_retirement(compose, employee)
+    captured = capture_sandbox_retirement(compose, employee)
     compose.invoke(["docker", "rm", "-f", captured.container_id])
     if False:
-        await_workspace_retirement(compose, session, captured)
+        await_sandbox_retirement(compose, session, captured)
     session.run(thread)
 """).body[0]
     with pytest.raises(AssertionError, match="without observing"):
@@ -97,13 +97,13 @@ def test_intentional_inflight_kill_keeps_its_existing_run_and_containment_semant
     assert ast.unparse(contained.args[2]) == "held"
     absences = _calls(case, "container_absent")
     assert [ast.unparse(call.args[1]) for call in absences] == ["identity['container_id']", "'hartmesh-space-' + identity['attachment_id']"]
-    assert not _calls(case, "capture_workspace_retirement") and not _calls(case, "await_workspace_retirement")
+    assert not _calls(case, "capture_sandbox_retirement") and not _calls(case, "await_sandbox_retirement")
     assert not _run_calls(case), "This case observes the already-held run, never submits a replacement"
 
 
 @pytest.fixture
 def api():
-    return importlib.import_module("_compose_workspace_barrier")
+    return importlib.import_module("_compose_sandbox_barrier")
 
 
 def captured(api, **changes):
@@ -122,7 +122,7 @@ def captured(api, **changes):
         relay_name="/deer-flow-netproxy-fixture",
         sharing="private",
     )
-    return api.CapturedWorkspace(**(values | changes))
+    return api.CapturedSandbox(**(values | changes))
 
 
 def observation(c, phase="fenced"):
@@ -194,14 +194,14 @@ class Reads:
         return self.executions.pop(0) if len(self.executions) > 1 else self.executions[0]
 
     def wait(self, api, *, timeout=3):
-        return api.wait_for_workspace_retirement(self.c, read_attachment=self.read_attachment, is_absent=self.is_absent, read_execution=self.read_execution, timeout=timeout, clock=self.clock, sleep=self.clock.sleep)
+        return api.wait_for_sandbox_retirement(self.c, read_attachment=self.read_attachment, is_absent=self.is_absent, read_execution=self.read_execution, timeout=timeout, clock=self.clock, sleep=self.clock.sleep)
 
 
 def test_capture_validates_real_personal_home_and_nonhuman_actor_without_mutation(api):
     c = captured(api)
     row = observation(c, "active")
     original = dict(row)
-    assert api.validate_workspace_capture(c, row) is None
+    assert api.validate_sandbox_capture(c, row) is None
     assert row == original
     with pytest.raises(FrozenInstanceError):
         c.home_generation = 99
@@ -228,7 +228,7 @@ def test_capture_validates_real_personal_home_and_nonhuman_actor_without_mutatio
     ],
 )
 def test_capture_rejects_malformed_or_duplicate_primitive_identity(api, field, value):
-    with pytest.raises(api.WorkspaceBarrierError):
+    with pytest.raises(api.SandboxBarrierError):
         captured(api, **{field: value})
 
 
@@ -261,8 +261,8 @@ def test_capture_rejects_malformed_or_duplicate_primitive_identity(api, field, v
 def test_initial_capture_refuses_changed_closed_scope(api, field, value):
     c = captured(api)
     row = observation(c, "active") | {field: value}
-    with pytest.raises(api.WorkspaceBarrierError):
-        api.validate_workspace_capture(c, row)
+    with pytest.raises(api.SandboxBarrierError):
+        api.validate_sandbox_capture(c, row)
 
 
 @pytest.mark.parametrize("row_kind", [None, "missing-key", "fenced", "false-closure"])
@@ -277,8 +277,8 @@ def test_capture_requires_complete_active_unfenced_row(api, row_kind):
         row = observation(c)
     else:
         row["fenced_by_kind"] = "host"
-    with pytest.raises(api.WorkspaceBarrierError):
-        api.validate_workspace_capture(c, row)
+    with pytest.raises(api.SandboxBarrierError):
+        api.validate_sandbox_capture(c, row)
 
 
 def test_global_ready_and_fenced_sql_alone_never_release_until_four_absences_and_fresh_ready(api):
@@ -298,7 +298,7 @@ def test_global_ready_and_fenced_sql_alone_never_release_until_four_absences_and
         return result
 
     reads.is_absent = absent
-    api.wait_for_workspace_retirement(c, read_attachment=reads.read_attachment, is_absent=reads.is_absent, read_execution=reads.read_execution, clock=reads.clock, sleep=reads.clock.sleep)
+    api.wait_for_sandbox_retirement(c, read_attachment=reads.read_attachment, is_absent=reads.is_absent, read_execution=reads.read_execution, clock=reads.clock, sleep=reads.clock.sleep)
     assert [kind for kind, *_ in reads.calls].count("attachment") == 5
     assert [kind for kind, *_ in reads.calls].count("execution") == 2
     assert [reference for kind, _, _, reference in reads.calls if kind == "absence"] == [c.container_id, c.container_name[1:], c.relay_id, c.relay_name[1:]] * 3
@@ -310,7 +310,7 @@ def test_every_exact_absence_is_required_and_unknown_is_not_truthy_success(api, 
     reads = Reads(captured(api))
     reference = getattr(reads.c, member).removeprefix("/")
     reads.absent[reference] = reply
-    with pytest.raises(api.WorkspaceBarrierError):
+    with pytest.raises(api.SandboxBarrierError):
         reads.wait(api)
     assert not any(call[0] == "execution" for call in reads.calls)
 
@@ -322,7 +322,7 @@ def test_every_exact_absence_is_required_and_unknown_is_not_truthy_success(api, 
 def test_retirement_requires_actual_fault_specific_closure(api, field, value):
     reads = Reads(captured(api))
     reads.rows = [observation(reads.c) | {field: value}]
-    with pytest.raises(api.WorkspaceBarrierError):
+    with pytest.raises(api.SandboxBarrierError):
         reads.wait(api)
     assert not any(call[0] != "attachment" for call in reads.calls)
 
@@ -342,7 +342,7 @@ def test_fenced_scope_is_reread_while_physical_or_readiness_observation_waits(ap
         reads.absent[reads.c.container_id] = False
     else:
         reads.executions = [dict(enabled=True, execution="unavailable", reason="storage-unavailable")]
-    with pytest.raises(api.WorkspaceBarrierError):
+    with pytest.raises(api.SandboxBarrierError):
         reads.wait(api)
     assert [call[0] for call in reads.calls].count("attachment") == 2
     assert [call[0] for call in reads.calls].count("execution") == (waiting_on == "readiness")
@@ -352,7 +352,7 @@ def test_fenced_scope_is_reread_while_physical_or_readiness_observation_waits(ap
 def test_malformed_or_unqualified_features_never_release(api, execution):
     reads = Reads(captured(api))
     reads.executions = [execution]
-    with pytest.raises(api.WorkspaceBarrierError):
+    with pytest.raises(api.SandboxBarrierError):
         reads.wait(api)
 
 
@@ -368,7 +368,7 @@ def test_read_completion_at_or_after_shared_deadline_is_rejected(api, stage):
         return result
 
     setattr(reads, method, delayed)
-    with pytest.raises(api.WorkspaceBarrierError):
+    with pytest.raises(api.SandboxBarrierError):
         reads.wait(api)
     assert reads.calls[-1][0] == stage
 
@@ -376,7 +376,7 @@ def test_read_completion_at_or_after_shared_deadline_is_rejected(api, stage):
 def test_all_stages_share_one_budget_and_each_read_gets_only_remaining_time(api):
     reads = Reads(captured(api))
     reads.executions = [dict(enabled=True, execution="unavailable", reason="storage-unavailable")]
-    with pytest.raises(api.WorkspaceBarrierError):
+    with pytest.raises(api.SandboxBarrierError):
         reads.wait(api)
     assert reads.clock.now == 3
     assert reads.clock.sleeps and sum(reads.clock.sleeps) == 3
@@ -404,7 +404,7 @@ def test_each_completed_read_reduces_the_next_read_budget_without_a_sleep(api):
 @pytest.mark.parametrize("timeout", [0, -1, True, float("nan"), float("inf"), 91])
 def test_invalid_or_extended_deadline_is_refused_before_reads(api, timeout):
     reads = Reads(captured(api))
-    with pytest.raises(api.WorkspaceBarrierError):
+    with pytest.raises(api.SandboxBarrierError):
         reads.wait(api, timeout=timeout)
     assert not reads.calls
 
@@ -418,7 +418,7 @@ def test_callback_failures_have_fixed_diagnostics_without_reply_contents(api, st
         raise RuntimeError(secret)
 
     setattr(reads, stage, broken)
-    with pytest.raises(api.WorkspaceBarrierError) as failure:
+    with pytest.raises(api.SandboxBarrierError) as failure:
         reads.wait(api)
     assert secret not in "".join(traceback.format_exception(failure.value))
 

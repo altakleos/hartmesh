@@ -56,9 +56,9 @@ class _State:
     final_read: dict = field(default_factory=dict)
     progress_stage: int = 0
     start_sequence: int = 0
-    workspace_since: float | None = None
-    workspace_long: bool = False
-    workspace_timer: asyncio.Task | None = None
+    sandbox_since: float | None = None
+    sandbox_long: bool = False
+    sandbox_timer: asyncio.Task | None = None
 
 
 def _final_read(output):
@@ -247,7 +247,7 @@ class RunObserver:
                         await self._apply_stop(state)
             self._check(state)
             state.stream = facade.join_run(state.record.run_id, after_event_id=state.cursor)
-            self._start_workspace_timer(state, on_line)
+            self._start_sandbox_timer(state, on_line)
             async for part in state.stream:
                 self._check(state)
                 if state.stop_accepted:
@@ -266,7 +266,7 @@ class RunObserver:
                         await on_preview(preview)
                     for key, values in self._activity(state, part.data):
                         self._check(state)
-                        if state.start_sequence and state.workspace_since is not None:
+                        if state.start_sequence and state.sandbox_since is not None:
                             continue
                         await on_line(key, values)
                 cursor = part.id
@@ -286,7 +286,7 @@ class RunObserver:
 
             async def cleanup():
                 state.watching = False
-                await self._stop_workspace_timer(state)
+                await self._stop_sandbox_timer(state)
                 if state.stream is not None:
                     await state.stream.aclose()
                     state.stream = None
@@ -300,17 +300,17 @@ class RunObserver:
             if set(data) != {"type", "run_id", "sequence", "active"} or data["run_id"] != state.record.run_id or type(data["active"]) is not bool or type(data["sequence"]) is not int or not 0 < data["sequence"] <= 2**53 - 1:
                 return
             number = data["sequence"]
-            if number < state.start_sequence or number == state.start_sequence and (data["active"] or state.workspace_since is None):
+            if number < state.start_sequence or number == state.start_sequence and (data["active"] or state.sandbox_since is None):
                 return
-            await self._stop_workspace_timer(state)
+            await self._stop_sandbox_timer(state)
             self._check(state)
             state.start_sequence = number
-            state.workspace_long = False
-            state.workspace_since = self._clock() if data["active"] else None
+            state.sandbox_long = False
+            state.sandbox_since = self._clock() if data["active"] else None
             if data["active"]:
                 await on_line("start.ws_1", {})
                 self._check(state)
-                self._start_workspace_timer(state, on_line)
+                self._start_sandbox_timer(state, on_line)
             else:
                 await on_line(*next(reversed(state.activities.values()), (None, {})))
             return
@@ -334,34 +334,34 @@ class RunObserver:
             return
         state.progress_stage = stage
         if stage == 1:
-            state.workspace_since = self._clock()
+            state.sandbox_since = self._clock()
             await on_line("start.ws_1", {})
             self._check(state)
-            self._start_workspace_timer(state, on_line)
+            self._start_sandbox_timer(state, on_line)
         else:
-            state.workspace_since = None
-            await self._stop_workspace_timer(state)
+            state.sandbox_since = None
+            await self._stop_sandbox_timer(state)
             self._check(state)
             await on_line(None, {})
 
-    def _start_workspace_timer(self, state, on_line):
-        if state.workspace_since is None or state.workspace_long or state.workspace_timer is not None and not state.workspace_timer.done():
+    def _start_sandbox_timer(self, state, on_line):
+        if state.sandbox_since is None or state.sandbox_long or state.sandbox_timer is not None and not state.sandbox_timer.done():
             return
         sequence = state.start_sequence
 
         async def later():
-            await self._sleep(max(0, 30 - (self._clock() - state.workspace_since)))
+            await self._sleep(max(0, 30 - (self._clock() - state.sandbox_since)))
             self._check(state)
             if state.start_sequence != sequence or not sequence and state.progress_stage != 1 or state.stop_accepted:
                 return
             await on_line("start.ws_30", {})
             self._check(state)
-            state.workspace_long = True
+            state.sandbox_long = True
 
-        state.workspace_timer = asyncio.create_task(later(), name="telegram-workspace-progress")
+        state.sandbox_timer = asyncio.create_task(later(), name="telegram-sandbox-progress")
 
-    async def _stop_workspace_timer(self, state):
-        task, state.workspace_timer = state.workspace_timer, None
+    async def _stop_sandbox_timer(self, state):
+        task, state.sandbox_timer = state.sandbox_timer, None
         if task is not None:
             task.cancel()
             await await_drained(asyncio.gather(task, return_exceptions=True))

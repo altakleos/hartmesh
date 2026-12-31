@@ -308,6 +308,6 @@ def test_unmarked_interruption_preserves_previously_stored_text():
 
     values = {"objective": "Check stock", "name": "Planning", "reason": "operator", "reader_is_administrator": False}
     stored = attempt_html("interrupted", values, "en")
-    assert "was closed for maintenance." in stored
+    assert "work stopped for maintenance." in stored
     assert "Ask an administrator." not in stored
     assert attempt_html("interrupted", {**values, "ask_administrator": True}, "en") == stored + "\nAsk an administrator."

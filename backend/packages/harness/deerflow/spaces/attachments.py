@@ -586,7 +586,7 @@ class SpaceAttachments:
                 raise SpaceDenied("Joint mount audience requires source disclosure authority and acknowledgement")
 
     async def confirm_resident(self, *, actor, home, incarnation):
-        """Inspect one retained writable Home. This cannot start or attach a workspace."""
+        """Inspect one retained writable Home. This cannot start or attach a sandbox."""
         if home.alias != "home" or not home.writable or incarnation is None:
             raise ValueError("Resident confirmation needs the exact active Home mount")
         pending = set()

@@ -27,7 +27,7 @@ def runtime(monkeypatch, *, qualified=True):
     host = ResidentRuntime(app, registry=registry, admission=admission, entered=0)
     app.state.resident_runtime = host
     host.coordinator.result = BootstrapResult(True)
-    host.workspace_qualified = qualified
+    host.sandbox_qualified = qualified
     host._startup_settled = True
     host.apply_hold = AsyncMock()
     host.reconcile_rows = AsyncMock(return_value=[])

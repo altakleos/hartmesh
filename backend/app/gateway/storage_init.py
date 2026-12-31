@@ -867,7 +867,7 @@ class StorageInitializer:
         if holders:
             first = holders[0]
             end = (
-                "stop the stack and remove sandboxes and workspace containers first"
+                "stop the stack and remove chat and synth sandbox containers first"
                 if quiesce
                 else f"remove every container of the slot (docker ps --filter label=hartmesh.storage.space.{first['slot_id']}) and stop the Gateway (docker compose stop gateway) first"
             )

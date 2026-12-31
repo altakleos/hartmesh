@@ -27,7 +27,7 @@ async def source_state(session, link, item):
         select(SpaceGrantRow.space_id, SpaceGrantRow.permissions).where(SpaceGrantRow.principal_kind == "human", SpaceGrantRow.subject_id == person).order_by(SpaceGrantRow.space_id),
     ]
     if item.work_id is not None:
-        # A run ends, and a workspace gets ready, without a new revision of the assignment.
+        # A run ends, and a sandbox gets ready, without a new revision of the assignment.
         queries.append(select(attempt.id, attempt.status, attempt.workspace_ready_at, RunRow.status).outerjoin(RunRow, RunRow.run_id == attempt.run_id).where(attempt.work_id == item.work_id).order_by(attempt.id))
     if timed_tasks.SYNTH_TASKS_READY:
         # Who reads an assignment, has it in hand and is named for it follows a switch, an account and a name, none of which gives it a new revision.

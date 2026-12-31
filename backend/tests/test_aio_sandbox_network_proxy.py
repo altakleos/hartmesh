@@ -107,6 +107,46 @@ def test_policy_denial_and_temporary_or_sandbox_grants(tmp_path, monkeypatch) ->
     assert network_proxy.policy_allows("files.example.net", 443, now=10**12)
 
 
+@pytest.mark.parametrize("seconds", [30, 90, 420])
+def test_website_grant_uses_the_configured_duration_and_stays_with_its_sandbox(tmp_path, monkeypatch, seconds):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from test_aio_sandbox_local_backend import _restricted_backend
+
+    from deerflow.community.aio_sandbox.local_backend import LocalContainerBackend
+    from deerflow.config.sandbox_config import SandboxNetworkConfig
+
+    policy = SandboxNetworkConfig(mode="allowlist", temporary_grant_ttl=seconds)
+    monkeypatch.setattr(LocalContainerBackend, "_detect_runtime", lambda self: "docker")
+    backend = _restricted_backend()
+    backend._network_config = policy.model_dump()
+    monkeypatch.setenv("DEERFLOW_NETWORK_MODE", "allowlist")
+    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", "[]")
+    monkeypatch.setattr(network_proxy, "POLICY_DB", tmp_path / "original.db")
+    monkeypatch.setenv("DEERFLOW_POLICY_DB", str(network_proxy.POLICY_DB))
+
+    def local_command(sandbox_id, action, script, *args):
+        assert sandbox_id == "original" and action == "decide"
+        return subprocess.run([sys.executable, str(Path(network_proxy.__file__)), *args], capture_output=True, text=True, check=True)
+
+    monkeypatch.setattr(backend, "_run_proxy_command", local_command)
+    for host, choice in [("timed.example", "allow_temporary"), ("until-close.example", "allow_sandbox")]:
+        request = network_proxy.record_denial(host, 8443, "CONNECT")
+        assert network_proxy.pending_events()[0]["request_id"] == request
+        assert backend.decide_network_policy_request("original", request, choice)
+    with sqlite3.connect(network_proxy.POLICY_DB) as reader:
+        expiry, decided = reader.execute("SELECT expires_at, decided_at FROM grants JOIN events USING(host,port) WHERE host='timed.example'").fetchone()
+    assert expiry - decided == pytest.approx(seconds, abs=0.1)
+    assert network_proxy.policy_allows("timed.example", 8443, now=expiry - 0.001)
+    assert not network_proxy.policy_allows("timed.example", 8443, now=expiry)
+    assert network_proxy.policy_allows("until-close.example", 8443, now=expiry)
+    assert network_proxy.policy_allows("until-close.example", 8443, now=expiry + 86400)
+    monkeypatch.setattr(network_proxy, "POLICY_DB", tmp_path / "replacement.db")
+    assert not network_proxy.policy_allows("until-close.example", 8443)
+
+
 def test_pending_events_are_consumed_once(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(network_proxy, "POLICY_DB", tmp_path / "policy.sqlite3")
     request_id = network_proxy.record_denial("example.com", 443, "CONNECT")
