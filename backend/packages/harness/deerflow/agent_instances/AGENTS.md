@@ -370,11 +370,9 @@ workers before scope cleanup; never inspect requester paths or upload contents.
 
 Public skill scope is read-only and excludes private/legacy/integration storage,
 including late activation and primed caches. Capture bounded public bytes and record
-their native revision separately from live host activation. Hold the packages
-directory lock through batch publication. Reserve `.copy-pending` for
-staging and `.copy-previous` for the old inode until the installed name
-is verified. Release the lock before fresh readback. Retry replaced
-inodes within a deadline and compare actual bytes on the host. Home copies are mutable
+their revision separately from activation. Lock packages during publication
+with `.copy-pending` and `.copy-previous` for staging and rollback.
+Unlock before readback, bound retries and compare bytes on the host. Home copies are mutable
 data, not authority or immutable execution evidence. Instance DeerMem facts are rows
 of `persistence/memory_items.py`, reached through the portable storage port under current
 access to the synth; no summary is stored, whoever sends one. Never substitute user IDs or disk indexes. A synth has one
