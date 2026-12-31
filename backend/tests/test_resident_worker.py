@@ -168,7 +168,7 @@ async def test_lost_synth_command_receipt_reaches_the_run_error(monkeypatch, tmp
 
     attachments.contain_host = AsyncMock(side_effect=contain)
     entry = SimpleNamespace(lock=asyncio.Lock())
-    residents = SimpleNamespace(attachments=attachments, entry=Mock(return_value=entry), run_ended=AsyncMock())
+    residents = SimpleNamespace(attachments=attachments, entry=Mock(return_value=entry), run_ended=AsyncMock(), run_manager=SimpleNamespace(check_operator_stop=AsyncMock()))
     execution = replace(make_execution(), authority=SimpleNamespace(instances=SimpleNamespace(residents=residents), validate=AsyncMock()))
     config = AppConfig(sandbox={"use": "deerflow.community.aio_sandbox:AioSandboxProvider"})
 
