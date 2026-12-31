@@ -1018,6 +1018,11 @@ def watch_memory_settings(change: Callable[[MemoryConfig | None], None]) -> Iter
 
 
 def _publish(config: AppConfig | None) -> None:
+    if config is not None:
+        from deerflow.config.prompt_pack import startup
+
+        startup(config)
+
     # Retire previous destinations before publishing. The separate short lock
     # lets a Gateway subscribe or leave without waiting for file reads.
     global _app_config

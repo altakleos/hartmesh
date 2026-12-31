@@ -189,6 +189,11 @@ class DeerMem(MemoryManager):
             configure(instance._config)
         instance._storage = storage
         instance._updater = MemoryUpdater(instance._config, storage, instance._llm, prompts_dir=instance._config.prompts_dir, callbacks=instance.callbacks, synth=synth, brief=brief)
+        selected = getattr(storage, "synth_learning_prompt", None)
+        if synth and isinstance(selected, str):
+            from .deermem.core.prompt import default_synth_memory_update
+
+            instance._updater.synth_memory_update = selected or default_synth_memory_update()
         instance._queue = MemoryUpdateQueue(instance._config, instance._updater)
         instance._retrieval_lock = threading.RLock()
         instance._retrieval_warmed_scopes = set()
