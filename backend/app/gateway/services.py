@@ -4157,7 +4157,11 @@ async def _start_run(
             from app.gateway.agent_conversations import resident_run_admission
             from deerflow.agent_instances.network_answers import NetworkRequestExpired
 
-            async with goal_thread_lock(thread_id), resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, run_id=admission_run_id, verify_network_reply=verify_network_reply) as admitted_record, run_mgr.starting(admission_run_id):
+            async with (
+                goal_thread_lock(thread_id),
+                resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, run_id=admission_run_id, verify_network_reply=verify_network_reply) as admitted_record,
+                run_mgr.starting(admission_run_id),
+            ):
                 if require_existing_thread and not await thread_access_allowed():
                     raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
                 if instance_execution is not None:

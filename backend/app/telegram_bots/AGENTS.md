@@ -139,6 +139,11 @@ Service approvals link to web chat without callbacks.
 Instance site prompts use the publication scope to explain that temporary access
 covers all conversations and assignments. Planning, the SDK limiter and the action
 writer check the current owner. See [network admission](../../docs/TELEGRAM_TURN_EXECUTION.md#instance-network-cards).
+Recheck staged choices at startup and witnessed busy refusals at timeout.
+A confirmed unapplied Allow takes precedence over a stopped preview. Never
+offer or accept a retry for an interrupted Allow. After source verification,
+render old queued synth receipts with choice-only wording while retaining
+the original saved presentation.
 `network_denials.py` qualifies dropped denials from exact-run artifacts and complete
 inventory. `network_notices.py` saves button-free V8 trailers with their primary;
 delivery requires its acknowledgement and fresh scope/owner wording checks.

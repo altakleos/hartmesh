@@ -1510,11 +1510,20 @@ class Outbox:
                     _prepare_publication_outcome, record, run=run, creation_refusal=creation_refusal, source_ref=source, undeliverable=undeliverable, no_run=no_run, deleted=deleted, cancelled_output=cancelled_output, stop_id=stop_id
                 )
             )
+            controls = keyboard
+            if controls and link.agent_kind == "instance" and record.owner_callback_id is not None and basis["proof"].get("row", {}).get("status") == "interrupted":
+                from app.telegram_bots.network import is_temporary_allow
+
+                # Live and recovered interruptions can lack a decision receipt.
+                # The original input still proves which choice must not be retried.
+                _, kwargs, _, _ = await self.inbox.read_publication_message(record, guard=guard)
+                if is_temporary_allow(kwargs):
+                    controls = ()
             return await self._plan_product_keyboard(
                 link,
                 source_id="turn-outcome:" + record.publication_id,
                 parts=[{"kind": "text", "source_ref": source}],
-                keyboard=keyboard,
+                keyboard=controls,
                 callbacks=callbacks,
                 guard=guard,
                 message_thread_id=record.scope.message_thread_id,

@@ -249,7 +249,10 @@ async def _attachment(execution, environment, residents, mounts, run_id):
                 from deerflow.agent_instances.network_answers import require_original
 
                 original = await require_original(execution, environment.network_answer.sandbox_id)
-                await residents.admit(instance, work=False, run_id=run_id)
+                await _check_hold(execution)
+                if acquisition_stopped():
+                    raise asyncio.CancelledError
+                residents.claim_use(instance, run_id)
                 try:
                     attached = await await_drained(mounts.resume(actor=instance.principal, resources=resources, incarnation=original.incarnation))
                 except AttachmentPending:
@@ -268,6 +271,10 @@ async def _attachment(execution, environment, residents, mounts, run_id):
             raise
         except Exception as exc:
             raise ResidentStartFailed(instance.name) from exc
+
+    if environment.network_answer is not None:
+        async with entry.lock:
+            return await preflight()
 
     deadline = time.monotonic() + residents.provider.sandbox_capacity_wait_timeout()
     await residents.wait_for_use(instance, run_id, attempt_id=getattr(execution.work, "attempt_id", None), deadline=deadline, validate=preflight)

@@ -1662,9 +1662,10 @@ class InboxRepository:
                         _source_row, source_data = await self._callback_state(previous, session)
                         closed_source = source_data["route_complete"] and source_data["outbox_id"] == parent.id
                         if link.agent_kind == "instance" and source_data["version"] == 2:
-                            reply = source_data["submission"]["human_message_kwargs"].get("human_input_response", {})
+                            from app.telegram_bots.network import is_temporary_allow
+
                             proof = parent.payload.get("turn_outcome_basis", {}).get("proof", {})
-                            if reply.get("source") == "sandbox_network" and reply.get("option_id") == "allow_temporary" and proof.get("row", {}).get("status") == "interrupted":
+                            if proof.get("row", {}).get("status") == "interrupted" and is_temporary_allow(source_data["submission"]["human_message_kwargs"]):
                                 raise ValueError("interrupted-network-answer")
                     elif source_owner_id is not None:
                         closed_source = True
