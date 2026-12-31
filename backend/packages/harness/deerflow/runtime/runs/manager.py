@@ -1693,7 +1693,7 @@ class RunManager:
                 or cleanup_outcome.action is None
                 or cleanup_outcome.receipt != output
                 or not record.abort_event.is_set()
-                or status is not (RunStatus.interrupted if cleanup_outcome.action == "interrupt" else RunStatus.error)
+                or status is not (RunStatus.interrupted if cleanup_outcome.action == "interrupt" and record.cancel_actor_kind != "operator" else RunStatus.error)
             ):
                 raise OutputEvidenceError() from None
             attempt = _new_attempt(self, record, status, output, inventory, cleanup_outcome, error, stop_reason)
@@ -1732,7 +1732,11 @@ class RunManager:
                     if decision is None or decision.action != result.cancel_action:
                         raise OutputEvidenceError() from None
                     cleanup = await on_cancel(decision)
-                    if type(cleanup) is not InventoryCleanupOutcome or cleanup.action != decision.action or record.status is not (RunStatus.interrupted if decision.action == "interrupt" else RunStatus.error):
+                    if (
+                        type(cleanup) is not InventoryCleanupOutcome
+                        or cleanup.action != decision.action
+                        or record.status is not (RunStatus.interrupted if decision.action == "interrupt" and record.cancel_actor_kind != "operator" else RunStatus.error)
+                    ):
                         raise OutputEvidenceError() from None
                     output = validate_receipt_status(cleanup.receipt, record.status)
                     if (output.owner_user_id, output.thread_id, output.run_id, output.input_message_id) != (attempt._output.owner_user_id, attempt._output.thread_id, attempt._output.run_id, attempt._output.input_message_id):
@@ -2568,6 +2572,16 @@ class RunManager:
             record.updated_at = _now_iso()
         await self._persist_model_name(run_id, model_name)
         logger.info("Run %s model_name=%s", run_id, model_name)
+
+    async def check_operator_stop(self, record: RunRecord, instance_id: str) -> None:
+        if not self._uses_durable_cancel():
+            return
+        row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))
+        if row and row.get("cancel_actor_kind") == "operator" and row.get("cancel_action") == "interrupt" and record.cancel_target().matches(row) and row.get("metadata", {}).get("agent_instance_id") == instance_id:
+            record.abort_action = "interrupt"
+            record.cancel_actor_kind = "operator"
+            record.abort_event.set()
+            raise asyncio.CancelledError
 
     def _uses_durable_cancel(self) -> bool:
         return self._store is not None and (self.heartbeat_enabled or getattr(self._store, "supports_terminal_recovery", False) is True or getattr(self._store, "supports_cancel_details", False) is True)

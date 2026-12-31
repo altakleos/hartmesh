@@ -463,7 +463,7 @@ async def test_close_workspace_already_closed_has_every_field_and_no_runtime_eff
     assert document == {
         "command": "close-workspace",
         "returncode": 0,
-        "note": f"workspace of {agent.id} is already closed; the next message starts a new workspace",
+        "note": f"the sandbox for {agent.id} is already closed. A later reply starts a new sandbox if needed.",
         "instance_id": agent.id,
         "verdict": "already_closed",
         "attachments": [],
@@ -475,6 +475,79 @@ async def test_close_workspace_already_closed_has_every_field_and_no_runtime_eff
         "attempts_unconfirmed": [],
         "waited_seconds": 0.0,
     }
+
+
+@pytest.mark.asyncio
+async def test_hold_limits_interrupts_to_verified_live_replies(operator):
+    agent = await create(operator)
+    for name, worker in [("active", "local"), ("moved", "remote"), ("new", "local"), ("prior", "local")]:
+        await operator.runs.put(
+            name, thread_id=name, user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, owner_worker_id=worker, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat()
+        )
+    await operator.runs.request_cancel("prior", action="interrupt", requested_by=str(operator.fixture.owner.id))
+    targets = await operator.runs.interrupt_held_synth_runs(agent.id, "local", ["active", "moved", "prior"])
+    assert targets == ["active", "prior"]
+    for name in ("active", "prior", "moved", "new"):
+        saved = await operator.runs.get(name, user_id=None)
+        assert (saved.get("cancel_actor_kind") == "operator") == (name == "active")
+        assert saved.get("cancel_action") == ("interrupt" if name in {"active", "prior"} else None)
+
+
+@pytest.mark.asyncio
+async def test_close_cannot_claim_no_changes_after_losing_the_order_acknowledgement(operator, monkeypatch):
+    from app.gateway.agent_operator_contract import CommandFailed
+
+    agent = await create(operator)
+    await operator.runs.put("reply", thread_id="chat", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
+    locked = operator.files.registry.host_locked
+
+    @asynccontextmanager
+    async def lose_ack(*args, **kwargs):
+        async with locked(*args, **kwargs) as result:
+            yield result
+        raise OSError("lost acknowledgement")
+
+    monkeypatch.setattr(operator.files.registry, "host_locked", lose_ack)
+    with pytest.raises(CommandFailed, match="Could not confirm"):
+        await operator.run("close-workspace", instance_id=agent.id, end_running_work=True, wait_seconds=0)
+    assert (await operator.runs.get("reply", user_id=None))["cancel_actor_kind"] == "operator"
+
+
+@pytest.mark.asyncio
+async def test_operator_stops_only_the_active_replies_even_without_a_container(operator):
+    from app.gateway.agent_operator_contract import CommandRefused
+
+    agent = await create(operator)
+
+    async def begin(name):
+        await operator.runs.put(name, thread_id=name, user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
+
+    await begin("first")
+    await begin("finished")
+    assert (await operator.runs.finalize_if_not_cancelled("finished", status="success")).finalized
+    with pytest.raises(CommandRefused):
+        await operator.run("close-workspace", instance_id=agent.id, end_running_work=False, wait_seconds=0)
+    document = await operator.run("close-workspace", instance_id=agent.id, end_running_work=True, wait_seconds=0)
+    assert document["runs_unconfirmed"] == ["first"]
+    await begin("after")
+    from deerflow.agent_instances.runtime import ExecutionEnvironment, require_live_workspace
+    from deerflow.runtime.runs.manager import RunManager
+
+    manager = RunManager(operator.runs)
+    execution = SimpleNamespace(authority=SimpleNamespace(instances=SimpleNamespace(residents=SimpleNamespace(run_manager=manager))), instance=agent)
+    record = manager._record_from_store(await operator.runs.get("first", user_id=None))
+    env = ExecutionEnvironment(execution, run_record=record)
+    with pytest.raises(asyncio.CancelledError):
+        await require_live_workspace(execution, env)
+    assert record.abort_event.is_set() and record.cancel_actor_kind == "operator"
+    record = env.run_record = manager._record_from_store(await operator.runs.get("after", user_id=None))
+    record.abort_event.clear()
+    await require_live_workspace(execution, env)
+    assert not record.abort_event.is_set()
+    decision = await operator.runs.finalize_if_not_cancelled("first", status="success")
+    assert not decision.finalized and decision.cancel_action == "interrupt" and decision.cancel_actor_kind == "operator"
+    assert (await operator.runs.finalize_if_not_cancelled("after", status="success")).finalized
+    assert (await operator.runs.get("finished", user_id=None))["status"] == "success"
 
 
 @pytest.mark.asyncio
@@ -509,7 +582,7 @@ async def test_close_workspace_foreign_preflight_refuses_before_any_native_effec
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changed_original,late_run", [(False, False), (True, False), (False, True)])
-async def test_close_workspace_uses_original_graph_and_never_cancels_or_finalizes(operator, fixture, changed_original, late_run):
+async def test_close_workspace_uses_original_graph_and_leaves_finalization_to_the_worker(operator, fixture, changed_original, late_run):
     from test_native_resident_containment_scope import prepare
     from test_storage_spaces_attachments import ContainedProvider
 
@@ -569,7 +642,10 @@ async def test_close_workspace_uses_original_graph_and_never_cancels_or_finalize
             assert (closed["attachment_id"], closed["container_id"], closed["fence_reason"]) == (saved.attachment_id, saved.container_id, "operator")
             assert closed["fenced_at"] and not objects
         run = await operator.runs.get("live", user_id=None)
-        assert run["status"] == "running" and run["cancel_action"] is None
+        assert run["status"] == "running"
+        # The order commits before the daemon confirms removal.
+        assert run["cancel_action"] == "interrupt"
+        assert run["cancel_actor_kind"] == "operator"
         assert (journal.read_bytes(), journal.stat().st_ino, journal.stat().st_mtime_ns) == before
         assert not any(command[1] in ("create", "start", "run") for command in calls)
     finally:
@@ -754,6 +830,26 @@ async def test_export_writes_a_private_external_archive_without_changing_home(op
         assert len(contents.getmembers()) == document["files"]
     assert source.read_text(encoding="utf-8") == "Verified result"
     assert document["workspace_closed"] is False and document["attachments_unconfirmed"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_order_is_an_effect_even_if_the_archive_no_longer_fits(operator, monkeypatch):
+    from app.gateway import agent_operator_actions as module
+    from app.gateway.agent_operator_contract import CommandFailed, CommandRefused
+
+    agent = await create(operator)
+    await operator.runs.put("reply", thread_id="chat", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
+    checks = []
+
+    def check(*args):
+        checks.append(True)
+        if len(checks) > 1:
+            raise CommandRefused("Not enough room")
+
+    monkeypatch.setattr(module, "_archive_headroom", check)
+    with pytest.raises(CommandFailed, match="Not enough room"):
+        await operator.run("export", instance_id=agent.id, end_running_work=True, wait_seconds=0)
+    assert (await operator.runs.get("reply", user_id=None))["cancel_actor_kind"] == "operator"
 
 
 @pytest.mark.asyncio

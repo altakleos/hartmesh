@@ -1127,6 +1127,13 @@ class ResidentRuntime:
 
     async def _contain_held_workspaces(self, status):
         rows = await self.inventory_runs()
+        targets = {}
+        for row in rows:
+            instance_id = row.get("metadata", {}).get("agent_instance_id")
+            if instance_id and row["run_id"] not in self.foreign_run_blocks:
+                targets.setdefault((instance_id, row.get("owner_worker_id")), []).append(row["run_id"])
+        for (instance_id, worker), ids in targets.items():
+            await self.app.state.run_store.interrupt_held_synth_runs(instance_id, worker, ids)
         foreign = {row.get("metadata", {}).get("agent_instance_id") for row in rows if row["run_id"] in self.foreign_run_blocks}
         closed = 0
         for claim in await self.attachments.retained_claims():

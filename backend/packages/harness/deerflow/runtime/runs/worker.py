@@ -1707,7 +1707,7 @@ async def _run_agent(
         *,
         restore_checkpoint: bool = True,
     ) -> InventoryCleanupOutcome | None:
-        nonlocal checkpoint_rollback_completed, execution_cancelled, inventory_cleanup
+        nonlocal checkpoint_rollback_completed, execution_cancelled, inventory_cleanup, terminal_error_frame
         if inventory_capture is not None:
             inventory_cleanup = InventoryCleanupOutcome.unconfirmed()
         if capture_requested and (io_retired() or record.terminal_confirmed):
@@ -1776,9 +1776,23 @@ async def _run_agent(
             shutdown_reason = None
             if ctx.bound_batch_items is not None and record.stop_reason == GATEWAY_STOP_REASON:
                 shutdown_reason = MODEL_STREAM_INTERRUPTED_STOP_REASON if ctx.bound_batch_items.unsettled_interruption else GATEWAY_STOP_REASON
+            operator_stop = record.cancel_actor_kind == "operator"
+            if operator_stop:
+                from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable
+                from deerflow.agent_instances.runtime import current_environment
+
+                sandbox = getattr(getattr(current_environment(), "provider", None), "sandbox", None)
+                if getattr(sandbox, "command_outcome_uncertain", False) or (terminal_error_frame or {}).get("execution_reason") == WORKSPACE_OUTCOME_UNVERIFIED:
+                    failure = ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)
+                    cleanup_error = str(failure)
+                    terminal_error_frame = {"message": cleanup_error, "name": type(failure).__name__, "reason": failure.reason, "status": failure.status, **failure.extra}
+                    shutdown_reason = failure.reason
+                else:
+                    cleanup_error = "The operator stopped this reply."
+                    terminal_error_frame = {"message": cleanup_error, "name": RESIDENT_INTERRUPTED, "reason": "operator"}
             await run_manager.set_status(
                 run_id,
-                RunStatus.interrupted,
+                RunStatus.error if operator_stop else RunStatus.interrupted,
                 error=cleanup_error,
                 stop_reason=shutdown_reason,
                 **terminal_status_kwargs,
@@ -1790,7 +1804,13 @@ async def _run_agent(
                 not io_retired()
                 and not record.ownership_lost
                 and output_capture is not None
-                and (action == "interrupt" and record.status is RunStatus.interrupted or action == "rollback" and checkpoint_rollback_completed and record.status is RunStatus.error)
+                and (
+                    action == "interrupt"
+                    and record.status is (RunStatus.error if record.cancel_actor_kind == "operator" else RunStatus.interrupted)
+                    or action == "rollback"
+                    and checkpoint_rollback_completed
+                    and record.status is RunStatus.error
+                )
             ):
                 cancelled_receipt = output_capture.receipt(status=record.status, cancelled=True)
                 inventory_cleanup = InventoryCleanupOutcome.interrupt_completed(cancelled_receipt) if action == "interrupt" else InventoryCleanupOutcome.rollback_completed(cancelled_receipt)

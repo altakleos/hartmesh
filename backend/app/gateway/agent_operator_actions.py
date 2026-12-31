@@ -18,6 +18,7 @@ from deerflow.agents.memory.names import memory_text
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.spaces.contract import SpaceConflict
@@ -176,13 +177,11 @@ class OperatorActions:
             waited_seconds=round(time.monotonic() - started, 3),
         )
 
-    async def _close(self, instance, *, end_running_work, wait_seconds, wait_if_closed=False, domain_admission=None):
+    async def _close(self, instance, *, end_running_work, wait_seconds, domain_admission=None):
         from app.gateway.agent_operator_services import utc_isoformat
 
         await self._require_daemon()
         rows = await self._open_workspace(instance)
-        if not rows and not wait_if_closed:
-            return empty_closure()
         run_ids = [row["run_id"] for row in await self.runs.list_inflight_by_metadata("agent_instance_id", instance.id)]
         if run_ids and end_running_work is not True:
             count = len(run_ids)
@@ -212,11 +211,9 @@ class OperatorActions:
                     if result["attachments"] or result["attachments_unconfirmed"]:
                         raise CommandFailed(message)
                     raise CommandRefused(message)
-                run_ids.extend(identifier for identifier in live if identifier not in run_ids)
                 current_attempts = list(
                     (await session.scalars(select(AgentWorkAttemptRow.id).join(AgentWorkRow, AgentWorkRow.id == AgentWorkAttemptRow.work_id).where(AgentWorkRow.instance_id == instance.id, AgentWorkAttemptRow.status.in_(_UNRESOLVED)))).all()
                 )
-                attempt_ids.extend(identifier for identifier in current_attempts if identifier not in attempt_ids)
                 if domain_admission is not None:
                     try:
                         await domain_admission(session)
@@ -224,6 +221,25 @@ class OperatorActions:
                         if result["attachments"] or result["attachments_unconfirmed"]:
                             raise CommandFailed(str(exc), **exc.fields) from exc
                         raise
+
+                # One cut through the active runs, even if several containers
+                # must be closed. A reply admitted later is not ours to stop.
+                if not result["attachments"] and not result["attachments_unconfirmed"]:
+                    run_ids[:] = await RunRepository.interrupt_synth_runs(session, instance.id) if end_running_work else live
+                    attempt_ids[:] = current_attempts
+
+            if not rows:
+                try:
+                    async with self.files.registry.host_locked([instance.home_id]) as (session, homes):
+                        if instance.home_id not in homes:
+                            raise CommandRefused("The synth's files are unavailable")
+                        await admission(session, ())
+                except CommandRefused:
+                    raise
+                except Exception as exc:
+                    if end_running_work:
+                        raise CommandFailed("Could not confirm whether running work stopped") from exc
+                    raise
 
             for original in rows:
                 reason = "host-replaced" if original.host_id != self.adapter.host_id else "operator"
@@ -250,10 +266,10 @@ class OperatorActions:
             note = f"the Docker daemon did not confirm that container {name} is gone; its record is not marked closed; run the command again"
         elif result["attachments"]:
             verdict, code = "closed", 0
-            note = f"workspace of {instance_id} closed: {len(result['attachments'])} container removed; {result['runs_ended']} run ended; the next message starts a new workspace"
+            note = f"the sandbox for {instance_id} closed. {len(result['attachments'])} container removed. {result['runs_ended']} run ended. A later reply starts a new sandbox if needed."
         else:
             verdict, code = "already_closed", 0
-            note = f"workspace of {instance_id} is already closed; the next message starts a new workspace"
+            note = f"the sandbox for {instance_id} is already closed. A later reply starts a new sandbox if needed."
         if result["runs_unconfirmed"] or result["attempts_unconfirmed"]:
             code = 2
             note += f"; {len(result['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; the Gateway settles its attempt when it ends; run the command again to see"
@@ -299,8 +315,8 @@ class OperatorActions:
         effects = {"changed": False}
 
         async def perform():
-            closure = empty_closure() if instance.status == "deleted" else await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds, wait_if_closed=True, domain_admission=admission)
-            effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"])
+            closure = empty_closure() if instance.status == "deleted" else await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds, domain_admission=admission)
+            effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"] or closure["runs_found"])
             workspace_closed = bool(closure["attachments"])
             if closure["attachments_unconfirmed"]:
                 async with self.files.registry._sf() as session:
@@ -407,8 +423,8 @@ class OperatorActions:
         effects = {"changed": False}
 
         async def perform():
-            closure = await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds, wait_if_closed=True)
-            effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"])
+            closure = await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds)
+            effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"] or closure["runs_found"])
             if closure["attachments_unconfirmed"]:
                 async with self.files.registry._sf() as session:
                     record = await session.get(SpaceAttachmentRow, closure["attachments_unconfirmed"][0])

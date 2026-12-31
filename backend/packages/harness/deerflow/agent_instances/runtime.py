@@ -84,6 +84,9 @@ async def require_live_workspace(execution, environment) -> None:
     if residents is None:
         return
     sandbox, attachment_id = _workspace_identity(execution, environment)
+    record = getattr(environment, "run_record", None)
+    if record is not None:
+        await residents.run_manager.check_operator_stop(record, execution.instance.id)
     if attachment_id is None:
         return
     reason = await residents.attachments.fence_reason(attachment_id)
