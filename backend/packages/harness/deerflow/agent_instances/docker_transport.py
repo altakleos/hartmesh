@@ -35,6 +35,17 @@ class DockerControlTransport(httpx.BaseTransport):
             raise ValueError("Control transport requires an exact immutable Docker identity")
         self.container_id, self.runner = container_id, runner
 
+    def _background_jobs(self, scan: str, *, timeout: int) -> frozenset[tuple[int, int]]:
+        """Run the same read-only process scan without allocating a second PTY."""
+        args = ["docker", "exec", "-i", self.container_id, "/bin/sh", "-s"]
+        try:
+            reply = self.runner(args, input=(scan + " && printf 'DF_ABORT_DONE\\n'\n").encode(), timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            if reply.returncode or len(reply.stdout) > 65536 or not re.fullmatch(rb"DF_ABORT_SNAPSHOT (?:[0-9]{1,10}:[0-9]{1,20} )*\nDF_ABORT_DONE\n", reply.stdout):
+                raise ValueError
+            return frozenset((int(pid), int(ticks)) for pid, ticks in (item.split(b":") for item in reply.stdout.split()[1:-1]))
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            raise RuntimeError("Could not identify existing sandbox background jobs") from error
+
     def handle_request(self, request):
         if request.url.scheme != "http" or request.url.host != "127.0.0.1" or request.url.port != 8080:
             raise httpx.TransportError("Instance control cannot leave its admitted environment", request=request)

@@ -307,7 +307,9 @@ stops each process it finds and ends them only after the last one, as
 process-table order does not say which is the parent. A parent sees a merely
 stopped child only under job control, so the shells of a command with secrets
 are also stopped parents first; other processes are not ordered. Before each later call, snapshot existing token-bearing PID/start-tick
-identities on a separate control shell. The abort sweep preserves those jobs
+identities on a separate control shell. Exact Docker transports run that scan
+with a single noninteractive shell in the admitted container. Require its
+completion marker before dispatch. The abort sweep preserves those jobs
 and their descendants, including jobs started just before the cancelled call.
 Age rounding cannot distinguish adjacent calls. An aborted in-flight command fences recovery,
 including missing-session 404s, and an already aborted call cannot dispatch.

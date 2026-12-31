@@ -2,12 +2,76 @@
 
 import base64
 import json
+import subprocess
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from deerflow.agent_instances.docker_transport import DockerControlTransport
+
+
+def test_snapshot_in_the_exact_container_does_not_open_another_pty():
+    from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
+
+    calls = []
+
+    def run(command, **options):
+        calls.append((command, options))
+        return SimpleNamespace(returncode=0, stdout=b"DF_ABORT_SNAPSHOT 40:70012 502:90122 \nDF_ABORT_DONE\n")
+
+    sandbox = AioSandbox("example", "http://127.0.0.1:8080", control_transport=DockerControlTransport("b" * 64, runner=run))
+    try:
+        assert sandbox._snapshot_existing_abort_processes(None, "unique-token") == {(40, 70012), (502, 90122)}
+    finally:
+        sandbox.close()
+    ((command, options),) = calls
+    assert command == ["docker", "exec", "-i", "b" * 64, "/bin/sh", "-s"]
+    assert options["timeout"] == 5
+    assert b"DEERFLOW_SANDBOX_ABORT_TOKEN=unique-token" in options["input"]
+    assert b"/proc/[0-9]*" in options["input"] and b"/stat" in options["input"]
+
+
+def test_snapshot_generations_match_only_the_original_shell_jobs(tmp_path):
+    from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
+    from deerflow.sandbox.sandbox import ABORT_TOKEN_ENV
+
+    for pid, token, ticks in ((13, "one", 120), (42, "one-more", 122), (300, "other", 124), (511, "one", 130)):
+        row = tmp_path / "proc" / str(pid)
+        row.mkdir(parents=True)
+        (row / "environ").write_bytes(f"OTHER=1\0{ABORT_TOKEN_ENV}={token}\0".encode())
+        (row / "stat").write_text(f"{pid} (name) more) S " + "0 " * 18 + f"{ticks} 0\n")
+
+    def run(command, **options):
+        options["input"] = options["input"].replace(b"/proc/", b"./proc/")
+        return subprocess.run(command[-2:], cwd=tmp_path, **options)
+
+    sandbox = AioSandbox("example", "http://127.0.0.1:8080", control_transport=DockerControlTransport("b" * 64, runner=run))
+    try:
+        assert sandbox._snapshot_existing_abort_processes(None, "one") == {(13, 120), (511, 130)}
+        assert sandbox._snapshot_existing_abort_processes(None, "missing") == set()
+    finally:
+        sandbox.close()
+
+
+@pytest.mark.parametrize("status,reply", [(0, b""), (0, b"DF_ABORT_SNAPSHOT 2:3 \n"), (0, b"DF_ABORT_SNAPSHOT malformed \nDF_ABORT_DONE\n"), (1, b"DF_ABORT_SNAPSHOT \nDF_ABORT_DONE\n")])
+def test_incomplete_docker_snapshot_refuses_dispatch_without_fallback(status, reply):
+    from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
+
+    calls = []
+
+    def run(command, **options):
+        calls.append(command)
+        return SimpleNamespace(returncode=status, stdout=reply)
+
+    sandbox = AioSandbox("example", "http://127.0.0.1:8080", control_transport=DockerControlTransport("b" * 64, runner=run))
+    sandbox._session_abort_tokens["session"] = "job"
+    try:
+        with pytest.raises(RuntimeError, match="background jobs"):
+            sandbox._exec_shell(None, "do not dispatch", session_id="session", timeout=10)
+    finally:
+        sandbox.close()
+    assert len(calls) == 1
 
 
 def test_exact_container_request_preserves_binary_payload_and_response():
