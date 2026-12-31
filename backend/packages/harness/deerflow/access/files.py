@@ -3,6 +3,19 @@
 from deerflow.spaces.contract import HostActor, Permission
 
 
+def human_grant(row, user_id):
+    return row.principal_kind == "human", row.subject_id == user_id
+
+
+def conversation_writer(row, principal):
+    required = int(Permission.READ | Permission.WRITE)
+    return *grant_for(row, principal), row.permissions.op("&")(required) == required
+
+
+def receipt_for(row, principal, generation, requester):
+    return row is not None and (row.actor_kind, row.actor_id, row.generation) == (principal.kind, principal.subject_id, generation) and isinstance(row.request, dict) and row.request.get("on_behalf_of") == requester.subject_id
+
+
 def bound_owner(user_id, owner):
     """A prepared path may only serve the person it was prepared for."""
     return user_id == owner

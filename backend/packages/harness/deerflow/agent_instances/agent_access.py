@@ -21,6 +21,10 @@ from deerflow.spaces.contract import HostActor, Permission
 OWNER, SHARED = "owner", "shared"
 
 
+def library_writer(writer, requester):
+    return writer.c.user_id == requester.subject_id, writer.c.access == OWNER
+
+
 def owner_matches(owner_id, user_id):
     """Match the current owner, including a scalar query under the caller's lock."""
     return owner_id == user_id

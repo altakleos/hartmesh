@@ -138,7 +138,7 @@ class AgentWork:
         others = spaces.keys() - homes.keys()
         grants = {}
         if others:
-            query = select(SpaceGrantRow).where(SpaceGrantRow.space_id.in_(others), SpaceGrantRow.principal_kind == "human", SpaceGrantRow.subject_id == actor.subject_id)
+            query = select(SpaceGrantRow).where(SpaceGrantRow.space_id.in_(others), *files_access.human_grant(SpaceGrantRow, actor.subject_id))
             grants = {grant.space_id: grant for grant in await session.scalars(query)}
 
         def reads(ref):

@@ -20,6 +20,9 @@ ROWS = {
     "AgentInstanceGrantRow": "agent_instance_grants",
     "AgentDefinitionRevisionRow": "agent_definition_revisions",
     "AgentRow": "agents",
+    "SubagentBatchRow": "subagent_batches",
+    "SubagentBatchItemRow": "subagent_batch_items",
+    "SubagentBatchDependencyRow": "subagent_batch_dependencies",
     "ProjectRow": "projects",
     "ProjectDocumentRow": "project_documents",
     "AgentInstanceJobRow": "agent_instance_jobs",
@@ -64,11 +67,12 @@ STORES = KEEPERS | frozenset(
     AgentInstances AgentConversations InstanceMemory SqlMemoryStorage
     """.split()
 )
-RULES = {"agent_access", "task_access", "person_memory", "reach", "unowned_chats", "owner_gate", "access"}
+RULES = {"task_relations", "agent_access", "task_access", "person_memory", "reach", "unowned_chats", "owner_gate", "access"}
 CHECKS = frozenset(
     """
     _reads _readable _read_rule _may_go_on _validate_authority inspection open_threads open_to readable_threads
-    _nobody_elses in_it_alone
+    _nobody_elses in_it_alone is_told has_in_hand require_sent_by require_own_turn _require_own_turns
+    require_own_changes _still_theirs _owned_batch list_items get_batch read_browser_batch_item
     clause allowed mutation_allowed require_owner creator_or_owner owned _require_administrator administers
     _may_change _may_save _saving _resolve_memory_user_id memory_of_person _check_agent_name
     storage_feature member_record _live_publication _snapshot_in_session _hold_owner _scope
@@ -108,7 +112,7 @@ OPERATIONS = frozenset(
     list_directory read_regular export_file set_grant host_grant
     """.split()
 )
-IDENTITY = re.compile(r"(?:(?:\w+_)?(?:owner|user|person|actor|subject|giver|publisher|participant|creator|reader|member|requester)_id|owner|user|actor|person|reader|giver|requester|publisher|saved_by|created_by|published_by)")
+IDENTITY = re.compile(r"(?:(?:\w+_)?(?:owner|user|person|actor|subject|giver|publisher|participant|creator|reader|member|requester|holder)_id|owner|user|actor|person|reader|giver|requester|publisher|saved_by|created_by|published_by)")
 
 
 def _name(node):

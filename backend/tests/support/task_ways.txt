@@ -115,13 +115,14 @@ h/agent_instances/earlier_files.py: for_everyone
 h/agent_instances/human_input.py: HumanInput._eligible
 
 [step]
+h/access/conversations.py: alone_since_creation
 # Part of something that has asked, or that only the host does. Everything that uses one is in this list, too.
 app/gateway/answer_starts.py: _next _start_as _still_theirs _went_on go_on go_on_after_a_restart
 app/gateway/routers/console.py: ConsoleRunItem
 app/gateway/work_execution.py: contain_orphaned_work
 app/scheduler/service.py: ScheduledTaskService._enqueue_notice ScheduledTaskService._record_chat_events _origin_thread_share_lock
 h/agent_instances/attention.py: Attention._questions _of_work
-h/agent_instances/conversations.py: AgentConversations._bound AgentConversations._legacy AgentConversations._nobody_elses AgentConversations._synth_by AgentConversations._words_of AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
+h/agent_instances/conversations.py: AgentConversations._bound AgentConversations._legacy AgentConversations._synth_by AgentConversations._words_of AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
 h/agent_instances/earlier_files.py: _began_before task_of
 h/agent_instances/human_input.py: HumanInput._answered_first HumanInput._event HumanInput._mutable_work HumanInput._require_first HumanInput._response_ids HumanInput.decision_sources HumanInput.require_may_answer HumanInput.work_transition
 h/agent_instances/timed_acts.py: TimedTasks._new_files TimedTasks._started TimedTasks._synth_of TimedTasks._tell_the_piece TimedTasks.runs_to_stop
