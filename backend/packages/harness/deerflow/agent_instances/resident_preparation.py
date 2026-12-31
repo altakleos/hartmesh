@@ -124,6 +124,9 @@ async def _resume(execution, residents, mounts, resources, run_id):
 
     instance = execution.instance
     for retry in range(RESUME_RETRIES + 1):
+        await _check_hold(execution)
+        if acquisition_stopped():
+            raise asyncio.CancelledError
         try:
             # resume's filesystem offload is not itself shielded. The entire
             # preparation is owned, and this boundary also drains inner cancel.
@@ -275,7 +278,6 @@ async def _attachment(execution, environment, residents, mounts, run_id):
                 # Resume resolves an existing intent before any new creation.
                 pending = True
             await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
-            await _check_hold(execution)
             attached = await _resume(execution, residents, mounts, resources, run_id)
             if attached is None and entry.attachment_id is not None:
                 await _refresh_closed(execution, residents, mounts)
@@ -299,12 +301,12 @@ async def _attachment(execution, environment, residents, mounts, run_id):
                     raise
                 raise ResidentStartFailed(instance.name) from exc
             return attached
+        await _check_hold(execution)
         if acquisition_stopped():
             raise asyncio.CancelledError
         claim = residents.preparing(instance, incarnation=uuid4().hex, generation=execution.home_generation, host_id=mounts.provider.host_id)
         returned = None
         try:
-            await _check_hold(execution)
             with phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
             returned = attached
