@@ -246,7 +246,7 @@ export function createEnUS(product: string): Translations {
         busy: (name, action) =>
           `Too much is running at once, so ${name} could not start. Press ${action} again in a minute.`,
         runLimit: (name, action) =>
-          `${name} is already working on two things. Press ${action} when one of them finishes.`,
+          `${name} is busy with other work. Press ${action} again shortly.`,
         restarting: (name, action) =>
           `${name} has to restart. Press ${action} again in a few minutes.`,
         startingElsewhere: (name, action) =>
@@ -432,19 +432,19 @@ export function createEnUS(product: string): Translations {
       busy: (name) =>
         `Too much is running at once, so ${name} could not start. Send your message again in a minute.`,
       conversationLimit: (name) =>
-        `${name} is already working on two things. Send your message again when one of them finishes.`,
+        `${name} is busy with other work. Send your message again shortly.`,
       restarting: (name) =>
         `${name} has to restart and waits for other work to finish. Send your message again in a few minutes.`,
       startingElsewhere: (name) =>
         `${name} is starting for other work. Send your message again in a moment.`,
       interruptedByManager: (name) =>
-        `${name}'s owner changed ${name}'s settings, which restarted ${name}'s workspace and stopped this reply. Nothing saved in ${name}'s files was lost. Send your message again to continue.`,
+        `${name}'s reply stopped because of an action by its owner. Your saved files are safe. Send your message again to continue.`,
       commandOutcomeUnknown: (name) =>
-        `Work in ${name}'s workspace was interrupted. A command may already have taken effect. Check its saved files or the service it used before running it again.`,
+        `${name}'s reply stopped. A command may already have taken effect. Check its saved files or the service it used before running it again.`,
       interruptedByRecovery: (name) =>
-        `${name}'s workspace closed during this reply. Check the files before continuing.`,
+        `${name}'s reply stopped. Check the files before continuing.`,
       interrupted: (name) =>
-        `${name}'s workspace was restarted, which stopped this reply. Send your message again.`,
+        `${name}'s reply stopped. Send your message again.`,
       interruptedByService:
         "The service was restarted, which stopped this reply. Send your message again.",
       files: {
@@ -561,9 +561,9 @@ export function createEnUS(product: string): Translations {
       interrupt: {
         title: (name) => `${name} is working right now`,
         body: (change, name, list) =>
-          `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now: ${list}. Files already saved in ${name}'s files are kept.`,
+          `${change} now would stop ${name}'s current work, including ${list}. Files already saved are kept.`,
         bodyUnknown: (change, name) =>
-          `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now. Files already saved in ${name}'s files are kept.`,
+          `${change} now would stop ${name}'s current work. Files already saved are kept.`,
         adopt: "Saving the instructions",
         memory: "Changing the memory setting",
         work: (objective) => `the task “${objective}”`,
@@ -1445,9 +1445,9 @@ export function createEnUS(product: string): Translations {
 
     runProgress: {
       residentPreparing: (name) => `Getting ${name} ready…`,
-      residentStarting: (name) => `Starting ${name}'s workspace…`,
+      residentStarting: (name) => `${name} is getting ready for the next step…`,
       residentStartingLong: (name) =>
-        `Still starting ${name}'s workspace. After a quiet period this can take up to two minutes.`,
+        `${name} is still getting ready. This can take longer after a quiet period.`,
       residentStartFailed: (name, support) =>
         `${name}'s workspace did not start. Send your message again; if this keeps happening, ask ${support}.`,
       preparing: "Preparing your workspace…",

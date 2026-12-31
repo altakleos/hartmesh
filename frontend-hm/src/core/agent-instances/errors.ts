@@ -147,6 +147,7 @@ const sentences: Record<string, string> = {
   "network-request-expired": "sandboxNetwork.expired",
   "network-allow-unapplied": "sandboxNetwork.unapplied",
   lifecycle: "agentInstances.interruptedByManager",
+  orphan_recovered: "agentInstances.interrupted",
   "storage-recovery": "agentInstances.interruptedByRecovery",
 };
 

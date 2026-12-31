@@ -34,6 +34,30 @@ from deerflow.runtime.turn_progress import (
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.asyncio
+async def test_synth_start_notices_can_repeat_after_thinking_and_finish_out_of_order():
+    published = []
+
+    async def publish(frame):
+        published.append(frame)
+
+    publisher = TurnProgressPublisher(loop=asyncio.get_running_loop(), run_id="one", publish=publish)
+    await publisher.open()
+    publisher(TurnPhase.MODEL_REQUEST, 10)
+    first = publisher.synth_start()
+    second = publisher.synth_start()
+    first()
+    second()
+    second()
+    await publisher.drain()
+    notices = [frame for frame in published if frame["type"] == "synth_start"]
+    assert notices == [{"type": "synth_start", "run_id": "one", "sequence": number, "active": active} for number, active in [(1, True), (2, True), (1, False), (2, False)]]
+    publisher.close()
+    publisher.synth_start()()
+    await publisher.drain()
+    assert len(published) == 5
+
+
 def test_observers_hear_marks_and_span_starts_in_order() -> None:
     journal = TurnPhaseJournal(correlation_id="c")
     heard: list[tuple[TurnPhase, float]] = []

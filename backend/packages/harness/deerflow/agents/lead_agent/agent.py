@@ -1316,7 +1316,7 @@ def _complete_assembly(
     if environment is not None and environment.provider is not None:
         resolved_policies["public_package_capture_revision"] = environment.provider.skill_revision
         resolved_policies["skill_catalog_source"] = "current_host_activation"
-        resolved_policies["native_package_copy"] = "mutable_home_data"
+        resolved_policies["native_package_copy"] = "deferred" if getattr(environment.provider, "binding", None) is not None else "mutable_home_data"
     resolved_policies.setdefault(
         "recursion_limit",
         config.get("recursion_limit", "framework-default"),

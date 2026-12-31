@@ -1248,6 +1248,7 @@ class ChatTurns:
 
     async def _drive(self, turn):
         from app.telegram_bots.errors import classify_creation_refusal, classify_run
+        from app.telegram_bots.instance_refusals import recheck_creation_refusal
         from app.telegram_bots.publication import channel_execution_scope
 
         if not self._current(turn) or turn.link.agent_kind != "instance" and not self._creating(turn):
@@ -1308,13 +1309,13 @@ class ChatTurns:
                         turn.quiet_since = None
                     turn.run_id = run.row.get("run_id")
                 if turn.refusal is not None and run is None and turn.link.agent_kind == "instance":
-                    from app.telegram_bots.instance_refusals import recheck_creation_refusal
-
                     turn.rechecked_refusal = await self._observe(turn, lambda: recheck_creation_refusal(self.services, turn.link, record, turn.refusal))
                 failure = classify_creation_refusal(turn.rechecked_refusal or turn.refusal, channel_execution_scope(record)) if turn.refusal is not None else None
                 if run is not None and run.row.get("status") in _RUN_ENDED:
                     failure = classify_run(run, channel_execution_scope(record))
-                    stopped = turn.stop_requested and run.row.get("status") == "interrupted"
+                    # An accepted Stop still drops the queue in _request_stop.
+                    # Its generic cancelled preview would hide the relay's receipt.
+                    stopped = turn.stop_requested and run.row.get("status") == "interrupted" and failure.text_key != "net.unapplied"
                     overdue = False
                     if stopped or failure is None:
                         if await self._observe(turn, lambda: self._pause_ui(turn, final=True)):
@@ -1375,7 +1376,15 @@ class ChatTurns:
                             return
                         now = turn.channel._time()
                         if now - turn.waiting_since >= self.services.config.queue.max_wait_seconds:
-                            await self._observe(turn, lambda: self._publication_outcome(turn, "busy.gave_up", run=run, refusal=turn.refusal if run is None else None))
+                            # Planning the wait notice can span both the deadline
+                            # and closure. Only a witnessed refusal may be rechecked.
+                            if run is None and turn.rechecked_refusal is not None and record.owner_callback_id is not None:
+                                turn.rechecked_refusal = await self._observe(turn, lambda: recheck_creation_refusal(self.services, turn.link, record, turn.refusal))
+                                if not self._current(turn):
+                                    return
+                                failure = classify_creation_refusal(turn.rechecked_refusal, channel_execution_scope(record))
+                            key = "busy.gave_up" if failure.retry_later else failure.text_key
+                            await self._observe(turn, lambda: self._publication_outcome(turn, key, run=run, refusal=turn.refusal if run is None else None))
                             await self._observe(turn, lambda: self._complete(turn))
                             return
                         if self._creating(turn) and now >= turn.retry_at:
@@ -1832,6 +1841,10 @@ class ChatTurns:
                 return
         if entry.hold_reason not in (None, "voice_interrupted"):
             return
+        if captured.agent_kind == "instance" and entry.input_owner_callback_id is not None:
+            stage = await host.outbox.inbox.read_callback_input(captured, entry.input_owner_callback_id, guard=guard)
+            if stage.route_complete or stage.record is not None or await self._expire_staged(captured, stage, guard):
+                return
         if captured.agent_kind == "instance" and getattr(host, "file_puts", None) is not None:
             from app.telegram_bots.file_recovery import recover_input
 

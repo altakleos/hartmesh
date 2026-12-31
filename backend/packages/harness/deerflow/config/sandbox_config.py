@@ -13,6 +13,25 @@ SandboxOverflowPolicy = Literal["wait", "reject", "burst"]
 SandboxNetworkMode = Literal["open", "isolated", "allowlist"]
 SandboxNetworkApproval = Literal["deny", "prompt"]
 
+DEFAULT_RUNS_PER_SYNTH_SANDBOX = 2
+# Keep both the provider count and the derived AIO session count within
+# a signed 32-bit integer, independent of host architecture.
+MAX_SHELL_SESSIONS = 2**31 - 1
+SHELL_SESSION_HEADROOM = 3
+
+
+def required_shell_sessions(max_running_subagents: int) -> int:
+    return 2 * max_running_subagents + SHELL_SESSION_HEADROOM
+
+
+def resident_shell_sessions(runs: int, per_run: int, configured: int = 0) -> int:
+    if type(runs) is not int or not 1 <= runs <= MAX_SHELL_SESSIONS or runs * per_run > MAX_SHELL_SESSIONS:
+        raise ValueError("sandbox.max_runs_per_synth_sandbox must be a positive integer within the shell session limit")
+    if configured > MAX_SHELL_SESSIONS:
+        raise ValueError("sandbox.environment.MAX_SHELL_SESSIONS exceeds the shell session limit")
+    return max(10, runs * per_run, configured)
+
+
 # Redis converts relative PX values to absolute Unix-millisecond timestamps.
 # Reserving half the signed range for that timestamp keeps accepted TTLs usable
 # without making config validation depend on the current clock.
@@ -399,6 +418,13 @@ class SandboxConfig(BaseModel):
             "AioSandboxProvider (local Docker backend) defaults to 60; OpenSandboxProvider defaults to 30. Must be a finite number greater than 0 and at most 3600: "
             "the deadline cannot be disabled, only sized. Hosts whose sandbox cold start is slow (one-CPU gVisor sandboxes were measured at 80 to 91 seconds) need it raised."
         ),
+    )
+    max_runs_per_synth_sandbox: int = Field(
+        default=DEFAULT_RUNS_PER_SYNTH_SANDBOX,
+        strict=True,
+        ge=1,
+        le=MAX_SHELL_SESSIONS,
+        description="Concurrent runs sharing each synth sandbox at Gateway startup. Independent of replicas.",
     )
     capacity_wait_timeout: float | None = Field(
         default=None,

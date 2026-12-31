@@ -20,12 +20,12 @@ async def prepared(e, monkeypatch, *, install=True):
     service, origin, file, args, *rest = await runner(e, monkeypatch, text="Read this document")
     saved = await service.put(e.link, origin, file, **args)
 
-    async def admit(view, *, work):
-        assert view.id == e.link.agent_ref and work is False
+    def eligible(view):
+        assert view.id == e.link.agent_ref
         # Publication now admits chat execution; the earlier save was tested
         # with a resident object that refuses every access.
 
-    e.file_service.residents = SimpleNamespace(admit=admit)
+    e.file_service.residents = SimpleNamespace(require_eligible=eligible)
 
     from app.telegram_bots.supervisor import TelegramSupervisor
 

@@ -43,12 +43,10 @@ export function agentRunEnding(run: NewestAgentRun): AgentRunEnding | null {
       (run.status === "interrupted" || run.status === "error"))
   )
     return { kind: "refusal", refusal: { reason: run.stop_reason, extra: {} } };
-  if (
-    (run.stop_reason === "gateway_stopped" && run.status === "interrupted") ||
-    run.stop_reason === "orphan_recovered"
-  )
+  if (run.stop_reason === "gateway_stopped" && run.status === "interrupted")
     return { kind: "service" };
   return [
+    "orphan_recovered",
     "busy",
     "run-limit",
     "restarting",

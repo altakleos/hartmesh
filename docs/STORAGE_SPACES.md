@@ -43,8 +43,11 @@ startup. See the [downgrade procedure](../deploy/compose/README.md#rolling-back)
 
 Workspace closure, export and deletion accept
 `--end-running-work` and `--wait-seconds` (default 120). Without the first flag,
-live leased runs refuse closure. The flag authorizes workspace removal; the
-Gateway ends runs and settles Work. Lease expiry alone does not confirm an ended
+an active reply with a live lease prevents all three operations. With the
+flag, the command records a stop for each such reply before removing the
+sandbox. This also works when there is no sandbox. The Gateway checks for
+the stop before continuing and before reporting success. Replies started
+after the order are outside its scope. Lease expiry alone does not confirm an ended
 run. The command waits only for captured run and attempt IDs and reports anything
 still unconfirmed. A normally completed attempt can have a null containment reason.
 

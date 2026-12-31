@@ -135,12 +135,17 @@ source.
 
 Instance conversation preparation uses the existing `AgentConversations` service
 as the binding's human owner. Preserve the saved creation identity and drain its
-writer before cancellation returns. Current Use precedes execution readiness and
-resident admission; `work=False` reserves no workspace. Both the authoritative
+writer before cancellation returns. Check current Use, execution readiness,
+sandbox restart eligibility and free file space in order. Both the authoritative
 Gateway projection and in-process binding must match the target before mapping.
 Instance publication captures the original `AgentConversations` service, exact
-thread binding and owning engine. Current Use precedes execution readiness and
-non-reserving resident admission before enqueue/POST. Retained Telegram content
+thread binding and owning engine. Repeat those checks before enqueue and POST.
+Plain messages, attachments and ordinary card answers can proceed when all
+sandbox places or uses are taken. A tool that needs a sandbox requests it
+during the reply. A network decision needs the original sandbox before the run.
+Telegram checks a saved choice for expiry before checking capacity, and
+the Gateway reserves the use at admission. Work retains its separate admission.
+Retained Telegram content
 reads still require an active target, current Use and conversation audience,
 but do not require execution readiness or a workspace. Paused/retired targets
 retain only fixed status delivery; generic web Inspect reads are broader. The borrowed writer rechecks the
@@ -347,9 +352,9 @@ Instance-specific capacity notices use the current name. Full-files wording refl
 Manage and its Files link also requires Inspect and a configured public URL.
 Ordinary/custom chat classifications are unchanged.
 
-Before publication, `ChatTurns` keeps the same input through the four instance
-send refusals. Only `run-limit` repeats admission, at the configured interval
-and deadline; its Cancel is bound to the original request while no publication
+Before publication, `ChatTurns` keeps the original input on refusal. Only a
+network decision can encounter `run-limit` here. It repeats admission at the
+configured interval until the deadline. Cancel targets the original request while no publication
 exists. Stop ends that input before any dispatch. A new run is never inferred
 from a manager sentence. Restart and storage maintenance require manual retry.
 Execution-unavailable diagnostics recheck Use before reading storage state and
@@ -366,13 +371,15 @@ repeated cancellation and recheck the original lifetime before commit.
 The same writer retires the exact followup/capacity notices and clears their claims,
 so an SDK limiter wait cannot deliver an obsolete queue promise after restoration.
 An acknowledged creating refusal is rechecked through the same conversation's
-execution authority and resident admission. Only the four send refusals select
-an alternative to thread waiting. The closed saved outcome retains the original
+execution authority and resource checks. For a network decision, recover the
+actual answer from the publication's saved input and recheck expiry before
+capacity. Other messages waiting for a busy thread still skip sandbox capacity
+checks. The closed saved outcome retains the original
 publication and instance binding; no manager sentence is classified. Structured
 run interruption frames remain separate work.
 
-Instance workspace startup uses only the original run's closed `turn_progress`
-frames. It shows the starting line immediately and the longer line after 30
+Instance sandbox startup uses the original run's `synth_start` events and
+accepts older `turn_progress` frames. It shows the starting line immediately and the longer line after 30
 seconds still in that phase. Current Use supplies the name; frame wording never
 enters presentation. The observer owns and drains both the timer and stream,
 including repeated cancellation. These lines are advisory, not completion proof.

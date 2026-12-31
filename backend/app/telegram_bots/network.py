@@ -12,6 +12,63 @@ from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
 
+def is_temporary_allow(kwargs):
+    reply = kwargs.get("human_input_response", {})
+    return reply.get("source") == "sandbox_network" and reply.get("option_id") == "allow_temporary"
+
+
+def interrupted_choice(proof):
+    row = proof.get("row", {})
+    facts = proof.get("error", {}).get("facts", {})
+    return row.get("status") == "interrupted" or (row.get("status") == "error" and (row.get("stop_reason") == "network-allow-unapplied" or facts.get("name") == "ResidentInterrupted"))
+
+
+async def suppress_interrupted_retry(session, parent):
+    """Older queued outcomes can already contain a Try again button."""
+    from app.telegram_bots.inbox import _callback_owner, publication_identity
+
+    basis = parent.payload.get("turn_outcome_basis", {})
+    publication = basis.get("publication", {})
+    callback_id = publication.get("owner_callback_id")
+    if callback_id is None or not interrupted_choice(basis.get("proof", {})):
+        return False
+    owner = await session.get(TelegramCallbackRow, callback_id)
+    if owner is None or owner.link_id != parent.link_id:
+        return True
+    _, stage = _callback_owner(owner.payload, callback_id)
+    if stage.record is None or publication_identity(stage.record) != publication:
+        return True
+    return is_temporary_allow(stage.human_message_kwargs)
+
+
+def legacy_network_receipt(request, step_id, html):
+    """Correct only a previous release's queued synth receipt after source verification."""
+    from app.telegram_bots.render import render
+
+    if not step_id or request.get("source") != "sandbox_network":
+        return None
+    details = request["details"]
+    host = details["host"] + (f":{details['port']}" if details["port"] not in (80, 443) else "")
+    minutes = details["ttl_seconds"] // 60
+    for locale in ("en-US", "zh-CN"):
+        if step_id.startswith("closed:") and html == render("net.cancelled", locale, host=host):
+            return render("net.cancelled_request", locale, host=host)
+        if step_id.startswith("answer:"):
+            # The original host-rendered receipt follows the question. Never
+            # infer a choice from the question or from a newer relay state.
+            _, separator, receipt = html.rpartition("\n\n")
+            if not separator:
+                continue
+            if receipt == render("net.allowed", locale, host=host, minutes=minutes):
+                choice = render("net.chose_allow", locale, host=host, minutes=minutes)
+            elif receipt == render("net.kept", locale, host=host):
+                choice = render("net.chose_deny", locale, host=host)
+            else:
+                continue
+            return render("net.ask_instance", locale, host=host, minutes=minutes) + separator + choice
+    return None
+
+
 async def expired_choice(authority, link, thread_id, kwargs):
     """A queue entry can expire before it owns any publication or run."""
     import asyncio

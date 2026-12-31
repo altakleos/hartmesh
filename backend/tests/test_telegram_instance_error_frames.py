@@ -68,6 +68,74 @@ async def bound(e):
     return await e.inbox.bind_publication_run(record, run_id="coordinator-run", guard=attempt.read_guard)
 
 
+@pytest.mark.parametrize("locale", ["en", "zh-CN"])
+@pytest.mark.parametrize("case", ["command", "space", "old", "text", "cause", "operator", "lifecycle"])
+async def test_queued_reply_explains_only_the_verified_interruption(publication, case, locale):
+    import asyncio
+
+    from test_telegram_bot_adapter import message
+
+    from app.telegram_bots.producer import OutboxSender
+
+    e = publication
+    await e.db.links.end_pending(e.link.id, skip_reason="superseded")
+    record = await bound(e)
+    code = "workspace-outcome-unverified"
+    frame = {"name": "ExecutionUnavailable", "reason": "execution-unavailable", "status": 409}
+    if case in {"operator", "lifecycle"}:
+        frame = {"name": "ResidentInterrupted", "reason": case}
+    elif case != "old":
+        field = {"text": "message", "cause": "cause"}.get(case, "execution_reason")
+        frame[field] = "space-unverified" if case == "space" else code
+
+    async def values(link):
+        return {"name": (await e.live.authority.instance_view(link)).name}
+
+    e.channel._services.prepare_ingress_values = values
+    result = await observed_error(e, record, frame, reason=None if case in {"operator", "lifecycle"} else "execution-unavailable", recovery=True)
+    assert result.state == "planned"
+    item = _item(await _primary(e.db, result.outbox_id))
+    proof = validate_publication_outcome(item)
+    assert proof.source_ref["key"] == {"operator": "refused.interrupted", "lifecycle": "refused.interrupted_manager"}.get(case, "error.generic")
+    assert proof.command_uncertain == (case == "command")
+    if case != "cause":
+        saved = item.payload["turn_outcome_basis"]["proof"]["error"]
+        assert set(saved["facts"]) == {"name", "reason", "cause", "status"}
+        assert saved["version"] == 1
+    services = e.channel._services
+    services.eligibility = e.live.authority.delivery
+    services.prepare_live_owner = e.live.authority.prepare_live_owner
+    if locale == "zh-CN":
+        await services.settings.update(e.link.owner_user_id, locale=locale)
+    request = e.channel.bot.request
+    message(request)
+
+    async def raw(*, link_id, **kwargs):
+        return await e.channel.send_part(**kwargs)
+
+    sender = OutboxSender(services.outbox, run_id="notice-reader", deliver_part=raw, eligibility=services.eligibility, jitter=lambda: 0)
+    try:
+        await sender.tick()
+        await asyncio.wait_for(sender.drain(), 3)
+        [sent] = [call.parameters for call in request.calls if call.endpoint == "sendMessage"]
+        text = sent["text"]
+        assert ("工作区" if locale == "zh-CN" else "workspace") not in text
+        assert ("重启" if locale == "zh-CN" else "restart") not in text
+        if case == "command":
+            assert ("命令可能已经生效" if locale == "zh-CN" else "A command may already have taken effect") in text
+            assert ("已保存的文件或" if locale == "zh-CN" else "saved files or the service") in text
+        else:
+            assert ("命令" if locale == "zh-CN" else "command") not in text
+        if case in {"operator", "lifecycle", "command"}:
+            assert ("回复已停止" if locale == "zh-CN" else "reply stopped") in text
+            assert ("消息已保留" if locale == "zh-CN" else "message is kept") in text
+            assert ("设置" if locale == "zh-CN" else "settings") not in text
+            assert (("所有者" if locale == "zh-CN" else "its owner") in text) == (case == "lifecycle")
+        assert sent["reply_markup"]["inline_keyboard"][0][0]["callback_data"].startswith("h1:")
+    finally:
+        await sender.stop()
+
+
 @pytest.mark.parametrize(
     "name,reason,key",
     [

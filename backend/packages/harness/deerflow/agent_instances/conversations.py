@@ -12,7 +12,7 @@ from sqlalchemy import and_, exists, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from deerflow.agent_instances import agent_access, task_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, InstanceIdentity, LeftConversation
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentLifecycleChanged, DefinitionSnapshot, InstanceIdentity, LeftConversation
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.thread_meta.beginning import beginning_of, conversation_began, shared_source
@@ -578,9 +578,14 @@ class AgentConversations:
         if not goes_on:
             # They have access and the conversation exists, so they are out of it. In an assignment's nobody is.
             raise LeftConversation() if current.status in READABLE and binding.kind != "assignment" else AgentDenied("Agent conversation audience changed")
-        if current.status != "active" or current.generation != execution.instance.generation or current.definition_revision != execution.definition.revision:
-            raise AgentDenied("Agent execution authority changed")
+        self._require_current_instance(current, execution)
         return current
+
+    @staticmethod
+    def _require_current_instance(current, execution):
+        """Only after the conversation and the person's access have been verified."""
+        if current.status != "active" or current.generation != execution.instance.generation or current.definition_revision != execution.definition.revision:
+            raise AgentLifecycleChanged(execution._workspace_identity)
 
     async def validate(self, execution):
         current = await self._validate_authority(execution)
@@ -603,21 +608,13 @@ class AgentConversations:
         except (AttributeError, TypeError, ValueError):
             raise AgentDenied("Agent context authority is unavailable") from None
         binding = await session.get(AgentConversationRow, execution.thread_id)
-        if (
-            identity.status != "active"
-            or identity.generation != execution.instance.generation
-            or identity.definition_revision != execution.definition.revision
-            or identity.home_id != execution.instance.home_id
-            or thread is None
-            or thread.incarnation != execution.thread_incarnation
-            or binding is None
-            or binding.instance_id != identity.id
-        ):
+        if identity.status not in READABLE or identity.home_id != execution.instance.home_id or thread is None or thread.incarnation != execution.thread_incarnation or binding is None or binding.instance_id != identity.id:
             raise AgentDenied("Agent context authority changed")
         await self.instances._human(execution.requester, session=session)
         if not await self._may_go_on(session, execution.thread_id, execution.requester.subject_id, execution.work):
             held = await agent_access.access(session, identity.id, execution.requester.subject_id)
             raise LeftConversation() if held is not None and binding.kind != "assignment" else AgentDenied("Agent context access changed")
+        self._require_current_instance(identity, execution)
 
     async def admit_file_export(self, session, inspection, home_generation):
         """Fresh human inspection while the source Home's READ/EXPORT transaction is held."""

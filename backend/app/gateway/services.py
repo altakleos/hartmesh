@@ -1325,18 +1325,22 @@ _CONTEXT_CONFIGURABLE_KEYS: frozenset[str] = frozenset(
 _CONTEXT_INTERNAL_CALLER_KEYS: frozenset[str] = frozenset({"interaction_mode", "non_interactive"})
 
 
-def _without_output_proof_claims(value):
+_SYNTH_RUN_KEYS = frozenset({"agent_instance_id", "agent_principal_id", "agent_definition_revision", "requester_id", "agent_work_id", "agent_work_attempt_id"})
+_CALLER_CLAIM_KEYS = _OUTPUT_PROOF_CLAIM_KEYS | _SYNTH_RUN_KEYS
+
+
+def _without_run_claims(value, keys=_CALLER_CLAIM_KEYS):
     if not isinstance(value, dict):
         return value
-    return {key: item for key, item in value.items() if key not in _OUTPUT_PROOF_CLAIM_KEYS}
+    return {key: item for key, item in value.items() if key not in keys}
 
 
-def _without_output_proof_config(value):
-    result = _without_output_proof_claims(value)
+def _without_run_config_claims(value):
+    result = _without_run_claims(value)
     if isinstance(result, dict):
         for section in ("context", "configurable", "metadata"):
             if section in result:
-                result[section] = _without_output_proof_claims(result[section])
+                result[section] = _without_run_claims(result[section])
     return result
 
 
@@ -1831,8 +1835,9 @@ def build_run_config(
     # limit via `subagents.max_turns`. Do not conflate this budget with the
     # general-purpose subagent's max_turns.
     default_recursion_limit, max_recursion_limit = _resolve_gateway_recursion_limits(app_config)
-    request_config = _without_output_proof_config(request_config)
-    metadata = _without_output_proof_claims(metadata)
+    request_config = _without_run_config_claims(request_config)
+    # Admission may already have stamped the authorized work attempt.
+    metadata = _without_run_claims(metadata, _OUTPUT_PROOF_CLAIM_KEYS)
     config: dict[str, Any] = {"recursion_limit": default_recursion_limit}
     if request_config:
         caller_configurable = request_config.get("configurable")
@@ -2527,6 +2532,27 @@ async def _network_answer_was_admitted(request, thread_id, reply, messages, own_
     if len(records) >= 101:
         raise HTTPException(503, "The sandbox network request could not be verified.")
     return False
+
+
+async def _verify_or_reuse_network_reply(run_mgr, thread_id, idempotency_key, owner_user_id, verify):
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired
+
+    if idempotency_key is not None:
+        existing = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
+        if existing is not None:
+            return existing
+    try:
+        await verify(None)
+    except (HTTPException, NetworkRequestExpired) as exc:
+        if idempotency_key is None or (isinstance(exc, HTTPException) and exc.status_code != 409):
+            raise
+        # A peer can commit while we inspect the relay. The caller still
+        # checks the saved input before returning an existing run.
+        existing = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
+        if existing is None:
+            raise
+        return existing
+    return None
 
 
 async def _require_current_network_card(request, thread_id, reply, checkpoint_id, metadata, execution, own_run_id, *, answer=None):
@@ -3393,22 +3419,20 @@ async def _start_run(
         # and both metadata forks drop any client copy. build_run_config merges
         # body.config["metadata"] into the live config, so the second pop below
         # is what keeps a forged value out of the live run config.
-        run_metadata = _admit_scheduler_metadata(_without_output_proof_claims(_without_channel_marker(body.metadata)), trusted=scheduled_task_runtime is not None)
+        run_metadata = _admit_scheduler_metadata(_without_run_claims(_without_channel_marker(body.metadata)), trusted=scheduled_task_runtime is not None)
         run_metadata.pop(REPLY_DESTINATION, None)
         run_metadata.pop(INTERFACE_REQUEST, None)
         run_metadata.pop(PACKAGE_TURN_KEY, None)
         run_metadata.pop(DEERFLOW_ORIGIN_KEY, None)
         if origin is not None:
             run_metadata[DEERFLOW_ORIGIN_KEY] = origin
-        for key in ("agent_work_id", "agent_work_attempt_id"):
-            run_metadata.pop(key, None)
         if work_attempt is not None:
             run_metadata.update(agent_work_id=work_attempt.work_id, agent_work_attempt_id=work_attempt.attempt_id)
         run_metadata[DEERFLOW_TRACE_METADATA_KEY] = ensure_trace_id()
         if publication is not None:
             run_metadata[CHANNEL_TURN_ID_KEY] = publication.publication_id
 
-        request_config = _without_output_proof_config(body.config)
+        request_config = _without_run_config_claims(body.config)
         if isinstance(request_config, dict) and "metadata" in request_config:
             request_config["metadata"] = _without_channel_marker(request_config["metadata"])
             if isinstance(request_config["metadata"], dict):
@@ -4157,7 +4181,12 @@ async def _start_run(
             from app.gateway.agent_conversations import resident_run_admission
             from deerflow.agent_instances.network_answers import NetworkRequestExpired
 
-            async with goal_thread_lock(thread_id), resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, verify_network_reply=verify_network_reply) as admitted_record, run_mgr.starting(admission_run_id):
+            early = agent_job is not None or verify_network_reply is not None or getattr(run_ctx, "network_answer", None) is not None
+            async with (
+                goal_thread_lock(thread_id),
+                resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key, run_id=admission_run_id, verify_network_reply=verify_network_reply, early=early) as admitted_record,
+                run_mgr.starting(admission_run_id),
+            ):
                 if require_existing_thread and not await thread_access_allowed():
                     raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
                 if instance_execution is not None:
@@ -4167,19 +4196,7 @@ async def _start_run(
                         await own_changes()
                 record = admitted_record
                 if verify_network_reply is not None and record is None:
-                    if idempotency_key is not None:
-                        record = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
-                    if record is None:
-                        try:
-                            await verify_network_reply(None)
-                        except HTTPException as exc:
-                            if exc.status_code != 409 or idempotency_key is None:
-                                raise
-                            # A peer may have committed the keyed answer after
-                            # our lookup. Reuse it only after the normal input check.
-                            record = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
-                            if record is None:
-                                raise
+                    record = await _verify_or_reuse_network_reply(run_mgr, thread_id, idempotency_key, owner_user_id, verify_network_reply)
                 if instance_execution is None and getattr(request.app.state, "storage_spaces_enabled", False) is True:
                     from app.gateway.chat_storage import check_chat_thread_capacity, prepare_chat_request
                     from deerflow.spaces.chat_paths import ChatFilesFull
@@ -4362,6 +4379,9 @@ async def _start_run(
                     # Keep the admission-to-task-attachment window await-free so
                     # cancellation cannot strand a pending row.
                     record.task = asyncio.create_task(worker)
+                    if instance_execution is not None and (residents := instance_execution.authority.instances.residents) is not None:
+                        # Cancellation can win before the first worker instruction.
+                        record.task.add_done_callback(lambda _: residents.release_use(instance_execution.instance.home_id, record.run_id))
                     if producer_lease_started:
                         transfer_producer_lease = _declared_bridge_method(
                             bridge,

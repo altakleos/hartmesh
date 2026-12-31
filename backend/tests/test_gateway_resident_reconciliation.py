@@ -238,9 +238,10 @@ async def test_confirmation_can_overlap_a_home_lifecycle_operation(execution, fi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("setting", ["network policy", "shell capacity"])
 @pytest.mark.parametrize("case", ["settings-changed", "settings-changed-but-busy", "unexplained-refusal"])
 @pytest.mark.parametrize("pending_write", [False, True])
-async def test_a_running_workspace_started_with_older_settings_is_closed_at_start_not_left_pending(execution, fixture, monkeypatch, caplog, case, pending_write):
+async def test_a_running_workspace_started_with_older_settings_is_closed_at_start_not_left_pending(execution, fixture, monkeypatch, caplog, case, pending_write, setting):
     """An upgrade leaves an AI employee's workspace running with the previous release's settings.
 
     Resume refuses it, as it must. Left pending, that refusal kept every AI agent
@@ -269,7 +270,7 @@ async def test_a_running_workspace_started_with_older_settings_is_closed_at_star
                     request={"action": "remove", "path": "note"},
                 )
             )
-    refusal = StorageHostUnqualified("Resident activation lacks its exact prepared original graph") if case == "unexplained-refusal" else ResidentSettingsChanged(("network policy",))
+    refusal = StorageHostUnqualified("Resident activation lacks its exact prepared original graph") if case == "unexplained-refusal" else ResidentSettingsChanged((setting,))
 
     def verify_active(_container, _plan):
         raise refusal
@@ -281,13 +282,13 @@ async def test_a_running_workspace_started_with_older_settings_is_closed_at_star
     pending = await module.reconcile_residents(app, deadline=time.monotonic() + 10)
     async with sf() as session:
         row = await session.get(SpaceAttachmentRow, claim.id)
-    closed = f"agents: workspace {claim.id} was started with settings this service no longer uses (network policy); closed it"
+    closed = f"agents: sandbox {claim.id} was started with settings this service no longer uses ({setting}); closed it"
     if case == "settings-changed":
         assert pending == []
         assert (row.phase, row.fence_reason) == ("fenced", "container-absent")
         assert claim.container_id not in adapter.containers and host.registry.external_slots() == 0
         assert app.state.agent_execution.attachments_fenced == 1
-        assert closed in caplog.text
+        assert closed + ". A later reply starts a new sandbox only if needed." in caplog.text
     else:
         assert pending == [claim.id] and row.phase == "active"
         assert claim.container_id in adapter.containers and host.workspace_qualified is False
@@ -399,6 +400,21 @@ async def test_operator_hold_contains_only_current_locally_owned_home(execution,
     held.unlink()
     await host.apply_hold()
     assert app.state.agent_execution.hold_since is None
+
+
+@pytest.mark.asyncio
+async def test_hold_orders_stops_for_verified_synth_runs_even_without_an_attachment(execution, fixture, monkeypatch):
+    _, app, host, attachments, _, _ = await build(execution, fixture, monkeypatch)
+    monkeypatch.setattr(attachments, "retained_claims", AsyncMock(return_value=[]))
+
+    def row(identifier, instance):
+        return {"run_id": identifier, "metadata": {"agent_instance_id": instance} if instance else {}, "owner_worker_id": "worker"}
+
+    monkeypatch.setattr(host, "inventory_runs", AsyncMock(return_value=[row("one", "a"), row("two", "a"), row("other", None), row("foreign", "a")]))
+    host.foreign_run_blocks = frozenset({"foreign"})
+    app.state.run_store.interrupt_held_synth_runs = AsyncMock()
+    assert await host._contain_held_workspaces(app.state.agent_execution) == 0
+    app.state.run_store.interrupt_held_synth_runs.assert_awaited_once_with("a", "worker", ["one", "two"])
 
 
 @pytest.mark.asyncio

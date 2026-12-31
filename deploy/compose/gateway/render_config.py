@@ -99,6 +99,7 @@ READY_TIMEOUT_ENV = "SANDBOX_READY_TIMEOUT"
 # the front door before the sandbox answers.
 READY_TIMEOUT_RANGE = (60, 600)
 CAPACITY_WAIT_ENV = "SANDBOX_CAPACITY_WAIT_TIMEOUT"
+SYNTH_RUNS_ENV = "SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX"
 # Whole seconds, inclusive. Zero is a legitimate setting -- refuse at once
 # rather than wait -- and the ceiling is a minute because the wait ends in a
 # refusal either way: past that a tenant is watching a spinner instead of
@@ -766,6 +767,29 @@ def select_capacity_wait_timeout(environ: Mapping[str, str]) -> int | None:
     return int(raw)
 
 
+def select_synth_runs(document, sandbox, environ: Mapping[str, str]) -> int:
+    from deerflow.config.sandbox_config import DEFAULT_RUNS_PER_SYNTH_SANDBOX, required_shell_sessions, resident_shell_sessions
+    from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
+
+    limit = sandbox.get("max_runs_per_synth_sandbox", DEFAULT_RUNS_PER_SYNTH_SANDBOX)
+    try:
+        runtime = SubagentRuntimeConfig.model_validate(document.get("subagent_runtime") or {})
+        per_run = required_shell_sessions(runtime.max_running)
+        resident_shell_sessions(limit, per_run)
+    except ValueError:
+        raise RenderError("template sandbox.max_runs_per_synth_sandbox and subagent_runtime must allow a valid shell pool") from None
+    if SYNTH_RUNS_ENV in environ:
+        raw = environ[SYNTH_RUNS_ENV].strip()
+        try:
+            if not re.fullmatch(r"[0-9]+", raw):
+                raise ValueError
+            limit = int(raw)
+            resident_shell_sessions(limit, per_run)
+        except ValueError:
+            raise RenderError(f"{SYNTH_RUNS_ENV} must be a positive whole number within the shell session limit (or absent)") from None
+    return limit
+
+
 def select_sign_on_clock_skew(environ: Mapping[str, str]) -> int:
     """The tolerance between this Gateway's clock and the provider's."""
 
@@ -1182,6 +1206,7 @@ def render(
     wait_override = select_capacity_wait_timeout(environ)
     if wait_override is not None:
         sandbox["capacity_wait_timeout"] = wait_override
+    sandbox["max_runs_per_synth_sandbox"] = select_synth_runs(document, sandbox, environ)
     if mode == "open" and environ.get("DEER_FLOW_SANDBOX_RUNTIME") == "runsc":
         mounts = list(sandbox.get("mounts") or [])
         if any(mount.get("container_path") == "/etc/resolv.conf" for mount in mounts):

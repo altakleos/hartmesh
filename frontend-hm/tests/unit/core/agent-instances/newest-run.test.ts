@@ -90,7 +90,10 @@ test("service shutdown requires interrupted status, while orphan recovery record
       status: "error",
       stop_reason: "orphan_recovered",
     }),
-  ).toEqual({ kind: "service" });
+  ).toEqual({
+    kind: "refusal",
+    refusal: { reason: "orphan_recovered", extra: {} },
+  });
 });
 test.each([null, "cancelled", "unknown-private-reason"])(
   "does not invent a notice for %s",

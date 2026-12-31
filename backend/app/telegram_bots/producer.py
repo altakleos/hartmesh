@@ -238,6 +238,7 @@ class PublicationOutcomeBasis:
     kind: str
     source_ref: dict
     stop_id: str | None = None
+    command_uncertain: bool = False
 
 
 def _prepare_publication_outcome(record, *, run, creation_refusal, source_ref, undeliverable=False, no_run=False, deleted=False, cancelled_output=None, stop_id=None):
@@ -322,6 +323,7 @@ def validate_publication_outcome(item: OutboxItem) -> PublicationOutcomeBasis:
             scope.agent_name,
             instance_id=scope.agent_ref if scope.agent_kind == "instance" else None,
         )
+        command_uncertain = False
         if proof.get("kind") == "cancelled_stop":
             from app.telegram_bots.work_command_stop_cold_receipts import read_cancelled_stop
 
@@ -329,6 +331,7 @@ def validate_publication_outcome(item: OutboxItem) -> PublicationOutcomeBasis:
         elif proof.get("kind") == "run" and set(proof) in ({"kind", "row"}, {"kind", "row", "error"}):
             run = ValidatedRun(MappingProxyType(proof["row"]), receipt_from_run_kwargs(proof["row"].get("kwargs")))
             classified = classify_saved_run(run, execution, proof["error"]) if "error" in proof else classify_run(run, execution)
+            command_uncertain = classified is not None and classified.command_uncertain
             former = source["key"] == "error.model_refused" and classified is not None and classified.text_key == "error.model_unanswered" and "error" not in proof
             if classified is None or source["key"] != classified.text_key and not former and not (classified.retry_later and source["key"] in {"busy.gave_up", "busy.cancelled"}):
                 raise ValueError
@@ -390,7 +393,7 @@ def validate_publication_outcome(item: OutboxItem) -> PublicationOutcomeBasis:
             raise ValueError
         if "delivery_kind" in item.payload or "reply_basis" in item.payload or type(item.binding_generation) is not int or type(item.chat_id) is not int:
             raise ValueError
-        return PublicationOutcomeBasis(record, record.run_id, proof["kind"], source, proof.get("stop_id"))
+        return PublicationOutcomeBasis(record, record.run_id, proof["kind"], source, proof.get("stop_id"), command_uncertain)
     except Exception:
         raise ValueError("publication-outcome-conflict") from None
 
@@ -1510,11 +1513,20 @@ class Outbox:
                     _prepare_publication_outcome, record, run=run, creation_refusal=creation_refusal, source_ref=source, undeliverable=undeliverable, no_run=no_run, deleted=deleted, cancelled_output=cancelled_output, stop_id=stop_id
                 )
             )
+            controls = keyboard
+            from app.telegram_bots.network import interrupted_choice, is_temporary_allow
+
+            if controls and link.agent_kind == "instance" and record.owner_callback_id is not None and interrupted_choice(basis["proof"]):
+                # Live and recovered interruptions can lack a decision receipt.
+                # The original input still proves which choice must not be retried.
+                _, kwargs, _, _ = await self.inbox.read_publication_message(record, guard=guard)
+                if is_temporary_allow(kwargs):
+                    controls = ()
             return await self._plan_product_keyboard(
                 link,
                 source_id="turn-outcome:" + record.publication_id,
                 parts=[{"kind": "text", "source_ref": source}],
-                keyboard=keyboard,
+                keyboard=controls,
                 callbacks=callbacks,
                 guard=guard,
                 message_thread_id=record.scope.message_thread_id,

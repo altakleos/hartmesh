@@ -129,6 +129,10 @@ flow, then come back and add the colleague. Confirming the add gives them
 access to the whole conversation and its files. Owners can also resume a
 paused synth above its message box.
 
+If a synth’s reply stops, the web chat and Telegram tell you what to do next.
+When a command may already have taken effect, check the saved files or the
+service it used before trying again.
+
 An ordinary conversation’s owner can choose **Share conversation with everyone**
 to review the current messages and presented files before publishing a frozen
 copy. Find it in **Files → Company shared → Conversations**.
@@ -160,8 +164,16 @@ For a legacy Shared directory, preserve its private `.shared-state` folder
 together with Shared storage and the publication database when backing up or restoring.
 
 [Synths](docs/AGENT_EXECUTION.md) have their own persistent storage and instructions.
+Each synth sandbox accepts two concurrent runs by default. The provider can change
+`sandbox.max_runs_per_synth_sandbox` and restart the Gateway, or set
+`SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX` in the [Compose installation](deploy/compose/README.md#memory-budget)
+and recreate the Gateway. Each sandbox still uses one slot with the same CPU and memory limits.
 English sentences capitalize unnamed providers and colleagues while preserving the spelling of real names.
 The pause notice in Settings clears when the synth resumes.
+Chat and Telegram show when a synth is starting its sandbox, even partway
+through a reply. After 30 seconds the message explains the longer wait.
+
+An operator can [stop active replies](docs/STORAGE_SPACES.md) even when a synth has no open sandbox.
 In synth Settings, heavier labels distinguish rows from their values.
 A synth card opens the synth from anywhere on the card. Open **Share several**
 under **Mine** to add or remove people on several shared synths at once.

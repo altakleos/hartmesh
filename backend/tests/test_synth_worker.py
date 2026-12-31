@@ -19,6 +19,8 @@ from test_agent_instances import instances as instances
 from test_agent_work_records import command
 from test_agent_work_records import work as work
 from test_assignment_step_limit import USER, gateway
+from test_resident_registry import registry as registry
+from test_resident_registry import running
 from test_work_execution import execution as execution
 from test_work_internal_caller import app_for
 
@@ -656,6 +658,24 @@ class Residents:
     def require_room(self, instance, *, work):
         if instance.id in self.busy:
             raise ResidentRunLimit(instance.name)
+
+
+@pytest.mark.asyncio
+async def test_scheduled_preflight_and_launch_use_sandbox_claims(company, registry, monkeypatch):
+    residents, _, records, _ = registry(max_runs_per_synth_sandbox=1)
+    monkeypatch.setattr(company.service.agents, "residents", residents)
+    running(records, "chat", company.instance)
+    residents.claim_use(company.instance, "tool")
+    await company.give()
+    await company.poll()
+    assert not company.launched and await company.worker.preflight()
+    residents.release_use(company.instance.home_id, "tool")
+    assert not await company.worker.preflight()
+    await company.poll()
+    (promise,) = residents.reservations.values()
+    assert company.launched == ["agent-work:" + promise.attempt_id]
+    with pytest.raises(ResidentRunLimit):
+        residents.claim_use(company.instance, "chat")
 
 
 @pytest.mark.asyncio

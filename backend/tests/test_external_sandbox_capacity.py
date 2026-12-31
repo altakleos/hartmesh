@@ -47,6 +47,34 @@ def test_prewarm_never_evicts_external_environments(tmp_path, monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_external_wait_never_reserves_a_slot_freed_after_deadline(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from deerflow.community.aio_sandbox import aio_sandbox_provider
+
+    provider, _ = _make_provider(tmp_path, monkeypatch, replicas=1)
+    provider._starting.add("busy")
+    clock = [0]
+    monkeypatch.setattr(aio_sandbox_provider, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    reserve = Mock()
+
+    async def wait(*args):
+        clock[0] = 6
+        provider._starting.clear()
+
+    monkeypatch.setattr(aio_sandbox_provider, "wait_unless_stopped", wait)
+    try:
+        with pytest.raises(SandboxCapacityExceededError):
+            await provider.admit_external_async("home", reserve, wait=True, deadline=5)
+        reserve.assert_not_called()
+        assert not provider._capacity_async_waiters
+        await provider.admit_external_async("home", reserve, wait=True, deadline=6)
+        reserve.assert_called_once()
+    finally:
+        provider.reset()
+
+
+@pytest.mark.anyio
 async def test_same_home_concurrent_admissions_remain_idempotent_at_full_capacity(tmp_path, monkeypatch):
     provider, _backend = _make_provider(tmp_path, monkeypatch, replicas=1)
     slots, calls = set(), []

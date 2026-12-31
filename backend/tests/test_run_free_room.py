@@ -51,7 +51,7 @@ async def test_a_reply_into_a_full_home_is_refused_before_anything_is_written(re
     execution = _reply(residents, AsyncMock(return_value=quota))
     slots, reservations = set(residents.slots), dict(residents.reservations)
     with pytest.raises(ResidentFilesFull) as refused:
-        async with resident_run_admission(execution, manager, idempotency_key="key"):
+        async with resident_run_admission(execution, manager, idempotency_key="key", run_id="candidate"):
             pytest.fail("A refused reply must not reach its durable admission")
     assert refused.value.reason == "files-full" and refused.value.status == 409
     assert not residents.entry(execution.instance).lock.locked()
@@ -89,8 +89,10 @@ async def test_a_reply_is_admitted_at_both_thresholds_and_reads_as_the_agent(reg
     manager = SimpleNamespace(find_idempotent_run=AsyncMock(return_value=None))
     quota = AsyncMock(return_value=ENOUGH)
     execution = _reply(residents, quota)
-    async with resident_run_admission(execution, manager, idempotency_key="key") as record:
+    async with resident_run_admission(execution, manager, idempotency_key="key", run_id="candidate") as record:
         assert record is None
+        assert residents.entry(execution.instance).users == {"candidate"}
+    assert not residents.entry(execution.instance).users
     quota.assert_awaited_once_with(actor=execution.instance.principal, space_id=execution.instance.home_id)
 
 
@@ -100,7 +102,7 @@ async def test_a_recorded_retry_keeps_its_run_whatever_room_is_left(registry):
     existing = SimpleNamespace(run_id="run")
     manager = SimpleNamespace(find_idempotent_run=AsyncMock(return_value=existing))
     quota = AsyncMock(side_effect=AssertionError("A retry is not a new run"))
-    async with resident_run_admission(_reply(residents, quota), manager, idempotency_key="key") as record:
+    async with resident_run_admission(_reply(residents, quota), manager, idempotency_key="key", run_id="candidate") as record:
         assert record is existing
 
 
@@ -170,6 +172,39 @@ async def test_the_check_is_made_under_the_homes_admission_lock(registry):
         await asyncio.sleep(0)
         return ENOUGH
 
-    async with resident_run_admission(_reply(residents, quota), manager, idempotency_key=None):
+    async with resident_run_admission(_reply(residents, quota), manager, idempotency_key=None, run_id="candidate"):
         pass
     assert seen == [True]
+
+
+@pytest.mark.anyio
+async def test_early_admission_holds_one_use_through_launch_or_releases_on_refusal(registry):
+    from test_resident_registry import running
+
+    from deerflow.agent_instances.contract import ResidentRunLimit
+
+    residents, provider, records, _ = registry(max_runs_per_synth_sandbox=1)
+    execution = _reply(residents, AsyncMock(return_value=ENOUGH))
+    agent = execution.instance
+    running(records, "plain", agent)
+    acquire = provider.admit_external_async
+
+    async def take(*args, **kwargs):
+        assert residents.entry(agent).users == {"early"}
+        with pytest.raises(ResidentRunLimit):
+            residents.claim_use(agent, "plain")
+        await acquire(*args, **kwargs)
+
+    provider.admit_external_async = take
+    with pytest.raises(AgentDenied):
+        async with resident_run_admission(execution, residents.run_manager, idempotency_key=None, run_id="early"):
+            raise AgentDenied("refused")
+    assert not residents.entry(agent).users and not residents.slots
+    async with resident_run_admission(execution, residents.run_manager, idempotency_key=None, run_id="early"):
+        running(records, "early", agent)
+    residents.claim_use(agent, "early")
+    assert residents.external_slots() == 1
+    with pytest.raises(ResidentRunLimit):
+        residents.require_room(agent, work=True)
+    await residents.run_ended(agent.id, agent.home_id, "early", None, False)
+    assert not residents.slots and residents.in_flight(agent.id) == ("plain",)

@@ -67,6 +67,7 @@ class AgentInstances:
             files.home_lookup = self._bound_home_ids
             files.operation_confirmed = library.confirmed
         self.execution_probe = None
+        self.operator_hold = None
         self.allowance_of = None
         self.residents = None
         self.files_moving = self._files_moving

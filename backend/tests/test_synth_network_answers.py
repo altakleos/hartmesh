@@ -61,9 +61,9 @@ async def test_admission_requires_live_original_before_capacity(tmp_path, monkey
     verify = AsyncMock(side_effect=NetworkRequestExpired())
     manager = SimpleNamespace(find_idempotent_run=AsyncMock(side_effect=[None, None, None, "existing"]))
     with pytest.raises(NetworkRequestExpired):
-        async with resident_run_admission(execution, manager, idempotency_key="key", verify_network_reply=verify):
+        async with resident_run_admission(execution, manager, idempotency_key="key", run_id="new", verify_network_reply=verify):
             pytest.fail("expired answer entered admission")
-    async with resident_run_admission(execution, manager, idempotency_key="key", verify_network_reply=verify) as record:
+    async with resident_run_admission(execution, manager, idempotency_key="key", run_id="new", verify_network_reply=verify) as record:
         assert record == "existing"
     residents.admit.assert_not_awaited()
     residents.take_slot.assert_not_awaited()
@@ -83,6 +83,53 @@ async def test_worker_never_replaces_original(tmp_path, monkeypatch):
     residents.take_slot.assert_not_awaited()
     mounts.attach.assert_not_awaited()
     mounts.resume.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_late_expiry_preserves_a_concurrently_saved_answer():
+    from app.gateway.services import _verify_or_reuse_network_reply
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired
+
+    manager = SimpleNamespace(find_idempotent_run=AsyncMock(side_effect=[None, "saved", None, None]))
+    verify = AsyncMock(side_effect=NetworkRequestExpired())
+    assert await _verify_or_reuse_network_reply(manager, "thread", "key", "owner", verify) == "saved"
+    with pytest.raises(NetworkRequestExpired):
+        await _verify_or_reuse_network_reply(manager, "thread", "key", "owner", verify)
+
+
+@pytest.mark.asyncio
+async def test_full_home_prevents_original_resume(tmp_path, monkeypatch):
+    from deerflow.agent_instances.contract import ResidentFilesFull
+    from deerflow.agent_instances.network_answers import NetworkAnswer
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, environment, _, mounts, attached, *_ = parts
+    attached.incarnation = "original"
+    mounts.resume.return_value = attached
+    environment.network_answer = NetworkAnswer(answer(), sandbox_id=attached.id)
+    monkeypatch.setattr("deerflow.agent_instances.network_answers.require_original", AsyncMock(return_value=attached))
+    execution.authority.instances.files.quota.return_value = {"available_bytes": 0, "available_inodes": 0}
+    with pytest.raises(ResidentFilesFull):
+        await prepare(parts)
+    mounts.resume.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_verified_answer_resumes_once_without_replacement(tmp_path, monkeypatch):
+    from deerflow.agent_instances.network_answers import NetworkAnswer
+
+    parts = setup(tmp_path, monkeypatch)
+    _, environment, residents, mounts, attached, *_ = parts
+    attached.incarnation = "original"
+    mounts.resume.side_effect = [attached, None]
+    environment.network_answer = NetworkAnswer(answer(), sandbox_id=attached.id)
+    monkeypatch.setattr("deerflow.agent_instances.network_answers.require_original", AsyncMock(return_value=attached))
+    residents.take_slot = AsyncMock()
+    await prepare(parts)
+    mounts.resume.assert_awaited_once()
+    assert mounts.resume.await_args.kwargs["incarnation"] == "original"
+    mounts.attach.assert_not_awaited()
+    residents.take_slot.assert_not_awaited()
 
 
 def test_only_exact_telegram_refusal_can_end_this_attempt():
