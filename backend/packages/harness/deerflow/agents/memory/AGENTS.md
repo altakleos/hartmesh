@@ -421,8 +421,9 @@ In `core/embedding.py`, `client(settings)` returns None when absent. Start a cal
 with `questions` or `items`, then use `await call.wait()` on the loop or
 `call.result()` on a thread. The deadline includes other work done meanwhile.
 Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.
-Only the Gateway starts `vectors.background`, after schema setup, for enabled
-DeerMem in the database. A save signals it after commit. No transaction spans
+After schema setup the Gateway starts `vectors.background` for enabled database
+DeerMem. Send a synthetic question before indexing, outside query backoff.
+Allow three vector readers. A save signals the worker after commit. No transaction spans
 a service call. On PostgreSQL the session holding the advisory lock writes
 the results. After a disconnect a new session must win the lock again.
 The Gateway observes operator memory settings through `watch_memory_settings`.

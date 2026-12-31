@@ -171,6 +171,7 @@ app/subagent_batches/agent_jobs.py: classify_agent_submission
 app/subagent_batches/continuation.py: BatchContinuations._suppress_source_followups BatchContinuations.cancel BatchContinuations.claim_agent_jobs BatchContinuations.dispatch BatchContinuations.source_finished
 app/subagent_batches/execution.py: BoundBatchItems.run_items
 app/subagent_batches/recovery.py: recover_unavailable_batches
+h/agent_instances/resident_preparation.py: _check_order
 h/agent_instances/residents.py: ResidentRegistry.__init__ ResidentRegistry._run_ended ResidentRegistry.attempts_in_flight ResidentRegistry.in_flight
 h/agent_instances/runtime.py: complete_environment require_live_workspace
 h/agent_instances/timed_acts.py: TimedTasks.__init__

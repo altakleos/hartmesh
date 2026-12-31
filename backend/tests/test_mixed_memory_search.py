@@ -211,7 +211,7 @@ def test_question_runs_during_word_search_and_a_timeout_uses_only_words(db, proc
     assert events == ["sent", "words", "expired"]
 
 
-def test_two_vector_reads_leave_the_next_reader_free_to_search_by_words(process, db, asked, monkeypatch):
+def test_three_vector_reads_leave_the_next_reader_free_to_search_by_words(process, db, asked, monkeypatch):
     m = process(embedding=SERVICE)
     fill(db, m)
     depth = 0
@@ -221,14 +221,14 @@ def test_two_vector_reads_leave_the_next_reader_free_to_search_by_words(process,
     def read(**options):
         nonlocal depth
         depth += 1
-        if depth <= 2:
+        if depth <= 3:
             nested.append(ids(m.look_up("wheel", 1, user_id=ANN)))
         return original(**options)
 
     monkeypatch.setattr(m._storage, "to_rank", read)
     assert ids(m.look_up("wheel", 1, user_id=ANN)) == ["0"]
-    assert nested == [["w"], ["0"]]
-    assert len(asked) == 2
+    assert nested == [["w"], ["0"], ["0"]]
+    assert len(asked) == 3
 
 
 def test_start_reads_packed_bytes_in_one_statement_without_converting_to_hex(db, process, asked):

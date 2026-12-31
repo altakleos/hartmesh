@@ -95,6 +95,51 @@ def test_no_call_without_settings(service):
     assert embedding.client(DeerMemConfig().embedding) is None and calls == []
 
 
+def test_concurrent_first_readers_share_one_client(service, monkeypatch):
+    embedding, _, _ = service
+    original = embedding.Client
+    readers = threading.Barrier(4)
+    constructing = threading.Event()
+
+    def construct(config):
+        if constructing.is_set():
+            return original(config)
+        constructing.set()
+        # Release the GIL during construction so the other callers can enter.
+        threading.Event().wait(0.1)
+        return original(config)
+
+    def read(config):
+        readers.wait(3)
+        return embedding.client(config)
+
+    monkeypatch.setattr(embedding, "Client", construct)
+    with ThreadPoolExecutor(4) as pool:
+        clients = list(pool.map(read, [settings() for _ in range(4)]))
+    assert len(set(clients)) == 1
+
+
+def test_warm_up_uses_question_prefix_and_its_own_deadline_and_never_changes_backoff(service, monkeypatch):
+    embedding, calls, answers = service
+    sender = embedding.client(settings(before_question="query:"))
+    now = 100
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+
+    async def slow():
+        nonlocal now
+        now += 3.1
+        return reply((0, [1, 2]))
+
+    answers.extend([slow, reply((0, [1, 2])), reply(status=503), reply((0, [3, 4]))])
+    assert sender.warm_up().result() is None
+    assert json.loads(calls[0].content)["input"] == ["query:warm up"]
+    assert sender.questions(["a"]).result() == [[1, 2]]
+    assert sender.questions(["b"]).result() is None
+    assert sender.warm_up().result() == [[3, 4]]
+    assert sender.questions(["c"]).result() is None
+    assert len(calls) == 4
+
+
 @pytest.mark.parametrize("suffix", ["", "/v1/", "/v1/embeddings"])
 def test_one_call_in_input_order_and_only_the_beginning(service, suffix, caplog):
     embedding, calls, answers = service
@@ -175,11 +220,118 @@ def test_the_learning_step_and_items_can_take_longer_than_a_reply(service, monke
     assert sender.questions(["a"], within=30).result() == [[1, 2]]
     assert sender.items(["b"]).result() == [[1, 2]]
     assert sender.questions(["c"]).result() is None
-    assert sender.questions(["d"]).result() is None
-    now += 30
     answers.append(reply((0, [3, 4])))
-    assert sender.questions(["e"]).result() == [[3, 4]]
+    assert sender.questions(["d"]).result() == [[3, 4]]
     assert len(calls) == 4
+
+
+def test_one_late_question_uses_words_then_mixed_ranking_resumes_immediately(service, monkeypatch):
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed, nearness
+
+    embedding, calls, answers = service
+    now = 100
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+    sender = embedding.client(settings())
+    vectors = [("word", nearness.pack([0, 1])), ("meaning", nearness.pack([1, 0]))]
+
+    async def late():
+        nonlocal now
+        now += 1.1
+        return reply((0, [1, 0]))
+
+    answers.extend([late, reply((0, [1, 0])), reply((0, [1, 0]))])
+    first = sender.questions(["first"])
+    assert mixed.order(first, vectors, ["word"], 1) is None
+    assert now == 101.1
+    assert mixed.order(sender.questions(["second"]), vectors, ["word"], 1) == ["meaning"]
+    now += 30
+    assert mixed.order(sender.questions(["third"]), vectors, ["word"], 1) == ["meaning"]
+    assert first.result() is None and len(calls) == 3
+
+
+def test_persistent_timeouts_allow_one_probe_then_pause_and_retry_after_failed_probe(service, monkeypatch):
+    embedding, calls, answers = service
+    now = 100
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+    sender = embedding.client(settings())
+    started, release = threading.Event(), threading.Event()
+
+    async def timeout():
+        nonlocal now
+        now += 1.1
+        return reply((0, [1, 0]))
+
+    async def probe():
+        started.set()
+        assert release.wait(4)
+        return await timeout()
+
+    answers.extend([timeout, probe, reply((0, [1, 2])), reply(status=503), reply((0, [1, 0]))])
+    assert sender.questions(["first"]).result() is None
+    retry = sender.questions(["retry"])
+    try:
+        assert started.wait(2)
+        assert all(sender.questions(["busy"]).result() is None for _ in range(20))
+        assert len(calls) == 2
+    finally:
+        release.set()
+    assert retry.result() is None
+    assert sender.items(["item"]).result() == [[1, 2]]
+    for count in (3, 4):
+        now += 29
+        assert sender.questions(["early"]).result() is None
+        assert len(calls) == count
+        now += 1
+        result = sender.questions(["probe"]).result()
+        assert result == (None if count == 3 else [[1, 0]])
+    assert len(calls) == 5
+
+
+@pytest.mark.parametrize("pause", [0, 30])
+def test_failure_from_before_recovery_cannot_pause_a_healthy_client(service, monkeypatch, pause):
+    embedding, calls, answers = service
+    now = 100
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+    monkeypatch.setattr(embedding, "RETRY_SECONDS", pause)
+    sender = embedding.client(settings())
+    started, release = threading.Event(), threading.Event()
+
+    async def stale():
+        started.set()
+        assert release.wait(4)
+        return reply(status=503)
+
+    answers.extend([stale, reply(status=503), reply((0, [1, 0])), reply((0, [0, 1]))])
+    first = sender.questions(["old"])
+    try:
+        assert started.wait(2)
+        assert sender.questions(["outage"]).result() is None
+        now += pause
+        assert sender.questions(["recovery"]).result() == [[1, 0]]
+        monkeypatch.setattr(embedding, "RETRY_SECONDS", 30)
+    finally:
+        release.set()
+    assert first.result() is None
+    assert sender.questions(["healthy"]).result() == [[0, 1]]
+    assert len(calls) == 4
+
+
+def test_deadline_expiring_in_the_queue_does_not_send_stale_text_or_block_recovery(service, monkeypatch):
+    embedding, calls, answers = service
+    now = 100
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+    sender = embedding.client(settings())
+    queued = []
+    with monkeypatch.context() as patch:
+        patch.setattr(embedding._workers, "submit", lambda send, texts: queued.append((send, texts)))
+        first = sender.questions(["queued"])
+    now += 1.1
+    send, texts = queued.pop()
+    send(texts)
+    assert first.result() is None and not calls
+    answers.append(reply((0, [1, 2])))
+    assert sender.questions(["next"]).result() == [[1, 2]]
+    assert len(calls) == 1
 
 
 def test_response_is_bounded_even_without_a_length(service, monkeypatch):
@@ -235,10 +387,12 @@ def test_budget_begins_before_the_caller_waits(service, on_loop, monkeypatch):
         assert started.wait(3)
         monkeypatch.setattr(embedding, "monotonic", lambda: 101.01)
         assert (asyncio.run(call.wait()) if on_loop else call.result()) is None
-        assert sender.questions(["b"]).result() is None
-        assert len(calls) == 1
+        answers.append(reply((0, [2, 4])))
+        assert sender.questions(["b"]).result() == [[2, 4]]
+        assert len(calls) == 2
     finally:
         release.set()
+    assert call.result() is None
 
 
 def test_a_full_pool_does_not_queue_more_texts(service, monkeypatch):
