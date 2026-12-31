@@ -98,7 +98,7 @@ def _resident_refusals(kind: type) -> list[str]:
     return [refusal for sub in kind.__subclasses__() for refusal in (sub.template, *_resident_refusals(sub))]
 
 
-# A workspace that cannot admit a run names its agent: ``ResidentUnavailable`` templates, ``{name}`` any one line.
+# A sandbox that cannot admit a run names its agent: ``ResidentUnavailable`` templates, ``{name}`` any one line.
 _RESIDENT_REFUSAL = re.compile("|".join("[^\n]{1,200}".join(re.escape(part) for part in template.split("{name}")) for template in sorted(set(_resident_refusals(ResidentUnavailable))) if template))
 # The run-time bound writes "the task did not finish within {duration}; ..." (``app/scheduler/run_time_bound.py``).
 # A step-limit stop lists the outputs the run made and never presented; chat apps relay it.

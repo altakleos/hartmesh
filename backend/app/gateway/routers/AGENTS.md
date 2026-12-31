@@ -83,7 +83,7 @@ Discard revoked archives. Drain builders/download work. NoUser has no legacy fal
 Malformed/oversized/unsupported projections retain bounded source preview;
 authority/path denials do not. Unsupported descriptor reads return 501.
 
-Workspace prewarm checks `sandbox:execute` before provider lookup/scheduling,
+Sandbox prewarm checks `sandbox:execute` before provider lookup/scheduling,
 using the shared request authorization helper off-loop. Denial returns 202
 with `scheduled: false, reason: forbidden`; thread ownership still applies.
 

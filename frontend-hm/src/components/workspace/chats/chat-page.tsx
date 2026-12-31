@@ -106,7 +106,7 @@ import { FirstSynthOffer } from "./first-synth-offer";
 import { useSynthParts } from "./synth-parts";
 import { useSpecificChatMode } from "./use-chat-mode";
 import { useConversationStop } from "./use-conversation-stop";
-import { usePrewarmWorkspace } from "./use-prewarm-workspace";
+import { usePrewarmSandbox } from "./use-prewarm-sandbox";
 import { useThreadChat } from "./use-thread-chat";
 
 const ConversationHeader = lazy(() =>
@@ -167,7 +167,7 @@ export default function ChatPage() {
   useConversationSharing(threadId, !isNewThread && !isMock);
   // A new thread's sandbox starts building the moment the page opens, so the
   // first turn does not pay the cold start while the person watches.
-  usePrewarmWorkspace({ threadId, enabled: isNewThread && !isMock });
+  usePrewarmSandbox({ threadId, enabled: isNewThread && !isMock });
   // `isNewThread` tracks whether the backend has the thread yet — gates the
   // SDK's history fetch (see issue #2746).  `isWelcomeMode` is the visual
   // welcome layout (centered input, hero, quick actions); we flip it to false

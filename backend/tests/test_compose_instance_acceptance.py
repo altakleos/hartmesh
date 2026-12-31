@@ -23,7 +23,7 @@ from urllib.parse import quote
 import httpx
 import pytest
 from _compose_recheck import bundle_interval, repair_wait
-from _compose_workspace_barrier import CapturedWorkspace, validate_workspace_capture, wait_for_workspace_retirement
+from _compose_sandbox_barrier import CapturedSandbox, validate_sandbox_capture, wait_for_sandbox_retirement
 
 if os.environ.get("HARTMESH_REQUIRE_BUNDLE_INSTANCES") != "1":
     pytest.skip("whole-bundle qualification requires its explicit CI/tenant opt-in", allow_module_level=True)
@@ -385,7 +385,7 @@ def employee(compose, session):
     return {"instance": instance, "thread_id": thread["thread_id"], "slot": slot, "root": root, "definition": definition["name"], "brief": brief, "settings": settings}
 
 
-def workspace(compose, employee, *, timeout=180):
+def synth_sandbox(compose, employee, *, timeout=180):
     value = compose.psql(
         "SELECT json_build_object('attachment_id',id,'container_id',container_id)::text FROM storage_space_attachments WHERE actor_kind='nonhuman' AND actor_id=" + sql("agent:" + employee["instance"]["id"]) + " AND phase='active'",
         timeout=timeout,
@@ -417,29 +417,29 @@ def read_sandbox_attachment(compose, attachment_id, *, timeout):
     return json.loads(value) if value else None
 
 
-def capture_workspace_retirement(compose, employee):
-    identity, _entry = workspace(compose, employee, timeout=10)
+def capture_sandbox_retirement(compose, employee):
+    identity, _entry = synth_sandbox(compose, employee, timeout=10)
     row = read_sandbox_attachment(compose, identity["attachment_id"], timeout=10)
     if not isinstance(row, dict):
-        raise AssertionError("Workspace retirement capture is missing its exact attachment scope")
+        raise AssertionError("Sandbox retirement capture is missing its exact attachment scope")
     entries = compose.containers(timeout=10)
     primaries = [entry for entry in entries if entry["Id"] == identity["container_id"]]
     if len(primaries) != 1:
-        raise AssertionError("Workspace retirement capture has no unique current primary")
+        raise AssertionError("Sandbox retirement capture has no unique current primary")
     primary = primaries[0]
     labels = primary["Config"].get("Labels") or {}
     if labels.get("deerflow.role") != "resident" or labels.get("deerflow.sandbox_id") != identity["attachment_id"]:
-        raise AssertionError("Workspace retirement capture has unexpected primary labels")
+        raise AssertionError("Sandbox retirement capture has unexpected primary labels")
     if primary["State"]["Running"] is not True:
-        raise AssertionError("Workspace retirement capture primary is not running")
+        raise AssertionError("Sandbox retirement capture primary is not running")
     relays = [entry for entry in entries if (entry["Config"].get("Labels") or {}).get("deerflow.role") == "network-proxy" and entry["Config"]["Labels"].get("deerflow.sandbox_id") == identity["attachment_id"]]
     if len(relays) != 1:
-        raise AssertionError("Workspace retirement capture has no unique paired relay")
+        raise AssertionError("Sandbox retirement capture has no unique paired relay")
     relay = relays[0]
     if relay["State"]["Running"] is not True:
-        raise AssertionError("Workspace retirement capture relay is not running")
+        raise AssertionError("Sandbox retirement capture relay is not running")
     instance = employee["instance"]
-    captured = CapturedWorkspace(
+    captured = CapturedSandbox(
         instance_id=instance["id"],
         owner_id=instance["owner_id"],
         instance_generation=instance["generation"],
@@ -454,12 +454,12 @@ def capture_workspace_retirement(compose, employee):
         relay_name=relay["Name"],
         sharing=instance["sharing"],
     )
-    validate_workspace_capture(captured, row)
+    validate_sandbox_capture(captured, row)
     return captured
 
 
-def await_workspace_retirement(compose, session, captured):
-    wait_for_workspace_retirement(
+def await_sandbox_retirement(compose, session, captured):
+    wait_for_sandbox_retirement(
         captured,
         read_attachment=lambda timeout: read_sandbox_attachment(compose, captured.attachment_id, timeout=timeout),
         is_absent=lambda reference, timeout: container_absent(compose, reference, timeout=timeout),
@@ -512,7 +512,7 @@ def held_attempt(compose, session, employee):
         value = session.request("GET", work_path(employee, work["id"])).json()
         if not value["attempt"] or value["attempt"]["status"] != "running" or value["attempt"]["workspace"] != "ready":
             return None
-        identity, _entry = workspace(compose, employee)
+        identity, _entry = synth_sandbox(compose, employee)
         attempt_attachment = compose.psql("SELECT attachment_id FROM agent_work_attempts WHERE id=" + sql(value["attempt"]["id"]))
         assert attempt_attachment == identity["attachment_id"]
         processes = compose.invoke(["docker", "exec", identity["container_id"], "ps", "-eo", "args"]).stdout.splitlines()
@@ -1121,7 +1121,7 @@ def test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspa
     output = synth_path(thread_id, "outputs", "acceptance.txt")
     session.run(thread_id)
     synth_artifact(session, thread_id)
-    first, entry = workspace(compose, employee)
+    first, entry = synth_sandbox(compose, employee)
     home = mounted(entry, "/mnt/spaces/home")
     assert home["Source"] == employee["root"] and home["RW"] is True and home["Propagation"] == "rprivate"
     assert not any(mount["Destination"] == "/mnt/user-data/files" for mount in entry["Mounts"])
@@ -1207,14 +1207,14 @@ asyncio.run(check(sys.argv[1], Path(sys.argv[2])))
     assert compose.gateway("python", "-c", inspect_mode, employee["root"]) == "0o770"
     synth_artifact(session, thread_id)
     session.run(thread_id)
-    second, _entry = workspace(compose, employee)
+    second, _entry = synth_sandbox(compose, employee)
     assert second["container_id"] == first["container_id"]
-    captured = capture_workspace_retirement(compose, employee)
+    captured = capture_sandbox_retirement(compose, employee)
     assert captured.container_id == second["container_id"]
     compose.invoke(["docker", "rm", "-f", captured.container_id])
-    await_workspace_retirement(compose, session, captured)
+    await_sandbox_retirement(compose, session, captured)
     session.run(thread_id)
-    third, _entry = workspace(compose, employee)
+    third, _entry = synth_sandbox(compose, employee)
     assert third["container_id"] != second["container_id"]
     synth_artifact(session, thread_id)
     assert compose.gateway("python", "-c", "from pathlib import Path; import sys; print((Path(sys.argv[1])/sys.argv[2]).read_bytes().hex())", employee["root"], output.removeprefix("/mnt/spaces/home/")) == ARTIFACT.hex()
@@ -1231,15 +1231,15 @@ def test_runtime_alias_is_on_the_workspace_and_the_chat_sandbox_and_not_on_the_r
     sandbox_id = chat["Config"]["Labels"]["deerflow.sandbox_id"]
     relays = [entry for entry in compose.containers() if (entry["Config"].get("Labels") or {}).get("deerflow.role") == "network-proxy" and entry["Config"]["Labels"].get("deerflow.sandbox_id") == sandbox_id]
     assert len(relays) == 1 and relays[0]["HostConfig"]["Runtime"] == default_runtime
-    _identity, resident = workspace(compose, employee)
+    _identity, resident = synth_sandbox(compose, employee)
     resident_sid = resident["Config"]["Labels"]["deerflow.sandbox_id"]
     resident_relays = [entry for entry in compose.containers() if (entry["Config"].get("Labels") or {}).get("deerflow.role") == "network-proxy" and entry["Config"]["Labels"].get("deerflow.sandbox_id") == resident_sid]
     assert len(resident_relays) == 1 and resident_relays[0]["HostConfig"]["Runtime"] == default_runtime
     with ProbeObserver(compose) as observer:
         for _retry in range(3):
-            captured = capture_workspace_retirement(compose, employee)
+            captured = capture_sandbox_retirement(compose, employee)
             compose.invoke(["docker", "rm", "-f", captured.container_id])
-            await_workspace_retirement(compose, session, captured)
+            await_sandbox_retirement(compose, session, captured)
             session.run(employee["thread_id"])
             if observer.facts:
                 break
@@ -1249,10 +1249,10 @@ def test_runtime_alias_is_on_the_workspace_and_the_chat_sandbox_and_not_on_the_r
         (evidence / "probe-runtime.json").write_text(
             json.dumps({"default_runtime": default_runtime, "probes": [{"id": entry["Id"], "runtime": entry["HostConfig"]["Runtime"], "labels": entry["Config"]["Labels"]} for entry in observer.facts]}), encoding="utf-8"
         )
-    _identity, current = workspace(compose, employee)
+    _identity, current = synth_sandbox(compose, employee)
     assert current["HostConfig"]["Runtime"] == compose.runtime
 
-    # Killing/recreating this workspace can overlap the periodic containment
+    # Killing/recreating this sandbox can overlap the periodic containment
     # pass. Require its fresh qualification before the separate Work journey.
     await_execution_ready(session)
 
@@ -1283,7 +1283,7 @@ def test_work_activation_on_a_real_workspace_settles_succeeded_and_submits_the_o
     proof_path = assignment_output(work["id"], "proof.txt")
     proof = session.request("GET", f"/api/threads/{activated['thread_id']}/artifacts" + proof_path)
     assert proof.content == b"WORK-ACCEPTANCE-PROOF\n"
-    _identity, entry = workspace(compose, employee)
+    _identity, entry = synth_sandbox(compose, employee)
     assert compose.invoke(["docker", "exec", entry["Id"], "cat", proof_path]).stdout == "WORK-ACCEPTANCE-PROOF\n"
 
 
@@ -1304,7 +1304,7 @@ def test_attempt_in_flight_leaves_a_slot_for_an_ordinary_chat(compose, session, 
     refusal = activate(session, employee, another, expected=409)
     assert refusal["reason"] == "work-limit"
     assert session.request("GET", work_path(employee, another["id"])).json()["attempt"] is None
-    assert workspace(compose, employee)[0] == identity
+    assert synth_sandbox(compose, employee)[0] == identity
 
 
 def test_graceful_gateway_restart_leaves_no_unresolved_attempt(compose, session, employee):
@@ -1330,7 +1330,7 @@ def attachment_browser(compose, session, employee):
 
 
 @contextmanager
-def attachment_awaiting_commit(compose, session, employee, workspace_id, browser):
+def attachment_awaiting_commit(compose, session, employee, sandbox_id, browser):
     """Hold exactly the synthetic attachment's acknowledgement after its bytes land."""
     operation = uuid.uuid4().hex
     name = "interrupted-" + operation + ".txt"
@@ -1365,7 +1365,7 @@ def attachment_awaiting_commit(compose, session, employee, workspace_id, browser
                 eventually(waiting, timeout=25, interval=0.25)
                 row_id, phase = compose.psql(f"SELECT operation_id,phase FROM storage_space_file_operations WHERE {predicate}").split("|")
                 assert phase == "pending"
-                assert compose.invoke(["docker", "exec", workspace_id, "cat", "/mnt/spaces/home/" + home_path]).stdout.encode() == content
+                assert compose.invoke(["docker", "exec", sandbox_id, "cat", "/mnt/spaces/home/" + home_path]).stdout.encode() == content
                 outcome = dict(operation=operation, row_id=row_id, name=name, path=path, home_path=home_path, endpoint=endpoint, sha256=hashlib.sha256(content).hexdigest(), predicate=predicate)
                 yield outcome
                 if browser:
@@ -1444,7 +1444,7 @@ def test_new_activation_is_admitted_after_a_contained_attempt(compose, session, 
     assert activated["activation_receipt"]["attempt_id"] != prior["attempt"]["id"]
     settled = await_attempt(session, employee, prior["id"], {"succeeded"})
     assert settled["status"] == "submitted" and settled["outcome"]["attempt_id"] == activated["activation_receipt"]["attempt_id"]
-    _identity, entry = workspace(compose, employee)
+    _identity, entry = synth_sandbox(compose, employee)
     assert compose.invoke(["docker", "exec", entry["Id"], "cat", assignment_output(prior["id"], "proof.txt")]).stdout == "WORK-ACCEPTANCE-PROOF\n"
 
 
@@ -1460,15 +1460,15 @@ def give_file(session, employee, content):
 
 
 def test_file_given_while_the_workspace_runs_is_read_by_the_running_agent(compose, session, employee):
-    identity, _entry = workspace(compose, employee)
+    identity, _entry = synth_sandbox(compose, employee)
     content = MARKER + b"-while-running"
     files = give_file(session, employee, content)
     answered = time.monotonic()
     assert compose.invoke(["docker", "exec", identity["container_id"], "cat", synth_path(employee["thread_id"], "uploads", "input.txt")], timeout=2).stdout.encode() == content
     assert time.monotonic() - answered < 2
-    assert workspace(compose, employee)[0] == identity
+    assert synth_sandbox(compose, employee)[0] == identity
     run = session.run(employee["thread_id"], files=files)
-    assert workspace(compose, employee)[0] == identity
+    assert synth_sandbox(compose, employee)[0] == identity
 
     # Export the actual run's presented file from its conversation's folder into
     # a personal chat. The export reads the file as it is now, not as presented.
@@ -1505,14 +1505,14 @@ def test_file_given_while_the_workspace_runs_is_read_by_the_running_agent(compos
 
 
 def test_file_given_while_no_workspace_runs_is_present_at_the_next_run(compose, session, employee):
-    previous, _entry = workspace(compose, employee)
+    previous, _entry = synth_sandbox(compose, employee)
     assert compose.ai("close-sandbox", employee["instance"]["id"])["verdict"] == "closed"
     content = MARKER + b"-while-closed"
     files = give_file(session, employee, content)
     assert not any(entry["Name"].startswith("/hartmesh-space-") for entry in compose.containers())
     await_execution_ready(session)
     session.run(employee["thread_id"], files=files)
-    current, _entry = workspace(compose, employee)
+    current, _entry = synth_sandbox(compose, employee)
     assert current["container_id"] != previous["container_id"]
     assert compose.invoke(["docker", "exec", current["container_id"], "cat", synth_path(employee["thread_id"], "uploads", "input.txt")]).stdout.encode() == content
 
@@ -1528,7 +1528,7 @@ def test_forty_mebibyte_file_arrives_with_the_same_sha256(compose, session, empl
             stream.write(chunk)
             digest.update(chunk)
     assert payload.stat().st_size == 40 * 1024 * 1024
-    identity, _entry = workspace(compose, employee)
+    identity, _entry = synth_sandbox(compose, employee)
     # The owner puts the file in the synth's library.
     with payload.open("rb") as stream:
         saved = session.request(
@@ -1540,7 +1540,7 @@ def test_forty_mebibyte_file_arrives_with_the_same_sha256(compose, session, empl
         ).json()
     assert saved["path"] == "forty-mebibytes.bin" and saved["sha256"] == digest.hexdigest() and saved["size"] == payload.stat().st_size
     assert compose.invoke(["docker", "exec", identity["container_id"], "sha256sum", "/mnt/spaces/home/library/forty-mebibytes.bin"]).stdout.split()[0] == digest.hexdigest()
-    assert workspace(compose, employee)[0] == identity
+    assert synth_sandbox(compose, employee)[0] == identity
 
 
 def test_stop_ends_a_held_attempt_and_leaves_the_assignment_open(compose, session, employee):
@@ -1553,7 +1553,7 @@ def test_stop_ends_a_held_attempt_and_leaves_the_assignment_open(compose, sessio
     assert stopped["attempt"]["status"] == "stopping" and stopped["status"] == held["status"] == "open"
     settled = await_attempt(session, employee, held["id"], {"cancelled"}, timeout=60)
     assert settled["status"] == "open" and settled["attempt"]["id"] == held["attempt"]["id"]
-    assert workspace(compose, employee)[0] == identity
+    assert synth_sandbox(compose, employee)[0] == identity
     edited = session.request(
         "POST",
         work_path(employee, held["id"]) + "/commands",

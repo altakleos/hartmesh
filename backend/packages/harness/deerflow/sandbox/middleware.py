@@ -145,9 +145,9 @@ def _network_approval_is_non_interactive(context: Mapping[str, object]) -> bool:
 
 
 def _run_started_its_sandbox() -> bool:
-    """An AI agent's run starts its workspace before the graph does.
+    """An AI agent's run starts its sandbox before the graph does.
 
-    The conversation's saved id may be missing or name a replaced workspace. Settle
+    The conversation's saved id may be missing or name a replaced sandbox. Settle
     it here, once: the agent's Home has no host copy, so a tool such as view_image
     needs the current id, and parallel tools must not each replace a stale one in
     the same step, which the sandbox reducer refuses.
@@ -218,7 +218,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         if isinstance(context, dict):
             context.pop(SHARED_THREAD_SKILL_VIEW_KEY, None)
         if self._isolate_skill_files and current_environment() is not None:
-            raise SandboxRuntimeError("Managed workspaces use the skill projection bound to this run")
+            raise SandboxRuntimeError("Managed sandboxes use the skill projection bound to this run")
         if not self._isolate_skill_files:
             if isinstance(context, dict):
                 context.pop(SKILL_SANDBOX_SCOPE_KEY, None)

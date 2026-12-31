@@ -1,4 +1,4 @@
-"""Saving, pausing or deleting a synth closes its workspace while the Gateway's periodic check runs.
+"""Saving, pausing or deleting a synth closes its sandbox while the Gateway's periodic check runs.
 
 Real SQL, journal and reservation gate; only Docker's replies are offline.
 """
@@ -196,7 +196,7 @@ async def test_a_closing_that_fails_as_the_check_publishes_grants_nothing(instan
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gap", ["container_state", "confirm_resident", "unreadable"])
-async def test_a_closing_that_begins_while_the_check_looks_at_the_workspace(instances, fixture, tmp_path, monkeypatch, caplog, gap):
+async def test_a_closing_that_begins_while_the_check_looks_at_the_sandbox(instances, fixture, tmp_path, monkeypatch, caplog, gap):
     async with gateway(instances, fixture, tmp_path, monkeypatch) as case:
         call = "container_state" if gap == "unreadable" else gap
         original, saving = getattr(case.attachments, call), []
@@ -248,8 +248,8 @@ async def test_a_person_who_leaves_does_not_lose_the_closing(instances, fixture,
 
 
 @pytest.mark.asyncio
-async def test_the_check_qualifies_the_workspaces_after_a_slow_closing(instances, fixture, tmp_path, monkeypatch):
-    """SQLite has one writer, so there the stop's transaction itself holds the next workspace up."""
+async def test_the_check_qualifies_the_sandboxes_after_a_slow_closing(instances, fixture, tmp_path, monkeypatch):
+    """SQLite has one writer, so there the stop's transaction itself holds the next sandbox up."""
     from deerflow.spaces.attachments import ResourceMount
 
     if instances[2].kw["bind"].dialect.name == "sqlite":

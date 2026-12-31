@@ -1,6 +1,6 @@
 # Resident registry and Gateway ownership
 
-`deerflow.agent_instances.residents.ResidentRegistry` provides generic workspace
+`deerflow.agent_instances.residents.ResidentRegistry` provides generic sandbox
 capacity and lifecycle bookkeeping. Managed Gateway startup installs it after
 capturing the closed host capability and binding the exact provider/attachments.
 With `AgentInstances.residents=None`, instance preparation and completion keep
@@ -11,7 +11,7 @@ permit five synths per person and ten overall, with managed
 storage enabled even when its seven planning keys are absent.
 There is no database schema change in this integration.
 
-Startup recovery freezes the retained original workspace graphs and rotates at
+Startup recovery freezes the retained original sandbox graphs and rotates at
 most four per pass under one absolute deadline. An exact supported AI agent Home
 with missing or unchanged fenced attachment metadata is eligible. A current-device
 original with a surviving primary and a verified missing member can also enter
@@ -43,7 +43,7 @@ caller precondition; Gateway also supplies a memory-only live-attempt guard afte
 the Work lock and preserves current durable foreign owners. Settlement never promotes a candidate
 or releases a preparation claim. It commits failed-attempt status and its single
 host event before logging. `finish()` returns the resulting status. With a registry,
-a lifecycle-stale attempt without a workspace remains unresolved for qualified
+a lifecycle-stale attempt without a sandbox remains unresolved for qualified
 host settlement; an assignment-only change keeps cancellation.
 
 ## Optional preparation and worker hooks
@@ -57,7 +57,7 @@ Authority is checked again after capacity waiting. Resume recovery uses a scoped
 `unfenced` read requiring the exact actor, host and complete mount view; an
 unrelated or ambiguous row cannot authorize adoption or containment.
 
-An operator can close a workspace from a separate process while the Gateway
+An operator can close a sandbox from a separate process while the Gateway
 retains its old association. Before admission, preparation observes that exact
 fenced attachment and lets canonical host containment finish the original native
 journal and notify the registry with the stored closure reason. Its admission
@@ -85,7 +85,7 @@ error, and cancellation follows ordinary worker cancellation handling.
 Registry-aware completion drains SDK closure, durable status lookup, Work
 settlement and the mandatory `run_ended` notification as one owned operation.
 Failures cannot skip the later mandatory hooks or replace the original worker
-outcome. Fenced workspaces and uncertain cleanup cannot promote Work candidates.
+outcome. Fenced sandboxes and uncertain cleanup cannot promote Work candidates.
 These hooks do not install a registry themselves; the Gateway owns their coordinated
 restoration, admission/replay, reaping and shutdown.
 
@@ -100,7 +100,7 @@ container ID. It performs no grants, filesystem or provider operations.
 
 The registry retains each durable attachment separately, including multiple
 attachments on the same Home, unknown owners and multi-Space environments.
-Accounting grants no workspace permission. A multi-Space attachment consumes one
+Accounting grants no sandbox permission. A multi-Space attachment consumes one
 environment; a Home reservation remains an additional charge until exact transfer.
 `preparation_retained` transfers only its captured preparation token and matching
 durable facts under the provider lock, with no count gap or temporary double count.
@@ -149,9 +149,9 @@ object and teardown revision; boolean success cannot replace it.
 Final publication rechecks the original lifecycle revision and all runtime bindings
 under one provider critical section, validates the retained proof and resident count,
 then installs both callbacks and opens admission together. Registry restoration
-methods acquire that lock independently and must not be nested inside it. Workspace
+methods acquire that lock independently and must not be nested inside it. Sandbox
 qualification is a separate result: complete accounting can permit ordinary mountless
-chats while workspace qualification is unavailable. Failed publication retains all
+chats while sandbox qualification is unavailable. Failed publication retains all
 charges and existing callbacks.
 
 Close seals the exact captured capability before any await. One shared drain task
@@ -176,14 +176,14 @@ no drained producer until `gate.enter`. Preparations without an original CID rem
 charged and cannot be contained merely from an empty listing. Strict durable actorless
 resident orphan cleanup remains a separate follow-up before count activation.
 
-Workspace readiness is current host state, separate from the cached initial
+Sandbox readiness is current host state, separate from the cached initial
 capacity result. Maintenance retries qualification on the same registry. Failed
 inventory closes admission before requalification; an unfinished initializer must
 be consumed before invalidation. Cached attachments/adapters never change on retry.
 Maintenance verifies a retained Home's exact attachment and backing even while
 a file intent is pending. A confirming pass preserves the idle timestamp of an
 already-associated pending Home. Restoring an association initializes that clock
-once, and a refused run without a workspace leaves it alone. Run preparation
+once, and a refused run without a sandbox leaves it alone. Run preparation
 and new attachments still require ordinary storage admission. A live SQLite
 writer can delay other turns while it owns the database transaction.
 Reconciliation waits for a CID-less preparation under its Home lock and inherited
@@ -192,7 +192,7 @@ with its preparation cleared can supply the original CID; normal owner, run and
 fresh graph checks still precede publication. An unknown start, changed scope or
 expired deadline retains accounting and refuses readiness.
 The startup recovered-run snapshot applies only to its original attachment IDs,
-so later maintenance cannot close a newer workspace from historical recovery.
+so later maintenance cannot close a newer sandbox from historical recovery.
 
 Work activation first performs a fully authorized replay-only durable preflight.
 A new attempt reserves physical capacity outside SQL and binds its exact promise
@@ -218,8 +218,8 @@ the callbacks afterward, including when provider shutdown fails.
 The existing AIO provider adds `external_slots()` exactly once to its reserved
 count, alongside native starting, pending handoff and teardown reservations.
 Callbacks default to zero slots and no external eviction. Ordinary admission
-tries an idle chat first, then asks the host to contain an idle workspace.
-Prewarm never evicts a workspace. External admission uses the same budget;
+tries an idle chat first, then asks the host to contain an idle sandbox.
+Prewarm never evicts a sandbox. External admission uses the same budget;
 `wait=False` permits eviction but declines the bounded capacity wait.
 
 `admit_external_async` checks an optional exact-Home `is_reserved` predicate,
@@ -250,7 +250,7 @@ yielding. The same claim protects a job's items and follow-up.
 An ordinary conversation reply starts without a use or installation slot.
 It captures its public skills and creates its authorized output folder on
 the host before the first inventory. Reading those skills uses the capture
-even after a tool has copied them into the workspace. Network choices need
+even after a tool has copied them into the sandbox. Network choices need
 their original sandbox at admission. Other replies wait for capacity when
 a tool first needs the sandbox, including image inspection, large result
 storage and file verification. Concurrent tools and helpers share that
@@ -273,7 +273,7 @@ lock, with a single monotonic deadline. It repeats authority, restart and quota
 checks before reuse or creation. Before creating an attachment, the Home
 lock holder creates one opaque `PreparationClaim` with its incarnation and expected
 Home, generation and host. Reservations can expire while that claim exists;
-the workspace's slot remains retained. A late completion must match the exact
+the sandbox's slot remains retained. A late completion must match the exact
 claim object. Successful attachment publication transfers the claim to the real
 attachment ID atomically. Never fabricate an attachment or container ID.
 

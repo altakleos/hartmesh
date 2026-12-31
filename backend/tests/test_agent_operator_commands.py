@@ -628,7 +628,7 @@ async def test_close_sandbox_foreign_preflight_refuses_before_any_native_effect(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("changed_original,late_run", [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize("changed_original,late_run", [(False, False), (True, False), (False, True), (False, None)])
 @pytest.mark.parametrize("verb", ["close-sandbox", "close-workspace"])
 async def test_close_sandbox_uses_original_graph_and_leaves_finalization_to_the_worker(verb, operator, fixture, changed_original, late_run):
     from test_native_resident_containment_scope import prepare
@@ -650,6 +650,16 @@ async def test_close_sandbox_uses_original_graph_and_leaves_finalization_to_the_
     journal = fixture[0].pool / ".native-creates" / (saved.id + ".json")
     before = journal.read_bytes(), journal.stat().st_ino, journal.stat().st_mtime_ns
     try:
+        if late_run is None:
+            result = await operator.run(verb, instance_id=agent.id, end_running_work=False, wait_seconds=0)
+            assert result["command"] == verb and result["returncode"] == 0 and result["verdict"] == "closed"
+            assert result["note"] == f"the sandbox for {agent.id} closed. 1 container removed. 0 run ended. A later reply starts a new sandbox if needed."
+            assert result["attachments"][0]["attachment_id"] == saved.attachment_id and not objects
+            other = "close-workspace" if verb == "close-sandbox" else "close-sandbox"
+            again = await operator.run(other, instance_id=agent.id, end_running_work=False, wait_seconds=0)
+            assert again["command"] == other and again["returncode"] == 0 and again["verdict"] == "already_closed"
+            assert not again["attachments"] and not objects
+            return
         if late_run:
             from app.gateway.agent_operator_contract import CommandRefused
 

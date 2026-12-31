@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _close_idle(runtime, instance):
-    """Close a workspace nobody uses, so that the move never waits for one that is kept open."""
+    """Close a sandbox nobody uses, so that the move never waits for one that is kept open."""
     entry = runtime.registry.homes.get(instance.home_id)
     if entry is None or entry.attachment_id is None:
         return False
