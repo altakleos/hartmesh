@@ -270,10 +270,16 @@ def test_a_client_supplied_stand_in_names_no_folder():
 
 
 def test_a_helper_works_in_its_parents_folder():
+    from deerflow.agent_instances.runtime import current_environment, execution_scope, helper_workspace_scope
+
     parent = replace(_execution("two"), batch_mode="submit")
     helper = parent.for_helper()
     assert helper is not parent
     assert run_paths({AGENT_EXECUTION_CONTEXT_KEY: helper}) == FOLDERS["two"]
+    with execution_scope(parent) as environment:
+        record = environment.run_record = object()
+        with helper_workspace_scope(helper):
+            assert current_environment().run_record is record
 
 
 # ---------------------------------------------------------------------------

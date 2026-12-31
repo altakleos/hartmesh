@@ -403,6 +403,21 @@ async def test_operator_hold_contains_only_current_locally_owned_home(execution,
 
 
 @pytest.mark.asyncio
+async def test_hold_orders_stops_for_verified_synth_runs_even_without_an_attachment(execution, fixture, monkeypatch):
+    _, app, host, attachments, _, _ = await build(execution, fixture, monkeypatch)
+    monkeypatch.setattr(attachments, "retained_claims", AsyncMock(return_value=[]))
+
+    def row(identifier, instance):
+        return {"run_id": identifier, "metadata": {"agent_instance_id": instance} if instance else {}, "owner_worker_id": "worker"}
+
+    monkeypatch.setattr(host, "inventory_runs", AsyncMock(return_value=[row("one", "a"), row("two", "a"), row("other", None), row("foreign", "a")]))
+    host.foreign_run_blocks = frozenset({"foreign"})
+    app.state.run_store.interrupt_held_synth_runs = AsyncMock()
+    assert await host._contain_held_workspaces(app.state.agent_execution) == 0
+    app.state.run_store.interrupt_held_synth_runs.assert_awaited_once_with("a", "worker", ["one", "two"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reason", [b"maintenance\twindow\x1b\nprivate second line", b"", None])
 async def test_hold_journal_records_optional_reason_once_without_control_characters(execution, fixture, monkeypatch, tmp_path, caplog, reason):
     from app.gateway.agent_operator_services import _hold

@@ -18,6 +18,7 @@ from deerflow.agents.memory.names import memory_text
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.spaces.contract import SpaceConflict
@@ -27,6 +28,10 @@ EXPORT_ROOT = Path("/srv/hartmesh/home/agent-exports")
 
 _UNRESOLVED = ("starting", "running", "stopping", "uncertain")
 _ENDED = ("success", "error", "timeout", "interrupted")
+
+
+class _WorkspaceChanged(Exception):
+    """Retry native proof before committing any stop or containment intent."""
 
 
 async def _run_action(operation, effects):
@@ -101,16 +106,16 @@ class OperatorActions:
             raise CommandRefused(f"no synth has id {instance_id}")
         return row
 
-    async def _open_workspace(self, instance):
-        async with self.files.registry._sf() as session:
-            query = (
-                select(SpaceAttachmentRow)
-                .join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id)
-                .where(SpaceMountRow.space_id == instance.home_id, SpaceAttachmentRow.phase != "fenced")
-                .order_by(SpaceAttachmentRow.created_at, SpaceAttachmentRow.id)
-            )
-            rows = list((await session.scalars(query)).all())
-            replacements = set((await session.execute(select(StorageHostReplacementRow.old_host_id, StorageHostReplacementRow.new_host_id))).all())
+    async def _open_workspace(self, session, instance):
+        # Keep scalar identities usable after a rejected admission rolls back.
+        query = (
+            select(SpaceAttachmentRow.id, SpaceAttachmentRow.host_id)
+            .join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id)
+            .where(SpaceMountRow.space_id == instance.home_id, SpaceAttachmentRow.phase != "fenced")
+            .order_by(SpaceAttachmentRow.created_at, SpaceAttachmentRow.id)
+        )
+        rows = list((await session.execute(query)).all())
+        replacements = set((await session.execute(select(StorageHostReplacementRow.old_host_id, StorageHostReplacementRow.new_host_id))).all())
         for row in rows:
             if row.host_id != self.adapter.host_id and (row.host_id, self.adapter.host_id) not in replacements:
                 raise CommandRefused(f"attachment {row.id} was started by Docker host {row.host_id}, not this one; see adopt-host")
@@ -176,14 +181,13 @@ class OperatorActions:
             waited_seconds=round(time.monotonic() - started, 3),
         )
 
-    async def _close(self, instance, *, end_running_work, wait_seconds, wait_if_closed=False, domain_admission=None):
+    async def _close(self, instance, *, end_running_work, wait_seconds, domain_admission=None):
         from app.gateway.agent_operator_services import utc_isoformat
 
         await self._require_daemon()
-        rows = await self._open_workspace(instance)
-        if not rows and not wait_if_closed:
-            return empty_closure()
-        run_ids = [row["run_id"] for row in await self.runs.list_inflight_by_metadata("agent_instance_id", instance.id)]
+        async with self.files.registry._sf() as session:
+            rows = await self._open_workspace(session, instance)
+            run_ids = await RunRepository.live_synth_run_ids(session, instance.id)
         if run_ids and end_running_work is not True:
             count = len(run_ids)
             raise CommandRefused(f"{instance.id} has {count} run{'s' if count != 1 else ''} in flight; wait for {'them' if count != 1 else 'it'} to end or pass --end-running-work")
@@ -191,32 +195,27 @@ class OperatorActions:
 
         async def perform():
             result = empty_closure()
-            if rows and self.attachments is None:
-                await self._attachment_factory()
 
             async def admission(session, identities):
                 # Native proof can await filesystem/daemon I/O. Re-read the
                 # durable run set under the actual Home containment transaction.
-                live = list(
-                    (
-                        await session.scalars(
-                            select(RunRow.run_id).where(
-                                RunRow.operation_kind == "run", RunRow.status.in_(("pending", "running")), RunRow.lease_expires_at > datetime.now(UTC), RunRow.metadata_json["agent_instance_id"].as_string() == instance.id
-                            )
-                        )
-                    ).all()
-                )
+                if identities and not result["attachments"] and not result["attachments_unconfirmed"]:
+                    current = await self._open_workspace(session, instance)
+                    if any(row not in rows for row in current):
+                        # Proof for a fenced predecessor cannot cover a new
+                        # mount. Abort this transaction and prove the new set.
+                        rows[:] = current
+                        raise _WorkspaceChanged
+                live = await RunRepository.live_synth_run_ids(session, instance.id)
                 if live and end_running_work is not True:
                     count = len(live)
                     message = f"{instance.id} has {count} run{'s' if count != 1 else ''} in flight; wait for {'them' if count != 1 else 'it'} to end or pass --end-running-work"
                     if result["attachments"] or result["attachments_unconfirmed"]:
                         raise CommandFailed(message)
                     raise CommandRefused(message)
-                run_ids.extend(identifier for identifier in live if identifier not in run_ids)
                 current_attempts = list(
                     (await session.scalars(select(AgentWorkAttemptRow.id).join(AgentWorkRow, AgentWorkRow.id == AgentWorkAttemptRow.work_id).where(AgentWorkRow.instance_id == instance.id, AgentWorkAttemptRow.status.in_(_UNRESOLVED)))).all()
                 )
-                attempt_ids.extend(identifier for identifier in current_attempts if identifier not in attempt_ids)
                 if domain_admission is not None:
                     try:
                         await domain_admission(session)
@@ -225,9 +224,39 @@ class OperatorActions:
                             raise CommandFailed(str(exc), **exc.fields) from exc
                         raise
 
-            for original in rows:
+                # One cut through the active runs, even if several containers
+                # must be closed. A reply admitted later is not ours to stop.
+                if not result["attachments"] and not result["attachments_unconfirmed"]:
+                    run_ids[:] = await RunRepository.interrupt_synth_runs(session, instance.id) if end_running_work else live
+                    attempt_ids[:] = current_attempts
+
+            if not rows:
+                try:
+                    async with self.files.registry.host_locked([instance.home_id]) as (session, homes):
+                        if instance.home_id not in homes:
+                            raise CommandRefused("The synth's files are unavailable")
+                        # A mount may have committed while we waited for Home.
+                        # In that case let containment admit the stop as usual.
+                        rows.extend(await self._open_workspace(session, instance))
+                        if not rows:
+                            await admission(session, ())
+                except CommandRefused:
+                    raise
+                except Exception as exc:
+                    if end_running_work:
+                        raise CommandFailed("Could not confirm whether running work stopped") from exc
+                    raise
+
+            if rows and self.attachments is None:
+                await self._attachment_factory()
+            while rows:
+                original = rows[0]
                 reason = "host-replaced" if original.host_id != self.adapter.host_id else "operator"
-                confirmed = await self.attachments.contain_host(original.id, reason, admission=admission)
+                try:
+                    confirmed = await self.attachments.contain_host(original.id, reason, admission=admission)
+                except _WorkspaceChanged:
+                    continue
+                rows.pop(0)
                 async with self.files.registry._sf() as session:
                     row = await session.get(SpaceAttachmentRow, original.id)
                     if confirmed and row is not None and row.phase == "fenced" and row.fenced_at is not None:
@@ -250,10 +279,10 @@ class OperatorActions:
             note = f"the Docker daemon did not confirm that container {name} is gone; its record is not marked closed; run the command again"
         elif result["attachments"]:
             verdict, code = "closed", 0
-            note = f"workspace of {instance_id} closed: {len(result['attachments'])} container removed; {result['runs_ended']} run ended; the next message starts a new workspace"
+            note = f"the sandbox for {instance_id} closed. {len(result['attachments'])} container removed. {result['runs_ended']} run ended. A later reply starts a new sandbox if needed."
         else:
             verdict, code = "already_closed", 0
-            note = f"workspace of {instance_id} is already closed; the next message starts a new workspace"
+            note = f"the sandbox for {instance_id} is already closed. A later reply starts a new sandbox if needed."
         if result["runs_unconfirmed"] or result["attempts_unconfirmed"]:
             code = 2
             note += f"; {len(result['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; the Gateway settles its attempt when it ends; run the command again to see"
@@ -299,8 +328,8 @@ class OperatorActions:
         effects = {"changed": False}
 
         async def perform():
-            closure = empty_closure() if instance.status == "deleted" else await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds, wait_if_closed=True, domain_admission=admission)
-            effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"])
+            closure = empty_closure() if instance.status == "deleted" else await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds, domain_admission=admission)
+            effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"] or closure["runs_found"])
             workspace_closed = bool(closure["attachments"])
             if closure["attachments_unconfirmed"]:
                 async with self.files.registry._sf() as session:
@@ -407,8 +436,8 @@ class OperatorActions:
         effects = {"changed": False}
 
         async def perform():
-            closure = await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds, wait_if_closed=True)
-            effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"])
+            closure = await self._close(instance, end_running_work=end_running_work, wait_seconds=wait_seconds)
+            effects["changed"] = bool(closure["attachments"] or closure["attachments_unconfirmed"] or closure["runs_found"])
             if closure["attachments_unconfirmed"]:
                 async with self.files.registry._sf() as session:
                     record = await session.get(SpaceAttachmentRow, closure["attachments_unconfirmed"][0])

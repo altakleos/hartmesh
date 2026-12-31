@@ -288,6 +288,13 @@ reaper or a holder of the current attachment may deliver its queued recycle.
 Each run gets its own `InstanceSandboxProvider`, and the sandbox middleware binds
 a lease on every agent turn, so `close()` discards that provider's lease manager. Children
 inherit the full Home mount; tool filtering is not a narrower filesystem boundary.
+An operator stop records an interrupt against live runs under the Home lock
+before closing any container. Confirm an empty attachment set under that lock.
+Check the exact run's order and installation hold in each Home transaction
+before intent, preparation and start, and again before client setup commands.
+Check the run identity on the next step and
+honor the winning order at terminal commit, including an output inventory.
+Keep the uncertain command outcome ahead of an operator interruption.
 An external operator closure needs exact historical fenced SQL plus canonical host
 containment before replacement. Recheck its actor, incarnation, host, CID and full
 mount scope in the borrowed parent transaction; uncertainty retains its charge.

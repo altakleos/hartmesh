@@ -21,6 +21,20 @@ RESUME_RETRIES = 3
 RESUME_RETRY_SECONDS = 2
 
 
+async def _check_hold(execution):
+    from deerflow.agent_instances.contract import ExecutionUnavailable
+
+    probe = getattr(execution.authority.instances, "operator_hold", None)
+    if probe is not None and await run_file_io(probe):
+        raise ExecutionUnavailable("operator-hold")
+
+
+async def _check_order(execution, environment, residents, session=None):
+    if environment.run_record is not None:
+        await residents.run_manager.check_operator_stop(environment.run_record, execution.instance.id, session=session)
+    await _check_hold(execution)
+
+
 async def _validate(execution, environment):
     try:
         if environment.run_record is not None and execution.work is None:
@@ -116,6 +130,9 @@ async def _resume(execution, residents, mounts, resources, run_id):
 
     instance = execution.instance
     for retry in range(RESUME_RETRIES + 1):
+        await _check_hold(execution)
+        if acquisition_stopped():
+            raise asyncio.CancelledError
         try:
             # resume's filesystem offload is not itself shielded. The entire
             # preparation is owned, and this boundary also drains inner cancel.
@@ -290,13 +307,18 @@ async def _attachment(execution, environment, residents, mounts, run_id):
                     raise
                 raise ResidentStartFailed(instance.name) from exc
             return attached
+        await _check_hold(execution)
         if acquisition_stopped():
             raise asyncio.CancelledError
         claim = residents.preparing(instance, incarnation=uuid4().hex, generation=execution.home_generation, host_id=mounts.provider.host_id)
         returned = None
+
+        async def admission(session):
+            await _check_order(execution, environment, residents, session)
+
         try:
             with phase_span(TurnPhase.SANDBOX_CREATE):
-                attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
+                attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources, admission=admission))
             returned = attached
             environment.attachment_id = attached.id
             if not await _transfer_preparation(execution, residents, mounts, claim, attached, attempt_id=getattr(execution.work, "attempt_id", None), require_active=True):
@@ -358,15 +380,20 @@ async def _acquire(execution, environment, residents, baseline_provider, app_con
     if residents.provider is not provider or residents.attachments is not mounts:
         raise ResidentStartFailed(execution.instance.name)
     attached = await _attachment(execution, environment, residents, mounts, run_id)
+
+    async def check_order():
+        await _check_order(execution, environment, residents)
+
     try:
-        client = await runtime._prepare_client(execution, provider, attached, capture, app_config, validate=False)
+        await check_order()
+        client = await runtime._prepare_client(execution, provider, attached, capture, app_config, validate=False, check_order=check_order)
         environment.provider = client
     except runtime.RunSetupFailed as exc:
         raise ResidentStartFailed(execution.instance.name) from exc
     except BaseException as exc:
         environment.recycle_required = True
         await await_drained(residents.request_recycle(execution.instance.id, execution.instance.home_id, attached.id, "start-failed", exclude_run_id=run_id))
-        if isinstance(exc, asyncio.CancelledError):
+        if isinstance(exc, (asyncio.CancelledError, Refusal)):
             raise
         raise ResidentStartFailed(execution.instance.name) from exc
     try:
