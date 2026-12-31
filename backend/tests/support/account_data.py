@@ -91,6 +91,10 @@ class Company:
             add("users", {person}, person, id=person, email=f"{person}@example.com", display_name=WORDS, display_name_search=WORDS, password_hash=WORDS, system_role="user", last_sign_in_at=NOW, token_version=0)
             for when, still in (("ended", 1.0), ("live", 9_999_999_999.0)):
                 add("extension_execution_leases", {person}, person, namespace="n", resource_id=f"{when}-{person}", user_id=person, expires_at=still)
+        add("teams", PEOPLE, id="operations", name="Operations")
+        for person in PEOPLE:
+            add("team_stays", {person}, person, team_id="operations", user_id=person, role="member", left_at=NOW)
+            add("team_stays", {person}, person, team_id="operations", user_id=person, role="manager")
         # rev-old: used by nobody any more. rev-next: a change of the shared synth that is not finished.
         for revision, person in (("rev-ann", "ann"), ("rev-old", "ann"), ("rev-team", "ann"), ("rev-next", "ann"), ("rev-ben", "ben")):
             add("agent_definition_revisions", {person}, person, revision=revision, owner_id=person, config={"name": "x"}, soul=WORDS)

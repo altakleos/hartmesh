@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "actions": {
+    "create": {"member": false, "manager": true},
+    "rename": {"member": false, "manager": true},
+    "add": {"member": false, "manager": true},
+    "remove": {"member": false, "manager": true},
+    "promote": {"member": false, "manager": true},
+    "promote_self": {"member": false},
+    "demote": {"member": false, "manager": true},
+    "move": {"member": false, "manager": true},
+    "receive": {"member": false, "manager": true}
+  }
+}

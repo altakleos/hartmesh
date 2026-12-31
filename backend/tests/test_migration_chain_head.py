@@ -73,7 +73,7 @@ IMPORTED_UPSTREAM_DIAMOND = {
     "0050_history_seed_authority": "0049_run_producer_fencing",
     "0051_merge_run_inputs_fencing": ("0049_run_inputs", "0050_history_seed_authority"),
 }
-HEAD = "0106_memory_item_vectors"
+HEAD = "0107_teams"
 PUBLISHED_FIXTURES = [
     "release_39_ancestry.json",
     "release_43_ancestry.json",
@@ -106,7 +106,8 @@ def test_the_step_two_import_keeps_upstreams_diamond_on_the_appended_chain():
         assert len(revision) <= 32, "alembic_version.version_num is VARCHAR(32)"
     fresh = [step.revision.revision for step in script._upgrade_revs("head", "base")]
     assert fresh[-1] == HEAD
-    assert script.get_revision(HEAD).down_revision == "0105_synth_memories_in_rows"
+    assert script.get_revision(HEAD).down_revision == "0106_memory_item_vectors"
+    assert script.get_revision("0106_memory_item_vectors").down_revision == "0105_synth_memories_in_rows"
     assert script.get_revision("0105_synth_memories_in_rows").down_revision == "0104_memory_items"
     assert script.get_revision("0104_memory_items").down_revision == "0103_where_conversations_begin"
     assert script.get_revision("0103_where_conversations_begin").down_revision == "0102_conversations_begun_alone"

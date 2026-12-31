@@ -1,0 +1,167 @@
+"""Permissions are independent cells. Review role changes without reading a roster."""
+
+import hashlib
+import json
+from dataclasses import FrozenInstanceError
+
+import pytest
+
+from deerflow.access.team_policy import PolicyError, default_policy, parse, preview
+
+ACTIONS = ("create", "rename", "add", "remove", "promote", "demote", "move", "receive")
+CELLS = [(action, role) for action in ACTIONS for role in ("member", "manager")] + [("promote_self", "member")]
+
+
+def table(**overrides):
+    actions = {action: {"manager": True, "member": False} for action in ACTIONS}
+    actions["promote_self"] = {"member": False}
+    for action, roles in overrides.items():
+        actions[action].update(roles)
+    return {"version": 1, "actions": actions}
+
+
+def rules(**overrides):
+    return parse(json.dumps(table(**overrides)))
+
+
+def test_initial_rules_and_normalization():
+    policy = default_policy()
+    assert json.loads(policy.text) == table()
+    assert policy.version == 1 and policy == rules()
+    assert policy.digest == hashlib.sha256(policy.text.encode()).hexdigest()
+    assert not policy.allows("promote_self", "manager")
+    assert not policy.allows("rename", "admin")
+    assert not policy.allows("rename", None)
+    assert not policy.allows("leave", "manager")
+    with pytest.raises(FrozenInstanceError):
+        policy.text = ""
+
+
+@pytest.mark.parametrize(("action", "role"), CELLS)
+def test_each_permission_changes_independently_in_both_directions(action, role):
+    initial = default_policy()
+    other = rules(**{action: {role: role == "member"}})
+    for act, held in CELLS:
+        expected = held == "manager"
+        assert initial.allows(act, held) is expected
+        assert other.allows(act, held) is (not expected if (act, held) == (action, role) else expected)
+    disabled, enabled = (other, initial) if role == "manager" else (initial, other)
+    grant = preview(disabled, 1, enabled)
+    revoke = preview(enabled, 2, disabled)
+    assert grant.gained == revoke.lost == ((action, role),)
+    assert grant.lost == revoke.gained == ()
+
+
+@pytest.mark.parametrize("raw", [None, b"{}", "", "[]", "null", "{}", "{", "[" * 4000, '{"version":1,"version":1}', '{"actions":{"a":1,"a":2}}', "NaN"])
+def test_bad_document(raw):
+    with pytest.raises(PolicyError):
+        parse(raw)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d.update(version=True),
+        lambda d: d.update(version=1.0),
+        lambda d: d.update(version=2),
+        lambda d: d.pop("version"),
+        lambda d: d.update(extra=False),
+        lambda d: d.update(actions=[]),
+        lambda d: d["actions"].update(leave={}),
+        lambda d: d["actions"].pop("rename"),
+        lambda d: d["actions"]["promote_self"].update(manager=False),
+        lambda d: d["actions"]["rename"].pop("manager"),
+        lambda d: d["actions"]["rename"].update(owner=False),
+        lambda d: d["actions"]["rename"].update(member=1),
+        lambda d: d["actions"]["rename"].update(member=None),
+        lambda d: d["actions"]["rename"].update(member="false"),
+        lambda d: d["actions"].update(rename=False),
+    ],
+)
+def test_no_implicit_grants_or_ignored_rules(change):
+    data = table()
+    change(data)
+    with pytest.raises(PolicyError):
+        parse(json.dumps(data))
+
+
+@pytest.mark.parametrize("key", ["version", "create", "member"])
+def test_duplicate_at_every_level_even_with_same_value(key):
+    raw = json.dumps(table())
+    marker = json.dumps(key) + ":"
+    duplicate = {"version": "1", "create": json.dumps(table()["actions"]["create"]), "member": "false"}[key]
+    with pytest.raises(PolicyError):
+        parse(raw.replace(marker, marker + duplicate + "," + marker, 1))
+
+
+def test_review_binds_both_rulesets_and_revision():
+    initial = default_policy()
+    candidate = rules(add={"member": True})
+    changed = rules(remove={"member": True})
+    review = preview(initial, 4, candidate)
+    assert review.active == initial and review.candidate == candidate and review.revision == 4
+    assert review == preview(rules(), 4, parse(candidate.text))
+    assert review != preview(initial, 5, candidate)
+    assert review != preview(changed, 4, candidate)
+    assert review != preview(initial, 4, changed)
+    for bad in (True, 1.0, 0, -1):
+        with pytest.raises(PolicyError):
+            preview(initial, bad, candidate)
+
+
+def test_exchange_needs_both_grants_and_handover_needs_neither():
+    both = rules(promote={"member": True})
+    member = rules(promote={"member": True, "manager": False})
+    review = preview(both, 1, member)
+    assert review.before.mutual_promotion and not review.after.mutual_promotion
+    assert not review.after.self_promotion and review.after.promote == ("member",)
+    assert "each other" in " ".join(review.before.warnings)
+    assert "each other" not in " ".join(review.after.warnings)
+    review = preview(rules(promote_self={"member": True}), 2, rules(promote={"manager": False}))
+    assert review.before.self_promotion and not review.after.self_promotion and not review.after.promote
+    assert "successor" in " ".join(review.warnings)
+    assert "identity" in " ".join(review.warnings)
+
+
+def test_ordinary_rights_after_demotion_or_return():
+    ordinary = {"manager": False, "member": True}
+    first = rules(rename=ordinary)
+    second = rules(rename=ordinary, demote={"manager": False}, add=ordinary)
+    review = preview(first, 1, second)
+    assert review.before.demote == ("manager",) and review.before.member_only == ("rename",)
+    assert review.before.readmission_after_removal == (("manager", "manager"),)
+    assert review.after.readmission_after_removal == (("manager", "member"),)
+    assert review.after.member_only == ("rename", "add")
+    assert not review.after.demote
+    third = rules(rename=ordinary, demote={"manager": False}, remove={"manager": False})
+    after = preview(second, 2, third).after
+    assert not after.readmission_after_removal
+    assert after.readmission_after_departure == ("manager",)
+    assert any("voluntary" in w and "rename" in w for w in after.warnings)
+    fourth = rules(add={"manager": False})
+    after = preview(third, 3, fourth).after
+    assert not after.readmission_after_departure and not after.readmission_after_removal
+
+
+def test_creation_and_each_end_of_a_move():
+    candidate = rules(create={"member": True, "manager": False}, receive={"manager": False, "member": True}, move={"member": True})
+    review = preview(default_policy(), 3, candidate)
+    assert review.before.moves == (("manager", "manager"),)
+    assert review.after.moves == (("member", "member"), ("manager", "member"))
+    assert review.after.create == ("member",)
+    assert review.after.manager_only == ("rename", "add", "remove", "promote", "demote")
+    assert "new team" in " ".join(review.after.warnings)
+    assert not preview(candidate, 4, rules(move={"manager": False})).after.moves
+
+
+def test_all_combinations_of_distinct_and_shared_roles_for_readmission_and_moves():
+    for first in ((), ("manager",), ("member",), ("member", "manager")):
+        for second in ((), ("manager",), ("member",), ("member", "manager")):
+            outgoing = {role: role in first for role in ("member", "manager")}
+            incoming = {role: role in second for role in ("member", "manager")}
+            candidate = rules(move=outgoing, receive=incoming, remove=outgoing, add=incoming)
+            report = preview(default_policy(), 1, candidate).after
+            pairs = tuple((a, b) for a in first for b in second)
+            assert report.moves == pairs
+            assert report.readmission_after_removal == pairs
+            assert report.readmission_after_departure == second
