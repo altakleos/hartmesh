@@ -223,6 +223,9 @@ stable fallback sentences. `RESIDENT_INTERRUPTED` names a frame, never an except
 
 Managed Gateway startup installs `residents.py`; preparation/worker hooks use the owning loop;
 provider-locked slots include exact preparation claims through uncertain outcomes.
+Use the provider's startup `max_runs_per_synth_sandbox` for admission and
+worker checks. Preserve independent Work limits and count launch promises
+once. Never retire an undersized resident over a peer or outstanding promise.
 Restoration retains each durable attachment; incomplete snapshots never open admission.
 Private `bootstrap.py` retains startup tasks through timeout/cancellation,
 checks exact census evidence before atomic callback/readiness publication, and seals

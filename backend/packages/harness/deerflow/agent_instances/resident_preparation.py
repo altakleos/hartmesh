@@ -105,14 +105,18 @@ async def _transfer_preparation(execution, residents, mounts, preparation, attac
     return transferred
 
 
-async def _resume(execution, residents, mounts, resources):
+async def _resume(execution, residents, mounts, resources, run_id):
+    from deerflow.spaces.docker import ResidentShellCapacityUnknown
+
     instance = execution.instance
     for retry in range(RESUME_RETRIES + 1):
         try:
             # resume's filesystem offload is not itself shielded. The entire
             # preparation is owned, and this boundary also drains inner cancel.
             return await await_drained(mounts.resume(actor=instance.principal, resources=resources))
-        except AttachmentPending:
+        except AttachmentPending as exc:
+            if isinstance(exc.__cause__, ResidentShellCapacityUnknown):
+                raise ResidentStartFailed(instance.name) from exc
             state = await mounts.unfenced(instance.home_id, actor=instance.principal, resources=resources, host_id=mounts.provider.host_id)
             if state is None:
                 return None
@@ -128,6 +132,10 @@ async def _resume(execution, residents, mounts, resources):
             if state.container_id is None:
                 raise ResidentStartingElsewhere(instance.name)
             if state.phase in {"pending", "fence_pending"} or (state.phase == "active" and physical == "running"):
+                # A failed resume can require replacement, but another worker
+                # may still own this sandbox. Reconciliation retries when idle.
+                if any(other != run_id for other in residents.in_flight(instance.id)) or residents._has_reservation(instance.home_id):
+                    raise ResidentStartFailed(instance.name)
                 if await mounts.contain_host(state.id, "container-absent"):
                     return None
             raise ResidentStartFailed(instance.name)
@@ -226,7 +234,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
             await residents.admit(instance, work=False, run_id=run_id)
             if entry.preparation is not None:
                 raise ResidentStartingElsewhere(instance.name)
-            attached = await _resume(execution, residents, mounts, resources)
+            attached = await _resume(execution, residents, mounts, resources, run_id)
             if attached is None and entry.attachment_id is not None:
                 await _refresh_closed(execution, residents, mounts)
                 if entry.attachment_id is not None:

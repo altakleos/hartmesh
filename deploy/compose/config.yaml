@@ -152,6 +152,9 @@ sandbox:
   # .env key SANDBOX_CAPACITY_WAIT_TIMEOUT overrides it (0 to 60; 0 refuses
   # immediately).
   capacity_wait_timeout: 5
+  # Runs sharing each synth sandbox. Override in .env with
+  # SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX and recreate the Gateway.
+  max_runs_per_synth_sandbox: 2
   network:
     mode: allowlist
     approval: prompt

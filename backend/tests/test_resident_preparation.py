@@ -271,6 +271,28 @@ async def test_final_authorization_denial_closes_client_and_never_recycles_works
 
 
 @pytest.mark.anyio
+async def test_undersized_resident_does_not_close_over_a_peer(tmp_path, monkeypatch):
+    from deerflow.agent_instances import resident_preparation
+    from deerflow.spaces.docker import ResidentSettingsChanged
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, _environment, registry, mounts, attached, *_ = parts
+    monkeypatch.setattr(resident_preparation, "RESUME_RETRY_SECONDS", 0)
+    monkeypatch.setattr(registry, "in_flight", lambda _id: ("peer", "run"))
+    registry.claimed(execution.instance, attached.id)
+    pending = AttachmentPending("refused")
+    pending.__cause__ = ResidentSettingsChanged(("shell capacity",))
+    mounts.resume.side_effect = pending
+    mounts.unfenced.return_value = SimpleNamespace(id=attached.id, phase="active", container_id=attached.container_id)
+    mounts.container_state.return_value = "running"
+    with pytest.raises(ResidentStartFailed):
+        await prepare(parts)
+    mounts.contain_host.assert_not_awaited()
+    mounts.attach.assert_not_awaited()
+    assert registry.entry(execution.instance).attachment_id == attached.id
+
+
+@pytest.mark.anyio
 async def test_resume_unknown_liveness_exhausts_retries_without_containment(tmp_path, monkeypatch):
     parts = setup(tmp_path, monkeypatch)
     execution, _environment, registry, mounts, attached, *_ = parts

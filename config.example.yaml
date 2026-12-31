@@ -2050,6 +2050,8 @@ sandbox:
 #   # held by work measured in minutes, so raising this trades a refusal the
 #   # person can act on for a spinner they cannot.
 #   # capacity_wait_timeout: 5
+#   # Concurrent runs sharing each synth sandbox. Restart the Gateway after changing this.
+#   # max_runs_per_synth_sandbox: 2
 #
 #   # Optional: a client may ask for a new chat's sandbox to be built the
 #   # moment the chat opens (POST /api/threads/{id}/workspace/prewarm), ahead

@@ -2788,10 +2788,17 @@ continue to use the normal environment proxy configuration.
 Each concurrently running native subagent uses one persistent AIO shell session.
 The semver AIO images from `1.9.3` through `1.11.0` default
 `MAX_SHELL_SESSIONS` to 10 and evict the oldest idle session when an eleventh is
-created. If `subagent_runtime.max_running` is greater than nine, DeerFlow sets
-the container limit to `max_running + 1`; the extra slot leaves room for the lead
-agent's shell. This applies to both locally created containers and provisioner
-Pods. Lower concurrency keeps the image's own default unchanged.
+created. Each run needs `2 * subagent_runtime.max_running + 3` sessions for
+the lead and helper shells, snapshot controls and an abort control. Ordinary
+containers and provisioner Pods keep the image default when it suffices.
+
+For a synth sandbox, set `sandbox.max_runs_per_synth_sandbox` to a positive
+integer (default 2) and restart the Gateway. The persistent shell pool is
+the largest of ten, the per-run requirement times this limit, and the explicit
+session setting. Counts above 2,147,483,647, including the product, fail startup.
+The Gateway checks the actual pool before reuse and replaces an undersized
+sandbox after active work drains. Lowering the limit restricts admission
+even if the current pool is larger. This leaves replicas, CPU and memory unchanged.
 
 The separate `bash.exec` API uses its own `AIO_BASH_MAX_SESSIONS` pool rather
 than `MAX_SHELL_SESSIONS`. DeerFlow nevertheless creates and closes an explicit
@@ -2799,7 +2806,7 @@ transient bash session around every env-bearing command, so request-scoped
 secrets and completed command sessions are not retained.
 
 You may set `sandbox.environment.MAX_SHELL_SESSIONS` explicitly. It must be a
-positive integer at least as large as `subagent_runtime.max_running + 1`, or the
+positive integer at least as large as `2 * subagent_runtime.max_running + 3`, or the
 provider fails at startup with the conflicting values. The setting is applied
 when a sandbox is created. Persisted local containers and provisioner Pods report
 their effective value; DeerFlow replaces one whose capacity is below the current

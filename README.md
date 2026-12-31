@@ -160,6 +160,10 @@ For a legacy Shared directory, preserve its private `.shared-state` folder
 together with Shared storage and the publication database when backing up or restoring.
 
 [Synths](docs/AGENT_EXECUTION.md) have their own persistent storage and instructions.
+Each synth sandbox accepts two concurrent runs by default. The provider can change
+`sandbox.max_runs_per_synth_sandbox` and restart the Gateway, or set
+`SANDBOX_MAX_RUNS_PER_SYNTH_SANDBOX` in the [Compose installation](deploy/compose/README.md#memory-budget)
+and recreate the Gateway. Each sandbox still uses one slot with the same CPU and memory limits.
 English sentences capitalize unnamed providers and colleagues while preserving the spelling of real names.
 The pause notice in Settings clears when the synth resumes.
 In synth Settings, heavier labels distinguish rows from their values.

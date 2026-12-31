@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
 from deerflow.config.paths import is_skill_sandbox_scope, sandbox_data_thread_id
+from deerflow.config.sandbox_config import DEFAULT_RUNS_PER_SYNTH_SANDBOX, resident_shell_sessions
 from deerflow.spaces.backings import BackingUnavailable
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.native_create_evidence import _unique_object
@@ -869,6 +870,7 @@ class LocalContainerBackend(SandboxBackend):
         environment: dict[str, str],
         network_config: dict[str, object] | None = None,
         required_shell_sessions: int = 0,
+        max_runs_per_synth_sandbox: int = DEFAULT_RUNS_PER_SYNTH_SANDBOX,
     ):
         """Initialize the local container backend.
 
@@ -879,6 +881,7 @@ class LocalContainerBackend(SandboxBackend):
             config_mounts: Volume mount configurations from config (list of VolumeMountConfig).
             environment: Environment variables to inject into containers.
             required_shell_sessions: Minimum usable capacity, independent of image environment overrides.
+            max_runs_per_synth_sandbox: Resident runs sharing one persistent shell pool.
         """
         self._image = image
         self._base_port = base_port
@@ -886,6 +889,7 @@ class LocalContainerBackend(SandboxBackend):
         self._config_mounts = config_mounts
         self._environment = environment
         self._required_shell_sessions = required_shell_sessions
+        self._max_runs_per_synth_sandbox = max_runs_per_synth_sandbox
         self._network_config = network_config or {"mode": "open"}
         self._network_mode = str(self._network_config.get("mode", "open"))
         self._allow_synthetic_dns = False
@@ -1672,13 +1676,16 @@ class LocalContainerBackend(SandboxBackend):
         except RuntimeError:
             return False
 
+    def resident_shell_capacity(self) -> int:
+        return resident_shell_sessions(self._max_runs_per_synth_sandbox, self._required_shell_sessions, int(self._environment.get("MAX_SHELL_SESSIONS", 0)))
+
     def prepare_resident(self, sandbox_id, container_name, extra_mounts, labels):
         """Prepare one stopped workspace through the existing native builder."""
         from .resident_preparation import capture_resident_resources, resident_submission
 
         if self._runtime != "docker":
             raise ValueError("Stopped environment preparation requires Docker")
-        environment = {"MAX_SHELL_SESSIONS": str(max(2 * self._required_shell_sessions, _AIO_DEFAULT_MAX_SHELL_SESSIONS))}
+        environment = {"MAX_SHELL_SESSIONS": str(self.resident_shell_capacity())}
         with resident_submission(self, sandbox_id, container_name, extra_mounts, labels) as proof:
             owner = dict(proof.labels)
             if self.network_mode == "open":
@@ -3685,9 +3692,7 @@ print("pending" if row else "closed")
                 cmd.extend(["--add-host", f"{host}:{address}"])
 
         # Environment variables
-        for key, value in self._environment.items():
-            cmd.extend(["-e", f"{key}={value}"])
-        for key, value in (extra_environment or {}).items():
+        for key, value in {**self._environment, **(extra_environment or {})}.items():
             cmd.extend(["-e", f"{key}={value}"])
 
         # Config-level volume mounts. A policy-scoped skills view owns its

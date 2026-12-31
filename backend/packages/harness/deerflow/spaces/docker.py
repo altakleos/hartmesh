@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from deerflow.config.sandbox_config import MAX_SHELL_SESSIONS
 from deerflow.spaces.filesystem import FilesystemUnavailable
 
 ATTACHMENT_LABEL = "hartmesh.storage.attachment"
@@ -54,12 +55,16 @@ class ResidentGraphIncomplete(StorageHostUnqualified):
         self.record, self.bridge = record, bridge
 
 
+class ResidentShellCapacityUnknown(StorageHostUnqualified):
+    """An incomplete inspection cannot authorize reuse or replacement."""
+
+
 class ResidentSettingsChanged(StorageHostUnqualified):
     """A resident this host prepared was admitted under settings it no longer uses.
 
     The record is this host's own (same container, daemon, incarnation and
     roots), so the workspace is safe to close and start again. ``changed``
-    names what differs: read-only mounts or network settings. An upgrade
+    names what differs: read-only mounts, network settings or shell capacity. An upgrade
     changes the network policy on every release, because its digest covers
     the pinned proxy image.
     """
@@ -438,6 +443,16 @@ class DockerStorageAdapter:
         entries = NativeResourceSet(self._backend, guard=bridge.assert_current).qualify_resident_record(record)
         if any(entry is None for entry in entries.values()):
             raise ResidentGraphIncomplete(record, bridge)
+        # Resident creation always writes an explicit limit. An incomplete
+        # inspection is not proof that the image default applies.
+        env = entries[("container", container)]["Config"].get("Env")
+        if not isinstance(env, list) or not all(isinstance(item, str) for item in env):
+            raise ResidentShellCapacityUnknown("Resident shell environment is unavailable")
+        limits = [item.partition("=")[2] for item in env if item.partition("=")[0] == "MAX_SHELL_SESSIONS"]
+        if len(limits) != 1 or not re.fullmatch(r"[0-9]{1,10}", limits[0]) or not 1 <= int(limits[0]) <= MAX_SHELL_SESSIONS:
+            raise ResidentShellCapacityUnknown("Resident shell capacity is unconfirmed")
+        if int(limits[0]) < self._backend.resident_shell_capacity():
+            raise ResidentSettingsChanged(("shell capacity",))
         return record
 
     @contextmanager

@@ -34,14 +34,14 @@ class Provider:
 @pytest.fixture
 def registry():
     # Construct inside the test's running loop, never at fixture setup.
-    def build(*, replicas=3, idle_timeout=60):
+    def build(*, replicas=3, idle_timeout=60, **options):
         provider = Provider()
         records = {}
         manager = SimpleNamespace(task_runs=lambda key: {run_id: {**value, "value": value["metadata"][key]} for run_id, value in records.items() if key in value["metadata"]})
         attachments = SimpleNamespace(contain_host=AsyncMock(return_value=True), container_gone=AsyncMock(return_value=False), fence_reason=AsyncMock(return_value=None), uncontained={}, closing={})
         clock = [100.0]
         result = ResidentRegistry(
-            attachments=attachments, provider=provider, run_manager=manager, settle=AsyncMock(return_value=[]), owner_of=AsyncMock(return_value=None), replicas=replicas, idle_timeout=idle_timeout, clock=lambda: clock[0]
+            attachments=attachments, provider=provider, run_manager=manager, settle=AsyncMock(return_value=[]), owner_of=AsyncMock(return_value=None), replicas=replicas, idle_timeout=idle_timeout, clock=lambda: clock[0], **options
         )
         return result, provider, records, clock
 
@@ -108,6 +108,27 @@ async def test_owned_unbound_promise_survives_slow_transaction_admission(registr
     assert residents.reservations[reservation.id] is reservation
     residents.release_launch(reservation, owner)
     assert not residents.launch_owned(reservation)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("limit", [1, 2, 3])
+async def test_synth_run_limit_includes_promises_and_rechecks_the_worker(registry, limit):
+    residents, provider, records, _ = registry(max_runs_per_synth_sandbox=limit)
+    agent = instance()
+    for index in range(limit - 1):
+        await residents.admit(agent, work=False)
+        running(records, str(index), agent)
+    reserved = await residents.admit(agent, work=True)
+    with pytest.raises(ResidentRunLimit):
+        residents.require_room(agent, work=False)
+    residents.bind(reserved, "attempt")
+    running(records, "work", agent, attempt="attempt")
+    await residents.admit(agent, work=False, run_id="work")
+    running(records, "excess", agent)
+    with pytest.raises(ResidentRunLimit):
+        await residents.admit(agent, work=False, run_id="excess")
+    assert provider.calls == residents.external_slots() == 1
+    assert residents.work_max() == 2
 
 
 @pytest.mark.anyio

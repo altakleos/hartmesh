@@ -48,6 +48,8 @@ from deerflow.community.warm_pool_lifecycle import (
 )
 from deerflow.config import get_app_config
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX, SkillSandboxScope, get_paths, is_skill_sandbox_scope, join_host_path, sandbox_data_thread_id
+from deerflow.config.sandbox_config import DEFAULT_RUNS_PER_SYNTH_SANDBOX, SHELL_SESSION_HEADROOM, resident_shell_sessions
+from deerflow.config.sandbox_config import required_shell_sessions as sessions_per_run
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.integrations.lark_cli import INTEGRATION_ID as LARK_CLI_INTEGRATION_ID
 from deerflow.integrations.lark_cli import (
@@ -131,7 +133,6 @@ IDLE_CHECK_INTERVAL = _SHARED_IDLE_CHECK_INTERVAL
 # Leave lower-concurrency deployments on the image default; only override it
 # when DeerFlow's configured execution capacity cannot fit.
 _AIO_DEFAULT_MAX_SHELL_SESSIONS = 10
-_SHELL_SESSION_HEADROOM = 3
 
 # The clock that decides whether a slow start may be made once more. Bound to a
 # name so tests can drive it.
@@ -616,6 +617,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             environment=self._config["environment"],
             network_config=self._config["network"],
             required_shell_sessions=self._config.get("required_shell_sessions", 0),
+            max_runs_per_synth_sandbox=self._config.get("max_runs_per_synth_sandbox", DEFAULT_RUNS_PER_SYNTH_SANDBOX),
         )
 
     # ── Configuration ────────────────────────────────────────────────────
@@ -655,7 +657,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         environment["AIO_BASH_MAX_SESSIONS"] = str(max_bash_sessions)
         # Reserve one persistent shell and one snapshot control per execution,
         # plus a separate abort control. AIO may otherwise evict a live shell.
-        required_shell_sessions = 2 * max_running_subagents + _SHELL_SESSION_HEADROOM
+        required_shell_sessions = sessions_per_run(max_running_subagents)
         configured_shell_sessions = environment.get("MAX_SHELL_SESSIONS")
         if configured_shell_sessions is None:
             max_shell_sessions = required_shell_sessions if required_shell_sessions > _AIO_DEFAULT_MAX_SHELL_SESSIONS else None
@@ -667,7 +669,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             except (TypeError, ValueError) as exc:
                 raise ValueError("sandbox.environment.MAX_SHELL_SESSIONS must be a positive integer") from exc
             if max_shell_sessions < required_shell_sessions:
-                raise ValueError(f"sandbox.environment.MAX_SHELL_SESSIONS must be at least 2 * subagent_runtime.max_running + {_SHELL_SESSION_HEADROOM} ({required_shell_sessions} for the current configuration)")
+                raise ValueError(f"sandbox.environment.MAX_SHELL_SESSIONS must be at least 2 * subagent_runtime.max_running + {SHELL_SESSION_HEADROOM} ({required_shell_sessions} for the current configuration)")
+
+        runs = getattr(sandbox_config, "max_runs_per_synth_sandbox", DEFAULT_RUNS_PER_SYNTH_SANDBOX)
+        resident_shell_sessions(runs, required_shell_sessions, max_shell_sessions or 0)
 
         return {
             "image": sandbox_config.image or DEFAULT_IMAGE,
@@ -686,6 +691,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             "max_shell_sessions": max_shell_sessions,
             "max_bash_sessions": max_bash_sessions,
             "required_shell_sessions": required_shell_sessions,
+            "max_runs_per_synth_sandbox": runs,
             "network": sandbox_config.network.model_dump(),
             "ownership": getattr(sandbox_config, "ownership", None),
             # A redis stream bridge means the deployment is multi-instance, which

@@ -14,6 +14,7 @@ from deerflow.agent_instances.residents import ResidentRegistry
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.config.paths import get_paths, paths_scope
+from deerflow.config.sandbox_config import DEFAULT_RUNS_PER_SYNTH_SANDBOX
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
@@ -1311,6 +1312,7 @@ def install_resident_runtime(app, *, provider, attachments, entered):
         settle=settle,
         owner_of=owner_of,
         replicas=provider._config.get("replicas", 3),
+        max_runs_per_synth_sandbox=provider._config.get("max_runs_per_synth_sandbox", DEFAULT_RUNS_PER_SYNTH_SANDBOX),
         idle_timeout=provider._config.get("idle_timeout", 600),
     )
     runtime = ResidentRuntime(app, registry=registry, admission=admission, entered=entered)
