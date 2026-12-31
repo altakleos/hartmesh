@@ -2582,10 +2582,15 @@ class RunManager:
         await self._persist_model_name(run_id, model_name)
         logger.info("Run %s model_name=%s", run_id, model_name)
 
-    async def check_operator_stop(self, record: RunRecord, instance_id: str) -> None:
+    async def check_operator_stop(self, record: RunRecord, instance_id: str, *, session=None) -> None:
         if not self._uses_durable_cancel():
             return
-        row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))
+        read = getattr(self._store, "get_in_session", None)
+        if session is not None and callable(read):
+            # The Home transaction owns both this connection and its loop.
+            row = await read(session, record.run_id, user_id=record.user_id)
+        else:
+            row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))
         if row and row.get("cancel_actor_kind") == "operator" and row.get("cancel_action") == "interrupt" and record.cancel_target().matches(row) and row.get("metadata", {}).get("agent_instance_id") == instance_id:
             record.abort_action = "interrupt"
             record.cancel_actor_kind = "operator"
