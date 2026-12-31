@@ -2295,10 +2295,10 @@ async def _network_card_history(request, thread_id, data, records):
             if run and reply and reply["source"] == "sandbox_network":
                 if run.status == "error" and run.stop_reason == "network-request-expired":
                     row["network_outcome"] = "expired"
-                elif run.status == "interrupted" and reply.get("option_id") == "allow_temporary":
+                elif run.status in {"interrupted", "error"} and reply.get("option_id") == "allow_temporary":
                     if run.stop_reason == "network-allow-unapplied":
                         row["network_outcome"] = "unapplied"
-                    else:
+                    elif run.status == "interrupted":
                         candidate = row, reply
         elif card := extract_unanswered_human_input_request([message]):
             candidate = (row, card) if card["source"] == "sandbox_network" else None

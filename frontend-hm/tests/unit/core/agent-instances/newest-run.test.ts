@@ -3,11 +3,13 @@ import { expect, test } from "@rstest/core";
 import {
   agentRunEnding,
   hasFinalAgentAnswer,
+  operatorStopWithUnappliedAllow,
 } from "@/core/agent-instances/newest-run";
 
 test.each([
   ["error", "network-request-expired"],
   ["interrupted", "network-allow-unapplied"],
+  ["error", "network-allow-unapplied"],
 ])("only a verified %s carries %s", (status, stop_reason) => {
   const run = { run_id: "run", thread_id: "thread", status, stop_reason };
   expect(agentRunEnding(run)).toMatchObject({
@@ -33,6 +35,36 @@ test.each([
       stop_reason: reason,
     }),
   ).toEqual({ kind: "refusal", refusal: { reason, extra: {} } });
+});
+test("an operator stop keeps its own notice unless the saved Allow was proved unapplied", () => {
+  const operator = {
+    name: "ResidentInterrupted",
+    reason: "operator",
+    extra: {},
+  };
+  expect(operatorStopWithUnappliedAllow(operator, undefined, undefined)).toBe(
+    false,
+  );
+  expect(operatorStopWithUnappliedAllow(operator, "expired", undefined)).toBe(
+    false,
+  );
+  expect(operatorStopWithUnappliedAllow(operator, "unapplied", undefined)).toBe(
+    true,
+  );
+  expect(
+    operatorStopWithUnappliedAllow(
+      operator,
+      undefined,
+      "network-allow-unapplied",
+    ),
+  ).toBe(true);
+  expect(
+    operatorStopWithUnappliedAllow(
+      { ...operator, reason: "lifecycle" },
+      "unapplied",
+      undefined,
+    ),
+  ).toBe(false);
 });
 test("service shutdown requires interrupted status, while orphan recovery records its own interrupted ending", () => {
   expect(

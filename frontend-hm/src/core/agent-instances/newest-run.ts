@@ -20,12 +20,27 @@ export interface NewestAgentRun {
 export type AgentRunEnding =
   | { kind: "service" }
   | { kind: "refusal"; refusal: Refusal };
+
+/** The specific notice says the reply stopped and gives the safe next step.
+ * Do not also invite the person to resend the interrupted approval. */
+export function operatorStopWithUnappliedAllow(
+  live: Refusal | undefined,
+  card: string | null | undefined,
+  ending: string | undefined,
+) {
+  return (
+    live?.name === "ResidentInterrupted" &&
+    live.reason === "operator" &&
+    (card === "unapplied" || ending === "network-allow-unapplied")
+  );
+}
+
 export function agentRunEnding(run: NewestAgentRun): AgentRunEnding | null {
   if (run.status === "running" || run.status === "pending") return null;
   if (
     (run.stop_reason === "network-request-expired" && run.status === "error") ||
     (run.stop_reason === "network-allow-unapplied" &&
-      run.status === "interrupted")
+      (run.status === "interrupted" || run.status === "error"))
   )
     return { kind: "refusal", refusal: { reason: run.stop_reason, extra: {} } };
   if (

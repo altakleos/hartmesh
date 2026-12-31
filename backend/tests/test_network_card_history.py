@@ -78,7 +78,14 @@ async def test_only_proved_closure_marks_the_exact_open_card(monkeypatch, fault,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "status,reason,expected", [("interrupted", "network-allow-unapplied", "unapplied"), ("error", "network-request-expired", "expired"), ("success", "network-request-expired", None), ("error", "network-allow-unapplied", None)]
+    "status,reason,expected",
+    [
+        ("interrupted", "network-allow-unapplied", "unapplied"),
+        ("error", "network-request-expired", "expired"),
+        ("success", "network-request-expired", None),
+        ("error", "network-allow-unapplied", "unapplied"),
+        ("error", None, None),
+    ],
 )
 async def test_saved_choice_carries_only_its_runs_confirmed_outcome(status, reason, expected):
     from app.gateway.routers.thread_runs import _network_card_history

@@ -49,6 +49,7 @@ import {
 } from "@/core/agent-instances/conversation-presentation";
 import {
   hasFinalAgentAnswer,
+  operatorStopWithUnappliedAllow,
   useNewestAgentRun,
 } from "@/core/agent-instances/newest-run";
 import {
@@ -386,6 +387,11 @@ export default function ChatPage() {
   const stoppedNetworkAnswer =
     ending === "network-allow-unapplied" ||
     ending === "network-request-expired";
+  const showApprovalGuidance = operatorStopWithUnappliedAllow(
+    agentRunRefusal?.refusal,
+    cardOutcome,
+    ending,
+  );
   const refusedChoice =
     agentRunRefusal?.refusal.reason === "network-request-expired" ||
     agentRunRefusal?.refusal.reason === "network-allow-unapplied";
@@ -991,6 +997,7 @@ export default function ChatPage() {
                             {binding &&
                               parts &&
                               agentRunRefusal &&
+                              !showApprovalGuidance &&
                               !(
                                 refusedChoice &&
                                 (agentRunRefusal.requestId ?? cardOutcome)
@@ -1005,7 +1012,7 @@ export default function ChatPage() {
                               )}
                             {binding &&
                               parts &&
-                              !agentRunRefusal &&
+                              (!agentRunRefusal || showApprovalGuidance) &&
                               newestRun.notice &&
                               !(cardOutcome && stoppedNetworkAnswer) &&
                               (newestRun.notice.kind !== "refusal" ||
