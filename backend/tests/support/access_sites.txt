@@ -546,9 +546,34 @@ langgraph_runtime.seal_and_drain.drain_late_admissions: run_manager | run_manage
 langgraph_runtime.terminalize_recovered_runs: checkpointer | run_manager
 require_admin_user: ?user is None
 resolve_session_cookie: ?user is None
+[app/gateway/discover_chats.py]
+candidates: thread_store | threads_meta x2
+heads: thread_store | thread_store._sf
+participant_names: agent_conversations
+positions: agent_conversations x2 | event_store | run_events x4 | runs x3 | thread_store | threads_meta x8
+positions.stamp: access.conversations.requested_by <- conversations.requested_by(table, corpus.user_id) | threads_meta x2
+readable: store._scope(corpus.user_id, include_synths=synth_reads_allowed(corpus.request)) | thread_store | threads_meta
+replay_check.snapshot: run_manager | run_manager.live_search_replays
+[app/gateway/discover_file_entries.py]
+_chat_folder: acting_user_id(request)
+_chat_folder.browse: sandbox_outputs_dir | sandbox_uploads_dir
+home_files: _read(actor=area.reader, permission=READ, controller_admission=area.admission()) | area.admission() | files._read
+output_stat: _actor(request) | acting_user_id(request)
+output_stat.observe: sandbox_outputs_dir
+outputs: storage_feature('hm.projects', workflow_name='list_project_thread_files')
+personal: acting_user_id(request) | storage_feature('hm.my-files')
+shared: storage_feature('hm.shared')
+uploads: access.refresh(request)
+[app/gateway/discover_files.py]
+_presented: _shown | conversation_scope(request, thread) | require_scope(request, thread, scope)
+_scan: conversation_scope(request, row[0]) | open_area(request, row[-1], source, row[0] if len(row) == 2 else None) | require_scope(request, row[0], scope)
+_sources: _actor(request) | access.conversations.owned_by <- conversations.owned_by(Event, reader) | access.conversations.owned_by <- conversations.owned_by(ProjectRow, reader) | access.conversations.requested_by <- conversations.requested_by(Run, reader) | access.files.bound_owner <- files.bound_owner(actor.subject_id, reader) | access.synths.has_access <- synths.has_access(reader) | access.synths.owned_by <- synths.owned_by(Synth, reader) | access.tasks.reads <- task_access.reads(reader) | agent_conversations x2 | agent_instances x6 | agent_work x3 | instance_authority | projects x3 | run_events x6 | runs x8 | service._human(actor) | store._scope(reader, include_synths=bound_allowed) | threads_meta x6
+confirm: get_thread_store
+matches: ThreadMetaRepository | get_thread_store
+unchanged: get_thread_store
 [app/gateway/discover_people.py]
 _synths: agent_instances x2 | agent_instances._actor(request) | agent_instances._service
-matches: ?user is None
+confirm: ?user is None
 [app/gateway/discover_tasks.py]
 Task.discussions: agent_conversations x6 | scheduled_task_pieces x3 | threads_meta x8
 _assignments: agent_work_attempts
@@ -557,6 +582,11 @@ _read: agent_work | scheduled_tasks
 _schedules: agent_work x6 | scheduled_task_pieces x9 | scheduled_task_runs x14
 _sources: access.schedules.owned_by <- schedules.owned_by(Schedule, owner) | access.tasks.reads <- task_access.reads(actor.subject_id) | access.tasks.reads_task <- task_access.reads_task(actor.subject_id) | agent_instances x7 | agent_instances._actor(request) | agent_instances._service | agent_work x2 | agents._human(actor) | scheduled_task_details x7 | scheduled_task_repo | scheduled_tasks x7
 parent: agent_conversations x6 | scheduled_task_pieces x3 | thread_store | threads_meta x3
+unchanged: agent_work | scheduled_tasks
+[app/gateway/discovery_groups.py]
+confirm: chats.admission(corpus, threads, before, used, participants) | event_store x2 | thread_store
+ranked: thread_store
+search: admission(session) | thread_store x2
 [app/gateway/earlier_files.py]
 _close_idle: registry.request_recycle
 move_earlier_files: agent_instances
@@ -1003,6 +1033,7 @@ update_scheduled_task: ?user is None | get(user_id=str(user.id)) | get_scheduled
 get_scheduler_state: require_permission('threads', 'read') | scheduled_task_service
 [app/gateway/routers/search.py]
 _corpus: get_run_event_store | get_run_manager | get_thread_store
+grouped: require_permission('threads', 'read')
 message_context: require_permission('runs', 'read', owner_check=True, require_existing=True)
 search_workspace: require_permission('threads', 'read')
 [app/gateway/routers/service_questions.py]
@@ -1289,7 +1320,7 @@ validate_scheduled_task_update: owned_by(thread_store, str(effective_thread_id),
 GatewaySearchCorpus.__init__: event_store x2 | run_manager x2 | thread_store x2
 GatewaySearchCorpus._evidence_user: evidence_user_id(self.request, thread_id, self.user_id)
 GatewaySearchCorpus._inspect: require_conversation(self.request, thread_id)
-GatewaySearchCorpus._page: event_store | run_manager
+GatewaySearchCorpus._page: event_store | run_manager x2
 GatewaySearchCorpus.admitted_row: get(user_id=self.user_id) | thread_store | thread_store.get
 GatewaySearchCorpus.latest_rows: event_store
 GatewaySearchCorpus.listed_threads: search(user_id=self.user_id) | thread_store | thread_store.search
@@ -1300,10 +1331,10 @@ GatewaySearchCorpus.thread: get(user_id=self.user_id) | thread_store | thread_st
 available_message_search_provider: run_event_store | thread_store
 visible_search_text: ?visible[0] == 'user'
 [app/gateway/search_storage.py]
+_ReplayHead.add: ?fact[0] == self.user_id | ?self.user_id is None
 admit_index_write: ?(await _actor(corpus.request)).subject_id != corpus.user_id | _actor(corpus.request) | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, corpus.user_id) | agent_conversations | authority.locked_permission(session, thread.thread_id, corpus.user_id, shared=True) | event_store | instance_authority | thread_store | threads_meta x3
 can_list_sql: ThreadMetaRepository | instance_authority | thread_store x2
 index_heads: agent_conversations | event_store | run_events x2 | run_manager | run_manager.live_search_replays | runs x10 | store._scope(corpus.user_id) | thread_store x2 | threads_meta x10
-index_heads.visible_facts: ?fact[0] == user_id | ?user_id is None
 shared_journal: DbRunEventStore | ThreadMetaRepository | event_store x2 | thread_store x2
 sql_threads: ?(await _actor(corpus.request)).subject_id != corpus.user_id | _actor(corpus.request) | agent_conversations | instance_authority | store._scope(corpus.user_id) | thread_store | threads_meta
 [app/gateway/sender_kinds.py]
@@ -1488,6 +1519,8 @@ _added: ?user_id is not None
 _stored_outside: checkpointer x3
 bind_for_the_ai: ?user_id is None
 read: _memory_service
+[app/gateway/work_discovery.py]
+View.__init__: state.auth.permissions
 [app/gateway/work_execution.py]
 activate_work: _actor(request) | activate_work_run(admission=admission) | agent_conversations | agent_conversations.assignment | assignment(actor=actor) | get(actor=execution.requester) | require_startable(actor=actor)
 activate_work_run.exact_replay: reserve(admission=admission)
