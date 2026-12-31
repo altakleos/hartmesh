@@ -4074,7 +4074,7 @@ RunRepository._failed_capture_kwargs: runs
 RunRepository._finalize_owned: ?row.user_id != wanted.owner_user_id | runs x11
 RunRepository._get_owned: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(row, resolved_user_id) | runs
 RunRepository._live_lease_predicate: runs
-RunRepository._live_synth_runs: agent_conversations x3 | runs x7
+RunRepository._live_synth_runs: agent_conversations x3 | runs x8
 RunRepository._lock_owned_row: runs x2
 RunRepository._release_owned_checkpoint_reservation: access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x9
 RunRepository._row_to_dict: runs
