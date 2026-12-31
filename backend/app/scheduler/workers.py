@@ -212,17 +212,21 @@ class RunWorker:
         origin, title = await self.provenance(task, occurrence, now=now)
         if done_when:
             origin["done_when"] = done_when
-        return await self._launch_run(
-            thread_id=thread_id,
-            assistant_id=task.get("assistant_id"),
-            prompt=prompt,
-            owner_user_id=task.get("user_id"),
-            metadata=metadata,
-            origin=origin,
-            title=title,
-            **({"texts_since": since.isoformat()} if (since := await texts_since(self._task_repo, task, done_when)) else {}),
-            **({"scheduled_launch_claim": claim} if claim is not None else {}),
-        )
+        from deerflow.scheduler import instruction_sources
+
+        material = await instruction_sources.at_launch(self._task_repo, task, done_when)
+        with instruction_sources.bind(task, occurrence, prompt, material):
+            return await self._launch_run(
+                thread_id=thread_id,
+                assistant_id=task.get("assistant_id"),
+                prompt=prompt,
+                owner_user_id=task.get("user_id"),
+                metadata=metadata,
+                origin=origin,
+                title=title,
+                **({"texts_since": since.isoformat()} if (since := await texts_since(self._task_repo, task, done_when)) else {}),
+                **({"scheduled_launch_claim": claim} if claim is not None else {}),
+            )
 
     async def _done_when(self, task: dict[str, Any]) -> str | None:
         """Read beside the task. It fails the start rather than leave out what the person asked for."""

@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
@@ -108,6 +108,9 @@ class AgentConversationParticipantRow(Base):
     added_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    participation_id: Mapped[str | None] = mapped_column(String(32))
+    seen_message_seq: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    colleague_version: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     # Each person's own pin and archive of the conversation in their list.
     pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

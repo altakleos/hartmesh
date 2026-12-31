@@ -4,6 +4,13 @@ Use `close-sandbox` in operator examples. Both close verbs must use the same
 containment and operator lock. Keep the verb supplied by the caller in the
 JSON response, including a refusal before the service opens.
 
+Keep conversation order in SQL and recheck each reader before showing a row.
+See [paging and read positions](../../../docs/CONVERSATION_PAGES.md).
+
+Task discovery uses the creation link stamped by the host. A run in a
+conversation is insufficient. Keep instruction edit time independent of
+the time used for memory. Directory queries must retain the ordinary cap.
+
 `work_execution.activate_work_run` forwards optional caller admission through
 resident exact-replay probes too. An existing runless promise may still launch;
 its original consent must pass the final borrowed Work transaction.

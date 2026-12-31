@@ -1563,6 +1563,7 @@ def test_a_prepared_export_rechecks_synth_access_before_disclosing_it(tmp_path, 
         monkeypatch.setattr(account_export, "password_links_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "model_choices_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "administrator_sources_export_document", AsyncMock(return_value=None))
+        monkeypatch.setattr(account_export, "team_stays_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "synth_jobs_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr("app.gateway.storage_spaces.human_lookup", lambda _store: AsyncMock(return_value=object()))
         monkeypatch.setattr(account_export, "_telegram_synths", AsyncMock(side_effect=lambda _session, _user_id, refs: set() if revoked else set(refs)))
@@ -1967,6 +1968,33 @@ async def test_the_archive_has_the_models_the_person_chose_for_their_conversatio
     monkeypatch.setattr(account_export, "model_choices_export_document", AsyncMock(return_value=told))
     entries = _archive(await deployment.export(PERSON_A))
     assert json.loads(entries["model-choices.json"]) == told and b"`model-choices.json`" in entries["README.md"]
+
+
+@pytest.mark.anyio
+async def test_the_archive_lists_team_stays_only_when_there_are_some(project_export):
+    from deerflow.persistence.teams import TeamRow, TeamStayRow
+
+    deployment = project_export.deployment
+    joined = datetime(2026, 1, 1, tzinfo=UTC)
+    async with project_export.sessions.begin() as session:
+        session.add(TeamRow(id="one", name=B_MARKER))
+        await session.flush()
+        session.add(TeamStayRow(team_id="one", user_id=B_ID, joined_at=joined, role="member"))
+    before = _archive(await deployment.export(PERSON_A))
+    assert "team-stays.json" not in before and b"team-stays" not in before["README.md"] + before["manifest.json"]
+    deployment.service.discard(A_ID)
+    await deployment.service.settled()
+    async with project_export.sessions.begin() as session:
+        session.add(TeamStayRow(team_id="one", user_id=A_ID, joined_at=joined, role="manager"))
+    after = _archive(await deployment.export(PERSON_A))
+    assert not _anywhere(after, B_MARKER)
+    assert json.loads(after["team-stays.json"]) == [{"team_id": "one", "joined_at": joined.isoformat(), "left_at": None, "role": "manager"}]
+    assert b"`team-stays.json`" in after["README.md"]
+    [item] = [entry for entry in json.loads(after["manifest.json"])["files"] if entry["path"] == "team-stays.json"]
+    assert item["sha256"] == hashlib.sha256(after["team-stays.json"]).hexdigest()
+    assert item["size"] == len(after["team-stays.json"])
+    changed = {"README.md", "manifest.json", "team-stays.json"}
+    assert {k: v for k, v in before.items() if k not in changed} == {k: v for k, v in after.items() if k not in changed}
 
 
 @pytest.mark.anyio

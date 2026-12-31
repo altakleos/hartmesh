@@ -287,7 +287,16 @@ class _SchedulerCapability:
         await self._takes_their_age([task])
         used = (await self._task_repo.automatic_runs_used_for([task_id])).get(task_id, 0)
         active = await self._task_repo.get_active_run_status(task_id)
-        return _task_view(task, used=used, active_run_status=active, **extra)
+        view = _task_view(task, used=used, active_run_status=active, **extra)
+        await self._forward_sources([task])
+        return view
+
+    async def _forward_sources(self, tasks):
+        from deerflow.runtime.result_history import inherit
+        from deerflow.scheduler.instruction_sources import at_launch
+
+        for task in tasks:
+            inherit(await at_launch(self._task_repo, task, task.get("done_when")))
 
     async def _takes_their_age(self, tasks: list[dict[str, Any]]) -> None:
         """The chat that is shown a task's texts holds them, so it is as old as the oldest. Recorded before they are given."""
@@ -353,6 +362,7 @@ class _SchedulerCapability:
         for task in tasks:
             latest = await self._task_run_repo.list_by_task(task["id"], limit=1)
             views.append(_task_view(task, used=used.get(task["id"], 0), active_run_status=active.get(task["id"]), last_run=latest[0] if latest else None, include_last_run=True))
+        await self._forward_sources(tasks)
         return self._result("list", tasks=views, default_timezone=self._client_timezone, now_local=_now_local(self._client_timezone))
 
     def _create_timezone(self, request: Mapping[str, Any]) -> tuple[Any, str]:
@@ -392,7 +402,11 @@ class _SchedulerCapability:
             )
         except HTTPException as exc:
             raise _with_now_local(exc, timezone) from None
-        task = await self._task_repo.create(task_id=f"task-{uuid.uuid4().hex}", user_id=self._owner_id, origin_thread_id=self._origin_thread_id, standing_notes=None, written_in=self._origin_thread_id, **definition)
+        from deerflow.runtime.result_history import contribution
+
+        task = await self._task_repo.create(
+            instruction_material=contribution(), task_id=f"task-{uuid.uuid4().hex}", user_id=self._owner_id, origin_thread_id=self._origin_thread_id, standing_notes=None, written_in=self._origin_thread_id, **definition
+        )
         browser = self._client_timezone if timezone_source == "explicit" and self._client_timezone and self._client_timezone != timezone else None
         view = _task_view(task, used=0, active_run_status=None, timezone_source=timezone_source, browser_timezone=browser)
         return self._result("create", task=view, now_local=_now_local(timezone))
@@ -432,6 +446,8 @@ class _SchedulerCapability:
             )
         except HTTPException as exc:
             raise _with_now_local(exc, timezone) from None
+        from deerflow.runtime.result_history import contribution
+
         updated = await self._task_repo.update(
             task["id"],
             user_id=self._owner_id,
@@ -439,6 +455,7 @@ class _SchedulerCapability:
             require_mutable=True,
             expected_schedule=expected_schedule_for_update(task, updates),
             written_in=self._origin_thread_id,
+            instruction_material=contribution(),
         )
         if updated is None:
             raise scheduler_error(404, "task_not_found", "Scheduled task not found")

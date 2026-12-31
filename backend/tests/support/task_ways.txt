@@ -3,6 +3,9 @@
 # A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
 
 [asks]
+app/gateway/discover_tasks.py: _read _sources parent
+app/gateway/colleague_reads.py: _reader _scope acknowledge position
+app/gateway/conversation_pages.py: page _transcripts
 h/access/conversations.py: read_bound
 # A person reads or acts through these: they ask the task's rule, or the conversation's, which asks it.
 app/gateway/agent_discovery.py: conversations detail
@@ -62,7 +65,7 @@ app/gateway/routers/scheduled_tasks.py: _ensure_task_mutable _task_response _wit
 app/gateway/routers/subagent_batches.py: _owned_batch
 app/gateway/routers/synth_tasks.py: list_scheduled_tasks_of_a_person
 app/gateway/run_inputs.py: _own_run _store list_thread_inputs
-app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._takes_their_age _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
+app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._forward_sources _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._takes_their_age _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
 app/gateway/scheduled_task_validation.py: validate_scheduled_task_create validate_scheduled_task_update
 h/subagents/batch_service.py: SubagentBatchService.read_batch_item SubagentBatchService.read_browser_batch_item
 # Ids alone. For each conversation that isn't the person's own row the route asks ``unowned_chats.may_use``.
@@ -110,6 +113,7 @@ h/workspace_changes/api.py: get_workspace_changes_response
 h/persistence/thread_model_choices.py: ThreadModelChoices.get ThreadModelChoices.hand_over ThreadModelChoices.holding ThreadModelChoices.keep ThreadModelChoices.settle
 
 [due]
+h/scheduler/instruction_sources.py: for_assignment
 # These ask only who may use the synth. Beside the first Telegram asks the rule itself; only tests call the second.
 h/agent_instances/earlier_files.py: for_everyone
 h/agent_instances/human_input.py: HumanInput._eligible
@@ -225,6 +229,12 @@ h/persistence/user/im_notifications.py: ImNotificationPreferencesRepository.patc
 h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 
 [other]
+# Task rows are admitted by _sources before grouping or loading occurrences.
+app/gateway/discover_tasks.py: Task.discussions _attempts _assignments _schedules
+# Only after participant admission, inside the list or view operation.
+app/gateway/colleague_reads.py: _latest unread
+app/gateway/conversation_pages.py: start _preview _run_versions _snapshot
+app/gateway/routers/thread_runs.py: _message_page_response
 # About the synth itself, or about conversations that belong to no task.
 app/connections/personal_grants.py: _accessible
 app/gateway/agent_discovery.py: _conversations _earlier _view

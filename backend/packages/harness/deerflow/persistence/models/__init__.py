@@ -43,6 +43,7 @@ from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeCon
 from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow
 from deerflow.persistence.channel_thread_bindings.model import ChannelThreadBindingRow
 from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelEvent, CompanyModelKey
+from deerflow.persistence.conversation_pages import Place, Walk
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.feedback.model import FeedbackRow
 from deerflow.persistence.first_page.model import FirstPageRow
@@ -72,6 +73,7 @@ from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperatio
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceBackupRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
+from deerflow.persistence.teams import TeamPolicyRow, TeamRow, TeamStayRow
 from deerflow.persistence.telegram_bots import (
     TelegramAccountRow,
     TelegramActRow,
@@ -225,6 +227,11 @@ __all__ = [
     "PasswordLinkRow",
     "RoleLimitRow",
     "ImNotificationPreferenceRow",
+    "Place",
+    "Walk",
+    "TeamPolicyRow",
+    "TeamRow",
+    "TeamStayRow",
     "UserRow",
     "WebhookDeliveryRow",
 ]

@@ -2632,6 +2632,10 @@ async def _run_agent(
             history = await result_history.selected(run_id, accessor, selected_checkpoint_config, resumed_messages)
         if snapshot_capture_failed and checkpointer is not None:
             history.unknown = True
+        if ctx.scheduled_task_runtime is not None:
+            from deerflow.scheduler import instruction_sources
+
+            instruction_sources.receive(history, ctx.scheduled_task_runtime, record, graph_input)
         graph_input = result_history.notification(history, getattr(record, "_notification_source", None), graph_input)
 
         async def _stream_once(input_payload: Any, stream_config: RunnableConfig) -> None:

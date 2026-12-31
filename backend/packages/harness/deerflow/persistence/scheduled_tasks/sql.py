@@ -239,7 +239,7 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def _row_to_dict(row: ScheduledTaskRow) -> dict[str, Any]:
-        data = row.to_dict(exclude={"last_occurrence_seq", "unmet_streak_after_seq", "web_notice", "unrecorded_scheduled_failure"})
+        data = row.to_dict(exclude={"instructions_edited_at", "last_occurrence_seq", "unmet_streak_after_seq", "web_notice", "unrecorded_scheduled_failure"})
         data["schedule_spec"] = _canonical_schedule_spec(row.schedule_type, row.schedule_spec)
         for key in _TIMESTAMP_KEYS:
             if data.get(key) is not None:
@@ -303,6 +303,7 @@ class ScheduledTaskRepository:
         session: AsyncSession | None = None,
         written_in: str | None = None,
         words_from: Any | None = None,
+        instruction_material=None,
     ) -> dict[str, Any]:
         """Make a task, and ``details`` beside it in the same transaction.
 
@@ -367,10 +368,14 @@ class ScheduledTaskRepository:
             if words_from is not None:
                 from deerflow.agent_instances.words_from import words_since
 
-                kept = await words_since(session, words_from, user_id, prompt, done_when)
+                kept = await words_since(session, words_from, user_id, prompt, done_when, copy_to=row)
                 for moment, older in zip(("prompt_changed_at", "done_when_changed_at"), kept, strict=True):
                     if older is not None:
                         setattr(row, moment, older)
+            if instruction_material is not None:
+                from deerflow.scheduler.instruction_sources import encode
+
+                row.instruction_sources = encode(row, instruction_material)
             session.add(row)
             await session.flush()
             if details is not None:
@@ -615,7 +620,7 @@ class ScheduledTaskRepository:
         if not own_name:
             updates["title"] = task_name(updates.get("prompt", row.prompt)) or row.title
         if done_when != kept:
-            row.done_when_changed_at = datetime.now(UTC)
+            row.instructions_edited_at = row.done_when_changed_at = datetime.now(UTC)
         if details is not None:
             details.own_name, details.done_when = own_name, done_when
         elif not own_name or done_when is not None:
@@ -632,12 +637,13 @@ class ScheduledTaskRepository:
         expected_schedule: dict[str, Any] | None = None,
         kinds: Collection[str] = RUN_CONTEXT_MODES,
         written_in: str | None = None,
+        instruction_material=None,
     ) -> dict[str, Any] | None:
         """``written_in``: the conversation whose words a changed text is; a task's own form names none."""
         if updates.get("goal_objective") is not None:
             normalize_goal_objective(updates["goal_objective"])
         # They follow the texts; no caller says them.
-        updates = {key: value for key, value in updates.items() if key not in TEXT_MOMENTS}
+        updates = {key: value for key, value in updates.items() if key not in TEXT_MOMENTS and key not in {"instruction_sources", "instructions_edited_at"}}
         async with self._sf() as session:
             quota_transition = updates.get("status") in ACTIVE_TASK_STATUSES
             on = None
@@ -696,6 +702,11 @@ class ScheduledTaskRepository:
             if not for_synth and {"title", "prompt", "done_when"} & updates.keys():
                 updates, ends_otherwise = await self._name_and_end(session, row, updates)
                 moves_boundary = moves_boundary or ends_otherwise
+            retained = None
+            if moves_boundary:
+                from deerflow.scheduler.instruction_sources import retain
+
+                retained = await retain(session, row, updates, instruction_material)
             for key, value in updates.items():
                 if hasattr(row, key):
                     if key == "schedule_spec":
@@ -704,6 +715,8 @@ class ScheduledTaskRepository:
                     # ``_row_to_dict`` returned (the PATCH route reuses an
                     # interval task's ``next_run_at`` unchanged); bind datetimes.
                     setattr(row, key, _coerce_datetime(value) if key in _TIMESTAMP_KEYS else value)
+            if retained is not None:
+                row.instruction_sources = retained
             if written_in is not None and (rewritten := [moment for moment in TEXT_MOMENTS if getattr(row, moment) != before[moment]]):
                 # Read without sending the changed row ahead: it is written once.
                 with session.no_autoflush:

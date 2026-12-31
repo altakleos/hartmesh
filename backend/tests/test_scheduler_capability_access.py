@@ -68,7 +68,7 @@ def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS,
         conversations_began=AsyncMock(return_value={}),
     )
 
-    async def update(task_id, *, user_id, updates, require_mutable=False, expected_schedule=None, written_in=None):
+    async def update(task_id, *, user_id, updates, require_mutable=False, expected_schedule=None, written_in=None, instruction_material=None):
         return {**(await repo.get(task_id, user_id=user_id)), **updates}
 
     repo.update = AsyncMock(side_effect=update)

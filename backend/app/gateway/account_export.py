@@ -27,6 +27,7 @@ The archive::
     projects.json                         active and archived projects, documents and conversation membership
     projects/<id>/documents/<id>/...       originals and existing converted Markdown, excluding trash
     preferences.json                      the person's saved UI preferences
+    team-stays.json                       the person's current and past team memberships, if any
     telegram.json                         the person's Telegram settings, their bots without
                                           tokens, and their acts without bodies; a synth is
                                           named only while the person has access to it
@@ -261,6 +262,19 @@ async def administrator_sources_export_document(user_id: str) -> list[dict[str, 
     async with sessions() as session:
         rows = (await session.execute(select(*AdministratorSourceRow.__table__.c).where(AdministratorSourceRow.account_id == user_id).order_by(AdministratorSourceRow.source))).mappings().all()
     return _plain_rows(rows)
+
+
+async def team_stays_export_document(user_id: str) -> list[dict[str, Any]] | None:
+    """Export only the person's own intervals and the role held at the end of each."""
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.readers import reader_session
+    from deerflow.persistence.team_history import stays
+
+    sessions = get_session_factory()
+    if sessions is None:
+        return None
+    async with reader_session(sessions) as session:
+        return _plain_rows({"team_id": row.team_id, "joined_at": row.joined_at, "left_at": row.left_at, "role": row.role} for row in await stays(session, user_id))
 
 
 def _plain_rows(rows: Any) -> list[dict[str, Any]] | None:
@@ -835,6 +849,8 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
         lines.append("- `password-links.json`: when you were given a link to choose your password, and when it was used. It holds no link.")
     if has.get("administrator"):
         lines.append("- `administrator-role.json`: where your administrator role comes from.")
+    if has.get("team_stays"):
+        lines.append("- `team-stays.json` lists each team ID, when you joined and left, and your current role or the role you held when you left.")
     if has.get("synth_jobs"):
         lines.append("- `synth-jobs.json`: what each of your synths was made for, what that needs, the first message to it and what you have given it.")
     if has.get("choices"):
@@ -1521,6 +1537,9 @@ class AccountExportService:
             administrator = await administrator_sources_export_document(user_id)
             if administrator is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "administrator-role.json", _json(administrator)))
+            team_stays = await team_stays_export_document(user_id)
+            if team_stays is not None:
+                written.append(await self._off_loop(job, parts.add_bytes, "team-stays.json", _json(team_stays)))
             synth_jobs = await synth_jobs_export_document(user_id)
             if synth_jobs is not None:
                 # Downloaded only while the person still has access to each synth it names.
@@ -1592,6 +1611,7 @@ class AccountExportService:
                     "questions": questions is not None,
                     "links": links is not None,
                     "administrator": administrator is not None,
+                    "team_stays": team_stays is not None,
                     "synth_jobs": synth_jobs is not None,
                     "choices": choices is not None,
                 },

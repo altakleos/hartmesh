@@ -55,7 +55,6 @@ class ThreadReadRepository:
         run of this user has nothing to read and gets no marker.
         """
         async with self._sf() as session:
-            insert = _insert_for(session)
             seen = int(
                 await session.scalar(
                     select(func.coalesce(func.max(RunRow.change_seq), 0)).where(
@@ -65,37 +64,43 @@ class ThreadReadRepository:
                 )
                 or 0
             )
-            raised = None
-            if seen > 0:
-                stmt = insert(ThreadReadMarkerRow).values(
-                    user_id=user_id,
-                    thread_id=thread_id,
-                    seen_change_seq=seen,
-                    updated_at=datetime.now(UTC),
-                )
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=[ThreadReadMarkerRow.user_id, ThreadReadMarkerRow.thread_id],
-                    set_={"seen_change_seq": stmt.excluded.seen_change_seq, "updated_at": stmt.excluded.updated_at},
-                    where=ThreadReadMarkerRow.seen_change_seq < stmt.excluded.seen_change_seq,
-                ).returning(ThreadReadMarkerRow.seen_change_seq)
-                raised = (await session.execute(stmt)).scalar_one_or_none()
-            if raised is not None:
-                version = insert(ThreadReadVersionRow).values(user_id=user_id, version=1)
-                version = version.on_conflict_do_update(
-                    index_elements=[ThreadReadVersionRow.user_id],
-                    set_={"version": ThreadReadVersionRow.version + 1},
-                )
-                await session.execute(version)
-                await session.commit()
-                return int(raised)
-            stored = await session.scalar(
-                select(ThreadReadMarkerRow.seen_change_seq).where(
-                    ThreadReadMarkerRow.user_id == user_id,
-                    ThreadReadMarkerRow.thread_id == thread_id,
-                )
+            result = await self.advance(session, user_id=user_id, thread_id=thread_id, seen=seen)
+            await session.commit()
+            return result
+
+    @staticmethod
+    async def advance(session: AsyncSession, *, user_id: str, thread_id: str, seen: int) -> int:
+        """Apply the run position captured by the caller in this transaction."""
+        insert = _insert_for(session)
+        raised = None
+        if seen > 0:
+            stmt = insert(ThreadReadMarkerRow).values(
+                user_id=user_id,
+                thread_id=thread_id,
+                seen_change_seq=seen,
+                updated_at=datetime.now(UTC),
             )
-            await session.rollback()
-            return int(stored) if stored is not None else seen
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[ThreadReadMarkerRow.user_id, ThreadReadMarkerRow.thread_id],
+                set_={"seen_change_seq": stmt.excluded.seen_change_seq, "updated_at": stmt.excluded.updated_at},
+                where=ThreadReadMarkerRow.seen_change_seq < stmt.excluded.seen_change_seq,
+            ).returning(ThreadReadMarkerRow.seen_change_seq)
+            raised = (await session.execute(stmt)).scalar_one_or_none()
+        if raised is not None:
+            version = insert(ThreadReadVersionRow).values(user_id=user_id, version=1)
+            version = version.on_conflict_do_update(
+                index_elements=[ThreadReadVersionRow.user_id],
+                set_={"version": ThreadReadVersionRow.version + 1},
+            )
+            await session.execute(version)
+            return int(raised)
+        stored = await session.scalar(
+            select(ThreadReadMarkerRow.seen_change_seq).where(
+                ThreadReadMarkerRow.user_id == user_id,
+                ThreadReadMarkerRow.thread_id == thread_id,
+            )
+        )
+        return int(stored) if stored is not None else seen
 
     async def unread_thread_ids(self, *, user_id: str, thread_ids: Sequence[str]) -> set[str]:
         """The subset of ``thread_ids`` that are unread for ``user_id``.

@@ -343,6 +343,20 @@ async def get_instance(instance_id: str, request: Request):
     return await detail(request.app, service, instance, actor=actor)
 
 
+class ChatPage(StrictRequest):
+    limit: int | None = Field(default=None, ge=1, le=100)
+    cursor: str | None = Field(default=None, max_length=512)
+
+
+@router.post("/{instance_id}/conversations/page")
+@require_permission("agents", "read")
+@require_permission("threads", "read")
+async def conversation_page(instance_id: str, request: Request, body: ChatPage):
+    from app.gateway.conversation_pages import page
+
+    return await page(request, await _service(request), await _actor(request), instance_id, body)
+
+
 @router.get("/{instance_id}/conversations")
 @require_permission("agents", "read")
 @require_permission("threads", "read")
