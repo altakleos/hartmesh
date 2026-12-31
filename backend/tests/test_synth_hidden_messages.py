@@ -114,7 +114,19 @@ def hidden_rows(store):
     asyncio.run(seed())
 
 
-def test_the_message_feeds_of_a_synths_thread_leave_the_memory_out(monkeypatch):
+@pytest.fixture
+def page_access(monkeypatch):
+    """The initial thread marker and the page's later membership check are independent."""
+    readable = {THREAD}
+
+    async def gate(request, thread_id):
+        return thread_id in readable and request.headers.get("x-synth-thread") == thread_id
+
+    monkeypatch.setattr(thread_runs, "require_conversation", gate)
+    return readable
+
+
+def test_the_message_feeds_of_a_synths_thread_leave_the_memory_out(page_access):
     store = MemoryRunEventStore()
     hidden_rows(store)
     app = marker(_make_app(store))
@@ -127,6 +139,10 @@ def test_the_message_feeds_of_a_synths_thread_leave_the_memory_out(monkeypatch):
             assert page.status_code == 200, page.text
             seen[synth] = [row["content"]["id"] for row in page.json()["data"]]
             assert (MEMORY_TEXT in page.text) is (not synth)
+        page_access.remove(THREAD)
+        denied = client.get(f"/api/threads/{THREAD}/messages/page?limit=10", headers={"x-synth-thread": THREAD})
+        assert denied.status_code == 404
+        assert MEMORY_TEXT not in denied.text and "m1__user" not in denied.text
     assert seen[False] == ["m1__user", "m1__memory", "m1", "a1"] and seen[True] == ["m1__user", "a1"]
 
 
@@ -293,7 +309,7 @@ def test_state_history_and_the_thread_show_a_participants_message_whatever_its_i
             assert (MEMORY_TEXT in state.text) is (not synth)
 
 
-def test_the_message_feeds_show_a_participants_message_whatever_its_id():
+def test_the_message_feeds_show_a_participants_message_whatever_its_id(page_access):
     store = MemoryRunEventStore()
     hidden_rows(store)
     admitted = participants_message()

@@ -2603,7 +2603,7 @@ async def _require_current_network_card(request, thread_id, reply, checkpoint_id
     if not isinstance(sandbox, Mapping) or not isinstance(sandbox.get("sandbox_id"), str):
         raise conflict
     if execution is not None:
-        from deerflow.agent_instances.network_answers import NetworkRequestExpired, require_original
+        from deerflow.agent_instances.network_answers import NetworkAllowUnapplied, NetworkRequestExpired, require_original
 
         sid = sandbox["sandbox_id"]
         if answer is None or (answer.sandbox_id is not None and answer.sandbox_id != sid):
@@ -2616,11 +2616,14 @@ async def _require_current_network_card(request, thread_id, reply, checkpoint_id
             provider = residents.provider if own_run_id is None else environment.provider
             decision = partial(provider.resident_network_decision, sid, reply["request_id"], reply["option_id"])
             result = await await_drained(asyncio.to_thread(decision, action="inspect"))
-            if answer.replay and result == "pending" and own_run_id is None:
+            if answer.replay and result in {"pending", "retired"} and own_run_id is None and reply["option_id"] == "allow_temporary":
                 original = await get_run_manager(request).get(run_id, user_id=execution.requester.subject_id, require_store=True, raise_on_store_error=True)
-                if original and original.thread_id == thread_id and original.status == "interrupted" and reply["option_id"] == "allow_temporary":
-                    result = await await_drained(asyncio.to_thread(decision, action="retire"))
-        except NetworkRequestExpired:
+                if original and original.thread_id == thread_id and original.status == "interrupted":
+                    if result == "pending":
+                        result = await await_drained(asyncio.to_thread(decision, action="retire"))
+                    if result == "retired":
+                        raise NetworkAllowUnapplied()
+        except (NetworkRequestExpired, NetworkAllowUnapplied):
             raise
         except Exception:
             raise HTTPException(503, "The sandbox network request could not be verified.") from None

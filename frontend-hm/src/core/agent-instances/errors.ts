@@ -144,6 +144,8 @@ const sentences: Record<string, string> = {
   "directory-not-empty": "agentInstances.files.folderNotEmpty",
   "not-found": "agentInstances.files.notFound",
   "not-owner": "sandboxNetwork.managersOnly",
+  "network-request-expired": "sandboxNetwork.expired",
+  "network-allow-unapplied": "sandboxNetwork.unapplied",
   lifecycle: "agentInstances.interruptedByManager",
   orphan_recovered: "agentInstances.interrupted",
   "storage-recovery": "agentInstances.interruptedByRecovery",

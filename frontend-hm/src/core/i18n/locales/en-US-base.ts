@@ -322,16 +322,26 @@ export function createEnUS(product: string): Translations {
       },
     },
     sandboxNetwork: {
-      title: "A site is blocked",
+      title: "Website access request",
       blocked: (name, host, minutes, provider) =>
-        `${name} tried to reach ${host}, which is not on the list of sites allowed here. Allow ${host} for ${minutes} minutes for all of ${name}'s conversations and tasks, or keep ${host} blocked. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
+        `${name} tried to reach ${host}. Allowing access covers all of ${name}'s conversations and tasks for ${minutes} minutes. Denying this request leaves other permissions in place. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
       neverAllowed:
         "Addresses inside the company network can never be allowed.",
       allow: (minutes) => `Allow for ${minutes} minutes`,
-      keepBlocked: "Keep blocked",
-      allowed: (host, minutes, name) =>
-        `${host} is allowed for ${minutes} minutes. Ask ${name} to try again, or press Resume on a task that needed ${host}.`,
-      kept: (host) => `${host} stays blocked.`,
+      denyRequest: "Deny this request",
+      denyEffect: "Denying this request leaves other permissions in place.",
+      selectedAllow: "“Allow” was selected for this request.",
+      selectedDeny:
+        "“Deny this request” was selected. Other permissions are unchanged.",
+      choseAllow: (host, minutes) =>
+        `“Allow for ${minutes} minutes” was selected for ${host}.`,
+      choseDeny: (host) =>
+        `“Deny this request” was selected for ${host}. Other permissions are unchanged.`,
+      expired: "This website request expired.",
+      expiredBeforeDecision:
+        "This website request expired before the choice took effect.",
+      unapplied: (name) =>
+        `The reply stopped before this approval took effect. Ask ${name} to try the step again and choose Allow on the new request.`,
       managersOnly: (name) => `Only ${name}'s owner can allow a site.`,
       deniedAsk: (name, host, owner, support) =>
         `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask ${owner} to allow ${host} for a short time, or ask ${support ?? "an administrator"} to have ${host} added to the list.`,

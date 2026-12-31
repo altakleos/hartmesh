@@ -7,6 +7,10 @@ import {
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { createElement, type PropsWithChildren } from "react";
 
+import {
+  deriveHumanInputThreadState,
+  latestNetworkOutcome,
+} from "@/core/messages/human-input";
 import { useThreadHistory } from "@/core/threads/hooks";
 
 rs.mock("@/core/i18n/hooks", () => ({
@@ -85,6 +89,79 @@ for (const [name, failure] of [
     expect(view.result.current.initialFailure).toBe(false);
   });
 }
+
+test.each(["expired", "unapplied", "confirmed"])(
+  "reopened website choice with no assistant text (%s)",
+  async (outcome) => {
+    const row = {
+      seq: 1,
+      run_id: "question",
+      content: {
+        type: "tool",
+        id: "card",
+        content: "",
+        artifact: {
+          human_input: {
+            version: 1,
+            kind: "human_input_request",
+            request_id: "website",
+            source: "sandbox_network",
+            input_mode: "single_choice",
+            question: "Allow?",
+            options: [
+              { id: "allow_temporary", value: "Allow", label: "Allow" },
+            ],
+          },
+        },
+      },
+    };
+    const reply = {
+      seq: 2,
+      run_id: "answer",
+      network_outcome: outcome,
+      content: {
+        type: "human",
+        id: "answer",
+        content: "Allow",
+        additional_kwargs: {
+          hide_from_ui: true,
+          human_input_response: {
+            version: 1,
+            kind: "human_input_response",
+            source: "sandbox_network",
+            request_id: "website",
+            response_kind: "option",
+            option_id: "allow_temporary",
+            value: "Allow",
+          },
+        },
+      },
+    };
+    const page = (data: unknown[]) => () =>
+      Response.json({ data, has_more: false, next_before_seq: null });
+    serve(page([row, reply]), page([{ ...row, network_outcome: "expired" }]));
+    const view = open();
+    await pass(10);
+    const { networkOutcomes, messages } = view.result.current;
+    expect(latestNetworkOutcome(messages, networkOutcomes, () => false)).toBe(
+      outcome === "confirmed" ? undefined : outcome,
+    );
+    expect(
+      latestNetworkOutcome(
+        [...messages, { type: "human", content: "New question" }],
+        networkOutcomes,
+        () => false,
+      ),
+    ).toBeUndefined();
+    view.rerender("thread-b");
+    await pass(10);
+    expect(view.result.current.networkOutcomes.get("website")).toBe("expired");
+    expect(
+      deriveHumanInputThreadState(view.result.current.messages)
+        .answeredResponses.size,
+    ).toBe(0);
+  },
+);
 
 test("says it failed only after three further tries, each after a longer pause", async () => {
   const reads = serve(refusal(503));

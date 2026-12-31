@@ -223,6 +223,53 @@ test.each(["edit", "regenerate"])(
   },
 );
 
+test("a regeneration refusal can prove an interrupted approval did not take effect", async () => {
+  const input = {
+    messages: [
+      {
+        type: "human",
+        additional_kwargs: {
+          hide_from_ui: true,
+          human_input_response: {
+            source: "sandbox_network",
+            request_id: "question",
+            option_id: "allow_temporary",
+          },
+        },
+      },
+    ],
+  };
+  const fetchResult = rs.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({
+      input,
+      checkpoint: { checkpoint_id: "base" },
+      metadata: {},
+      target_run_id: "earlier-run",
+    }),
+  );
+  try {
+    const { result } = start();
+    await act(async () => {
+      await result.current.regenerateMessage("thread", "last-answer");
+    });
+    expect(sdk.submit).toHaveBeenCalledExactlyOnceWith(
+      input,
+      expect.objectContaining({ checkpoint: { checkpoint_id: "base" } }),
+    );
+    await act(async () =>
+      sdk.options!.onError({
+        status: 409,
+        message: 'HTTP 409: {"reason":"network-allow-unapplied"}',
+      }),
+    );
+    expect(result.current.agentRunRefusal?.refusal.reason).toBe(
+      "network-allow-unapplied",
+    );
+    expect(toasts.error).not.toHaveBeenCalled();
+  } finally {
+    fetchResult.mockRestore();
+  }
+});
 test("an Ask again admission refusal uses the reply failure notice", async () => {
   const fetchResult = rs.spyOn(globalThis, "fetch").mockResolvedValueOnce(
     Response.json({
@@ -329,6 +376,68 @@ test("raw captured frame metadata wins over the SDK's stripped error", async () 
   );
   expect(toasts.error).not.toHaveBeenCalled();
   expect(takeRefusal("thread")).toBeNull();
+});
+test.each(["busy", "run-limit", "network-request-expired", "unavailable"])(
+  "the website card is retired only on proved expiry (%s)",
+  async (reason) => {
+    const { result } = start();
+    sdk.submit.mockImplementation(async () =>
+      fail({ status: 409, message: `HTTP 409: ${JSON.stringify({ reason })}` }),
+    );
+    await act(async () => {
+      await expect(
+        result.current.sendMessage(
+          "thread",
+          { text: "Hidden answer", files: [] },
+          undefined,
+          {
+            callerReportsAdmissionFailure: true,
+            additionalKwargs: {
+              hide_from_ui: true,
+              human_input_response: {
+                source: "sandbox_network",
+                request_id: "request",
+              },
+            },
+          },
+        ),
+      ).rejects.toBeDefined();
+    });
+    expect(result.current.networkOutcomes.get("request")).toBe(
+      reason === "network-request-expired" ? "expired" : undefined,
+    );
+    expect(result.current.agentRunRefusal?.restore).toBeUndefined();
+  },
+);
+test("a previous stream's expiry cannot retire a new choice on a temporary fault", async () => {
+  const { result } = start();
+  sdk.submit.mockImplementation(async () => {
+    rememberRefusal("thread", { reason: "network-request-expired", extra: {} });
+    fail({ status: 503, message: 'HTTP 503: {"detail":"Cannot verify"}' });
+  });
+  await act(async () => {
+    await expect(
+      result.current.sendMessage(
+        "thread",
+        { text: "Hidden answer", files: [] },
+        undefined,
+        {
+          callerReportsAdmissionFailure: true,
+          additionalKwargs: {
+            hide_from_ui: true,
+            human_input_response: {
+              source: "sandbox_network",
+              request_id: "different",
+            },
+          },
+        },
+      ),
+    ).rejects.toBeDefined();
+  });
+  expect(result.current.networkOutcomes.size).toBe(0);
+  expect(result.current.agentRunRefusal?.refusal.reason).not.toBe(
+    "network-request-expired",
+  );
 });
 test("an admitted network answer retains only its request identity for an owner-only card refusal", async () => {
   const { result } = start();

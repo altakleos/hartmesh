@@ -393,6 +393,9 @@ Interactive agent conversations offer the owner temporary site approval;
 ordinary chats retain their existing network approval options.
 Each synth website request belongs to its original sandbox. Denying a request
 leaves other permissions in place. Regenerating a reply never renews access.
+In the web conversation, an expired website request closes without recording
+a new answer. If the sandbox is busy, the request stays open for you to answer
+later. A saved choice records what someone selected. Access may have changed.
 If an interrupted approval did not take effect, ask the synth to try the step
 again and choose Allow on the new request.
 Synths read blocked-site events through their prepared
