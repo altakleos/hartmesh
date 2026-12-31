@@ -64,6 +64,7 @@ _NOTES = frozenset(
         LEASE_ORPHAN_RECOVERY_ERROR,
         UNCONFIRMED_ERROR,
         "Run admission failed before execution.",
+        "The operator stopped this reply.",
         # Why the run manager fenced a run its worker no longer owns.
         "A peer terminalized the run before completion data was persisted.",
         "A peer terminalized the run before this worker could persist its outcome.",
