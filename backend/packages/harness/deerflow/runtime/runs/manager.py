@@ -1960,6 +1960,24 @@ class RunManager:
             hidden_attempt_run_ids=failed_attempts,
         )
 
+    async def candidate_replay_lookup(self, thread_id, *, user_id):
+        """Capture live overrides before the caller opens a journal snapshot."""
+        lookup = getattr(self._store, "hidden_for_candidates", None)
+        if lookup is None:
+            return None
+        async with self._thread_registry_lock(thread_id):
+            live = {}
+            for record in self._thread_records_locked(thread_id):
+                if record.evicted or (user_id is not None and not conversations_access.requested_by(record, user_id)):
+                    continue
+                metadata = record.metadata or {}
+                live[record.run_id] = (metadata.get("regenerate_from_run_id"), metadata.get("replay_kind"), record.operation_kind, self._record_status_value(record), record.created_at)
+
+        async def hidden(candidates, *, session=None):
+            return await lookup(thread_id, set(candidates), live, user_id=user_id, session=session)
+
+        return hidden
+
     async def live_search_replays(self, thread_ids):
         """Snapshot visibility-affecting records in the order used by the live feed."""
         async with self._lock:

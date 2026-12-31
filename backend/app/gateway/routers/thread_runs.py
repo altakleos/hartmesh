@@ -2829,7 +2829,7 @@ class ConversationAcknowledgement(BaseModel):
 @require_permission("runs", "read", owner_check=True, require_existing=True)
 async def newest_conversation_view(thread_id: ThreadId, request: Request, limit: int = Query(default=50, ge=1, le=200)):
     """The newest page with an acknowledgement valid only for this participation."""
-    from app.gateway.colleague_reads import position
+    from app.gateway.colleague_reads import confirm_view, position
     from deerflow.agent_instances.hidden_context import is_hidden_context
 
     if set(request.query_params) - {"limit"}:
@@ -2843,10 +2843,11 @@ async def newest_conversation_view(thread_id: ThreadId, request: Request, limit:
         user_id=user_id,
         limit=limit,
         batch_size=THREAD_MESSAGE_PAGE_SCAN_BATCH,
+        bounded_replays=True,
         message_filter=lambda row: not is_hidden_context(row),
     )
     page = await _message_page_response(request, thread_id, rows, more, user_id)
-    await position(request, thread_id, scope)
+    await confirm_view(request, thread_id, scope, rows)
     return {**page.model_dump(), "position": token}
 
 

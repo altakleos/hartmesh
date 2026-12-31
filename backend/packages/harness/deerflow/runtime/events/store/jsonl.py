@@ -42,7 +42,7 @@ from typing import Any
 
 from deerflow.persistence.thread_meta.directory_upgrade import StorageLayout, ThreadStorageAdmission
 from deerflow.runtime.events.message_identity import message_identity
-from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore, RunEventStoreNotCommittedError, match_ai_message_run_id, normalize_message_ids
+from deerflow.runtime.events.store.base import LocalHistoryChanges, RunEventLifecycleRejected, RunEventStore, RunEventStoreNotCommittedError, match_ai_message_run_id, normalize_message_ids
 from deerflow.runtime.user_context import AUTO, _AutoSentinel
 from deerflow.utils.thread_id import thread_storage_name, validate_thread_id
 
@@ -55,6 +55,7 @@ class JsonlRunEventStore(RunEventStore):
     def __init__(self, base_dir: str | Path | None = None):
         self._base_dir = Path(base_dir).absolute() if base_dir else Path(".deer-flow")
         self._storage_admission = ThreadStorageAdmission(StorageLayout(None, jsonl_bucket=self._base_dir / "threads")) if base_dir else None
+        self.history_changes = LocalHistoryChanges()
         self._seq_counters: dict[str, int] = {}  # thread_id -> current max seq
         # Weak ownership avoids leaking one lock per historical thread without
         # splitting a live lock generation while a holder/waiter still owns it.
@@ -98,7 +99,11 @@ class JsonlRunEventStore(RunEventStore):
         """
         async with self._get_write_lock(thread_id):
             task = asyncio.create_task(operation(), name=f"jsonl-mutation:{thread_id}")
-            return await self._await_owned_task(task)
+            self.history_changes.invalidate(thread_id)
+            try:
+                return await self._await_owned_task(task)
+            finally:
+                self.history_changes.invalidate(thread_id)
 
     @staticmethod
     def _is_safe_id(value: str) -> bool:

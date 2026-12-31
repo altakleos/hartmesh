@@ -414,6 +414,7 @@ _latest: DbRunEventStore | DbRunEventStore._row_to_dict | access.conversations.r
 _reader: DbRunEventStore | require_conversation(request, thread_id) | run_event_store | thread_read_repo
 _scope: ?UserRow.id == user_id | access.conversations.participant <- conversations.participant(Participant, user_id) | agent_conversation_participants x3 | agent_conversations | authority.locked_permission(session, thread_id, user_id) | threads_meta
 acknowledge: _reader | _scope(request, session, thread_id, user_id) | thread_read_repo
+confirm_view: DbRunEventStore | DbRunEventStore._row_to_dict | _reader | _scope(request, session, thread_id, user_id) | run_events x4 | run_manager x3 | run_manager.live_search_replays x2 | thread_read_repo
 position: _reader | _scope(request, session, thread_id, user_id) | run_manager | thread_read_repo
 unread: DbRunEventStore | run_event_store | run_manager | thread_read_repo
 unread_in_view: access.conversations.participant <- conversations.participant(Participant, user_id) | agent_conversation_participants x3
@@ -475,8 +476,8 @@ record_source: get_thread_store
 [app/gateway/conversation_pages.py]
 _admit: get_run_event_store | require_conversation(request, thread_id) | require_permission('runs', 'read', owner_check=True, require_existing=True)
 _preview: DbRunEventStore | DbRunEventStore._row_to_dict | run_events x5
-_run_versions: runs x5
-_transcripts: DbRunEventStore | run_manager
+_snapshot: DbRunEventStore
+_transcripts: DbRunEventStore
 page: ?Person.user_id == reader | agent_conversation_participants x4 | agent_conversations | get(actor=actor) x2 | run_manager x2 | run_manager.has_inflight | thread_read_repo | threads_meta
 page.current: authority.clause(reader, assignments=False)
 page.ordered: agent_conversation_participants | threads_meta x2
@@ -497,7 +498,7 @@ person_name: ?user_id is None
 require_alone: conversation_people.require_alone(authority, session, thread_id, user_id)
 [app/gateway/conversation_reader.py]
 default_history_hidden_run_ids: RunManager
-read_visible_message_page: RunManager | event_store | run_manager
+read_visible_message_page: RunManager | event_store | run_manager x2
 scan_visible_thread_messages: event_store x2 | event_store.list_messages x2 | list_messages(user_id=user_id) x2
 [app/gateway/conversation_shared_files.py]
 _presented_paths: access.conversations.run_in <- conversations_access.run_in(run, thread_id, user_id) | get_run_manager | get_run_manager.list_by_thread | list_by_thread(user_id=user_id)
@@ -4268,6 +4269,7 @@ RunRepository.finalize_if_not_cancelled: runs x11
 RunRepository.get_by_idempotency_key: runs x2
 RunRepository.get_in_session: ?resolved_user_id is not None | RunRepository | access.conversations.requested_by <- conversations_access.requested_by(row, resolved_user_id) | get(user_id=user_id) | runs
 RunRepository.get_many_by_thread: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunRow, resolved_user_id) | runs x5
+RunRepository.hidden_for_candidates: ?user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x12
 RunRepository.interrupt_synth_runs: runs x4
 RunRepository.latest_change: access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x5
 RunRepository.list_active_by_user: access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x5
@@ -4599,6 +4601,7 @@ contribute: access.conversations.owns <- access.owns(extra.get(SENDER_ID_KEY), r
 displayed_turn: ?(message.get('type') or message.get('role')) not in ('human', 'user', 'ai', 'assistant')
 high_water: run_events x2
 latest_change: access.conversations.requested_by <- access.requested_by(RunRow, user_id) | runs x3
+replay_versions: runs x5
 [packages/harness/deerflow/persistence/thread_reads/sql.py]
 ThreadReadRepository.advance: ?ThreadReadMarkerRow.user_id == user_id | thread_read_markers x8 | thread_read_versions x3
 ThreadReadRepository.delete_by_thread: thread_read_markers x2
@@ -4789,6 +4792,7 @@ RunManager._tell_of_recovered: ?owner is not None
 RunManager._try_start_capture_owned: get(user_id=record.user_id)
 RunManager.aget: get(user_id=user_id)
 RunManager.begin_inventory_finalization: ?(output.owner_user_id, output.thread_id, output.run_id) != (record.user_id, record.thread_id, record.run_id)
+RunManager.candidate_replay_lookup: ?user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(record, user_id)
 RunManager.check_operator_stop: get(user_id=record.user_id)
 RunManager.create_or_reject.admit_recovering_completed: admit() x2
 RunManager.finalize_inventory: ?(output.owner_user_id, output.thread_id, output.run_id, output.input_message_id) != (attempt._output.owner_user_id, attempt._output.thread_id, attempt._output.run_id, attempt._output.input_message_id)
