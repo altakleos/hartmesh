@@ -9,6 +9,7 @@ import math
 import threading
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from functools import lru_cache
 from time import monotonic
 
@@ -21,6 +22,9 @@ MAX_BYTES = 16 * 1024 * 1024
 RETRY_SECONDS = 30
 _workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="memory-embedding")
 _slots = threading.BoundedSemaphore(4)
+# Word reads can finish before their transport. Keep one slot for indexing
+# until the actual question work ends, even across clients and recovery.
+_questions = threading.BoundedSemaphore(3)
 type Vectors = list[list[float]]
 
 
@@ -118,14 +122,12 @@ class Call:
             if self._answer.done() or monotonic() >= self._deadline:
                 return None, None
             config = self._owner._config
-            if self._source is not None:
-                # A resumed reader can sit briefly in the executor after admission.
-                with self._source.submitting_embedding() as current:
-                    if current != config:
-                        return None, None
             if self._resuming is not None:
-                with self._owner._lock:
-                    if self._answer.done() or self._resuming != self._owner._generation or monotonic() >= self._deadline:
+                # Admit the deferred request under the same lock order as
+                # the original search. Neither lock spans network I/O.
+                guard = self._source.submitting_embedding() if self._source is not None else nullcontext(config)
+                with guard as current, self._owner._lock:
+                    if current != config or self._answer.done() or self._resuming != self._owner._generation or monotonic() >= self._deadline:
                         return None, None
                     self._generation = self._resuming
             prefix = config.before_question if self._question else config.before_item
@@ -159,17 +161,31 @@ class Call:
         with self._owner._lock:
             if self._answer.done():
                 return
-            if generation != self._owner._generation or monotonic() >= self._deadline or not _slots.acquire(blocking=False):
+            if generation != self._owner._generation or monotonic() >= self._deadline or not self._reserve():
                 self._answer.set_result(None)
                 return
             self._resuming = generation
         self._submit(texts)
 
+    def _reserve(self) -> bool:
+        if self._question and not _questions.acquire(blocking=False):
+            return False
+        if _slots.acquire(blocking=False):
+            return True
+        if self._question:
+            _questions.release()
+        return False
+
+    def _release(self) -> None:
+        _slots.release()
+        if self._question:
+            _questions.release()
+
     def _submit(self, texts: Sequence[str]) -> None:
         try:
             _workers.submit(self._send, tuple(texts))
         except RuntimeError:  # The process is shutting down.
-            _slots.release()
+            self._release()
             self._finish(None, None)
 
     def _send(self, texts: Sequence[str]) -> None:
@@ -179,7 +195,7 @@ class Call:
         except (Exception, asyncio.CancelledError):  # noqa: BLE001 -- transport and decoding errors may include private content
             pass
         finally:
-            _slots.release()
+            self._release()
             self._finish(status, answer)
 
 
@@ -218,7 +234,7 @@ class Client:
                 self._waiting[call] = tuple(texts)
                 return call
             paused = reader and self._retry_at is not None and (now < self._retry_at or self._probe is not None)
-            if paused or not texts or within <= 0 or not _slots.acquire(blocking=False):
+            if paused or not texts or within <= 0 or not call._reserve():
                 call._answer.set_result(None)
                 return call
             if reader:

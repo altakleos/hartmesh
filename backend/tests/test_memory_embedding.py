@@ -311,6 +311,113 @@ def test_readers_during_a_probe_keep_their_own_deadline_and_ranking(service, mon
         assert sender._retry_at == (now + 30 if failed else None)
 
 
+@pytest.mark.parametrize("replace", [False, True])
+def test_resumed_readers_recheck_admission_at_dispatch(service, monkeypatch, replace):
+    from contextlib import contextmanager
+
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+
+    embedding, calls, answers = service
+    queued, admissions = [], []
+    now = 100
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts: queued.append((send, texts)))
+    current = settings()
+    sender = embedding.client(current)
+
+    @contextmanager
+    def publishing():
+        yield
+        if checking:
+            admissions.append(first._generation)
+
+    def read(name):
+        with mixed.reading(config, name) as (call, _):
+            return call
+
+    def dispatch():
+        send, texts = queued.pop(0)
+        send(texts)
+
+    checking = False
+    config = DeerMemConfig(embedding_settings=lambda: current, embedding_submission=publishing)
+    answers.extend([reply(status=503), reply((0, [1, 2])), reply(status=503)])
+    initial = read("first")
+    dispatch()
+    assert initial.result() is None
+    now += 30
+    probe = read("probe")
+    assert sender.questions([])._answer.done()
+    assert sender.questions(["late"], within=0)._answer.done()
+    abandoned = read("cancel")
+    elapsed = sender.questions(["elapsed"], within=0.05)
+    abandoned.cancel()
+    now += 0.1
+    assert elapsed.result() is None
+    first, second = read("one"), read("two")
+    assert len(queued) == 1
+    dispatch()
+    assert probe.result() == [[1, 2]] and len(queued) == 2
+    checking = True
+    generation = sender._generation
+    if replace:
+        current = None
+    dispatch()
+    assert admissions == [None if replace else generation]
+    assert sender._retry_at == (None if replace else now + 30)
+    dispatch()
+    assert first.result() is None and second.result() is None
+    assert len(calls) == (2 if replace else 3) and not queued
+
+
+def test_resuming_and_new_searches_leave_an_indexing_slot(service, monkeypatch):
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+
+    embedding, calls, answers = service
+    queued = []
+    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts: queued.append((send, texts)))
+    monkeypatch.setattr(embedding, "RETRY_SECONDS", 0)
+    config = DeerMemConfig(embedding=settings())
+    sender = embedding.client(config.embedding)
+    answers.extend([reply(status=503), *(reply((0, [1, 2])) for _ in range(5))])
+
+    def read(name):
+        with mixed.reading(config, name) as (call, _):
+            return call
+
+    def dispatch():
+        send, texts = queued.pop(0)
+        send(texts)
+
+    initial = read("first")
+    dispatch()
+    assert initial.result() is None
+    probe, first, second = map(read, ("probe", "one", "two"))
+    dispatch()
+    third, fourth = read("three"), read("four")
+    item = sender.items(["save"])
+    while queued:
+        dispatch()
+    assert item.result() == [[1, 2]]
+    assert all(call.result() == [[1, 2]] for call in (probe, first, second, third))
+    assert fourth.result() is None and len(calls) == 6
+
+
+@pytest.mark.asyncio
+async def test_expired_async_wait_never_blocks_the_event_loop(service, monkeypatch):
+    embedding, _, _ = service
+    monkeypatch.setattr(embedding, "monotonic", lambda: 100)
+    call = embedding.Call(embedding.client(settings()), 100.01, True)
+    result = call._answer.result
+
+    def ready(*args, **kwargs):
+        assert call._answer.done()
+        return result(*args, **kwargs)
+
+    monkeypatch.setattr(call._answer, "result", ready)
+    assert await call.wait() is None
+
+
 def test_persistent_timeouts_allow_one_probe_then_pause_and_retry_after_failed_probe(service, monkeypatch):
     embedding, calls, answers = service
     now = 100
