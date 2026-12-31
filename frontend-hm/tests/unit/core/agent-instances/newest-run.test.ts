@@ -6,6 +6,17 @@ import {
 } from "@/core/agent-instances/newest-run";
 
 test.each([
+  ["error", "network-request-expired"],
+  ["interrupted", "network-allow-unapplied"],
+])("only a verified %s carries %s", (status, stop_reason) => {
+  const run = { run_id: "run", thread_id: "thread", status, stop_reason };
+  expect(agentRunEnding(run)).toMatchObject({
+    kind: "refusal",
+    refusal: { reason: stop_reason },
+  });
+  expect(agentRunEnding({ ...run, status: "success" })).toBeNull();
+});
+test.each([
   "busy",
   "run-limit",
   "restarting",

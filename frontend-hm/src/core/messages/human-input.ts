@@ -67,6 +67,25 @@ export type HumanInputResponse =
       value: string;
     };
 
+export type NetworkOutcome = "expired" | "unapplied";
+
+/** A hidden choice is the input for regeneration, even with no assistant text. */
+export function latestNetworkOutcome(
+  messages: Message[],
+  outcomes: ReadonlyMap<string, NetworkOutcome> | undefined,
+  hidden: (message: Message) => boolean,
+) {
+  if (!outcomes?.size) return;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.type !== "human") continue;
+    const response = extractHumanInputResponse(message);
+    if (response?.source === "sandbox_network")
+      return outcomes.get(response.request_id);
+    if (response || !hidden(message)) return;
+  }
+}
+
 export type HumanInputThreadState = {
   answeredResponses: Map<string, HumanInputResponse>;
   latestOpenRequestId: string | null;
@@ -478,7 +497,13 @@ export function deriveHumanInputThreadState(
         latestUnansweredId === undefined
           ? undefined
           : seenRequests.get(latestUnansweredId);
-      if (latestUnansweredId !== undefined && request) {
+      // Website choices are explicit. A later question closes the card
+      // without answering it, including after a refused submission.
+      if (
+        latestUnansweredId !== undefined &&
+        request &&
+        request.source !== "sandbox_network"
+      ) {
         answeredResponses.set(latestUnansweredId, {
           version: 1,
           kind: "human_input_response",

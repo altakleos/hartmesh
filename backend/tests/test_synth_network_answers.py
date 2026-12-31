@@ -158,7 +158,7 @@ async def test_interrupted_allow_requires_original_saved_message_and_atomic_reso
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("replay,receipt,status", [(True, "confirmed", None), (True, "pending", 409), (False, "pending", None), (False, "confirmed", 409), (False, "missing", 409)])
+@pytest.mark.parametrize("replay,receipt,status", [(True, "confirmed", None), (True, "pending", 409), (True, "retired", 409), (False, "pending", None), (False, "confirmed", 409), (False, "missing", 409)])
 async def test_gateway_checks_exact_checkpoint_answer(monkeypatch, replay, receipt, status):
     from fastapi import HTTPException
     from test_sandbox_middleware import _network_notice
@@ -183,7 +183,13 @@ async def test_gateway_checks_exact_checkpoint_answer(monkeypatch, replay, recei
     monkeypatch.setattr("deerflow.agent_instances.network_answers.require_original", AsyncMock())
     bound = NetworkAnswer(reply, replay=replay)
     call = services._require_current_network_card(None, "chat", reply, "base", metadata, execution, None, answer=bound)
-    if status:
+    if replay and status:
+        from deerflow.agent_instances.contract import Refusal
+
+        with pytest.raises(Refusal) as refused:
+            await call
+        assert refused.value.status == status and refused.value.reason == "network-allow-unapplied"
+    elif status:
         with pytest.raises(HTTPException) as refused:
             await call
         assert refused.value.status_code == status

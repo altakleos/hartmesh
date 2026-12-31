@@ -302,9 +302,12 @@ export interface Translations {
     ) => string;
     neverAllowed: string;
     allow: (minutes: number) => string;
-    keepBlocked: string;
-    allowed: (host: string, minutes: number, name: string) => string;
-    kept: (host: string) => string;
+    denyRequest: string;
+    choseAllow: (host: string, minutes: number) => string;
+    choseDeny: (host: string) => string;
+    expired: string;
+    expiredBeforeDecision: string;
+    unapplied: (name: string) => string;
     managersOnly: (name: string) => string;
     deniedAsk: (
       name: string,

@@ -9,6 +9,13 @@ from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow
 from deerflow.spaces.attachments import AttachmentPending, ResourceMount
 
 
+class NetworkAllowUnapplied(Refusal):
+    reason = "network-allow-unapplied"
+
+    def __init__(self):
+        super().__init__("The interrupted approval did not take effect.")
+
+
 class NetworkRequestExpired(Refusal):
     reason = "network-request-expired"
 

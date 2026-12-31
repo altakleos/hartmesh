@@ -2278,6 +2278,72 @@ async def _scan_thread_message_page(
     )
 
 
+async def _network_card_history(request, thread_id, data, records):
+    """Decorate only authorized synth history, outside user-supplied message content."""
+    if getattr(getattr(request, "state", None), "agent_conversation_thread_id", None) != thread_id:
+        return
+    candidate = None
+    for row in data:
+        row.pop("network_outcome", None)
+        message = row.get("content")
+        if not isinstance(message, dict):
+            continue
+        if _is_regenerate_human_message(message):
+            reply = read_human_input_response(_message_additional_kwargs(message))
+            candidate = None
+            run = records.get(row.get("run_id"))
+            if run and reply and reply["source"] == "sandbox_network":
+                if run.status == "error" and run.stop_reason == "network-request-expired":
+                    row["network_outcome"] = "expired"
+                elif run.status == "interrupted" and reply.get("option_id") == "allow_temporary":
+                    if run.stop_reason == "network-allow-unapplied":
+                        row["network_outcome"] = "unapplied"
+                    else:
+                        candidate = row, reply
+        elif card := extract_unanswered_human_input_request([message]):
+            candidate = (row, card) if card["source"] == "sandbox_network" else None
+    if not candidate:
+        return
+    from app.gateway.agent_conversations import inspection_for_read
+    from app.gateway.checkpoint_lineage import checkpoint_messages
+    from app.gateway.services import _open_network_card, build_thread_checkpoint_state_accessor
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired, require_original
+    from deerflow.sandbox.overwrite import unwrap_sandbox
+
+    row, card = candidate
+    try:
+        execution = await inspection_for_read(request, thread_id)
+        if execution is None:
+            return
+        accessor, head = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
+        snapshot = await accessor.aget(head)
+        messages = checkpoint_messages(snapshot)
+        saved = card.get("option_id") == "allow_temporary"
+        if saved:
+            # An explicit regeneration may have retired a previously interrupted
+            # Allow after its run ended. History only reads that receipt.
+            index = next(i for i in reversed(range(len(messages))) if _is_regenerate_human_message(messages[i]))
+            fields = _message_additional_kwargs(messages[index])
+            if not row.get("run_id") or fields.get("run_id") != row["run_id"] or read_human_input_response(fields) != card:
+                return
+            messages = messages[:index]
+        _open_network_card(messages, card)
+        sandbox, _ = unwrap_sandbox(snapshot.values.get("sandbox"))
+        try:
+            await require_original(execution, sandbox["sandbox_id"])
+        except NetworkRequestExpired:
+            if not saved:
+                row["network_outcome"] = "expired"
+            return
+        if saved:
+            inspect = execution.authority.instances.residents.provider.resident_network_decision
+            if await await_drained(asyncio.to_thread(inspect, sandbox["sandbox_id"], card["request_id"], "allow_temporary", action="inspect")) == "retired":
+                row["network_outcome"] = "unapplied"
+    except Exception:
+        # An older page, superseded card or unavailable check proves nothing.
+        return
+
+
 async def _enrich_thread_message_page(
     thread_id: str,
     rows: list[dict[str, Any]],
@@ -2293,6 +2359,7 @@ async def _enrich_thread_message_page(
     run_ids = {row["run_id"] for row in data if isinstance(row.get("run_id"), str)}
     run_mgr = get_run_manager(request)
     records = await run_mgr.get_many_by_thread(thread_id, run_ids, user_id=user_id)
+    await _network_card_history(request, thread_id, data, records)
     run_durations = compute_run_durations(records.values())
 
     event_store = get_run_event_store(request)

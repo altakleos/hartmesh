@@ -23,6 +23,12 @@ export type AgentRunEnding =
 export function agentRunEnding(run: NewestAgentRun): AgentRunEnding | null {
   if (run.status === "running" || run.status === "pending") return null;
   if (
+    (run.stop_reason === "network-request-expired" && run.status === "error") ||
+    (run.stop_reason === "network-allow-unapplied" &&
+      run.status === "interrupted")
+  )
+    return { kind: "refusal", refusal: { reason: run.stop_reason, extra: {} } };
+  if (
     (run.stop_reason === "gateway_stopped" && run.status === "interrupted") ||
     run.stop_reason === "orphan_recovered"
   )

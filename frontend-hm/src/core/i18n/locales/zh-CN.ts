@@ -319,15 +319,20 @@ export function createZhCN(product: string): Translations {
       },
     },
     sandboxNetwork: {
-      title: "网站被阻止",
+      title: "网站访问请求",
       blocked: (name, host, minutes, provider) =>
-        `${name} 尝试访问 ${host}，但该网站不在允许列表中。你可以让 ${name} 的全部对话和任务在 ${minutes} 分钟内访问 ${host}，或继续阻止 ${host}。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
+        `${name} 尝试访问 ${host}。允许后，${name} 的所有对话和任务都可在 ${minutes} 分钟内访问该网站。拒绝此请求不会影响其他权限。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
       neverAllowed: "公司内部网络中的地址始终不能被允许。",
       allow: (minutes) => `允许 ${minutes} 分钟`,
-      keepBlocked: "继续阻止",
-      allowed: (host, minutes, name) =>
-        `已允许访问 ${host}，有效期 ${minutes} 分钟。请让 ${name} 重试，或在需要 ${host} 的任务上点击“恢复执行”。`,
-      kept: (host) => `${host} 仍被阻止。`,
+      denyRequest: "拒绝此请求",
+      choseAllow: (host, minutes) =>
+        `当时为 ${host} 选择了“允许 ${minutes} 分钟”。`,
+      choseDeny: (host) =>
+        `当时为 ${host} 选择了“拒绝此请求”。其他权限不受影响。`,
+      expired: "此网站请求已过期。",
+      expiredBeforeDecision: "此网站请求已过期，此次选择未生效。",
+      unapplied: (name) =>
+        `回复中断，此次授权未生效。请让 ${name} 重试该步骤，然后在新请求中选择“允许”。`,
       managersOnly: (name) => `只有 ${name} 的所有者可以临时允许网站。`,
       deniedAsk: (name, host, owner, support) =>
         `${name} 无法访问 ${host}，该网站不在允许列表中。请联系 ${owner} 暂时允许 ${host}，或联系${support ? ` ${support} ` : "管理员"}将 ${host} 添加到列表。`,

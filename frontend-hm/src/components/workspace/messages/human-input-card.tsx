@@ -6,7 +6,7 @@ import {
   Loader2Icon,
   MessageCircleQuestionMarkIcon,
 } from "lucide-react";
-import { useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -234,28 +234,30 @@ export function HumanInputCard({
 }) {
   const { t } = useI18n();
   const conversation = useConversationFiles();
+  const synth =
+    request.source === "sandbox_network" ? conversation.agent : null;
   const network =
-    request.source === "sandbox_network" &&
-    request.details &&
-    conversation.agent
+    request.details && synth
       ? {
           ...request.details,
-          name: conversation.agent.name,
+          name: synth.name,
           minutes: request.details.ttl_seconds / 60,
         }
       : null;
+  const outcome =
+    synth && conversation.networkOutcomes?.get(request.request_id);
   const networkRefused =
     !!network &&
     conversation.refusedNetworkRequests?.has(request.request_id) === true;
   const networkAnswer =
     network &&
     answeredResponse?.response_kind === "option" &&
-    answeredResponse.value === "allow_temporary"
-      ? t.sandboxNetwork.allowed(network.host, network.minutes, network.name)
+    answeredResponse.option_id === "allow_temporary"
+      ? t.sandboxNetwork.choseAllow(network.host, network.minutes)
       : network &&
           answeredResponse?.response_kind === "option" &&
-          answeredResponse.value === "deny"
-        ? t.sandboxNetwork.kept(network.host)
+          answeredResponse.option_id === "deny"
+        ? t.sandboxNetwork.choseDeny(network.host)
         : null;
   const answerText = networkRefused
     ? null
@@ -287,13 +289,15 @@ export function HumanInputCard({
   const readOnly = !onSubmit;
   const isDisabled =
     disabled || pending || Boolean(answeredResponse) || readOnly;
-  const statusLabel = answeredResponse
-    ? t.humanInput.answered
-    : pending
-      ? t.humanInput.pending
-      : readOnly
-        ? t.humanInput.readOnly
-        : null;
+  const statusLabel = outcome
+    ? null
+    : answeredResponse
+      ? t.humanInput.answered
+      : pending
+        ? t.humanInput.pending
+        : readOnly
+          ? t.humanInput.readOnly
+          : null;
 
   const submitResponse = async (response: HumanInputResponse) => {
     if (isDisabled || !onSubmit) {
@@ -314,7 +318,24 @@ export function HumanInputCard({
     }
   };
 
-  const handleOptionClick = (option: HumanInputOption) => {
+  // Disabling a focused button sends focus to the document. Keep it on
+  // the request while waiting and return it only if the choice is still open.
+  const card = useRef<HTMLElement>(null);
+  const chosen = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!chosen.current || pending) return;
+    if (!isDisabled && !outcome && document.activeElement === card.current)
+      chosen.current.focus({ preventScroll: true });
+    chosen.current = null;
+  }, [isDisabled, outcome, pending, submitFailed, unsentOption]);
+  const handleOptionClick = (
+    option: HumanInputOption,
+    trigger: HTMLButtonElement,
+  ) => {
+    if (synth) {
+      chosen.current = trigger;
+      card.current?.focus({ preventScroll: true });
+    }
     void submitResponse(createHumanInputOptionResponse(request, option));
   };
 
@@ -377,7 +398,7 @@ export function HumanInputCard({
   };
 
   const submissionFailure =
-    showSubmitFailure && submitFailed && !answeredResponse ? (
+    showSubmitFailure && submitFailed && !answeredResponse && !outcome ? (
       <p className="text-destructive text-sm" role="alert">
         {t.humanInput.submitFailed}
       </p>
@@ -425,6 +446,8 @@ export function HumanInputCard({
 
   return (
     <section
+      ref={card}
+      tabIndex={synth ? -1 : undefined}
       data-theme-part="card"
       aria-labelledby={titleId}
       className="border-border bg-card/70 text-card-foreground rounded-lg border p-4 shadow-xs"
@@ -441,11 +464,11 @@ export function HumanInputCard({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 space-y-1">
               <h2 id={titleId} className="text-sm leading-5 font-medium">
-                {network
+                {network || outcome
                   ? t.sandboxNetwork.title
                   : (request.title ?? t.toolCalls.needYourHelp)}
               </h2>
-              {network || request.context ? (
+              {!outcome && !networkAnswer && (network || request.context) ? (
                 <div className="text-muted-foreground text-sm leading-6">
                   <MarkdownContent
                     content={
@@ -477,22 +500,39 @@ export function HumanInputCard({
             ) : null}
           </div>
 
-          <div className="text-foreground text-sm leading-6">
-            {network ? (
-              <p>
-                {t.sandboxNetwork.blocked(
-                  network.name,
-                  network.host,
-                  network.minutes,
-                  conversation.providerLabel ?? null,
+          {(!networkAnswer || networkRefused || outcome) &&
+            (!outcome || network) && (
+              <div className="text-foreground text-sm leading-6">
+                {network ? (
+                  <p className="wrap-anywhere">
+                    {outcome || networkAnswer
+                      ? network.host
+                      : t.sandboxNetwork.blocked(
+                          network.name,
+                          network.host,
+                          network.minutes,
+                          conversation.providerLabel ?? null,
+                        )}
+                  </p>
+                ) : (
+                  <MarkdownContent
+                    content={request.question}
+                    isLoading={false}
+                  />
                 )}
-              </p>
-            ) : (
-              <MarkdownContent content={request.question} isLoading={false} />
+              </div>
             )}
-          </div>
 
-          {networkRefused && network && (
+          {outcome && synth && (
+            <p role="alert" className="text-sm leading-6 wrap-anywhere">
+              {outcome === "expired"
+                ? answeredResponse
+                  ? t.sandboxNetwork.expiredBeforeDecision
+                  : t.sandboxNetwork.expired
+                : t.sandboxNetwork.unapplied(synth.name)}
+            </p>
+          )}
+          {!outcome && networkRefused && network && (
             <p role="alert">{t.sandboxNetwork.managersOnly(network.name)}</p>
           )}
           {isForm ? (
@@ -587,7 +627,7 @@ export function HumanInputCard({
             </form>
           ) : null}
 
-          {!isForm && options.length > 0 ? (
+          {!isForm && !outcome && !networkAnswer && options.length > 0 ? (
             <div className="grid gap-2">
               {options.map((option) => (
                 <Button
@@ -604,12 +644,14 @@ export function HumanInputCard({
                   disabled={isDisabled}
                   type="button"
                   variant="outline"
-                  onClick={() => handleOptionClick(option)}
+                  onClick={(event) =>
+                    handleOptionClick(option, event.currentTarget)
+                  }
                 >
                   <span className="min-w-0 wrap-break-word whitespace-pre-wrap">
-                    {network && option.value === "deny"
-                      ? t.sandboxNetwork.keepBlocked
-                      : network && option.value === "allow_temporary"
+                    {network && option.id === "deny"
+                      ? t.sandboxNetwork.denyRequest
+                      : network && option.id === "allow_temporary"
                         ? t.sandboxNetwork.allow(network.minutes)
                         : option.label}
                   </span>
@@ -658,8 +700,11 @@ export function HumanInputCard({
             </form>
           ) : null}
 
-          {!allowText && !isForm && answeredResponse ? (
-            <p className="text-muted-foreground text-sm" aria-live="polite">
+          {!allowText && !isForm && !outcome && answeredResponse ? (
+            <p
+              className="text-muted-foreground text-sm wrap-anywhere"
+              aria-live="polite"
+            >
               {answerText}
             </p>
           ) : null}

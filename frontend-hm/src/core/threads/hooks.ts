@@ -50,6 +50,11 @@ import {
 } from "../file-areas/storage-state";
 import { useI18n } from "../i18n/hooks";
 import type { Translations } from "../i18n/locales";
+import {
+  extractHumanInputRequest,
+  extractHumanInputResponse,
+  type NetworkOutcome,
+} from "../messages/human-input";
 import { readModelFailure, resendTarget } from "../messages/model-failure";
 import {
   applyMarks,
@@ -2118,6 +2123,9 @@ export function useThreadStream({
     useState<AgentThreadRunRefusal | null>(null);
   const [refusedNetworkByConversation, setRefusedNetworkByConversation] =
     useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
+  const [expiredByConversation, setExpiredByConversation] = useState<
+    ReadonlyMap<string, ReadonlySet<string>>
+  >(() => new Map());
   const currentViewThreadId = displayThreadId ?? threadId ?? null;
   const currentViewThreadIdRef = useRef(currentViewThreadId);
   currentViewThreadIdRef.current = currentViewThreadId;
@@ -2244,6 +2252,7 @@ export function useThreadStream({
 
   const {
     messages: history,
+    networkOutcomes: savedNetworkOutcomes,
     messageTimes,
     hasMore: hasMoreHistory,
     loadMore: loadMoreHistory,
@@ -2401,10 +2410,16 @@ export function useThreadStream({
       if (!failedThreadId || failedThreadId !== currentViewThreadIdRef.current)
         return true;
       const cached = takeRefusal(failedThreadId);
+      // A conversation can have a leftover frame from a previous run.
+      // Before admission only this submission's HTTP refusal closes a card.
+      const staleNetworkFrame =
+        !meta &&
+        (cached?.reason === "network-request-expired" ||
+          cached?.reason === "network-allow-unapplied");
       const refusal =
         phase === "stop"
           ? { reason: "operation-failed", extra: {} }
-          : (cached ?? readRefusal(error));
+          : ((staleNetworkFrame ? null : cached) ?? readRefusal(error));
       if (!refusal || !refusalSentence(refusal, "conversation")) return false;
       if (pending?.reported) return true;
       if (pending) {
@@ -2427,10 +2442,17 @@ export function useThreadStream({
           ? { text: source.text, files: source.files }
           : undefined;
       if (pending) pending.agentSource = undefined;
-      if (refusal.reason === "not-owner" && pending?.networkRequestId) {
+      const expired = refusal.reason === "network-request-expired";
+      const request =
+        refusal.reason === "not-owner" || expired
+          ? pending?.networkRequestId
+          : undefined;
+      if (request) {
         const key = JSON.stringify([agentBound.current, failedThreadId]);
-        const request = pending.networkRequestId;
-        setRefusedNetworkByConversation((previous) => {
+        const remember = expired
+          ? setExpiredByConversation
+          : setRefusedNetworkByConversation;
+        remember((previous) => {
           const next = new Map(previous);
           next.set(key, new Set([...(previous.get(key) ?? []), request]));
           return next;
@@ -2440,9 +2462,7 @@ export function useThreadStream({
         sequence: pending?.sequence ?? ++refusalSequence.current,
         threadId: failedThreadId,
         refusal,
-        ...(refusal.reason === "not-owner" && pending?.networkRequestId
-          ? { requestId: pending.networkRequestId }
-          : {}),
+        ...(request ? { requestId: request } : {}),
         ...(restore ? { restore } : {}),
       });
       void queryClient.invalidateQueries({ queryKey: ["conversation-agent"] });
@@ -4301,6 +4321,15 @@ export function useThreadStream({
       (activeRunInputModes?.includes("steer") ?? true),
     activeRunId: inputActiveRunId ?? undefined,
     activeRunStartedAt,
+    networkOutcomes: new Map<string, NetworkOutcome>([
+      ...savedNetworkOutcomes,
+      ...Array.from(
+        expiredByConversation.get(
+          JSON.stringify([agentInstanceId, currentViewThreadId]),
+        ) ?? [],
+        (id) => [id, "expired"] as const,
+      ),
+    ]),
     refusedNetworkRequests:
       refusedNetworkByConversation.get(
         JSON.stringify([agentInstanceId, currentViewThreadId]),
@@ -4428,6 +4457,23 @@ export function useThreadHistory(
     () => timesOfMessages(messageRows),
     [messageRows],
   );
+  const networkOutcomes = useMemo(() => {
+    const outcomes = new Map<string, NetworkOutcome>();
+    for (const row of messageRows) {
+      if (
+        (row.network_outcome !== "expired" &&
+          row.network_outcome !== "unapplied") ||
+        pendingSupersededRunIds?.has(row.run_id)
+      )
+        continue;
+      const input =
+        extractHumanInputResponse(row.content) ??
+        extractHumanInputRequest(row.content);
+      if (input?.source === "sandbox_network")
+        outcomes.set(input.request_id, row.network_outcome);
+    }
+    return outcomes;
+  }, [messageRows, pendingSupersededRunIds]);
 
   useEffect(() => {
     if (historyQuery.error && !initialReadDeadline) {
@@ -4444,6 +4490,7 @@ export function useThreadHistory(
 
   return {
     messages,
+    networkOutcomes,
     messageTimes,
     // A further try waits while the tab is hidden; that is still loading.
     loading:

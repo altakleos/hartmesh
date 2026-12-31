@@ -4,6 +4,7 @@ import { createContext, useContext } from "react";
 
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import { getBackendBaseURL } from "@/core/config";
+import type { NetworkOutcome } from "@/core/messages/human-input";
 import type { AgentThread } from "@/core/threads/types";
 
 export interface ConversationFilesState {
@@ -14,6 +15,7 @@ export interface ConversationFilesState {
   providerLabel?: string | null;
   supportURL?: string | null;
   refusedNetworkRequests?: ReadonlySet<string>;
+  networkOutcomes?: ReadonlyMap<string, NetworkOutcome>;
 }
 export const ConversationFilesContext = createContext<ConversationFilesState>({
   locked: false,
