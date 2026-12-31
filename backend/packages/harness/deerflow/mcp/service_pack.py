@@ -273,8 +273,8 @@ class _PackReader:
         self.hashes[relative] = hashlib.sha256(data).digest()
         return data, path, after
 
-    def read_json(self, relative):
-        data, _, _ = self.read(relative, 64 * 1024, "larger than 64 KiB")
+    def read_json(self, relative, *, kib=64):
+        data, _, _ = self.read(relative, kib * 1024, f"larger than {kib} KiB")
         try:
             value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
         except _Problem:
@@ -285,7 +285,7 @@ class _PackReader:
             raise _Problem("not a JSON object")
         return value
 
-    def files(self, folder):
+    def files(self, folder, *, companion=False):
         location = self.root / folder
         try:
             if not location.resolve().is_relative_to(self.real_root):
@@ -303,8 +303,11 @@ class _PackReader:
         for path in files:
             if path.name.startswith("."):
                 continue
-            if path.suffix == ".json" and _ID_PATTERN.fullmatch(path.stem) and (path.is_symlink() or path.is_file()):
+            if path.suffix == ".json" and _ID_PATTERN.fullmatch(path.stem) and (companion or path.is_symlink() or path.is_file()):
                 selected.append(path.stem)
+            elif companion:
+                if not any(file == folder for file, _ in self.problems):
+                    self.problem(folder, "", "expected a service id with a .json extension")
             else:
                 self.stray += 1
         if len(selected) > 200:
@@ -312,6 +315,36 @@ class _PackReader:
             if folder == "connections/services":
                 self.left_out.extend((f"connections/services/{stem}.json", "file") for stem in selected[200:])
         return selected[:200]
+
+    def read_descriptions(self, catalogue):
+        folder = "connections/tool-descriptions"
+        before = len(self.problems)
+        services = self.files(folder, companion=True)
+        if len(self.problems) != before:
+            catalogue.description_faults.add("*")
+        if not services:
+            return
+        from deerflow.mcp.tool_descriptions import DescriptionError, parse_descriptions
+
+        known = {entry.id for entry in catalogue.valid_entries()}
+        for service_id in services:
+            relative = f"{folder}/{service_id}.json"
+            try:
+                data = self.read_json(relative, kib=256)
+                if service_id not in known:
+                    raise _Problem("service not found", "service_id")
+                descriptions = parse_descriptions(data, service_id)
+            except (_Problem, DescriptionError) as exc:
+                catalogue.description_faults.add(service_id)
+                self.problem(relative, exc.field, exc.rule if isinstance(exc, _Problem) else exc.reason, "no tool descriptions loaded")
+                continue
+            catalogue.descriptions[service_id] = descriptions
+            if descriptions.faults:
+                catalogue.description_faults.add(service_id)
+                for issue in descriptions.faults[:10]:
+                    self.problem(relative, f"{issue.tool}.{issue.field}", issue.reason, "tool description ignored")
+                if len(descriptions.faults) > 10:
+                    self.problem(relative, "", f"{len(descriptions.faults) - 10} further tool problems")
 
     def optional_text(self, file, field, value, limit, effect, **rules):
         try:
@@ -794,6 +827,7 @@ class _PackReader:
         if self.stray:
             self.problem("", "", "1 file is not part of the pack" if self.stray == 1 else f"{self.stray} files are not part of the pack")
         catalogue = ServiceCatalog(entries, tuple(Path(file).stem for file, _ in self.left_out), verification=self.verification)
+        self.read_descriptions(catalogue)
         catalogue.categories = tuple(self.categories.values())
         catalogue._clients = self.clients
         catalogue.sign_in_address = self.sign_in_address

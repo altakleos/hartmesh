@@ -748,6 +748,23 @@ async def probe_service_key(service_id, values, *, while_off=False):
         raise ServiceConnectionUnavailable(reason) from None
 
 
+def _report_description_differences(definition, names):
+    service = definition.service_connection["service_id"]
+    catalogue = definition.store_for_use().catalog
+    descriptions = catalogue.descriptions.get(service)
+    if descriptions is None or catalogue.entry(service) is None:
+        return
+    if names is None:
+        logger.warning("connections: %s: cannot compare tool descriptions, listing unavailable", service)
+        return
+    offered = set(names)
+    for label, difference in (("tool descriptions missing for", offered - descriptions.tools.keys()), ("described tools absent", descriptions.tools.keys() - offered)):
+        if difference:
+            safe = sorted(name for name in difference if len(name) <= 128 and TOOL_NAME.fullmatch(name))[:_NAMES_IN_A_LINE]
+            more = len(difference) - len(safe)
+            logger.warning("connections: %s: %s: %s", service, label, ", ".join(safe + ([f"{more} more"] if more else [])))
+
+
 async def probe_connection(row_id, *, verification=False):
     """Fresh Check. A successful, version-fenced tool listing can restore a saved connection."""
     from deerflow.mcp.service_credentials import authorized_operation
@@ -795,6 +812,7 @@ async def probe_connection(row_id, *, verification=False):
     result = dict(state=current or "connected", tool_count=len(names) if names is not None else None, problem=problem)
     if verification:
         result["tool_names"] = names
+        _report_description_differences(latest, names)
         if (found := compare_tools(latest, names, marks)) is not None:
             result.update(found if names is not None else dict.fromkeys(found))
     return result

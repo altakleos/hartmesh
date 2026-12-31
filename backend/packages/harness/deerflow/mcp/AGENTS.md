@@ -1,9 +1,9 @@
 ### MCP System (`packages/harness/deerflow/mcp/`)
 
-The Gateway snapshots `connections/` at startup. `pack.json` has revision and sign-in service. Readers use the snapshot. The renderer and the local `cn` command independently
-inspect the files in their own processes. Keep connection fields strict and
-display failures local. A missing or unreadable pack supplies an empty catalogue. Picture requests use a
-snapshot lookup by service ID.
+Gateway snapshots `connections/` at startup, including [operation files](../../../../docs/TOOL_DESCRIPTIONS.md)
+and pictures by service ID. Renderer and `cn` read separately. Missing or unreadable packs give an empty
+catalogue. Keep connection fields strict and display or operation faults local.
+Only verification compares tool names with operation files. Matching grants no access.
 
 Catalogue credential writes persist the issued host and port set with each
 token or key and each provided client secret. Startup binds legacy rows to the
@@ -13,10 +13,8 @@ computed `service-moved` leaves the stored credentials intact.
 
 Inline `AudioContent` raises `NotImplementedError`. Never stringify its base64 payload into text; `ToolErrorHandlingMiddleware` reports a recoverable tool error. Coverage: `tests/test_mcp_audio_content.py`.
 
-Poll and cancel snapshot writes rejected by the ownership fence log the discard;
-neither path changes retry semantics when a peer owns the task. The shared
-`McpTaskService._apply_cancel_snapshot` checks the control lease and logs rejected
-writes for both remote cancellation results and locally synthesized missing-connection failures.
+Log fenced poll and cancel discards without changing retries. `McpTaskService._apply_cancel_snapshot`
+checks the control lease for both remote results and local missing-connection failures.
 
 The optional background-task `status` filter flows through `McpTaskSubmitter.list_tasks` → `McpTaskService.list_tasks` → `McpTaskRepository.list_by_thread`. SQL applies status, active-state, user, thread, and current-incarnation predicates before ordering and LIMIT; never filter an already truncated list.
 
