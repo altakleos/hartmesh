@@ -199,6 +199,8 @@ A new attempt reserves physical capacity outside SQL and binds its exact promise
 before durable writes. A capacity refusal rechecks exact replay, and a concurrent
 replay cancels only the caller's unused promise. Runless replay recovery holds the
 Home lock through capacity awaiting, releasing it before run launch takes that lock.
+If its promise is missing, re-read the exact attempt under that lock. A worker
+may already have consumed the promise and recorded the run.
 Live launch owners prevent reservation expiry before commit/attachment. Confirmed
 rollback may release; unknown commits remain charged until exact host settlement.
 

@@ -228,7 +228,8 @@ worker checks. Preserve independent Work limits and count launch promises
 once. `in_flight` still tracks every reply for lifecycle and recovery. Only
 `ResidentEntry.users` and outstanding reservations count toward sandbox use.
 Claim on the owning loop under the Home lock. A wait for a use and the subsequent
-provider wait share one monotonic deadline and release the Home lock. Keep the
+provider wait share one monotonic deadline and release the Home lock. Allow Stop
+while reacquiring the lock and recheck the deadline after validation. Keep the
 claim until client cleanup or failed acquisition has drained. Never retire an
 undersized resident over a peer or outstanding promise.
 Restoration retains each durable attachment; incomplete snapshots never open admission.
