@@ -139,7 +139,7 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
             _refuse()
         if status == "success":
             return None
-        if status == "interrupted" and scope.instance_id is not None and reason == "network-allow-unapplied":
+        if status in {"interrupted", "error"} and scope.instance_id is not None and reason == "network-allow-unapplied":
             return TurnFailure("net.unapplied")
         if reason in {"orphan_recovered", "gateway_stopped"}:
             return TurnFailure(RUN_STOP_REASONS[reason])

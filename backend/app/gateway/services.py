@@ -2534,6 +2534,27 @@ async def _network_answer_was_admitted(request, thread_id, reply, messages, own_
     return False
 
 
+async def _verify_or_reuse_network_reply(run_mgr, thread_id, idempotency_key, owner_user_id, verify):
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired
+
+    if idempotency_key is not None:
+        existing = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
+        if existing is not None:
+            return existing
+    try:
+        await verify(None)
+    except (HTTPException, NetworkRequestExpired) as exc:
+        if idempotency_key is None or (isinstance(exc, HTTPException) and exc.status_code != 409):
+            raise
+        # A peer can commit while we inspect the relay. The caller still
+        # checks the saved input before returning an existing run.
+        existing = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
+        if existing is None:
+            raise
+        return existing
+    return None
+
+
 async def _require_current_network_card(request, thread_id, reply, checkpoint_id, metadata, execution, own_run_id, *, answer=None):
     from app.gateway.checkpoint_lineage import checkpoint_configurable, checkpoint_messages
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
@@ -4171,19 +4192,7 @@ async def _start_run(
                         await own_changes()
                 record = admitted_record
                 if verify_network_reply is not None and record is None:
-                    if idempotency_key is not None:
-                        record = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
-                    if record is None:
-                        try:
-                            await verify_network_reply(None)
-                        except HTTPException as exc:
-                            if exc.status_code != 409 or idempotency_key is None:
-                                raise
-                            # A peer may have committed the keyed answer after
-                            # our lookup. Reuse it only after the normal input check.
-                            record = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
-                            if record is None:
-                                raise
+                    record = await _verify_or_reuse_network_reply(run_mgr, thread_id, idempotency_key, owner_user_id, verify_network_reply)
                 if instance_execution is None and getattr(request.app.state, "storage_spaces_enabled", False) is True:
                     from app.gateway.chat_storage import check_chat_thread_capacity, prepare_chat_request
                     from deerflow.spaces.chat_paths import ChatFilesFull

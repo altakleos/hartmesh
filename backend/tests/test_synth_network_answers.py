@@ -86,6 +86,35 @@ async def test_worker_never_replaces_original(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_late_expiry_preserves_a_concurrently_saved_answer():
+    from app.gateway.services import _verify_or_reuse_network_reply
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired
+
+    manager = SimpleNamespace(find_idempotent_run=AsyncMock(side_effect=[None, "saved", None, None]))
+    verify = AsyncMock(side_effect=NetworkRequestExpired())
+    assert await _verify_or_reuse_network_reply(manager, "thread", "key", "owner", verify) == "saved"
+    with pytest.raises(NetworkRequestExpired):
+        await _verify_or_reuse_network_reply(manager, "thread", "key", "owner", verify)
+
+
+@pytest.mark.asyncio
+async def test_full_home_prevents_original_resume(tmp_path, monkeypatch):
+    from deerflow.agent_instances.contract import ResidentFilesFull
+    from deerflow.agent_instances.network_answers import NetworkAnswer
+
+    parts = setup(tmp_path, monkeypatch)
+    execution, environment, _, mounts, attached, *_ = parts
+    attached.incarnation = "original"
+    mounts.resume.return_value = attached
+    environment.network_answer = NetworkAnswer(answer(), sandbox_id=attached.id)
+    monkeypatch.setattr("deerflow.agent_instances.network_answers.require_original", AsyncMock(return_value=attached))
+    execution.authority.instances.files.quota.return_value = {"available_bytes": 0, "available_inodes": 0}
+    with pytest.raises(ResidentFilesFull):
+        await prepare(parts)
+    mounts.resume.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_verified_answer_resumes_once_without_replacement(tmp_path, monkeypatch):
     from deerflow.agent_instances.network_answers import NetworkAnswer
 

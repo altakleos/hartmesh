@@ -252,6 +252,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
                 from deerflow.agent_instances.network_answers import require_original
 
                 original = await require_original(execution, environment.network_answer.sandbox_id)
+                await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
                 await _check_hold(execution)
                 if acquisition_stopped():
                     raise asyncio.CancelledError
