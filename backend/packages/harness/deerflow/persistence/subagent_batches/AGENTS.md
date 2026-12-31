@@ -1,5 +1,11 @@
 # Stored conversation jobs
 
+Use `deerflow.access.conversations.owned_by` for owner checks on the batch
+row and in SQL before paging, including each export page. The router checks
+`batches.in_thread` after admission. For a managed job, keep
+`batches.thread_binding`, `matching_grant` and `may_replay` at the existing
+transaction boundaries. Check live accounts and leases separately.
+
 An entry without a scope uses the ordinary batch worker. For a recognized agent
 scope, the worker observes the source run and leases admission of a new run.
 The admitted run owns helper claims, results and the single final turn. Keep the

@@ -484,7 +484,7 @@ class SqlMemoryStorage(ItemStorage):
 
     def _scope_args(self, agent_name, user_id):
         # These compatibility parameters cannot select another storage domain.
-        if user_id not in (None, self.scope.actor.subject_id) or agent_name not in (None, self.scope.agent_name):
+        if not permissions.matches_scope(self.scope, agent_name, user_id):
             raise AgentDenied("Memory arguments cannot change the admitted instance scope")
 
     def _call(self, *, write, operation=None, in_session=None, check_epoch=True, accounts=()):

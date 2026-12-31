@@ -24,6 +24,7 @@ from typing import Annotated, Any
 
 from langchain.tools import tool
 
+from deerflow.access import files as files_access
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.config.paths import Paths, get_paths
 from deerflow.projects.context import pinned_project_snapshot
@@ -76,7 +77,7 @@ def _resolve_pin_and_repo(runtime: Runtime) -> tuple[str, str, Any] | str:
     resource_repo = getattr(paths, "project_document_repository", None)
     if resource_repo is not None:
         user_id = resolve_runtime_user_id(runtime)
-        if user_id != paths._feature_user:
+        if not files_access.bound_owner(user_id, paths._feature_user):
             return _error("Project resource identity does not match the host caller")
         return project_id, user_id, resource_repo
     session_factory = get_session_factory()

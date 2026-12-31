@@ -2,6 +2,8 @@
 
 import logging
 
+from deerflow.access import conversations as conversations_access
+
 logger = logging.getLogger(__name__)
 
 
@@ -28,7 +30,7 @@ async def _runs(app, instance_id, user_id):
     manager, store = getattr(app.state, "run_manager", None), getattr(app.state, "run_store", None)
     if manager is None or store is None:
         return []
-    found = [run_id for run_id, run in manager.task_runs("agent_instance_id").items() if run["value"] == instance_id and run["user_id"] == user_id]
+    found = [run_id for run_id, run in manager.task_runs("agent_instance_id").items() if run["value"] == instance_id and conversations_access.stamped_for(run, user_id)]
     listing = getattr(store, "list_active_by_user", None)
     if listing is None:
         return found

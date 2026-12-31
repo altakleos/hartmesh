@@ -8,10 +8,11 @@ from hashlib import sha256
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import and_, exists, false, func, or_, select
+from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from deerflow.access import conversations
+from deerflow.access import files as file_access
 from deerflow.access import synths as agent_access
 from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentLifecycleChanged, DefinitionSnapshot, InstanceIdentity, LeftConversation
@@ -432,7 +433,7 @@ class AgentConversations:
                 if source.kind != "conversation":
                     raise AgentDenied("Branch source is not a conversation")
                 # Under the source thread's row lock, which adding a person takes too.
-                begun_alone = source.begun_alone is True and await self._nobody_elses(session, source_thread_id, actor.subject_id)
+                begun_alone = source.begun_alone is True and await conversations.alone_since_creation(session, source_thread_id, actor.subject_id)
             if source_thread_id is not None:
                 # The branch holds what its source held. Under the source's row lock.
                 row.began_as, row.began_at = "branch", beginning_of(source_thread.began_at, source_thread.created_at)
@@ -497,16 +498,6 @@ class AgentConversations:
         carried = changed if done_when else changed[:1]
         return min(moment if moment is not None and moment <= made else task_made or made for moment in carried), "launch"
 
-    @staticmethod
-    async def _nobody_elses(session, thread_id, user_id) -> bool:
-        """Whether only this person was ever in the conversation and every run in it is theirs."""
-        from deerflow.persistence.run.model import RunRow
-
-        person = AgentConversationParticipantRow
-        another = exists().where(person.thread_id == thread_id, person.user_id != user_id)
-        others_run = exists().where(RunRow.thread_id == thread_id, or_(RunRow.user_id.is_(None), RunRow.user_id != user_id))
-        return bool(await session.scalar(select(and_(~another, ~others_run))))
-
     async def execution(self, *, actor, thread_id, require_ready=False, work=None):
         """What a run in this conversation may do for ``actor``. ``work`` is the attempt it runs for, already reserved."""
         instance_id = await self.binding(thread_id)
@@ -524,7 +515,7 @@ class AgentConversations:
         async with self._sf() as session:
             definition = await self.instances._stored_definition(session, view.definition_revision)
         home = await self.instances.files.registry.get(actor=view.principal, space_id=view.home_id)
-        if home.permissions & (Permission.READ | Permission.WRITE) != Permission.READ | Permission.WRITE:
+        if not file_access.role_allows(home, Permission.READ | Permission.WRITE):
             raise AgentDenied("Agent home is unavailable for execution")
         async with self._sf() as session:
             thread = await session.get(ThreadMetaRow, thread_id)
@@ -585,7 +576,7 @@ class AgentConversations:
     async def validate(self, execution):
         current = await self._validate_authority(execution)
         home = await self.instances.files.registry.get(actor=current.principal, space_id=current.home_id)
-        if home.generation != execution.home_generation or home.permissions & (Permission.READ | Permission.WRITE) != Permission.READ | Permission.WRITE:
+        if home.generation != execution.home_generation or not file_access.role_allows(home, Permission.READ | Permission.WRITE):
             raise AgentDenied("Agent storage authority changed")
         await self.context_admission(execution)
 

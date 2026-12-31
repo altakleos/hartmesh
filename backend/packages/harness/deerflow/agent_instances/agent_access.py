@@ -21,9 +21,18 @@ from deerflow.spaces.contract import HostActor, Permission
 OWNER, SHARED = "owner", "shared"
 
 
+def library_writer(writer, requester):
+    return writer.c.user_id == requester.subject_id, writer.c.access == OWNER
+
+
+def owner_matches(owner_id, user_id):
+    """Match the current owner, including a scalar query under the caller's lock."""
+    return owner_id == user_id
+
+
 def owned_by(instance, user_id):
     """Owner-only actions on a row already fetched, or their SQL filter."""
-    return instance.owner_id == user_id
+    return owner_matches(instance.owner_id, user_id)
 
 
 def granted_to(grant, user_id):
@@ -50,6 +59,11 @@ def _to_a_task(held) -> bool:
 def may_answer(held, purpose) -> bool:
     """Whether this relation may answer a question of this purpose, or be asked it."""
     return meets(held) if purpose == "information" else manages(held)
+
+
+def for_person(grant, instance, user_id):
+    """Match an owner or grant from people() to this synth and person."""
+    return and_(grant.c.instance_id == instance.id, grant.c.user_id == user_id)
 
 
 def people():

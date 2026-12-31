@@ -92,7 +92,7 @@ async def go_on(app, work, *, actor, instance_id, operation_id, at_start=False) 
     async with work._sf() as session:
         given = await session.scalar(select(event).where(event.instance_id == instance_id, event.operation_id == operation_id))
         held = await task_access.standing(session, given.work_id)
-    if held.holder_id == actor.subject_id:
+    if held.held_by(actor.subject_id):
         return {}
     patience, passes = (PATIENCE_AT_START, _ENDING | _NOT_READY) if at_start else (PATIENCE, _ENDING)
     for seconds in (*patience, None):
@@ -119,8 +119,7 @@ async def go_on(app, work, *, actor, instance_id, operation_id, at_start=False) 
 
 async def _still_theirs(session, given) -> bool:
     """Whether somebody else than who answered had the task then and has it now. Whoever has it only since never let it go on in their name."""
-    holder_id = given.result.get(HELD_BY)
-    return holder_id not in {None, given.actor_id} and holder_id == (await task_access.standing(session, given.work_id)).holder_id
+    return await task_access.may_resume_after_answer(session, given.work_id, actor_id=given.actor_id, holder_id=given.result.get(HELD_BY))
 
 
 async def _start_as(app, given, start) -> None:

@@ -19,6 +19,7 @@ from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionPr
 from app.gateway.channel_execution import CHANNEL_EXECUTION_BUSY_CODE, CHANNEL_EXECUTION_REQUEST_HEADER, CHANNEL_EXECUTION_RESPONSE_HEADER, CHANNEL_TURN_ID_KEY, ChannelExecutionReceipt, ChannelExecutionRequest, receipt_from_run_kwargs
 from app.gateway.internal_auth import ACCEPTED_AT_HEADER_NAME
 from app.gateway.run_output import OUTPUT_INVENTORY_REQUIRE_HEADER, OUTPUT_INVENTORY_VERSION_HEADER, RunOutputProjection, RunOutputProjectionV2
+from deerflow.access import channel_execution as channel_access
 from deerflow.runtime.runs.output import OUTPUT_CAPTURE_KEY, capture_intent_to_dict
 from deerflow.utils.file_io import await_drained
 
@@ -217,18 +218,7 @@ class _Threads:
         supplied["X-DeerFlow-Require-Thread-Binding"] = "true"
         response = await f._request("thread_read", f._thread_path, headers=supplied)
         body = response.body
-        if response.status_code != 200 or type(body) is not dict or body.get("thread_id") != thread_id or body.get("owner_user_id") != f.scope.owner_user_id or "agent_instance" not in body:
-            _refuse()
-        if f.scope.instance_id is not None:
-            if type(body["agent_instance"]) is not dict or body["agent_instance"].get("id") != f.scope.instance_id:
-                _refuse()
-            return body
-        if body["agent_instance"] is not None:
-            _refuse()
-        metadata = body.get("metadata")
-        if type(metadata) is not dict:
-            _refuse()
-        if metadata.get("channel_agent_name") != (f.scope.agent_name or f.scope.assistant_id) or metadata.get("agent_name") != f.scope.agent_name:
+        if response.status_code != 200 or type(body) is not dict or not channel_access.thread_for(body, f.scope):
             _refuse()
         return body
 
@@ -406,21 +396,7 @@ class ChannelExecutionFacade:
                     return
                 if type(carrier) is not dict:
                     _refuse()
-                for key, expected in (
-                    ("agent_name", self.scope.agent_name),
-                    ("assistant_id", self.scope.assistant_id),
-                    ("thread_id", self.scope.thread_id),
-                    ("user_id", self.scope.owner_user_id),
-                    ("owner_user_id", self.scope.owner_user_id),
-                    ("connection_id", self.scope.connection_id),
-                    ("chat_id", self.scope.chat_id),
-                    ("endpoint_id", self.scope.endpoint_id),
-                    ("channel_agent_name", self.scope.agent_name or self.scope.assistant_id),
-                    (CHANNEL_TURN_ID_KEY, self.scope.publication_id),
-                ):
-                    if key in carrier and carrier[key] != expected:
-                        _refuse()
-                if any(key in carrier and carrier[key] is not None for key in ("agent_instance", "agent_instance_id")):
+                if not channel_access.accepts_context(carrier, self.scope, CHANNEL_TURN_ID_KEY):
                     _refuse()
                 if "is_bootstrap" in carrier and carrier["is_bootstrap"] is not None and carrier["is_bootstrap"] is not False:
                     _refuse()
@@ -455,7 +431,7 @@ class ChannelExecutionFacade:
                     receipt = ChannelExecutionReceipt.model_validate(detail["submission"])
                 except ValueError:
                     _refuse()
-                if (receipt.owner_user_id, receipt.thread_id, receipt.publication_id, receipt.assistant_id, receipt.agent_name) != (scope.owner_user_id, scope.thread_id, scope.publication_id, scope.assistant_id, scope.agent_name):
+                if not channel_access.receipt_for(receipt, scope) or not channel_access.publication_for(receipt, scope):
                     _refuse()
                 raise ChannelNetworkExpired(scope)
             if type(detail) is dict and detail.get("code") == "no_model" and isinstance(detail.get("message"), str):
@@ -492,14 +468,13 @@ class ChannelExecutionFacade:
             _date(row.get("created_at"))
             if row.get("status") not in {"pending", "running", "success", "error", "timeout", "interrupted"}:
                 _refuse()
-            if any(key in row and row[key] != self.scope.owner_user_id for key in ("owner_user_id", "user_id")):
+            if not channel_access.run_stamps(row, self.scope):
                 _refuse()
             receipt = receipt_from_run_kwargs(row.get("kwargs"))
             if receipt is not None:
-                if receipt.thread_id != self.scope.thread_id or receipt.owner_user_id != self.scope.owner_user_id:
+                if not channel_access.receipt_for(receipt, self.scope):
                     _refuse()
-                alias = row.get("assistant_id")
-                if alias not in (None, receipt.assistant_id) and (receipt.agent_name is None or type(alias) is not str or alias.strip().lower().replace("_", "-") != receipt.agent_name):
+                if not channel_access.accepts_alias(receipt, row.get("assistant_id")):
                     _refuse()
             return ValidatedRun(MappingProxyType(row), receipt)
         except Exception:
@@ -518,7 +493,8 @@ class ChannelExecutionFacade:
         proof = run.receipt if run is not None else None
         if (
             proof is None
-            or (proof.owner_user_id, proof.thread_id, proof.publication_id, proof.assistant_id, proof.agent_name) != (self.scope.owner_user_id, self.scope.thread_id, self.scope.publication_id, self.scope.assistant_id, self.scope.agent_name)
+            or not channel_access.receipt_for(proof, self.scope)
+            or not channel_access.publication_for(proof, self.scope)
             or type(run.row.get("metadata")) is not dict
             or run.row["metadata"].get(CHANNEL_TURN_ID_KEY) != self.scope.publication_id
         ):
@@ -660,11 +636,7 @@ class ChannelExecutionFacade:
                 _refuse()
             output = projection.output if self.capture_inventory else projection
             channel = output.channel_execution
-            if (output.owner_user_id, output.thread_id, output.run_id) != (self.scope.owner_user_id, self.scope.thread_id, run_id) or (channel.publication_id, channel.assistant_id, channel.agent_name) != (
-                self.scope.publication_id,
-                self.scope.assistant_id,
-                self.scope.agent_name,
-            ):
+            if not channel_access.output_for(output, self.scope, run_id) or not channel_access.publication_for(channel, self.scope):
                 _refuse()
             self._check_current("source_read")
             return projection

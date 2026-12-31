@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 
+from sqlalchemy import bindparam, column, table
+
+from deerflow.access import conversations as conversations_access
 from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY, DEFAULT_AGENT_NAME_METADATA_VALUE
 
 
@@ -24,6 +27,7 @@ def terminal_roots(*, sqlite: bool, include_pending: bool = False) -> str:
     Check the binding of the latest checkpoint, never an older eligible one.
     Only the writer may include a verified insert awaiting its first checkpoint.
     """
+    owner = conversations_access.owned_by(table("t", column("user_id")).c, bindparam("owner"))
     join = "LEFT JOIN" if include_pending else "JOIN"
     key = CHECKPOINT_AGENT_NAME_METADATA_KEY
     if sqlite:
@@ -42,7 +46,7 @@ def terminal_roots(*, sqlite: bool, include_pending: bool = False) -> str:
         FROM threads_meta AS t {join} checkpoints AS c ON c.thread_id = t.thread_id AND c.checkpoint_ns = ''
           AND c.checkpoint_id = (SELECT MAX(r.checkpoint_id) FROM checkpoints AS r
                                  WHERE r.thread_id = t.thread_id AND r.checkpoint_ns = '')
-        WHERE t.user_id = :owner
+        WHERE {owner}
           AND t.assistant_id IN ('lead_agent', 'lead-agent') AND t.project_id IS NULL
           AND {source} = 'tui'
           AND {agent} IS NULL

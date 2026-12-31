@@ -157,7 +157,7 @@ class AgentInstances:
                 await session.execute(
                     select(AgentInstanceRow, person.c.access)
                     .join(person, person.c.instance_id == AgentInstanceRow.id)
-                    .where(AgentInstanceRow.id == instance_id, True if include_deleted else AgentInstanceRow.status != "deleted", person.c.user_id == actor.subject_id)
+                    .where(AgentInstanceRow.id == instance_id, True if include_deleted else AgentInstanceRow.status != "deleted", agent_access.granted_to(person.c, actor.subject_id))
                 )
             ).one_or_none()
         if result is None:
@@ -221,7 +221,7 @@ class AgentInstances:
                     select(AgentInstanceRow, person.c.access)
                     .join(person, person.c.instance_id == AgentInstanceRow.id)
                     .where(
-                        person.c.user_id == actor.subject_id,
+                        agent_access.granted_to(person.c, actor.subject_id),
                         AgentInstanceRow.status != "deleted",
                         True if include_provisioning else AgentInstanceRow.status != "provisioning",
                         True if relation is None else person.c.access == (agent_access.OWNER if relation == "mine" else agent_access.SHARED),

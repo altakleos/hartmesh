@@ -88,6 +88,7 @@ from sqlalchemy import select
 
 from app.gateway import transcript
 from app.gateway.artifact_archive import ArtifactArchiveError, copy_file, reserved_dir_names, unsafe_entry_parts
+from deerflow.access import files as files_access
 from deerflow.access import synths as agent_access
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import agents_config
@@ -364,7 +365,7 @@ async def _telegram_synths(session, user_id, references):
     people = agent_access.people()
     allowed = set()
     for batch in batched(references, 500):
-        allowed.update(await session.scalars(select(people.c.instance_id).where(people.c.user_id == user_id, people.c.instance_id.in_(batch))))
+        allowed.update(await session.scalars(select(people.c.instance_id).where(agent_access.granted_to(people.c, user_id), people.c.instance_id.in_(batch))))
     return allowed
 
 
@@ -897,7 +898,7 @@ class AccountExportService:
         user_id = str(user.id)
         if getattr(self._app.state, "storage_spaces_enabled", False) is True and native_sources is None:
             raise ExportRefused("Managed export requires current personal storage admission")
-        if native_sources is not None and native_sources.actor.subject_id != user_id:
+        if native_sources is not None and not files_access.bound_owner(native_sources.actor.subject_id, user_id):
             raise ExportRefused("Managed export requires its authenticated owner")
         existing = self._jobs.get(user_id)
         if existing is not None and (existing.native_sources is None) != (native_sources is None):

@@ -20,6 +20,11 @@ ROWS = {
     "AgentInstanceGrantRow": "agent_instance_grants",
     "AgentDefinitionRevisionRow": "agent_definition_revisions",
     "AgentRow": "agents",
+    "SubagentBatchRow": "subagent_batches",
+    "SubagentBatchItemRow": "subagent_batch_items",
+    "SubagentBatchDependencyRow": "subagent_batch_dependencies",
+    "ProjectRow": "projects",
+    "ProjectDocumentRow": "project_documents",
     "AgentInstanceJobRow": "agent_instance_jobs",
     "AgentLifecycleRow": "agent_lifecycle_operations",
     "SynthConnectionGrantRow": "synth_connection_grants",
@@ -39,6 +44,8 @@ ROWS = {
     "ScheduledTaskRunRow": "scheduled_task_runs",
     "ScheduledTaskEventRow": "scheduled_task_events",
     "ThreadReadMarkerRow": "thread_read_markers",
+    "ThreadModelChoiceRow": "thread_model_choices",
+    "McpTaskRow": "mcp_tasks",
     "ThreadReadVersionRow": "thread_read_versions",
     "HumanInputReadRow": "human_input_reads",
     "ShareArtifactRow": "share_artifacts",
@@ -56,18 +63,25 @@ STORES = KEEPERS | frozenset(
     """
     shared_publications_repo thread_share_repo thread_shares_repo thread_meta_store
     thread_reads_repo thread_read_repo scheduled_task_service scheduled_task_store
+    project_repo project_document_repo scheduled_task_event_repo
+    ProjectRepository ProjectDocumentRepository ScheduledTaskEventRepository
+    project_backend project_document_repository project_memory_repository ProjectRepositoryFacade ProjectMemoryRepository
     memory_manager memory_service instance_memory_service memory_store
+    mcp_task_repo McpTaskRepository
     space_files space_registry agent_instances agent_conversations agent_files instance_authority
     SpaceFiles SpaceRegistry ThreadShareRepository SharedPublicationRepository
     AgentInstances AgentConversations InstanceMemory SqlMemoryStorage
     """.split()
 )
-RULES = {"agent_access", "task_access", "person_memory", "reach", "unowned_chats", "owner_gate", "access"}
+RULES = {"task_relations", "agent_access", "task_access", "person_memory", "reach", "unowned_chats", "owner_gate", "access"}
 CHECKS = frozenset(
     """
     _reads _readable _read_rule _may_go_on _validate_authority inspection open_threads open_to readable_threads
+    _nobody_elses in_it_alone is_told has_in_hand require_sent_by require_own_turn _require_own_turns
+    require_own_changes _still_theirs _owned_batch list_items get_batch read_browser_batch_item
     clause allowed mutation_allowed require_owner creator_or_owner owned _require_administrator administers
     _may_change _may_save _saving _resolve_memory_user_id memory_of_person _check_agent_name
+    _require_project _require_active_project
     storage_feature member_record _live_publication _snapshot_in_session _hold_owner _scope
     _is_theirs _owns _exist _numbers_with _require_member require_alone may_use owned_by _without_a_row_of_theirs
     admit_agent_presented_source require_presented_file admit_file_export evidence_user_id
@@ -83,7 +97,17 @@ CHECKS = frozenset(
     open_area conversation_area synth_area share_scope acting_user_id
     """.split()
 )
-OPERATIONS = frozenset(
+# Project document readers often receive a local `repo`. Record the operation
+# even when it inherits the current person, and pin any explicit override.
+DOCUMENT_OPERATIONS = frozenset(
+    """
+    insert_active find_active_by_sha256 list_active count_active shelf_snapshot set_summary
+    trash trash_all_for_project stage_live_copy publish_under_live_lock list_trashed count_trashed
+    list_all_trashed list_all_for_sweep purge_candidates purge
+    """.split()
+)
+USER_SCOPED = DOCUMENT_OPERATIONS | {"get", "create", "list", "search", "delete", "update", "patch", "set_status", "restore", "list_by_thread", "list_for_thread", "list_events", "list_messages"}
+OPERATIONS = DOCUMENT_OPERATIONS | frozenset(
     """
     list_user_files delete_user_file resolve_user_file keep_file user_files_dir ensure_user_files_dir
     shared_dir ensure_shared_dir host_shared_dir host_user_files_dir user_memory_file user_agent_memory_file
@@ -99,13 +123,13 @@ OPERATIONS = frozenset(
     read_presented read_agent_presented_file presented_root capture_source prepare_feature_source
     read_conversation read_snapshot read_collection publish_snapshot own_snapshots remove_snapshot
     live_publication live_publications live_by_publisher list_messages_by_run
-    list_by_user list_by_user_with_synths list_by_user_and_thread list_manageable_from_thread list_by_origin_thread get_internal
+    list_by_user list_by_user_with_synths list_by_user_and_thread list_manageable_from_thread list_by_origin_thread list_for_thread get_internal
     aget_tuple get_tuple list_events list_runs get_memory reload_memory create_fact update_fact delete_fact
     search_memories clear_memory import_memory for_run_sync to_learn to_learn_sync read_then_admit
     list_directory read_regular export_file set_grant host_grant
     """.split()
 )
-IDENTITY = re.compile(r"(?:(?:\w+_)?(?:owner|user|person|actor|subject|giver|publisher|participant|creator|reader|member|requester)_id|owner|user|actor|person|reader|giver|requester|publisher|saved_by|created_by|published_by)")
+IDENTITY = re.compile(r"(?:(?:\w+_)?(?:owner|user|person|actor|subject|giver|publisher|participant|creator|reader|member|requester|holder)_id|owner|user|actor|person|reader|giver|requester|publisher|saved_by|created_by|published_by)")
 
 
 def _name(node):
@@ -200,7 +224,9 @@ class _Sites(ast.NodeVisitor):
             self.record(name)
 
     def visit_Attribute(self, node):
-        if node.attr in ROWS:
+        if node.attr == "permissions":
+            self.record(ast.unparse(node))
+        elif node.attr in ROWS:
             self.record(ROWS[node.attr])
         elif _store(node.attr) or node.attr in OPERATIONS:
             self.record(node.attr)
@@ -238,7 +264,7 @@ class _Sites(ast.NodeVisitor):
             params = [ast.unparse(arg) for arg in node.keywords if arg.arg in {"actor", "owner", "admission", "controller_admission", "permission"}]
             if params:
                 self.record(f"{name}({', '.join(params)})")
-        if name in {"get", "create", "list", "search", "delete", "update", "list_by_thread", "list_events", "list_messages"}:
+        if name in USER_SCOPED:
             for arg in node.keywords:
                 if arg.arg == "user_id":
                     self.record(f"{name}({ast.unparse(arg)})")

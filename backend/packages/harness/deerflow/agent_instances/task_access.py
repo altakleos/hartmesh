@@ -265,6 +265,11 @@ async def standing(session, work_id) -> Standing | None:
     return (await standings(session, [work_id])).get(work_id)
 
 
+async def may_resume_after_answer(session, work_id, *, actor_id, holder_id):
+    """The host may start work only for the same holder who received another person's answer."""
+    return holder_id not in {None, actor_id} and (await standing(session, work_id)).held_by(holder_id)
+
+
 async def standings(session, work_ids) -> dict[str, Standing]:
     """``Standing`` of each of these assignments, in one query for all."""
     owners = _the_owners()

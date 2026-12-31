@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from sqlalchemy import and_, false, func, select
 
 from app.telegram_bots.producer import ProductSourceRetired
+from deerflow.access import files as files_access
 from deerflow.access import synths as agent_access
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
-from deerflow.spaces.contract import Permission
 
 
 class ReferencedSpaces:
@@ -29,7 +29,7 @@ class ReferencedSpaces:
         return (
             select(aggregate)
             .select_from(space)
-            .outerjoin(grant, and_(grant.space_id == space.id, grant.principal_kind == "human", grant.subject_id == bot.owner_user_id))
+            .outerjoin(grant, and_(grant.space_id == space.id, *files_access.human_grant(grant, bot.owner_user_id)))
             .where(space.id.in_(self.identities) if self.identities else false())
             .correlate(bot)
             .scalar_subquery()
@@ -40,7 +40,7 @@ class ReferencedSpaces:
         seen = set()
         for fields in values:
             space = SimpleNamespace(**fields)
-            if space.status not in {"active", "archived"} or space.permissions is None or not self.reader.work.agents.files.registry._view(space, space.permissions).permissions & Permission.READ:
+            if space.status not in {"active", "archived"} or space.permissions is None or not files_access.readable(self.reader.work.agents.files.registry._view(space, space.permissions)):
                 raise ProductSourceRetired()
             seen.add(space.id)
         if seen != self.identities:

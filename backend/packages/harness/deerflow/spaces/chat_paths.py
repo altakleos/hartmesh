@@ -12,6 +12,7 @@ from types import MappingProxyType
 
 from deerflow_extension_api.storage import StorageUnavailable
 
+from deerflow.access import files as files_access
 from deerflow.agent_instances.contract import Refusal
 from deerflow.config.paths import Paths, _join_host_path, _validate_thread_id, _validate_user_id, is_there, people_with_folders
 from deerflow.spaces.backings import VerifiedVolume
@@ -131,7 +132,7 @@ class ChatStoragePaths(Paths):
         if user_id is None:
             raise PermissionError("Chat storage requires its admitted owner")
         _validate_user_id(user_id)
-        if user_id != self._chat_owner:
+        if not files_access.bound_owner(user_id, self._chat_owner):
             raise PermissionError("Chat paths cannot select another owner")
 
     def _chat_root(self, user_id):

@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from deerflow.access import conversations as conversations_access
 from deerflow.runtime.events.catalog import RUN_TERMINAL_EVENT
 from deerflow.runtime.events.producer import producer_scope, publisher_scope, takeover_authority
 from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore, SessionAwareRunEventLifecycleGuard
@@ -271,7 +272,7 @@ def _matches(event: object, *, thread_id: str, run_id: str, status: str, user_id
         and type(event.get("seq")) is int
         and event["seq"] > 0
         and (not owner_required or "user_id" in event)
-        and ("user_id" not in event or event["user_id"] == user_id)
+        and ("user_id" not in event or conversations_access.stamped_for(event, user_id))
     )
 
 

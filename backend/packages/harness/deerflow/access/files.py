@@ -3,6 +3,53 @@
 from deerflow.spaces.contract import HostActor, Permission
 
 
+def in_audience(permissions):
+    return bool(permissions & (Permission.READ | Permission.EXPORT))
+
+
+def can_mutate(permissions):
+    return bool(permissions & (Permission.WRITE | Permission.OPERATE))
+
+
+def resident_ready(permissions):
+    required = Permission.READ | Permission.WRITE
+    return permissions & required == required
+
+
+def human_grant(row, user_id):
+    return row.principal_kind == "human", row.subject_id == user_id
+
+
+def conversation_writer(row, principal):
+    required = int(Permission.READ | Permission.WRITE)
+    return *grant_for(row, principal), row.permissions.op("&")(required) == required
+
+
+def receipt_for(row, principal, generation, requester):
+    return row is not None and (row.actor_kind, row.actor_id, row.generation) == (principal.kind, principal.subject_id, generation) and isinstance(row.request, dict) and row.request.get("on_behalf_of") == requester.subject_id
+
+
+def bound_owner(user_id, owner):
+    """A prepared path may only serve the person it was prepared for."""
+    return user_id == owner
+
+
+def withdrawal_available(space):
+    return space.status == "active" and bool(space.permissions & Permission.EXPORT)
+
+
+def readable(view):
+    return bool(view.permissions & Permission.READ)
+
+
+def may_mount_with(resource, rows, destinations):
+    return not any(key != resource.space_id for key in destinations) or bool(rows[resource.space_id][1].permissions & Permission.EXPORT)
+
+
+def may_disclose(grant, new_readers, acknowledgement):
+    return not new_readers or (bool(grant.permissions & Permission.ADMIN) and acknowledgement is True)
+
+
 async def closed_homes(session, space_ids, actor, lookup):
     """A stored human grant cannot open a synth Home. The host uses the area rule."""
     if lookup is None or actor.kind != "human" or isinstance(actor, HostActor):
@@ -52,6 +99,10 @@ def home_target(execution, expected, user_id):
 def matches_source(row, grant, space_id, generation, actor):
     """A locked transfer must still use the captured Space and principal."""
     return (row.id, row.generation, grant.principal_kind, grant.subject_id) == (space_id, generation, actor.kind, actor.subject_id)
+
+
+def staged_for(manifest, thread_id, user_id):
+    return (manifest["thread_id"], manifest["user_id"]) == (thread_id, user_id)
 
 
 def role_allows(view, required):

@@ -1,6 +1,6 @@
 """Conversation and run filters, including ordinary conversations without a synth."""
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, bindparam, column, or_, select
 
 READABLE = ("active", "suspended")
 
@@ -47,6 +47,21 @@ def wrote_all(runs, person):
 def owned_by(row, user_id):
     """An owner filter on a row or SQL model. Binding and proof are separate."""
     return row.user_id == user_id
+
+
+def background_task_thread(owner, user_id):
+    """MCP allows an unclaimed thread. Match its incarnation and the task owner separately."""
+    return or_(owner == user_id, owner.is_(None))
+
+
+# The SQLite writer lock uses raw SQL to avoid updating the thread timestamp.
+# Render the same predicate with a placeholder, never a caller's value.
+BACKGROUND_TASK_THREAD_SQL = str(background_task_thread(column("user_id"), bindparam("user_id")))
+
+
+def only_participant(people, user_id):
+    """History includes former participants. An empty history is insufficient."""
+    return people == [user_id]
 
 
 def has_others(people, user_id):
@@ -96,6 +111,25 @@ def share_owned_by(share, owner_id):
     return share.owner_id == owner_id
 
 
+def owner_filter(user_id):
+    """Memory-store search filter. An explicit host bypass leaves the search unscoped."""
+    return {} if user_id is None else {"user_id": user_id}
+
+
+def unclaimed_record(record):
+    """Under the thread lock, only a missing or null owner can be claimed."""
+    return record.get("user_id") is None
+
+
+def rule_sender(sender_id, user_id):
+    """An ordinary project chat can supply unstamped messages or the owner's own.
+
+    The caller checks ownership, membership and visibility and excludes imports,
+    channel messages, shared history, summaries and branch seeds.
+    """
+    return sender_id in (None, user_id)
+
+
 def record_of(record, user_id):
     """Match a stored personal record, including the source of a published copy."""
     return record.get("user_id") == user_id
@@ -143,12 +177,24 @@ def published_from(row, thread_id, publisher):
     return row and row["published_by"] == publisher and row["from_thread_id"] == thread_id
 
 
+async def alone_since_creation(session, thread_id, user_id):
+    """Branching requires that no other person ever participated or contributed a run."""
+    from sqlalchemy import exists
+
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow as person
+    from deerflow.persistence.run.model import RunRow
+
+    another = exists().where(person.thread_id == thread_id, person.user_id != user_id)
+    others_run = exists().where(RunRow.thread_id == thread_id, or_(RunRow.user_id.is_(None), RunRow.user_id != user_id))
+    return bool(await session.scalar(select(and_(~another, ~others_run))))
+
+
 async def may_withdraw(*, auth, request, actor, publisher, administrator, service_for):
     """Withdrawing a copy checks its publisher and shared storage, independent of the original."""
-    from deerflow.spaces.contract import Permission
+    from deerflow.access.files import withdrawal_available
 
     allowed = bool(auth and auth.has_permission("threads", "delete")) and (actor(request) == publisher or await administrator(request))
     if allowed and (service := service_for(request, "hm.shared")):
         space = await service.resource()
-        allowed = space.status == "active" and bool(space.permissions & Permission.EXPORT)
+        allowed = withdrawal_available(space)
     return allowed

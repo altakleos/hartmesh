@@ -16,6 +16,7 @@ from app.gateway.routers.shared import _may_remove, _shared_mutation
 from app.gateway.routers.spaces import _ERRORS, _actor, _http_error
 from app.gateway.storage_features import current_feature_service, storage_feature
 from deerflow.access import conversations as conversations_access
+from deerflow.access import files as files_access
 from deerflow.config.paths import get_paths
 from deerflow.files.shared_attribution import observed_descriptor, observed_file
 from deerflow.files.store import StoreError, open_regular_source, selected_revision
@@ -118,7 +119,7 @@ async def verified_conversation_publications(request: Request, thread_id: str, p
     service = current_feature_service(request, "hm.shared")
     if service:
         space = await service.resource()
-        may_remove = space.status == "active" and bool(space.permissions & Permission.EXPORT)
+        may_remove = files_access.withdrawal_available(space)
     else:
         may_remove = True
     auth = get_auth_context(request)

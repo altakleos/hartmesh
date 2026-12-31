@@ -101,7 +101,7 @@ def _remember(stage_id, manifest):
 
 def _load(stage_id, thread_id, user_id):
     manifest = json.loads(_marker(stage_id).read_text(encoding="utf-8"))
-    if (manifest["thread_id"], manifest["user_id"]) != (thread_id, user_id):
+    if not files_access.staged_for(manifest, thread_id, user_id):
         raise HTTPException(404, "Queued files are unavailable")
     return manifest
 

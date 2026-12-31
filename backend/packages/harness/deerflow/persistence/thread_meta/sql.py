@@ -49,7 +49,7 @@ class ThreadMetaRepository(ThreadMetaStore):
 
         mine = AgentConversationParticipantRow
         bound = select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id).correlate(ThreadMetaRow).exists()
-        return SimpleNamespace(bound=bound, pinned=mine.pinned, archived=mine.archived, table=mine, on=and_(mine.thread_id == ThreadMetaRow.thread_id, mine.user_id == user_id))
+        return SimpleNamespace(bound=bound, pinned=mine.pinned, archived=mine.archived, table=mine, on=and_(mine.thread_id == ThreadMetaRow.thread_id, conversations_access.owned_by(mine, user_id)))
 
     @staticmethod
     def with_own_marks(record, bound, pinned, archived):
@@ -123,7 +123,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                     select(ProjectRow.id)
                     .where(
                         ProjectRow.id == project_id,
-                        ProjectRow.user_id == resolved_user_id,
+                        conversations_access.owned_by(ProjectRow, resolved_user_id),
                         ProjectRow.status == "active",
                     )
                     .with_for_update()
@@ -227,7 +227,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                 update(claim_target)
                 .where(
                     claim_target.c.thread_id == thread_id,
-                    claim_target.c.user_id.is_(None),
+                    conversations_access.owned_by(claim_target.c, None),
                 )
                 .values(user_id=owner)
             )
@@ -263,7 +263,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                     select(ProjectRow.id)
                     .where(
                         ProjectRow.id == project_id,
-                        ProjectRow.user_id == resolved_user_id,
+                        conversations_access.owned_by(ProjectRow, resolved_user_id),
                         ProjectRow.status == "active",
                     )
                     .with_for_update()
@@ -487,7 +487,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                 return
             if not await self._check_ownership(session, thread_id, resolved_user_id, mutation=True):
                 return
-            await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id, ThreadMetaRow.user_id == row.user_id).values(status=status, updated_at=datetime.now(UTC)))
+            await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id, conversations_access.owned_by(ThreadMetaRow, row.user_id)).values(status=status, updated_at=datetime.now(UTC)))
             await session.commit()
 
     async def update_metadata(

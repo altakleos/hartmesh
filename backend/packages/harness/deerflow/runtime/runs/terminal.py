@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from deerflow.access import conversations as conversations_access
 from deerflow.utils.file_io import await_drained
 
 from .capture_io import CaptureIOClosed, CaptureIOUnsupported, current_capture_io_owner, run_capture_io
@@ -179,7 +180,7 @@ async def _persist_terminal(manager, record, status, *, error=None, stop_reason=
                     saved_inventory = None
                     wants_inventory = False
                     if rejection is None and wanted is not None:
-                        if row.get("user_id") != wanted.owner_user_id or row.get("thread_id") != wanted.thread_id or row.get("run_id") != wanted.run_id or row.get("operation_kind", "run") != "run":
+                        if not conversations_access.record_of(row, wanted.owner_user_id) or row.get("thread_id") != wanted.thread_id or row.get("run_id") != wanted.run_id or row.get("operation_kind", "run") != "run":
                             rejection = "output_scope_rejected"
                         else:
                             try:

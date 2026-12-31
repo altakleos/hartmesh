@@ -170,7 +170,7 @@ class ThreadModelChoices:
     async def of(self, user_id: str) -> list[dict[str, Any]]:
         """All of the person's rows, for the download of their data."""
         async with self._sf() as session:
-            rows = (await session.execute(select(ThreadModelChoiceRow).where(ThreadModelChoiceRow.user_id == user_id).order_by(ThreadModelChoiceRow.thread_id))).scalars()
+            rows = (await session.execute(select(ThreadModelChoiceRow).where(conversations_access.owned_by(ThreadModelChoiceRow, user_id)).order_by(ThreadModelChoiceRow.thread_id))).scalars()
             return [
                 {
                     "thread_id": row.thread_id,
@@ -186,7 +186,7 @@ class ThreadModelChoices:
     async def for_new_chats(self, user_id: str) -> Choice | None:
         """What new chats start with; None: the person never said."""
         async with self._sf() as session:
-            rows = (await session.execute(select(UserPreferenceRow).where(UserPreferenceRow.user_id == user_id, UserPreferenceRow.key.in_(Choice._fields)))).scalars()
+            rows = (await session.execute(select(UserPreferenceRow).where(conversations_access.owned_by(UserPreferenceRow, user_id), UserPreferenceRow.key.in_(Choice._fields)))).scalars()
             found = {row.key: row.value for row in rows}
         return _choice(found.get("model_name"), found.get("mode")) if found else None
 
@@ -224,7 +224,7 @@ class ThreadModelChoices:
             others.update((await session.scalars(select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id.in_(wrote)))).all())
             # Somebody was added there and has not written yet: their first answer is in this browser's word, too.
             people = AgentConversationParticipantRow
-            others.update((await session.scalars(select(people.thread_id).where(people.user_id == user_id, people.left_at.is_(None)))).all())
+            others.update((await session.scalars(select(people.thread_id).where(conversations_access.participant(people, user_id)))).all())
             # A name that no chat can have would stop the database, not only find nothing.
             for names in batched((name for name in dict.fromkeys(named) if name.isprintable()), _AT_ONCE):
                 others.update((await session.scalars(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(names)))).all())
@@ -257,6 +257,6 @@ class ThreadModelChoices:
                         new.append({"thread_id": thread_id, "user_id": user_id, **choice._asdict(), "changed_at": now})
                 if new:
                     await session.execute(_insert(session, ThreadModelChoiceRow).on_conflict_do_nothing(index_elements=["thread_id", "user_id"]), new)
-            said = select(UserPreferenceRow.key).where(UserPreferenceRow.user_id == user_id, UserPreferenceRow.key.in_(Choice._fields))
+            said = select(UserPreferenceRow.key).where(conversations_access.owned_by(UserPreferenceRow, user_id), UserPreferenceRow.key.in_(Choice._fields))
             if new_chats != NOTHING and await session.scalar(said.limit(1)) is None:
                 await self._write_setting(session, user_id, new_chats, replace=False)

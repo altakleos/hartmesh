@@ -7,6 +7,7 @@ from typing import BinaryIO, Literal
 
 from sqlalchemy import select
 
+from deerflow.access import files as files_access
 from deerflow.access import synths as agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
@@ -130,13 +131,12 @@ class AgentFiles:
         self.agents.files._operation_id(operation_id)
         principal = instance.principal if conversation is not None else requester
         if conversation is not None:
-            required = Permission.READ | Permission.WRITE
             writer, target = SpaceGrantRow, SpaceGrantRow.space_id == SpaceRow.id
-            may_write = (writer.principal_kind == principal.kind, writer.subject_id == principal.subject_id, writer.permissions.op("&")(int(required)) == int(required))
+            may_write = files_access.conversation_writer(writer, principal)
         else:
             writer = agent_access.people()
             target = writer.c.instance_id == AgentInstanceRow.id
-            may_write = (writer.c.user_id == requester.subject_id, writer.c.access == agent_access.OWNER)
+            may_write = agent_access.library_writer(writer, requester)
         async with self.agents._sf() as session, session.begin():
             await self.agents.files.registry._actor(principal, session=session)
             if conversation is not None:
@@ -158,10 +158,10 @@ class AgentFiles:
                 )
             )
             row = await session.scalar(statement)
-        if row is None or (row.actor_kind, row.actor_id, row.generation) != (instance.principal.kind, instance.principal.subject_id, generation):
+        if not files_access.receipt_for(row, instance.principal, generation, requester):
             return {"status": "unknown"}
         request = row.request
-        if not isinstance(request, dict) or request.get("on_behalf_of") != requester.subject_id or request.get("action") not in ("put", "write", "mkdir", "rename", "remove"):
+        if request.get("action") not in ("put", "write", "mkdir", "rename", "remove"):
             return {"status": "unknown"}
         original_path = request.get("requested_path") if "import_binding" in request else request.get("path")
         if upload_name is not None and (request["action"] != "put" or original_path != uploads + upload_name):

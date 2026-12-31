@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import aliased
 
 from app.gateway.agent_conversations import _authority
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.run.model import RunRow
@@ -141,7 +142,7 @@ async def admit_index_write(corpus, session, thread):
     # The order every change takes: the conversation, the account, the synth.
     stmt = select(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread.thread_id)
     if binding is None:
-        stmt = stmt.where(ThreadMetaRow.user_id == corpus.user_id)
+        stmt = stmt.where(conversations_access.owned_by(ThreadMetaRow, corpus.user_id))
     row = (await session.execute(stmt.with_for_update(read=True))).scalar_one_or_none()
     if row is None:
         return False

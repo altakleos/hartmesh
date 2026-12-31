@@ -676,7 +676,7 @@ class RunRepository(RunStore):
                         row = await session.scalar(select(RunRow).where(RunRow.run_id == run_id).with_for_update().execution_options(populate_existing=True))
                         if (
                             row is None
-                            or row.user_id != wanted.owner_user_id
+                            or not conversations_access.requested_by(row, wanted.owner_user_id)
                             or row.thread_id != wanted.thread_id
                             or row.run_id != wanted.run_id
                             or row.operation_kind != "run"
@@ -1318,7 +1318,13 @@ class RunRepository(RunStore):
     def _cancel_scope(target: CancelTarget | None):
         if target is None:
             return ()
-        return (RunRow.operation_kind == "run", RunRow.thread_id == target.thread_id, RunRow.user_id == target.user_id, RunRow.run_incarnation == target.run_incarnation, RunRow.owner_worker_id == target.owner_worker_id)
+        return (
+            RunRow.operation_kind == "run",
+            RunRow.thread_id == target.thread_id,
+            conversations_access.requested_by(RunRow, target.user_id),
+            RunRow.run_incarnation == target.run_incarnation,
+            RunRow.owner_worker_id == target.owner_worker_id,
+        )
 
     async def interrupt_held_synth_runs(self, instance_id, worker_id, run_ids):
         async with self._sf() as session, session.begin():
@@ -1391,7 +1397,7 @@ class RunRepository(RunStore):
                 conditions.extend((RunRow.owner_worker_id.is_not(None), self._live_lease_predicate(session)))
             attribution = {}
             if batch_shutdown or requested_by is not None:
-                actor = "gateway" if batch_shutdown else case((RunRow.user_id == requested_by, "requester"), else_="manager")
+                actor = "gateway" if batch_shutdown else case((conversations_access.requested_by(RunRow, requested_by), "requester"), else_="manager")
                 attribution["cancel_actor_kind"] = case(
                     (RunRow.cancel_requested_at.is_(None), actor),
                     else_=RunRow.cancel_actor_kind,
