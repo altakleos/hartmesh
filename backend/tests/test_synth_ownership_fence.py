@@ -57,7 +57,9 @@ async def test_a_run_after_an_abandoned_operation_waits_for_the_workspace_still_
     sandboxes, _backend = _make_provider(tmp_path, monkeypatch)
     residents = ResidentRegistry(attachments=mounts, provider=sandboxes, run_manager=SimpleNamespace(task_runs=Mock(return_value={})), settle=AsyncMock(return_value=[]), owner_of=AsyncMock(return_value=None), replicas=2, idle_timeout=600)
     mounts.on_contained = residents.contained
-    environment = SimpleNamespace(attachment_id=None, recycle_required=False)
+    from deerflow.agent_instances.runtime import ExecutionEnvironment
+
+    environment = ExecutionEnvironment(execution)
     # The host does not confirm that the old workspace can no longer write: nothing starts.
     with pytest.raises(ResidentStartFailed):
         await resident_preparation._attachment(execution, environment, residents, mounts, "run")
