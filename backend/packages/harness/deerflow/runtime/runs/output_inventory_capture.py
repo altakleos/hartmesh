@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from langchain_core.messages import BaseMessage, ToolMessage
 from langgraph.types import Command
 
+from deerflow.access import conversations as conversations_access
 from deerflow.utils.file_io import await_drained
 from deerflow.workspace_changes import get_changed_output_paths
 
@@ -701,7 +702,7 @@ async def persist_output_inventory(event_store, *, output_receipt, status, docum
             raise OutputEvidenceError() from None
         row = rows[0]
     try:
-        if not isinstance(row, Mapping) or row.get("user_id") != receipt.owner_user_id or any(row.get(key) != expected[key] for key in ("thread_id", "run_id", "event_type", "category")):
+        if not isinstance(row, Mapping) or not conversations_access.record_of(row, receipt.owner_user_id) or any(row.get(key) != expected[key] for key in ("thread_id", "run_id", "event_type", "category")):
             raise OutputEvidenceError()
         if row.get("metadata") != metadata or any(type(value) is not bool for value in row["metadata"].values()) or datetime.fromisoformat(row["created_at"]) != datetime.fromisoformat(stamp):
             raise OutputEvidenceError()

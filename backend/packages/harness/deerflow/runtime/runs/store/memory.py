@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import islice
 from typing import Any
 
+from deerflow.access import conversations as conversations_access
 from deerflow.runtime.runs.store.base import (
     SETTLED_TOKEN_RUN_STATUSES,
     CancelRequest,
@@ -35,7 +36,7 @@ class MemoryRunStore(RunStore):
         from deerflow.runtime.runs.inputs import InputConflict, empty_input_state
 
         row = self._runs.get(run_id)
-        if row is None or (user_id is not None and row.get("user_id") != user_id):
+        if row is None or (user_id is not None and not conversations_access.record_of(row, user_id)):
             raise InputConflict("Run not found")
         if owner_worker_id is not None:
             lease = row.get("lease_expires_at")
@@ -45,7 +46,14 @@ class MemoryRunStore(RunStore):
         change(state, row)
         if delivery is not None:
             child = self._runs.get(delivery.run_id)
-            if child is None or child.get("user_id") != user_id or child["thread_id"] != row["thread_id"] or child["status"] != "running" or child.get("cancel_action") or child.get("owner_worker_id") != delivery.worker_id:
+            if (
+                child is None
+                or not conversations_access.record_of(child, user_id)
+                or child["thread_id"] != row["thread_id"]
+                or child["status"] != "running"
+                or child.get("cancel_action")
+                or child.get("owner_worker_id") != delivery.worker_id
+            ):
                 raise InputConflict("Attachment run is no longer active")
             if child.get("lease_expires_at") and not self._live_owner(child, delivery.worker_id):
                 raise InputConflict("Attachment run ownership changed")
@@ -66,7 +74,7 @@ class MemoryRunStore(RunStore):
     async def active_input_run(self, thread_id, *, user_id=None):
         for run_id in reversed(self._runs_by_thread.get(thread_id, {})):
             row = self._runs[run_id]
-            if (user_id is None or row.get("user_id") == user_id) and row.get("status") in ("pending", "running") and row.get("run_inputs") is not None and not row["run_inputs"]["closed"] and not row.get("cancel_action"):
+            if (user_id is None or conversations_access.record_of(row, user_id)) and row.get("status") in ("pending", "running") and row.get("run_inputs") is not None and not row["run_inputs"]["closed"] and not row.get("cancel_action"):
                 return run_id
         return None
 
@@ -188,7 +196,7 @@ class MemoryRunStore(RunStore):
         run = self._runs.get(run_id)
         if run is None:
             return None
-        if user_id is not None and run.get("user_id") != user_id:
+        if user_id is not None and not conversations_access.record_of(run, user_id):
             return None
         return run
 
@@ -204,7 +212,7 @@ class MemoryRunStore(RunStore):
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         cursor = (after_change_seq, after_run_id)
-        results = [run for run in self._runs.values() if run.get("operation_kind", "run") == "run" and (user_id is None or run.get("user_id") == user_id) and (int(run.get("change_seq") or 0), run["run_id"]) > cursor]
+        results = [run for run in self._runs.values() if run.get("operation_kind", "run") == "run" and (user_id is None or conversations_access.record_of(run, user_id)) and (int(run.get("change_seq") or 0), run["run_id"]) > cursor]
         results.sort(key=lambda run: (int(run.get("change_seq") or 0), run["run_id"]))
         return results[:limit]
 
@@ -228,7 +236,7 @@ class MemoryRunStore(RunStore):
             for run_id in run_ids
             if (run := self._runs.get(run_id)) is not None
             and run.get("operation_kind", "run") == "run"
-            and (user_id is None or run.get("user_id") == user_id)
+            and (user_id is None or conversations_access.record_of(run, user_id))
             and run_is_before_cursor(
                 run.get("created_at"),
                 run["run_id"],
@@ -244,7 +252,7 @@ class MemoryRunStore(RunStore):
         matches = []
         for run_id in self._runs_by_thread.get(thread_id, ()):
             row = self._runs[run_id]
-            if row.get("user_id") != user_id:
+            if not conversations_access.record_of(row, user_id):
                 continue
             try:
                 if canonical_run_created_at(row["created_at"]) == target:
@@ -260,7 +268,7 @@ class MemoryRunStore(RunStore):
             run = self._runs.get(run_id)
             if run is None or run.get("operation_kind", "run") != "run" or run.get("status") != "success":
                 continue
-            if user_id is not None and run.get("user_id") != user_id:
+            if user_id is not None and not conversations_access.record_of(run, user_id):
                 continue
             source = (run.get("metadata") or {}).get("regenerate_from_run_id")
             if isinstance(source, str) and source:
@@ -274,7 +282,7 @@ class MemoryRunStore(RunStore):
             run = self._runs.get(run_id)
             if run is None:
                 continue
-            if user_id is not None and run.get("user_id") != user_id:
+            if user_id is not None and not conversations_access.record_of(run, user_id):
                 continue
             metadata = run.get("metadata") or {}
             source = metadata.get("regenerate_from_run_id")
@@ -285,7 +293,9 @@ class MemoryRunStore(RunStore):
 
     async def get_many_by_thread(self, thread_id, run_ids, *, user_id=None):
         thread_run_ids = self._runs_by_thread.get(thread_id) or ()
-        return {run_id: run for run_id in thread_run_ids if run_id in run_ids and (run := self._runs.get(run_id)) is not None and run.get("operation_kind", "run") == "run" and (user_id is None or run.get("user_id") == user_id)}
+        return {
+            run_id: run for run_id in thread_run_ids if run_id in run_ids and (run := self._runs.get(run_id)) is not None and run.get("operation_kind", "run") == "run" and (user_id is None or conversations_access.record_of(run, user_id))
+        }
 
     async def update_status(self, run_id, status, *, error=None, stop_reason=None, goal_verdict=None, owner_worker_id=None):
         run = self._runs.get(run_id)
@@ -344,7 +354,7 @@ class MemoryRunStore(RunStore):
             run = self._runs.get(run_id)
             if run is None or run.get("operation_kind", "run") != "run":
                 continue
-            if user_id is not None and run.get("user_id") != user_id:
+            if user_id is not None and not conversations_access.record_of(run, user_id):
                 continue
             self._runs.pop(run_id, None)
             self._unindex_run(run_id, run["thread_id"], idempotency_key=run.get("idempotency_key"))
@@ -416,7 +426,9 @@ class MemoryRunStore(RunStore):
         # Use the thread index for an O(runs-in-thread) lookup instead of
         # scanning every run in the process (mirrors ``list_by_thread``).
         run_ids = self._runs_by_thread.get(thread_id) or ()
-        completed = [run for run_id in run_ids if (run := self._runs.get(run_id)) is not None and run.get("operation_kind", "run") == "run" and run.get("status") in statuses and (user_id is None or run.get("user_id") == user_id)]
+        completed = [
+            run for run_id in run_ids if (run := self._runs.get(run_id)) is not None and run.get("operation_kind", "run") == "run" and run.get("status") in statuses and (user_id is None or conversations_access.record_of(run, user_id))
+        ]
         by_model: dict[str, dict] = {}
         for r in completed:
             usage_by_model = (r.get("model_record") or {}).get("rows") if by_row else r.get("token_usage_by_model")
@@ -531,7 +543,7 @@ class MemoryRunStore(RunStore):
             if batch_shutdown and run.get("cancel_requested_at") is None:
                 run["cancel_actor_kind"] = "gateway"
             elif requested_by is not None and run.get("cancel_requested_at") is None:
-                run["cancel_actor_kind"] = "requester" if requested_by == run.get("user_id") else "manager"
+                run["cancel_actor_kind"] = "requester" if conversations_access.record_of(run, requested_by) else "manager"
             run["cancel_action"] = action
             run["updated_at"] = datetime.now(UTC).isoformat()
             run["cancel_requested_at"] = run.get("cancel_requested_at") or run["updated_at"]
@@ -721,7 +733,7 @@ class MemoryRunStore(RunStore):
                         pass
                 if r.get("operation_kind", "run") != "run" and not lease_expired:
                     raise ConflictError(f"Thread {thread_id} has an active checkpoint write")
-                if multitask_strategy == "rollback" and r.get("owner_worker_id") == owner_worker_id and r.get("user_id") != user_id:
+                if multitask_strategy == "rollback" and r.get("owner_worker_id") == owner_worker_id and not conversations_access.record_of(r, user_id):
                     raise ConflictError("Only the sender can roll back this run")
                 candidates.append(r)
             # One position covers this atomic set of changes, with ``run_id``

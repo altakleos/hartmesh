@@ -40,6 +40,8 @@ from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command, Overwrite, StateSnapshot
 
+from deerflow.access import run_scope
+from deerflow.access import schedules as schedules_access
 from deerflow.agent_instances.thinking_view import LiveThinking
 from deerflow.agents.goal_state import GoalEvaluation, GoalState
 from deerflow.agents.interaction_policy import RunInteractionPolicy, resolve_run_interaction_policy
@@ -3637,7 +3639,12 @@ def _scheduled_goal_objective(record: RunRecord, scheduled_runtime: Mapping[str,
     if scheduled_runtime is None or scheduled_runtime.get("goal_objective") is None:
         return None
     metadata = record.metadata or {}
-    if not record.user_id or scheduled_runtime.get("user_id") != record.user_id or scheduled_runtime.get("task_id") != metadata.get("scheduled_task_id") or scheduled_runtime.get("occurrence_id") != metadata.get("scheduled_task_run_id"):
+    if (
+        not record.user_id
+        or not schedules_access.record_of(scheduled_runtime, record.user_id)
+        or scheduled_runtime.get("task_id") != metadata.get("scheduled_task_id")
+        or scheduled_runtime.get("occurrence_id") != metadata.get("scheduled_task_run_id")
+    ):
         raise ValueError("Scheduled goal authority does not match the admitted occurrence")
     objective = metadata.get("scheduled_goal_objective")
     if not isinstance(objective, str) or objective != scheduled_runtime.get("goal_objective"):
@@ -5301,8 +5308,7 @@ def _preview_publication_id(record):
         not isinstance(proof, Mapping)
         or type(proof.get("version")) is not int
         or proof["version"] != 1
-        or proof.get("owner_user_id") != record.user_id
-        or proof.get("thread_id") != record.thread_id
+        or not run_scope.preview_for(proof, record)
         or not isinstance(record.metadata, Mapping)
         or proof.get("publication_id") != record.metadata.get("channel_turn_id")
     ):

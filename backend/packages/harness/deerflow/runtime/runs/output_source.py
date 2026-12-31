@@ -9,6 +9,7 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Literal
 
+from deerflow.access import run_scope
 from deerflow.agents.human_input import read_human_input_response
 from deerflow.runtime.events.store.base import RunEventStore
 from deerflow.runtime.runs.output import OutputEvidenceError, OutputUnavailableReason, TextOutputReceipt, canonical_text_digest, content_block_role, validate_receipt
@@ -170,7 +171,7 @@ def _receipt(value):
 
 
 def _envelope(event, receipt, *, after_seq=0, before_seq=None):
-    if not isinstance(event, Mapping) or any(event.get(key) != expected for key, expected in (("thread_id", receipt.thread_id), ("run_id", receipt.run_id), ("user_id", receipt.owner_user_id), ("category", "message"))):
+    if not isinstance(event, Mapping) or not run_scope.output_event(event, receipt) or event.get("category") != "message":
         raise OutputEvidenceError()
     seq = event.get("seq")
     if type(seq) is not int or seq <= after_seq or before_seq is not None and seq >= before_seq:
