@@ -261,7 +261,10 @@ def build_tool_search_tool(catalog: DeferredToolCatalog) -> BaseTool:
             content, names = f"Tool search stopped: {exc} {exc.retry_hint}", []
         else:
             if matched:
+                from deerflow.runtime.instruction_history import search_results
+
                 content = json.dumps([convert_to_openai_function(t) for t in matched], indent=2, ensure_ascii=False)
+                search_results(matched, content)
                 names = [t.name for t in matched]
             else:
                 content, names = f"No tools found matching: {query}", []
@@ -272,6 +275,7 @@ def build_tool_search_tool(catalog: DeferredToolCatalog) -> BaseTool:
             }
         )
 
+    tool_search.func._deferred_tools = catalog.tools
     return tool_search
 
 

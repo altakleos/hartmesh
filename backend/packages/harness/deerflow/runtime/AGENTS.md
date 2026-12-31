@@ -6,6 +6,11 @@ turn's evidence across branch creation, rollback and state updates. Rebuild
 the active set from retained messages and summaries. Treat missing coverage
 as uncertain. Never retry a tool because recording failed.
 
+`instruction_history.py` tracks effective service instructions independently
+of operational results. Use filtered model bindings, delivered searches and
+forwarded helper reports only. Recheck retained fingerprints against current
+[reviews](../../../../docs/TOOL_REVIEWS.md) without changing permission.
+
 Lock registry/LRU/stats/lifecycle without awaits, saver I/O or copy callbacks.
 Deep-copy writes/seeds on caller-thread ingest/read (async too): O(payload)
 CPU/allocation per entry, O(N²) across N growing seeds. LRU bounds entries, not

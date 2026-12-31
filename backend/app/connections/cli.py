@@ -11,7 +11,7 @@ from deerflow.mcp.service_catalog import load_service_pack
 from deerflow.mcp.service_pack import pack_summary
 
 _OPERATOR_DIRECTORY = Path("/srv/hartmesh/operator")
-_COMMANDS = ("models", "status", "services", "pack", "enable", "disable", "set-client", "clear-client")
+_COMMANDS = ("models", "review", "status", "services", "pack", "enable", "disable", "set-client", "clear-client")
 
 
 class _CommandError(Exception):
@@ -33,6 +33,9 @@ def _parser():
             verb.add_argument("service_id")
         if command in ("clear-client", "set-client"):
             verb.add_argument("client_key")
+        if command == "review":
+            verb.add_argument("service_id")
+            verb.add_argument("scope", choices=["personal", "company"])
         if command == "models":
             verb.add_argument("--check", type=Path)
             verb.add_argument("action", nargs="?", choices=["reach", "check"])
@@ -121,6 +124,13 @@ def _run(options):
     secret = _read_client_secret(options.client_id) if options.command == "set-client" else None
     service = _load_service()
     try:
+        if options.command == "review":
+            from app.connections.review_command import review
+
+            try:
+                return {"command": "review", "returncode": 0, **review(service, options.service_id, options.scope)}
+            except (Exception, KeyboardInterrupt):
+                raise _CommandError("review unavailable or changed. Check verification, session, connection and pack, then start again") from None
         return _execute(service, options, secret)
     finally:
         # A cleanup failure cannot undo a committed operator change.

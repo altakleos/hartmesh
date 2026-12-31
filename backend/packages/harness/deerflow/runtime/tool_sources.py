@@ -15,6 +15,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
 from deerflow.community.web_reads import observe_web_reads
+from deerflow.runtime import instruction_history
 
 if TYPE_CHECKING:
     from deerflow.mcp.call_checkpoint import CallObservation
@@ -57,8 +58,9 @@ def save_output(path, content):
             record = History(history.run)
             record.receive(ToolMessage(id="saved", content="", tool_call_id="saved"), observations())
             current = contribution()
-            value = Contribution(current.reads | frozenset(record.reads), current.unknown or record.unknown)
-            scope = writing(locate(runtime, path), content, prior=value)
+            instruction_history.saved(record.instructions, content)
+            value = Contribution(current.reads | frozenset(record.reads), current.unknown or record.unknown, frozenset(record.instructions.items), record.instructions.unknown)
+            scope = writing(locate(runtime, path), content, origin=value)
     except Exception:
         pass
     with scope:
@@ -125,11 +127,14 @@ def delivery(request):
                 if not message.id:
                     message.id = str(uuid4())
                 sink(message, tuple(observations(message.status == "success")))
+                from deerflow.runtime.result_history import _message
+
+                instruction_history.delivered(_message(message), message)
             except (Exception, asyncio.CancelledError):
                 logger.warning("Could not associate a tool result with its sources")
         return result
 
-    with observe_calls(capture), observe_web_reads() as reads:
+    with observe_calls(capture), observe_web_reads() as reads, instruction_history.delivery():
         token = _saving.set((getattr(request, "runtime", None), observations))
         try:
             yield finish
@@ -180,6 +185,7 @@ def helper_sources() -> Iterator[Callable[[], None]]:
             items.update((event.dispatch_id, event) for event in events)
 
     def forward():
+        forward_instructions()
         if child is not None:
             with child.lock:
                 material = Contribution(frozenset(child.reads), child.unknown or child.incomplete)
@@ -191,5 +197,5 @@ def helper_sources() -> Iterator[Callable[[], None]]:
         for event in events:
             _emit(event)
 
-    with helper_history() as child, collect_sources(child.receive if child else remember), observe_calls(lambda event: None), observe_web_reads():
+    with helper_history() as child, collect_sources(child.receive if child else remember), observe_calls(lambda event: None), observe_web_reads(), instruction_history.helper(child.instructions if child else None) as forward_instructions:
         yield forward

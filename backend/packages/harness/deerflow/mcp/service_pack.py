@@ -273,10 +273,10 @@ class _PackReader:
         self.hashes[relative] = hashlib.sha256(data).digest()
         return data, path, after
 
-    def read_json(self, relative, *, kib=64):
+    def read_json(self, relative, *, kib=64, parse_float=float):
         data, _, _ = self.read(relative, kib * 1024, f"larger than {kib} KiB")
         try:
-            value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+            value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant, parse_float=parse_float)
         except _Problem:
             raise
         except (ValueError, RecursionError) as exc:
@@ -315,6 +315,34 @@ class _PackReader:
             if folder == "connections/services":
                 self.left_out.extend((f"connections/services/{stem}.json", "file") for stem in selected[200:])
         return selected[:200]
+
+    def read_reviews(self, catalogue):
+        from deerflow.mcp.tool_reviews import MAX_BYTES, parse_reviews, review_number
+
+        folder = "connections/tool-reviews"
+        before = len(self.problems)
+        services = self.files(folder, companion=True)
+        if len(self.problems) != before:
+            catalogue.review_faults.add("*")
+        known = {entry.id: entry for entry in catalogue.valid_entries()}
+        for service in services:
+            relative = f"{folder}/{service}.json"
+            try:
+                data = self.read_json(relative, kib=MAX_BYTES // 1024, parse_float=review_number)
+                if service not in known:
+                    raise _Problem("service not found")
+                reviews, faults = parse_reviews(data, known[service])
+            except ValueError as exc:
+                catalogue.review_faults.add(service)
+                self.problem(relative, "", exc.rule if isinstance(exc, _Problem) else "invalid reviews or changed service identity", "no reviews loaded")
+                continue
+            catalogue.reviews[service] = reviews
+            if faults:
+                catalogue.review_faults.add(service)
+                for position in faults[:10]:
+                    self.problem(relative, f"tools.{position}", "invalid review", "tool review ignored")
+                if len(faults) > 10:
+                    self.problem(relative, "", f"{len(faults) - 10} further invalid reviews")
 
     def read_descriptions(self, catalogue):
         folder = "connections/tool-descriptions"
@@ -828,6 +856,7 @@ class _PackReader:
             self.problem("", "", "1 file is not part of the pack" if self.stray == 1 else f"{self.stray} files are not part of the pack")
         catalogue = ServiceCatalog(entries, tuple(Path(file).stem for file, _ in self.left_out), verification=self.verification)
         self.read_descriptions(catalogue)
+        self.read_reviews(catalogue)
         catalogue.categories = tuple(self.categories.values())
         catalogue._clients = self.clients
         catalogue.sign_in_address = self.sign_in_address

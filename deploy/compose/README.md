@@ -5874,6 +5874,14 @@ Check a replacement with `cn pack --candidate`, place it as described under
 - **New entry.** It starts switched off.
 - **Entry awaiting its test.** An entry with `verified: null` is absent from the list people see. The startup log names it, `cn services` calls it `unverified`, and `cn enable` refuses it outside verification mode.
 
+To [review tool instructions](../../backend/docs/REVIEW_COMMAND.md) separately,
+use the interactive form of `cn review <service_id> personal` or
+`cn review <service_id> company` on the provider test installation.
+Use a private terminal with `hm exec` and omit the usual `-T`.
+The command needs your own test session and verification mode.
+It lists tools without calling them and saves the selected reviews in a
+separate candidate file. Follow the same pack checks and restart process.
+
 Verify each entry using authorized service accounts on a dedicated test
 installation before setting its verification date. Record authenticated
 service results separately from local fixture results.

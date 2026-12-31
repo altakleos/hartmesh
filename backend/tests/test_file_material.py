@@ -108,6 +108,8 @@ def test_source_follows_admitted_copy_not_the_blob(tmp_path):
 
     a, b = volume("a"), volume("b")
     original = History("source")
+    versions = frozenset({("definition", "a" * 64)})
+    original.instructions.add(versions)
     original.receive(result(1), (event(1),))
     with bind("thread", original):
         with files.writing(files.on_volume(a, "one"), "same"):
@@ -124,7 +126,8 @@ def test_source_follows_admitted_copy_not_the_blob(tmp_path):
         with files.copying(dest, data, origin):
             (b.data_path / name).write_bytes(data)
         with bind("fresh", History("other")):
-            assert files.lookup(dest, files.before(dest), "same") == Contribution(original.reads if name == "one" else set(), False)
+            expected = Contribution(original.reads, False, versions) if name == "one" else Contribution(frozenset(), False)
+            assert files.lookup(dest, files.before(dest), "same") == expected
         (b.data_path / name).write_bytes(data)
         assert files.lookup(dest, files.before(dest), data).unknown
 

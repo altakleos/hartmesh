@@ -3917,7 +3917,7 @@ def read_file_tool(
         if use_line_range:
             content = _read_file_from_sandbox(runtime, path, start_line=start_line, end_line=end_line)
             if content:
-                inherit()
+                inherit(file_material.GAP)
         else:
             with file_material.reading(location) as verify:
                 content = read_current_file_content(runtime, path)

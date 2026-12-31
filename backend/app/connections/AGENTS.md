@@ -215,3 +215,12 @@ block in an ordinary chat's prompt; the event says `held_by`
 per start that the pack does not sort or that an account's list lacks; the check in
 verification mode returns both, and tools whose own marks do not fit their list. The
 marks decide nothing (`test_synth_refused_step.py`).
+
+## Provider review
+
+Keep `review_command` in the standalone operator process. The command binds
+that process's store for `probes.check`, suppresses logging during discovery
+and requires a live test session before listing. Keep definitions on the
+private terminal and in a separate candidate only. Recheck the whole listing,
+account, connection version and catalogue at confirmation. Do not add a
+customer route for capture. See [the workflow](../../docs/REVIEW_COMMAND.md).

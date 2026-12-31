@@ -12,7 +12,7 @@ from pathlib import Path
 from deerflow.runtime.result_history import Contribution, Read, active_history, contribution
 from deerflow.sandbox.file_records import MAX_RECORDS, MAX_TOTAL, private, publication, publish, records
 
-GAP = Contribution(frozenset(), True)
+GAP = Contribution(frozenset(), True, instruction_gap=True)
 MAX_CHECK = 1024 * 1024
 _export = ContextVar("file_export", default=None)
 
@@ -140,6 +140,23 @@ def before(location):
             return None
 
 
+def pack(origin):
+    return [[list(row) for row in sorted(origin.reads)], origin.unknown, [list(item) for item in sorted(origin.instructions)], origin.instruction_gap]
+
+
+def unpack(record):
+    rows, unknown, *review = record
+    reads = frozenset(Read(*row) for row in rows)
+    try:
+        items, gap = review
+        if not isinstance(items, list) or type(gap) is not bool:
+            raise ValueError
+        return Contribution(reads, unknown, frozenset((kind, digest) for kind, digest in items), gap)
+    except (TypeError, ValueError):
+        # Old records can still identify operational reads.
+        return Contribution(reads, unknown, instruction_gap=True)
+
+
 def lookup(location, stamp, content):
     try:
         history = active_history()
@@ -147,13 +164,13 @@ def lookup(location, stamp, content):
             return GAP
         if location.control is not None:
             with private(location) as directory:
-                expected, digest, items, unknown = records(directory)[location.key()]
+                expected, digest, *record = records(directory)[location.key()]
         else:
             with history.lock:
-                expected, digest, items, unknown = history.files[location.key()]
+                expected, digest, *record = history.files[location.key()]
         if expected != stamp or before(location) != expected or hashlib.sha256(content if isinstance(content, bytes) else content.encode()).hexdigest() != digest:
             return GAP
-        return Contribution(frozenset(Read(*row) for row in items), unknown)
+        return unpack(record)
     except Exception:
         return GAP
 
@@ -182,7 +199,7 @@ def copying(location, data, origin):
 
 
 @contextmanager
-def writing(location, content, *, prior=None, prefix=None):
+def writing(location, content, *, prior=None, prefix=None, origin=None):
     history = active_history()
     if location is None or history is None:
         yield
@@ -190,7 +207,7 @@ def writing(location, content, *, prior=None, prefix=None):
     key = location.key()
     with history.lock:
         history.files.pop(key, None)
-    origin = contribution()
+    origin = origin or contribution()
     with publication(location) as stable:
         if prefix is not None and before(location) != prefix:
             prior = GAP
@@ -223,8 +240,8 @@ def capture(location, content, origin, history, prior=None, *, expected=None, st
         if before(location) != stamp or (stable and not stable()):
             return
         if prior is not None:
-            origin = Contribution(origin.reads | prior.reads, origin.unknown or prior.unknown)
-        record = [stamp, hashlib.sha256(data).hexdigest(), [list(item) for item in sorted(origin.reads)], origin.unknown]
+            origin = origin.merge(prior)
+        record = [stamp, hashlib.sha256(data).hexdigest(), *pack(origin)]
         if location.control is not None:
             publish(location, record)
             return
@@ -266,7 +283,7 @@ def remember_blob(path, digest, origin, *, receipt=None):
             return
         with history.lock:
             key = _blob_key(path, digest, receipt)
-            record = [[list(row) for row in sorted(origin.reads)], origin.unknown]
+            record = pack(origin)
             if key in history.files and history.files[key] != record:
                 record = [[], True]
             history.files[key] = record
@@ -282,8 +299,8 @@ def restored(runtime, path, digest, *, receipt=None):
         if history is None:
             return None
         with history.lock:
-            rows, unknown = history.files[_blob_key(path, digest, receipt)]
-        return locate(runtime, path), Contribution(frozenset(Read(*row) for row in rows), unknown)
+            record = history.files[_blob_key(path, digest, receipt)]
+        return locate(runtime, path), unpack(record)
     except Exception:
         return None
 

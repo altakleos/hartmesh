@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import socket
 import threading
 import weakref
@@ -178,6 +179,52 @@ def _refusal(message: dict[str, Any], request_id: Any, status: int) -> MCPError 
     return failure
 
 
+class _ListingStream(httpx2.AsyncByteStream):
+    """Pass every SSE chunk through unchanged. Ambiguity only invalidates review."""
+
+    def __init__(self, source, client):
+        self.source = source
+        self.client = client
+
+    async def __aiter__(self):
+        from deerflow.mcp.tool_reviews import ambiguous_listing
+
+        data = []
+        size = 0
+        pending = bytearray()
+        async for chunk in self.source:
+            if not self.client.ambiguous_listing:
+                if (pending.endswith(b"\r") and chunk and not chunk.startswith(b"\n")) or re.search(rb"\r[^\n]", chunk):
+                    self.client.ambiguous_listing = True
+                lines = chunk.split(b"\n")
+                pending.extend(lines[0])
+                if len(lines) == 1:
+                    if len(pending) > ANSWER_BYTES:
+                        self.client.ambiguous_listing = True
+                    yield chunk
+                    continue
+                lines[0] = bytes(pending)
+                pending = bytearray(lines.pop())
+                for line in lines:
+                    line = line.removesuffix(b"\r")
+                    if line.startswith(b"\xef\xbb\xbf"):
+                        self.client.ambiguous_listing = True
+                    if line.startswith(b"data:"):
+                        size += len(line)
+                        data.append(line[5:])
+                    if not line and data:
+                        if size > ANSWER_BYTES or await asyncio.to_thread(ambiguous_listing, b"\n".join(data)):
+                            self.client.ambiguous_listing = True
+                        data = []
+                        size = 0
+                if size + len(pending) > ANSWER_BYTES:
+                    self.client.ambiguous_listing = True
+            yield chunk
+
+    async def aclose(self):
+        await self.source.aclose()
+
+
 class RemoteClient(httpx2.AsyncClient):
     """The client of one connection. ``sse`` says that answers come on the stream and not to the request."""
 
@@ -185,6 +232,8 @@ class RemoteClient(httpx2.AsyncClient):
         super().__init__(follow_redirects=False, **options)
         self.sse = False
         self.calls_sent = 0
+        self.ambiguous_listing = False
+        self.review_listing = None
         self._resumptions: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
 
     async def send(self, request: httpx2.Request, **options: Any) -> httpx2.Response:
@@ -224,6 +273,9 @@ class RemoteClient(httpx2.AsyncClient):
                 await following.aread()  # So that ``send`` can look at the message again.
                 return response
         elif response.is_success:
+            if self.review_listing and request.method == "GET" and "Last-Event-ID" in request.headers:
+                # A continuation bypasses the original response's raw event checks.
+                self.ambiguous_listing = True
             return await self._answer(response, asked) if asked and not self.sse else response
         elif asked is None and not self.sse:
             return response  # A notification, the optional stream or the goodbye: the call goes on without it.
@@ -237,6 +289,11 @@ class RemoteClient(httpx2.AsyncClient):
         method, request_id = asked
         media = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
         if media == "text/event-stream":
+            if self.review_listing and method == "tools/list":
+                if response.headers.get("Content-Encoding", "identity") != "identity":
+                    self.ambiguous_listing = True
+                else:
+                    response.stream = _ListingStream(response.stream, self)
             return response
         if media != "application/json":
             kind = NotAnMcpMessage if response.status_code == 200 and method in ("initialize", "tools/list") else NotAnAnswer
@@ -245,6 +302,10 @@ class RemoteClient(httpx2.AsyncClient):
         if body is None:
             raise NotAnAnswer("The answer is too large")
         message = await asyncio.to_thread(_decoded, body)
+        if self.review_listing and method == "tools/list":
+            from deerflow.mcp.tool_reviews import ambiguous_listing
+
+            self.ambiguous_listing |= await asyncio.to_thread(ambiguous_listing, body)
         if (failure := _refusal(message, request_id, response.status_code)) is not None:
             raise failure
         if not isinstance(message.get("result"), dict) or message.get("id") != request_id:

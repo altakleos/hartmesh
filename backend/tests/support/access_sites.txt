@@ -90,6 +90,9 @@ by_current_role.allowed: ?user is not None
 list_personal_grants: _reader
 [app/connections/probes.py]
 _check_target: ?ServiceConnectionRow.owner_user_id == (owner if scope == 'personal' else None)
+[app/connections/review_command.py]
+_authority: ?ServiceConnectionRow.owner_user_id == (user.id if scope == 'personal' else None)
+_review: _publish
 [app/connections/service.py]
 ConnectionService._snapshot: ?ServiceConnectionRow.owner_user_id == user_id
 ConnectionService._synth_counts: agent_instances x4
