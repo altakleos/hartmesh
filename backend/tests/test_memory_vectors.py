@@ -161,10 +161,11 @@ def test_a_service_failure_leaves_work_for_later(db, connection, service, status
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("options", [{"backend_config": {}}, {"manager_class": "mem0"}, {"enabled": False}, {"backend_config": {"storage_class": "custom.Store"}}])
-async def test_nothing_runs_for_other_backends_or_without_settings(options):
+async def test_nothing_runs_for_other_backends_or_without_settings(options, service):
     settings = {"backend_config": {"embedding": CONFIG}} | options
     async with vectors.background(MemoryConfig(**settings), SimpleNamespace(backend="sqlite")) as worker:
         assert worker is None
+    assert service.calls == []
 
 
 def test_no_text_sent_after_expiry_deletion_or_while_a_change_is_pending(db, connection, service):
@@ -253,6 +254,48 @@ def configuration(db):
 
 
 @pytest.mark.asyncio
+async def test_startup_exercises_the_configured_question_path_once(db, monkeypatch, caplog):
+    _, database = configuration(db)
+    calls = []
+
+    async def respond(self, request):
+        calls.append((str(request.url), json.loads(request.content)["input"]))
+        return httpx.Response(200, stream=httpx.ByteStream(b'{"data":[{"index":0,"embedding":[1,2]}]}'))
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    for host in ("cove.invalid", "port.invalid"):
+        settings = CONFIG.model_copy(update={"url": f"http://{host}/v1", "before_question": "query: "})
+        memory = MemoryConfig(backend_config={"embedding": settings})
+        async with vectors.background(memory, database) as worker:
+            assert worker.client is vectors.embedding.client(settings)
+            assert calls == [(f"http://{host}/v1/embeddings", ["query: warm up"])]
+            assert not saved(db)
+        calls.clear()
+        assert host not in caplog.text and "query: warm up" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_stalled_startup_is_bounded_and_leaves_the_next_question_available(db, monkeypatch):
+    ended = threading.Event()
+    calls = []
+
+    async def pending(self, request):
+        calls.append(json.loads(request.content)["input"])
+        if len(calls) == 1:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.set()
+        return httpx.Response(200, stream=httpx.ByteStream(b'{"data":[{"index":0,"embedding":[1,2]}]}'))
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", pending)
+    async with asyncio.timeout(6), vectors.background(*configuration(db)) as worker:
+        assert await asyncio.to_thread(ended.wait, 1)
+        assert await worker.client.questions(["tide"]).wait() == [[1, 2]]
+    assert calls == [["warm up"], ["tide"]]
+
+
+@pytest.mark.asyncio
 async def test_a_save_wakes_the_worker_and_shutdown_interrupts_a_slow_service(db, monkeypatch):
     idle, asked, ended = threading.Event(), threading.Event(), threading.Event()
     original = vectors.Worker.step
@@ -264,6 +307,8 @@ async def test_a_save_wakes_the_worker_and_shutdown_interrupts_a_slow_service(db
         return result
 
     async def pending(self, request):
+        if json.loads(request.content)["input"] == ["warm up"]:
+            return httpx.Response(200, stream=httpx.ByteStream(b'{"data":[{"index":0,"embedding":[1,2]}]}'))
         asked.set()
         try:
             await asyncio.sleep(10)
@@ -294,6 +339,8 @@ async def test_a_reload_cancels_the_old_destination_and_restarts_with_current_se
     sent = []
 
     async def pending(self, request):
+        if json.loads(request.content)["input"] == ["warm up"]:
+            return httpx.Response(200, stream=httpx.ByteStream(b'{"data":[{"index":0,"embedding":[1,2]}]}'))
         sent.append((request.url.host, json.loads(request.content)["input"]))
         (asked if request.url.host == "vector.invalid" else second).set()
         try:
