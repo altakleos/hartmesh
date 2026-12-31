@@ -295,7 +295,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
         claim = residents.preparing(instance, incarnation=uuid4().hex, generation=execution.home_generation, host_id=mounts.provider.host_id)
         returned = None
         try:
-            with phase_span(TurnPhase.SANDBOX_CREATE):
+            with entry.announce_start(residents.max_runs_per_synth_sandbox), phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
             returned = attached
             environment.attachment_id = attached.id
@@ -330,7 +330,7 @@ async def acquire_resident(execution, environment, residents, *, baseline_provid
     """One drained acquisition on the authority loop. Only publish a successful tool attempt."""
     from deerflow.agent_instances import runtime
 
-    attempt = environment if eager else runtime.ExecutionEnvironment(execution, run_record=environment.run_record)
+    attempt = environment if eager else runtime.ExecutionEnvironment(execution, run_record=environment.run_record, synth_start=getattr(environment, "synth_start", None))
     try:
         client = await _acquire(execution, attempt, residents, baseline_provider, app_config, capture, run_id)
     except BaseException:
@@ -357,7 +357,9 @@ async def _acquire(execution, environment, residents, baseline_provider, app_con
         raise ResidentStartFailed(execution.instance.name) from exc
     if residents.provider is not provider or residents.attachments is not mounts:
         raise ResidentStartFailed(execution.instance.name)
-    attached = await _attachment(execution, environment, residents, mounts, run_id)
+    entry = residents.entry(execution.instance)
+    with entry.watch_start(run_id, getattr(environment, "synth_start", None), residents.max_runs_per_synth_sandbox):
+        attached = await _attachment(execution, environment, residents, mounts, run_id)
     try:
         client = await runtime._prepare_client(execution, provider, attached, capture, app_config, validate=False)
         environment.provider = client

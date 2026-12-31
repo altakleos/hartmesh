@@ -61,6 +61,13 @@ export function runActivityLabel({
   workspaceStartingLong?: boolean;
 }): string | null {
   if (!isLoading || !progress) return null;
+  if (progress.startSequence !== undefined) {
+    if (!agentName) return null;
+    if (progress.stage === "workspace_starting")
+      return workspaceStartingLong
+        ? t.runProgress.residentStartingLong(agentName)
+        : t.runProgress.residentStarting(agentName);
+  }
   if (
     turnHasModelOutput(
       messages.filter((m) => !isHiddenFromUIMessage(m) || m.type === "human"),

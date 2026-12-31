@@ -59,6 +59,39 @@ async def prepare(parts):
 
 
 @pytest.mark.anyio
+async def test_start_notifies_each_waiting_run_and_clears_on_failure(tmp_path, monkeypatch):
+    parts = setup(tmp_path, monkeypatch)
+    execution, environment, registry, mounts, *_ = parts
+    entry = registry.entry(execution.instance)
+    events = []
+
+    def watch(name):
+        def begin():
+            events.append((name, True))
+            return lambda: events.append((name, False))
+
+        return begin
+
+    environment.synth_start = watch("lead")
+
+    async def fail(**kwargs):
+        assert events == [("lead", True)]
+        with entry.watch_start("peer", watch("peer"), 2):
+            assert events[-1] == ("peer", True)
+            with entry.watch_start("third", watch("third"), 2):
+                assert len(events) == 2
+            raise OSError("start failed")
+
+    mounts.attach.side_effect = fail
+    from deerflow.agent_instances.contract import ResidentStartFailed
+
+    with pytest.raises(ResidentStartFailed):
+        await prepare(parts)
+    assert events == [("lead", True), ("peer", True), ("peer", False), ("lead", False)]
+    assert not entry.start_watchers
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("failure", ["layout", "copy", "uncertain"])
 async def test_on_demand_setup_failure_keeps_peer_and_retries_only_if_safe(tmp_path, monkeypatch, failure):
     import httpx

@@ -6,7 +6,7 @@ import {
   UPLOAD_PLACEHOLDER_ELEMENT,
   UPLOAD_PLACEHOLDER_ID_PREFIX,
 } from "@/core/messages/utils";
-import { runActivityLabel } from "@/core/turn-progress";
+import { runActivityLabel, parseTurnProgress } from "@/core/turn-progress";
 import type { TurnProgress } from "@/core/turn-progress";
 
 const human = {
@@ -14,6 +14,33 @@ const human = {
   type: "human",
   content: "Make the report",
 } as Message;
+test("a synth can start after text and only trusted fields select the line", () => {
+  const event = {
+    type: "synth_start",
+    run_id: "reply",
+    sequence: 1,
+    active: true,
+  };
+  const progress = parseTurnProgress(event);
+  const props = {
+    messages: [human, { type: "ai", content: "Checking." } as Message],
+    t: enUS,
+    isLoading: true,
+    progress,
+  };
+  expect(runActivityLabel({ ...props, agentName: "Analyst" })).toBe(
+    "Analyst is getting ready for the next step…",
+  );
+  expect(runActivityLabel(props)).toBeNull();
+  for (const invalid of [
+    { sequence: 0 },
+    { sequence: 1.5 },
+    { active: "true" },
+    { name: "other" },
+  ]) {
+    expect(parseTurnProgress({ ...event, ...invalid })).toBeNull();
+  }
+});
 const hiddenHuman = {
   id: "h-2",
   type: "human",
@@ -51,7 +78,7 @@ describe("runActivityLabel", () => {
         t: enUS,
         agentName: "Researcher",
       }),
-    ).toBe("Starting Researcher's workspace…");
+    ).toBe("Researcher is getting ready for the next step…");
     expect(
       runActivityLabel({
         isLoading: true,
@@ -62,7 +89,7 @@ describe("runActivityLabel", () => {
         workspaceStartingLong: true,
       }),
     ).toBe(
-      "Still starting Researcher's workspace. After a quiet period this can take up to two minutes.",
+      "Researcher is still getting ready. This can take longer after a quiet period.",
     );
   });
   test("names the stage while the run has produced nothing the person can see", () => {

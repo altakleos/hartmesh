@@ -1343,9 +1343,9 @@ export function createZhCN(product: string): Translations {
 
     runProgress: {
       residentPreparing: (name) => `正在准备 ${name}…`,
-      residentStarting: (name) => `正在启动 ${name} 的工作环境…`,
+      residentStarting: (name) => `${name} 正在为下一步做准备…`,
       residentStartingLong: (name) =>
-        `仍在启动 ${name} 的工作环境。一段时间未使用后，启动最多可能需要两分钟。`,
+        `${name} 仍在准备中。一段时间未使用后，准备工作可能会久一些。`,
       residentStartFailed: (name, support) =>
         `${name} 的工作环境未能启动。请再次发送消息；如果持续发生，请联系 ${support}。`,
       preparing: "正在准备工作区…",

@@ -53,6 +53,37 @@ class ResidentEntry:
     recycle_due_since: float | None = None
     recycle_reason: str | None = None
     reconciling: bool = False
+    start_watchers: dict[str, Callable[[], Callable[[], None]]] = field(default_factory=dict, repr=False)
+    start_endings: dict[str, Callable[[], None]] | None = field(default=None, repr=False)
+
+    @contextmanager
+    def watch_start(self, run_id, begin, limit):
+        """Observe a start even while waiting for its owner to drop the lock."""
+        if begin is None:
+            yield
+            return
+        self.start_watchers[run_id] = begin
+        try:
+            if self.start_endings is not None and len(self.users | self.start_endings.keys() | {run_id}) <= limit:
+                self.start_endings[run_id] = begin()
+            yield
+        finally:
+            self.start_watchers.pop(run_id, None)
+            if self.start_endings is not None and run_id in self.start_endings:
+                self.start_endings.pop(run_id)()
+
+    @contextmanager
+    def announce_start(self, limit):
+        self.start_endings = {}
+        try:
+            for run_id, begin in self.start_watchers.items():
+                if len(self.users | self.start_endings.keys() | {run_id}) <= limit:
+                    self.start_endings[run_id] = begin()
+            yield
+        finally:
+            endings, self.start_endings = self.start_endings, None
+            for finish in endings.values():
+                finish()
 
     def wake_waiters(self) -> None:
         for waiter in self.waiters:

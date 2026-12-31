@@ -1484,7 +1484,11 @@ async def _run_agent_measured(bridge: StreamBridge, run_manager: RunManager, rec
             run_id=record.run_id,
             publish=lambda payload: bridge.publish(record.run_id, "custom", payload),
         )
-        journal.observe(progress)
+        if instance_environment is not None and getattr(instance_environment.execution.authority.instances, "residents", None) is not None:
+            instance_environment.synth_start = progress.synth_start
+            journal.observe(lambda phase, at_ms: progress(phase, at_ms) if phase != TurnPhase.SANDBOX_CREATE else None)
+        else:
+            journal.observe(progress)
         journal.mark(TurnPhase.ADMISSION)
         # Submit-to-first-rendered-text belongs to the browser: it includes
         # ingress, transfer and render, none of which a server timestamp can

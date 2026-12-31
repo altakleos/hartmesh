@@ -4,7 +4,7 @@ import asyncio
 import logging
 import shlex
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -37,6 +37,7 @@ class ExecutionEnvironment:
     run_record: object | None = None
     # Where the files this conversation had before each had a folder of its own lie now, by their old names.
     earlier_files: dict[str, str] = field(default_factory=dict)
+    synth_start: Callable[[], Callable[[], None]] | None = None
 
 
 _environment = ContextVar("agent_execution_environment", default=None)
@@ -199,6 +200,7 @@ def helper_workspace_scope(execution):
         raise AgentDenied("The helper workspace belongs to another execution")
     with execution_scope(execution) as child:
         child.attachment_id = parent.attachment_id
+        child.synth_start = parent.synth_start
         child.recycle_required = parent.recycle_required
         provider = parent.provider
         if provider is not None:

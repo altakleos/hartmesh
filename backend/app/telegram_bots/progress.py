@@ -55,6 +55,7 @@ class _State:
     cursor: str | None = None
     final_read: dict = field(default_factory=dict)
     progress_stage: int = 0
+    start_sequence: int = 0
     workspace_since: float | None = None
     workspace_long: bool = False
     workspace_timer: asyncio.Task | None = None
@@ -265,6 +266,8 @@ class RunObserver:
                         await on_preview(preview)
                     for key, values in self._activity(state, part.data):
                         self._check(state)
+                        if state.start_sequence and state.workspace_since is not None:
+                            continue
                         await on_line(key, values)
                 cursor = part.id
                 if cursor is not None:
@@ -293,10 +296,29 @@ class RunObserver:
             await await_drained(cleanup())
 
     async def _progress(self, state, data, on_line):
+        if state.link.agent_kind == "instance" and type(data) is dict and data.get("type") == "synth_start":
+            if set(data) != {"type", "run_id", "sequence", "active"} or data["run_id"] != state.record.run_id or type(data["active"]) is not bool or type(data["sequence"]) is not int or not 0 < data["sequence"] <= 2**53 - 1:
+                return
+            number = data["sequence"]
+            if number < state.start_sequence or number == state.start_sequence and (data["active"] or state.workspace_since is None):
+                return
+            await self._stop_workspace_timer(state)
+            self._check(state)
+            state.start_sequence = number
+            state.workspace_long = False
+            state.workspace_since = self._clock() if data["active"] else None
+            if data["active"]:
+                await on_line("start.ws_1", {})
+                self._check(state)
+                self._start_workspace_timer(state, on_line)
+            else:
+                await on_line(*next(reversed(state.activities.values()), (None, {})))
+            return
         # Host progress is advisory; only this exact instance run and the closed
         # runtime vocabulary select text. Model/tool payloads are never copied.
         if (
             state.link.agent_kind != "instance"
+            or state.start_sequence
             or type(data) is not dict
             or set(data) != {"type", "run_id", "stage", "at_ms"}
             or data["type"] != "turn_progress"
@@ -317,18 +339,20 @@ class RunObserver:
             self._check(state)
             self._start_workspace_timer(state, on_line)
         else:
+            state.workspace_since = None
             await self._stop_workspace_timer(state)
             self._check(state)
             await on_line(None, {})
 
     def _start_workspace_timer(self, state, on_line):
-        if state.progress_stage != 1 or state.workspace_since is None or state.workspace_long or state.workspace_timer is not None and not state.workspace_timer.done():
+        if state.workspace_since is None or state.workspace_long or state.workspace_timer is not None and not state.workspace_timer.done():
             return
+        sequence = state.start_sequence
 
         async def later():
             await self._sleep(max(0, 30 - (self._clock() - state.workspace_since)))
             self._check(state)
-            if state.progress_stage != 1 or state.stop_accepted:
+            if state.start_sequence != sequence or not sequence and state.progress_stage != 1 or state.stop_accepted:
                 return
             await on_line("start.ws_30", {})
             self._check(state)
