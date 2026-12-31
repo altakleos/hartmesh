@@ -132,7 +132,7 @@ _purge_search_rows: ?ThreadMetaRow.user_id == account_id | agent_conversations x
 _remove_connections: ?ServiceConnectionRow.owner_user_id == account_id
 cancel_and_forget: ?ServiceConnectionRow.owner_user_id == account_id
 delete_account: ?(before.act, before.actor_kind, before.actor_id, before.account_id) != (account_acts.DELETED, actor.kind, actor.id, account_id) | ?AgentInstanceRow.owner_id == account_id | ?McpOAuthTokenRow.owner_user_id == account_id | ?PersonalAccessTokenRow.user_id == account_id | ?SynthConnectionGrantRow.user_id == account_id | ?UserPreferenceRow.user_id == account_id | ?actor.id == account_id | ?row.owner_id == account_id | ?user is not None x2 | SpaceFiles | SpaceFiles._serialize_allocation | admit(session) | agent_instances x6 | hm_storage_feature_links x2 | storage_spaces x2 | synth_connection_grants x2
-with_data: ?owner.in_(account_ids) | agent_conversation_participants | agent_instances | scheduled_tasks | storage_space_file_operations | threads_meta
+with_data: ?owner.in_(account_ids) | agent_conversation_participants | agent_instances | projects | scheduled_tasks | storage_space_file_operations | threads_meta
 [app/gateway/account_data/let_in.py]
 _answer_again: ?(before.act, before.account_id, before.actor_kind, before.actor_id) != (account_acts.LET_IN, asked.account_id, actor.kind, actor.id)
 let_in_again: admit(session)
@@ -262,7 +262,7 @@ OperatorSettlement._settle: files._untyped_homes | registry._sf | storage_space_
 OperatorSettlement._settle.perform: registry._sf | storage_space_file_operations
 _publication_matches: SharedPublicationRepository | hm_storage_feature_links | live_publication | registry._sf
 [app/gateway/agent_sharing.py]
-_runs: ?run['user_id'] == user_id | run_manager | run_store
+_runs: access.conversations.stamped_for <- conversations_access.stamped_for(run, user_id) | run_manager | run_store
 _stop_jobs: agent_conversations | conversations.binding | subagent_batch_repo
 stop_work_of: run_manager | run_manager.cancel | run_store | run_store.request_cancel
 [app/gateway/answer_starts.py]
@@ -470,7 +470,7 @@ scan_visible_thread_messages: event_store x2 | event_store.list_messages x2 | li
 _presented_paths: access.conversations.run_in <- conversations_access.run_in(run, thread_id, user_id) | get_run_manager | get_run_manager.list_by_thread | list_by_thread(user_id=user_id)
 _presented_proof: _actor(request) | _shown | acting_user_id(request) | sandbox_outputs_dir
 conversation_shared_files: conversation_scope(request, thread_id) | get_shared_publications_repo | live_publications | require_scope(request, thread_id, scope) x2
-verified_conversation_publications: acting_user_id(request) | get_shared_publications_repo | storage_feature('hm.shared')
+verified_conversation_publications: access.files.withdrawal_available <- files_access.withdrawal_available(space) | acting_user_id(request) | get_shared_publications_repo | storage_feature('hm.shared')
 verified_conversation_publications.collect: _may_remove(record, user_id=user_id, admin=admin) | live_publications
 [app/gateway/conversation_snapshots.py]
 _manifest_document: _open_shared
@@ -553,7 +553,7 @@ _demote_system_marker: ?metadata.get('created_by') != 'system'
 end_left_sessions: runs | threads_meta
 [app/gateway/message_senders.py]
 message_sender: get(user_id=None) | get_run_event_store | get_run_store | get_run_store.get | list_messages(user_id=None)
-require_own_changes: agent_conversations
+require_own_changes: agent_conversations | in_it_alone(request.app.state.agent_conversations, thread_id, user_id)
 require_own_turn: _actor(request) | require_conversation(request, thread_id)
 require_sent_by: ?await message_sender(request, thread_id, message) != user_id
 sender_stamp: ?str(getattr(user, 'id', '')) == user_id
@@ -599,7 +599,7 @@ resolve_thread_virtual_path: resolve_virtual_path
 [app/gateway/personal_mcp_access.py]
 _is_current_admin: ?owner == AUTH_DISABLED_USER_ID | ?user is not None
 [app/gateway/personal_shares.py]
-personal_shares: live_publications | shared_dir | shared_publications_repo
+personal_shares: access.files.withdrawal_available <- files_access.withdrawal_available(share_space) | live_publications | shared_dir | shared_publications_repo
 personal_shares.observe: resolve_user_file
 [app/gateway/pool_runtime.py]
 managed_pool_runtime: ?getattr(app.state, 'pool_runtime_owner', None) is owner | ?owner is not None
@@ -609,11 +609,11 @@ ProjectSpaceFileResponse: SpaceFileResponse
 ProjectSpaceFileResponse._admit_source: get(user_id=self._actor.subject_id)
 [app/gateway/project_rules.py]
 ProjectRuleSources.clarification_history: ?role == 'user' | get_run_event_store | get_run_manager
-ProjectRuleSources.message: ?metadata.get(SENDER_ID_KEY) in (None, self.user_id) | get_run_event_store | get_run_manager
+ProjectRuleSources.message: access.conversations.rule_sender <- conversations_access.rule_sender(metadata.get(SENDER_ID_KEY), self.user_id) | get_run_event_store | get_run_manager
 ProjectRuleSources.proposal_sequences: get_run_event_store | get_run_event_store.get_message_seqs
-ProjectRuleSources.version: ?row.get('user_id') == self.user_id | AgentConversations | get(user_id=self.user_id) | get_thread_store | instance_authority
-can_read_rule_sources: ?owner is not None | ?str(owner.id) == user_id
-pin_project_rules: ?str(scheduled_owner.id) != user_id | ?user_id is None
+ProjectRuleSources.version: AgentConversations | access.conversations.record_of <- conversations_access.record_of(row, self.user_id) | get(user_id=self.user_id) | get_thread_store | instance_authority
+can_read_rule_sources: ?owner is not None | access.conversations.owns <- conversations_access.owns(str(owner.id), user_id)
+pin_project_rules: ?user_id is None | access.conversations.owns <- conversations_access.owns(str(scheduled_owner.id), user_id)
 [app/gateway/provider_keys/model_choices.py]
 choose_default: ?choices.default.by_id == actor.id
 switch: ?last.by_id == actor.id
@@ -805,8 +805,8 @@ personal_folder: acting_user_id(request) | require_permission('threads', 'read')
 remove_selected_shared: get_shared_publications_repo | require_permission('threads', 'delete') | storage_feature('hm.shared', write=True, selected_remove=True)
 select_agent_entry: area.admission() | entry_stat(actor=area.reader, controller_admission=area.admission()) | files.entry_stat
 select_personal: acting_user_id(request) | require_permission('threads', 'read') | storage_feature('hm.my-files', personal_publications=True)
-select_shared: _may_remove(record, user_id=acting_user_id(request), admin=await is_admin_user(request)) x2 | acting_user_id(request) x2 | get_shared_publications_repo | get_shared_publications_repo.live_publication | live_publication x2 | require_permission('threads', 'read') | shared_publications_repo | storage_feature('hm.shared')
-shared_folder: _may_remove(record, user_id=owner, admin=admin) | acting_user_id(request) | get_shared_publications_repo | live_publications | require_permission('threads', 'read') | storage_feature('hm.shared')
+select_shared: _may_remove(record, user_id=acting_user_id(request), admin=await is_admin_user(request)) x2 | access.files.withdrawal_available <- files_access.withdrawal_available(space) | acting_user_id(request) x2 | get_shared_publications_repo | get_shared_publications_repo.live_publication | live_publication x2 | require_permission('threads', 'read') | shared_publications_repo | storage_feature('hm.shared')
+shared_folder: _may_remove(record, user_id=owner, admin=admin) | access.files.withdrawal_available <- files_access.withdrawal_available(space) | acting_user_id(request) | get_shared_publications_repo | live_publications | require_permission('threads', 'read') | storage_feature('hm.shared')
 [app/gateway/routers/files.py]
 _existing_regular_file: resolve_user_file
 _keepable_source: sandbox_outputs_dir | sandbox_uploads_dir
@@ -1236,7 +1236,7 @@ GatewaySearchCorpus.thread: get(user_id=self.user_id) | thread_store | thread_st
 available_message_search_provider: run_event_store | thread_store
 visible_search_text: ?visible[0] == 'user'
 [app/gateway/search_storage.py]
-admit_index_write: ?(await _actor(corpus.request)).subject_id != corpus.user_id | ?ThreadMetaRow.user_id == corpus.user_id | _actor(corpus.request) | agent_conversations | authority.locked_permission(session, thread.thread_id, corpus.user_id, shared=True) | event_store | instance_authority | thread_store | threads_meta x3
+admit_index_write: ?(await _actor(corpus.request)).subject_id != corpus.user_id | _actor(corpus.request) | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, corpus.user_id) | agent_conversations | authority.locked_permission(session, thread.thread_id, corpus.user_id, shared=True) | event_store | instance_authority | thread_store | threads_meta x3
 can_list_sql: ThreadMetaRepository | instance_authority | thread_store x2
 index_heads: agent_conversations | event_store | run_events x2 | run_manager | run_manager.live_search_replays | runs x10 | store._scope(corpus.user_id) | thread_store x2 | threads_meta x10
 index_heads.visible_facts: ?fact[0] == user_id | ?user_id is None
@@ -1251,7 +1251,7 @@ _RawCheckpointReadAccessor.ahistory: aget_tuple | checkpointer x2 | checkpointer
 _checkpoint_rule_query.consume: ?metadata.get(SENDER_ID_KEY) not in (None, sources.user_id)
 _consume_until_terminal: RunManager | get(user_id=record.user_id)
 _ensure_thread_metadata_locked: ?unowned.get('user_id') is None | ?unscoped.get('user_id') != owner_user_id | get(user_id=None) x2 | thread_store x9 | thread_store.create | thread_store.get x5 | thread_store.update_owner
-_network_answer_was_admitted: ?record.user_id != scope | get_run_manager | get_run_manager.list_by_thread | list_by_thread(user_id=scope)
+_network_answer_was_admitted: access.conversations.requested_by <- conversations_access.requested_by(record, scope) | get_run_manager | get_run_manager.list_by_thread | list_by_thread(user_id=scope)
 _orphan_recovery_observed_after_heartbeat: RunManager | get(user_id=record.user_id)
 _output_capture_preflight: event_store x2 | run_manager x2
 _read_wait_checkpoint: aget_tuple
@@ -2747,16 +2747,19 @@ work_buttons: access.synths.meets <- agent_access.meets(permissions) | access.ta
 [app/telegram_bots/work_voice_inputs.py]
 WorkVoiceInputs.capture.perform: ?(parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id, parent.message_thread_id) == (link.id, link.owner_user_id, link.binding_generation, mark.chat_id, mark.message_thread_id) | telegram_outbox
 [packages/harness/deerflow/access/conversations.py]
+alone_since_creation: ?RunRow.user_id != user_id | ?RunRow.user_id.is_(None) | ?person.user_id != user_id | agent_conversation_participants x2 | runs x3
 artifact_owner: ?owner is None | ?str(owner) in (str(request.state.auth.user.id), trusted_owner(request))
 event_for: ?row.get('user_id', owner) == owner
 evidence_scope: ?run.user_id.in_(owners) | authority.open_to(owner, run.thread_id)
-has_others: ?person != user_id
+has_others: ?person != user_id | agent_conversation_participants
 history_of: ?history.get('scope') == owner
 inherits_chat_choice: ?chat.user_id in (None, user_id)
 live_share: owned_by(thread, share.owner_id)
 may_stop: ?user_id in (run.user_id, conversation.owner_id)
-may_withdraw: ?actor(request) == publisher
+may_withdraw: ?actor(request) == publisher | access.files.withdrawal_available <- withdrawal_available(space)
+only_participant: ?people == [user_id]
 owned_by: ?row.user_id == user_id
+owner_filter: ?user_id is None
 owns: ?owner == user_id | ?owner is not None
 participant: ?row.user_id == user_id
 published_from: ?row['published_by'] == publisher
@@ -2764,12 +2767,16 @@ read_bound: access.synths.has_access <- agent_access.has_access(user_id) | acces
 record_of: ?record.get('user_id') == user_id
 request_for: ?request.get('requester_id') == user_id
 requested_by: ?run.user_id == user_id
+rule_sender: ?sender_id in (None, user_id)
 same_source: ?(row.user_id, row.incarnation or coerce_iso(row.created_at)) == expected
 share_owned_by: ?share.owner_id == owner_id
 stamped_for: ?record['user_id'] == user_id
 started_by: ?binding.requester_id == user_id
 started_with: ?binding['requester_id'] == user_id
+unclaimed_record: ?record.get('user_id') is None
+wrote_all: agent_conversation_participants
 [packages/harness/deerflow/access/files.py]
+bound_owner: ?user_id == owner
 chat_target: ?owner == user_id
 grant_for: ?grant.subject_id == actor.subject_id
 home_target: ?execution.requester.subject_id == user_id
@@ -2782,8 +2789,16 @@ saved_by: ?record.saved_by == user_id
 [packages/harness/deerflow/access/memory.py]
 is_own: ?name.user_id != actor.subject_id
 is_theirs_with: ?name.user_id == actor.subject_id
+matches_owner: ?user_id in (None, owner)
 require_audience: access.synths.manages <- agent_access.manages(held)
 require_binding: ?execution.requester != actor
+[packages/harness/deerflow/access/run_scope.py]
+evidence_events: ?event.user_id.is_(None) | access.conversations.requested_by <- conversations.requested_by(event, user_id)
+may_seed: ?owner == user_id | ?owner is None
+output_event: access.conversations.record_of <- conversations.record_of(event, receipt.owner_user_id)
+output_for: ?output.owner_user_id == user_id
+preview_for: ?proof.get('owner_user_id') == run.user_id
+producer_stamp: ?event.get('user_id', user_id) == user_id
 [packages/harness/deerflow/access/schedules.py]
 may_launch: ?owner_id == synth_owner | ?pressed_by == owner_id | owned_by(schedule, owner_id)
 may_replay: ?(act.actor_id, act.action, act.request) == (actor_id, action, request)
@@ -2808,8 +2823,8 @@ area.rights: access(session, instance.id, actor.subject_id)
 file_rights: ?held.c.user_id == user_id | agent_instances
 granted_to: ?grant.user_id == user_id
 has_access: agent_instance_grants | agent_instances x3 | owned_by(AgentInstanceRow, user_id)
-owned_by: ?instance.owner_id == user_id
 owner: access(session, instance_id, user_id, deleted=deleted, lock=lock)
+owner_matches: ?owner_id == user_id
 people: ?AgentInstanceRow.owner_id.is_not(None) | agent_instance_grants | agent_instances x6
 shared_with: agent_instance_grants | agent_instances x3
 sharing: ?rows.c.user_id == user_id | agent_instance_grants | agent_instances x3
@@ -2883,7 +2898,7 @@ current: agent_conversation_participants
 current_by_thread: agent_conversation_participants
 delete_if_nobody_remains: agent_conversations
 here: ?UserRow.id == row.user_id | agent_conversation_participants
-in_it_alone: ?(await session.scalars(select(row.user_id).where(row.thread_id == thread_id))).all() == [user_id] | agent_conversation_participants
+in_it_alone: access.conversations.only_participant <- conversations_access.only_participant(people, user_id) | agent_conversation_participants
 leave: _locked(actor=actor) | access.conversations.has_others <- conversations_access.has_others((row.user_id for row in await current(session, thread_id)), actor.subject_id) | agent_conversation_participants
 nobody_remains: agent_conversations
 participants: agent_conversations | authority.allowed(actor=actor, thread_id=thread_id)
@@ -2892,7 +2907,6 @@ require_alone: access.conversations.has_others <- conversations_access.has_other
 AgentConversations._bound: agent_conversations x2
 AgentConversations._legacy: access.conversations.owned_by <- conversations.owned_by(ThreadMetaRow, user_id) | threads_meta x2
 AgentConversations._may_go_on: access.synths.access <- agent_access.access(session, binding.instance_id, user_id) | agent_conversations | self._reads(session, thread_id, user_id)
-AgentConversations._nobody_elses: ?RunRow.user_id != user_id | ?RunRow.user_id.is_(None) | ?person.user_id != user_id | agent_conversation_participants | runs x3
 AgentConversations._read_rule: access.conversations.read_bound <- conversations.read_bound(user_id)
 AgentConversations._readable: agent_conversations x4 | agent_instances x4 | self._read_rule(user_id)
 AgentConversations._reads: agent_conversations x3 | agent_instances x2 | self._read_rule(user_id)
@@ -2909,7 +2923,7 @@ AgentConversations.clause: self._readable(user_id, ThreadMetaRow.thread_id, assi
 AgentConversations.context_admission: self.instances.files.registry.admitted(actor=execution.instance.principal, requests={execution.instance.home_id: (Permission.READ, execution.home_generation)})
 AgentConversations.context_admission_in_session: access.synths.access <- agent_access.access(session, identity.id, execution.requester.subject_id) | agent_conversations | agent_instances x2 | self._may_go_on(session, execution.thread_id, execution.requester.subject_id, execution.work) | self.instances._human(execution.requester, session=session) | threads_meta x2
 AgentConversations.create: ?AgentConversationRow.requester_id == actor.subject_id | ThreadMetaRepository x2 | ThreadMetaRepository._row_to_dict | ThreadMetaRepository.create | agent_conversations x4 | create(admission=admit) | create(user_id=actor.subject_id) | files._operation_id | get(actor=actor) | instances.get | self._reads(session, existing.thread_id, actor.subject_id) | threads_meta
-AgentConversations.create.admit: access.synths.access <- agent_access.access(session, instance_id, actor.subject_id) | access.tasks.may_read <- task_access.may_read(session, work_id, actor.subject_id) | agent_conversation_participants | agent_conversations x3 | agent_instances x2 | self._reads(session, source_thread_id, actor.subject_id) | self.instances._human(actor, session=session) | threads_meta x2
+AgentConversations.create.admit: access.conversations.alone_since_creation <- conversations.alone_since_creation(session, source_thread_id, actor.subject_id) | access.synths.access <- agent_access.access(session, instance_id, actor.subject_id) | access.tasks.may_read <- task_access.may_read(session, work_id, actor.subject_id) | agent_conversation_participants | agent_conversations x3 | agent_instances x2 | self._reads(session, source_thread_id, actor.subject_id) | self.instances._human(actor, session=session) | threads_meta x2
 AgentConversations.described: agent_conversations x5 | agent_instances x5
 AgentConversations.execution: _stored_definition | agent_conversation_participants x2 | get(actor=actor) | get(actor=view.principal) | instances._stored_definition | instances.execution_probe | instances.get | registry.get | self.allowed(actor=actor, thread_id=thread_id, work=work) | threads_meta
 AgentConversations.inspection: _stored_definition | agent_instances | instances._stored_definition | self.allowed(actor=actor, thread_id=thread_id) | storage_spaces | threads_meta
@@ -2975,7 +2989,7 @@ HumanInput.without_sources: self._of_the_owner(actor, found) | self._unredacted(
 HumanInput.work_transition: human_input_requests x3
 [packages/harness/deerflow/agent_instances/jobs.py]
 _card: _owned(session, instance_id, person_id) | agent_instance_jobs
-_owned: ?owner == person_id | agent_instance_jobs x4 | agent_instances x3
+_owned: access.synths.owner_matches <- synths_access.owner_matches(owner, person_id) | agent_instance_jobs x4 | agent_instances x3
 _stands: threads_meta
 beginning_of_copy: _owned(session, original.id, actor.subject_id) | get(actor=actor, owner=True)
 claim_conversation: ?(bound.instance_id, bound.requester_id, bound.kind) != (instance_id, person_id, 'conversation') | agent_conversations
@@ -3014,7 +3028,7 @@ InstanceMemory.note_use: owned()
 InstanceMemory.read_then_admit: owned() | self.admit(scope, write=False, in_session=still_so)
 InstanceMemory.read_then_admit.run: agent_instance_memory x3
 SqlMemoryStorage._call: self.service.admit(self.scope, write=write, operation=operation, in_session=in_session, check_epoch=check_epoch, accounts=accounts)
-SqlMemoryStorage._scope_args: ?user_id not in (None, self.scope.actor.subject_id)
+SqlMemoryStorage._scope_args: access.memory.matches_scope <- permissions.matches_scope(self.scope, agent_name, user_id)
 SqlMemoryStorage.look_up_with_person.read: memory_items
 SqlMemoryStorage.to_choose: person_memory.mark(state) | person_memory.note_name(name) | reach.may_have_persons(execution) | read_then_admit
 _held: agent_instance_memory x4
@@ -3089,7 +3103,7 @@ ResidentRegistry.contained: ?owner is not None
 ResidentRegistry.in_flight: run_manager | run_manager.task_runs
 ResidentRegistry.preparation_retained: ?(claim.incarnation, claim.host_id, claim.actor, claim.resources) != (preparation.incarnation, preparation.host_id, instance.principal, (ResourceMount(preparation.home_id, preparation.generation, 'home', True),))
 [packages/harness/deerflow/agent_instances/runtime.py]
-check_network_decision: ?owner_id != instance.owner_id | ?owner_id is None
+check_network_decision: ?owner_id is None | access.synths.owner_matches <- agent_access.owner_matches(owner_id, instance.owner_id)
 complete_environment.perform: get(user_id=record.user_id) | run_manager x2
 qualified_attachments: ?host.pool_runtime_owner is not owner | ?owner is None | ?owner is not None x4
 requester_can_manage: access.synths.manages <- agent_access.manages(getattr(execution.instance, 'access', None))
@@ -3274,7 +3288,7 @@ AgentWork._require_in_hand: access.tasks.held_by <- task_access.held_by(session,
 AgentWork._require_may_stop: access.tasks.may_stop_without_holding <- task_access.may_stop_without_holding(view.access, attempt, actor.subject_id, legacy=not timed_tasks.SYNTH_TASKS_READY)
 AgentWork._row: ?reader is not None | access.tasks.may_read <- task_access.may_read(session, work_id, reader.subject_id) | agent_work x3
 AgentWork._sources_read: ?SpaceGrantRow.subject_id == actor.subject_id | access.synths.has_access <- agent_access.has_access(actor.subject_id) | access.tasks.read_of <- task_access.read_of(session, tasks, actor.subject_id) | agent_instances x5 | storage_space_grants x4 | storage_spaces x3
-AgentWork._sources_read.reads: registry._view
+AgentWork._sources_read.reads: access.files.readable <- files_access.readable(self.agents.files.registry._view(spaces[ref.space_id], grants[ref.space_id].permissions)) | registry._view
 AgentWork._validate_snapshot: agent_work_attempts
 AgentWork._whose: access.tasks.standings <- task_access.standings(session, [snapshot['id'] for _parent, snapshot, _attempt in found]) | agent_work
 AgentWork._with_attempt: agent_work | agent_work_attempts x4
@@ -3492,7 +3506,7 @@ _store: memory_item_vectors | memory_items
 [packages/harness/deerflow/agents/memory/with_synth_storage.py]
 WithSynthStorage._listed: self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)
 WithSynthStorage._read: self._admitted(lambda session, held: memory_items.read_document(session, held.memory, whole=whole), agent_name, user_id, write=False)
-WithSynthStorage._require_theirs: ?user_id not in (None, self._user_id)
+WithSynthStorage._require_theirs: access.memory.matches_owner <- memory_access.matches_owner(user_id, self._user_id)
 [packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py]
 LLMErrorHandlingMiddleware.awrap_model_call: _record_failure(admission=admission) | _record_success(admission=admission) | _release_half_open_probe(admission=admission) x6
 LLMErrorHandlingMiddleware.wrap_model_call: _record_failure(admission=admission) | _record_success(admission=admission) | _release_half_open_probe(admission=admission) x5
@@ -3728,11 +3742,11 @@ StoreRunEvidenceReaderFactory.for_principal: ?principal.user_id != principal.use
 _scope_fingerprint: ?user_id is not None
 [packages/harness/deerflow/features/behaviors.py]
 MyFilesBehavior.execute: delete_user_file | keep_file | list_user_files
-SharedBehavior.execute: ?record.get('published_by') != user_id | live_publication | live_publications
+SharedBehavior.execute: access.files.may_remove <- files_access.may_remove(record, user_id=user_id, admin=values.get('admin', False)) | live_publication | live_publications
 [packages/harness/deerflow/features/execution.py]
 run_project_feature: files.run_read_workflow | files.run_workflow | run_read_workflow(actor=actor, controller_admission=guard) | run_workflow(actor=actor, controller_admission=guard)
 [packages/harness/deerflow/features/paths.py]
-FeaturePaths._volume: ?user_id != self._feature_user | ?user_id is not None
+FeaturePaths._volume: ?user_id is not None | access.files.bound_owner <- files_access.bound_owner(user_id, self._feature_user)
 FeaturePaths.ensure_shared_dir: shared_dir
 FeaturePaths.ensure_user_files_dir: user_files_dir
 [packages/harness/deerflow/features/plugins.py]
@@ -4027,30 +4041,33 @@ PersonalAccessTokenRepository.list_for_user: ?PersonalAccessTokenRow.user_id == 
 PersonalAccessTokenRepository.revoke: ?PersonalAccessTokenRow.user_id == user_id
 revoke_all: ?PersonalAccessTokenRow.user_id == user_id
 [packages/harness/deerflow/persistence/projects/sql.py]
-ProjectDocumentRepository._lock_active_project: ?ProjectRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.count_active: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.count_trashed: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.find_active_by_sha256: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.get: ?resolved_user_id is not None | ?row.user_id != resolved_user_id
-ProjectDocumentRepository.insert_active: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.list_active: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.list_all_for_sweep: ?ProjectDocumentRow.user_id == resolved_user_id | ?ProjectRow.user_id == resolved_user_id | ?resolved_user_id is not None x2
-ProjectDocumentRepository.list_all_trashed: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.list_trashed: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.publish_under_live_lock: ?locked.user_id != resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.purge: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.purge_candidates: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.restore: ?resolved_user_id is None | ?resolved_user_id is not None | ?row.user_id == resolved_user_id | ?source.user_id != resolved_user_id
-ProjectDocumentRepository.set_summary: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.shelf_snapshot: ?ProjectDocumentRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.stage_live_copy: ?locked.user_id != resolved_user_id | ?resolved_user_id is not None
-ProjectDocumentRepository.trash: ?ProjectDocumentRow.user_id == resolved_user_id | ?locked.user_id != resolved_user_id | ?probe.user_id != resolved_user_id | ?resolved_user_id is not None x3
-ProjectDocumentRepository.trash_all_for_project: ?ProjectDocumentRow.user_id == user_id | ?user_id is not None
-ProjectRepository.delete: ?ProjectRow.user_id == resolved_user_id x2 | ?ThreadMetaRow.user_id == resolved_user_id | ?resolved_user_id is not None x2 | threads_meta x7
-ProjectRepository.get: ?resolved_user_id is not None | ?row.user_id != resolved_user_id
-ProjectRepository.list: ?ProjectRow.user_id == resolved_user_id | ?resolved_user_id is not None
-ProjectRepository.patch: ?resolved_user_id is not None | ?row.user_id != resolved_user_id
-ProjectRepository.set_status: ?resolved_user_id is not None | ?row.user_id != resolved_user_id
+ProjectDocumentRepository._lock_active_project: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) | projects x5
+ProjectDocumentRepository._row_to_dict: project_documents
+ProjectDocumentRepository.count_active: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x4
+ProjectDocumentRepository.count_trashed: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x3
+ProjectDocumentRepository.find_active_by_sha256: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x5
+ProjectDocumentRepository.get: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | project_documents
+ProjectDocumentRepository.insert_active: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x6
+ProjectDocumentRepository.list_active: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x6
+ProjectDocumentRepository.list_all_for_sweep: ?resolved_user_id is not None x2 | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) | project_documents x3 | projects x3
+ProjectDocumentRepository.list_all_trashed: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x5
+ProjectDocumentRepository.list_trashed: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x5
+ProjectDocumentRepository.publish_under_live_lock: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(locked, resolved_user_id) | project_documents x2
+ProjectDocumentRepository.purge: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x6
+ProjectDocumentRepository.purge_candidates: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x6
+ProjectDocumentRepository.restore: ?resolved_user_id is None | ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | access.conversations.owned_by <- conversations_access.owned_by(source, resolved_user_id) | project_documents x15
+ProjectDocumentRepository.set_summary: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x4
+ProjectDocumentRepository.shelf_snapshot: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | project_documents x6
+ProjectDocumentRepository.stage_live_copy: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(locked, resolved_user_id) | project_documents x2
+ProjectDocumentRepository.trash: ?resolved_user_id is not None x3 | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, resolved_user_id) | access.conversations.owned_by <- conversations_access.owned_by(locked, resolved_user_id) | access.conversations.owned_by <- conversations_access.owned_by(probe, resolved_user_id) | project_documents x8
+ProjectDocumentRepository.trash_all_for_project: ?user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectDocumentRow, user_id) | project_documents x4
+ProjectRepository._row_to_dict: projects
+ProjectRepository.create: projects
+ProjectRepository.delete: ?resolved_user_id is not None x2 | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) x2 | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, resolved_user_id) | projects x8 | threads_meta x7
+ProjectRepository.get: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | projects
+ProjectRepository.list: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) | projects x5
+ProjectRepository.patch: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | projects
+ProjectRepository.set_status: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(row, resolved_user_id) | projects
 [packages/harness/deerflow/persistence/run/producer.py]
 activate_producer_fencing: runs x2
 install_event_guard: ?SQL r.user_id IS DISTINCT x2 | ?SQL t.user_id IS DISTINCT | ?SQL t.user_id IS NOT NULL | from:runs x2 | from:threads_meta
@@ -4357,9 +4374,9 @@ migrate_thread_storage: ?matched[0][1] != owner | ?owner is not None x2 | ?recor
 [packages/harness/deerflow/persistence/thread_meta/memory.py]
 MemoryThreadMetaStore._get_owned_record: access.conversations.record_of <- conversations_access.record_of(record, resolved)
 MemoryThreadMetaStore.check_access: access.conversations.owns <- conversations_access.owns(record_user_id, user_id)
-MemoryThreadMetaStore.claim_unowned: ?item.value.get('user_id') is not None
+MemoryThreadMetaStore.claim_unowned: access.conversations.unclaimed_record <- conversations_access.unclaimed_record(item.value)
 MemoryThreadMetaStore.create: ?resolved_user_id is not None | access.conversations.record_of <- conversations_access.record_of(existing.value, resolved_user_id)
-MemoryThreadMetaStore.search: ?resolved_user_id is not None
+MemoryThreadMetaStore.search: access.conversations.owner_filter <- conversations_access.owner_filter(resolved_user_id)
 [packages/harness/deerflow/persistence/thread_meta/sql.py]
 ThreadMetaRepository.__init__: instance_authority x2
 ThreadMetaRepository._began: ?user_id is not None | self._usable_by(user_id)
@@ -4370,31 +4387,31 @@ ThreadMetaRepository._row_to_dict: threads_meta
 ThreadMetaRepository._scope: access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, user_id) | instance_authority x2 | self.instance_authority.clause(user_id, assignments=assignments, include_synths=include_synths) | threads_meta
 ThreadMetaRepository._usable_by: access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, user_id) | instance_authority x2 | self.instance_authority.usable_by(user_id) | threads_meta
 ThreadMetaRepository.check_access: access.conversations.owns <- conversations_access.owns(row.user_id, user_id) | instance_authority x3 | instance_authority.binding | self.instance_authority.allowed(actor=PrincipalRef('human', user_id), thread_id=thread_id) | threads_meta
-ThreadMetaRepository.claim_unowned: ?claim_target.c.user_id.is_(None) | instance_authority x2 | instance_authority.binding | threads_meta x3
-ThreadMetaRepository.create: ?ProjectRow.user_id == resolved_user_id | admission(session, row) | agent_conversations | instance_authority | threads_meta
+ThreadMetaRepository.claim_unowned: access.conversations.owned_by <- conversations_access.owned_by(claim_target.c, None) | instance_authority x2 | instance_authority.binding | threads_meta x3
+ThreadMetaRepository.create: access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) | admission(session, row) | agent_conversations | instance_authority | projects x4 | threads_meta
 ThreadMetaRepository.delete: admission(session) | self._check_ownership(session, thread_id, resolved_user_id, mutation=True) | threads_meta x3
 ThreadMetaRepository.get: self._check_ownership(session, thread_id, resolved_user_id) | threads_meta
-ThreadMetaRepository.own_marks: ?mine.user_id == user_id | ?user_id is None | agent_conversation_participants | agent_conversations x2 | instance_authority | threads_meta x3
+ThreadMetaRepository.own_marks: ?user_id is None | access.conversations.owned_by <- conversations_access.owned_by(mine, user_id) | agent_conversation_participants | agent_conversations x2 | instance_authority | threads_meta x3
 ThreadMetaRepository.search: ?resolved_user_id is not None | self._scope(resolved_user_id, assignments=bool(needle), include_synths=include_synths) | threads_meta x8
-ThreadMetaRepository.set_project: ?ProjectRow.user_id == resolved_user_id | ?resolved_user_id is not None | instance_authority x2 | instance_authority.binding | self._scope(resolved_user_id) | threads_meta x3
+ThreadMetaRepository.set_project: ?resolved_user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, resolved_user_id) | instance_authority x2 | instance_authority.binding | projects x4 | self._scope(resolved_user_id) | threads_meta x3
 ThreadMetaRepository.take_beginning: threads_meta x7
 ThreadMetaRepository.take_beginning_of: threads_meta x7
 ThreadMetaRepository.update_display_name: self._check_ownership(session, thread_id, resolved_user_id, mutation=True) | threads_meta x3
 ThreadMetaRepository.update_metadata: agent_conversation_participants | self._check_ownership(session, thread_id, resolved_user_id, mutation=True) | threads_meta x3
 ThreadMetaRepository.update_owner: instance_authority x2 | instance_authority.binding | self._check_ownership(session, thread_id, resolved_user_id, mutation=True) | threads_meta x3
-ThreadMetaRepository.update_status: ?ThreadMetaRow.user_id == row.user_id | self._check_ownership(session, thread_id, resolved_user_id, mutation=True) | threads_meta x6
+ThreadMetaRepository.update_status: access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, row.user_id) | self._check_ownership(session, thread_id, resolved_user_id, mutation=True) | threads_meta x6
 ThreadMetaRepository.update_terminal_title: threads_meta
 [packages/harness/deerflow/persistence/thread_meta/terminal.py]
-terminal_roots: ?SQL t.user_id = :owner | from:agent_conversations | from:threads_meta
+terminal_roots: access.conversations.owned_by <- conversations_access.owned_by(table('t', column('user_id')).c, bindparam('owner')) | from:agent_conversations | from:threads_meta
 [packages/harness/deerflow/persistence/thread_model_choices.py]
 ThreadModelChoices._write_setting: ?UserRow.id == user_id
-ThreadModelChoices.chats_of: ?people.user_id == user_id | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, user_id) | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | agent_conversation_participants | agent_conversations x3 | runs x3 | threads_meta x5
-ThreadModelChoices.for_new_chats: ?UserPreferenceRow.user_id == user_id
+ThreadModelChoices.chats_of: access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, user_id) | access.conversations.participant <- conversations_access.participant(people, user_id) | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | agent_conversation_participants | agent_conversations x3 | runs x3 | threads_meta x5
+ThreadModelChoices.for_new_chats: access.conversations.owned_by <- conversations_access.owned_by(UserPreferenceRow, user_id)
 ThreadModelChoices.get: access.conversations.inherits_chat_choice <- conversations_access.inherits_chat_choice(chat, user_id) | threads_meta
-ThreadModelChoices.hand_over: ?UserPreferenceRow.user_id == user_id | threads_meta x4
+ThreadModelChoices.hand_over: access.conversations.owned_by <- conversations_access.owned_by(UserPreferenceRow, user_id) | threads_meta x4
 ThreadModelChoices.holding: access.conversations.owned_by <- conversations_access.owned_by(chat, user_id) | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x5 | threads_meta
 ThreadModelChoices.keep: threads_meta x2
-ThreadModelChoices.of: ?ThreadModelChoiceRow.user_id == user_id
+ThreadModelChoices.of: access.conversations.owned_by <- conversations_access.owned_by(ThreadModelChoiceRow, user_id)
 ThreadModelChoices.settle: threads_meta
 [packages/harness/deerflow/persistence/thread_reads/sql.py]
 ThreadReadRepository.delete_by_thread: thread_read_markers x2
@@ -4427,10 +4444,10 @@ resolve_project_context: thread_store x2 | thread_store.get
 _convert_and_publish: _publish | get(user_id=user_id)
 add_staged_document: get(user_id=user_id)
 [packages/harness/deerflow/projects/memory.py]
-ProjectMemoryRepository._locked: ?ProjectRow.user_id == user_id
+ProjectMemoryRepository._locked: access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, user_id) | projects x3
 ProjectMemoryRepository.apply: _eligible(item)
-ProjectMemoryRepository.get: ?ProjectRow.user_id == user_id
-_ordinary_project_thread: ?ThreadMetaRow.user_id == user_id | agent_conversations x2 | threads_meta x5
+ProjectMemoryRepository.get: access.conversations.owned_by <- conversations_access.owned_by(ProjectRow, user_id) | projects x3
+_ordinary_project_thread: access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, user_id) | agent_conversations x2 | threads_meta x5
 _proposed_successor: _eligible(fact)
 prepare_project_extraction.apply: _eligible(f)
 [packages/harness/deerflow/projects/summaries.py]
@@ -4484,30 +4501,30 @@ customer_management_actor_can_manage_private_skills: ?actor.owner_id != context.
 customer_management_actor_is_admin: ?actor.owner_id == context.get('user_id')
 private_skill_management_available: ?actor.owner_id != owner_id | ?owner_id is not None | ?storage.user_id != make_safe_user_id(actor.owner_id)
 [packages/harness/deerflow/runtime/events/producer.py]
-HistorySeedAuthority.allows: ?event.get('user_id', self.user_id) == self.user_id
-history_seed_authority: ?thread.get('user_id') is not None | ?thread['user_id'] != reservation.user_id
+HistorySeedAuthority.allows: access.run_scope.producer_stamp <- run_scope.producer_stamp(event, self.user_id)
+history_seed_authority: access.run_scope.may_seed <- run_scope.may_seed(thread.get('user_id'), reservation.user_id)
 run_producer_context.scoped: run_manager x3
 [packages/harness/deerflow/runtime/events/store/__init__.py]
 make_run_event_store: DbRunEventStore
 [packages/harness/deerflow/runtime/events/store/base.py]
 RunEventStore.find_latest_ai_message_run_ids: list_messages(user_id=user_id)
 [packages/harness/deerflow/runtime/events/store/db.py]
-DbRunEventStore._admit_events: ?(event['thread_id'], event['run_id'], event.get('user_id', authority.user_id)) != (authority.thread_id, authority.run_id, authority.user_id) | ?(row.thread_id, row.user_id, row.run_incarnation, row.evidence_retention_revision, row.operation_kind) != (authority.thread_id, authority.user_id, authority.run_incarnation, authority.retention_revision, 'run') | runs x2
-DbRunEventStore._admit_history_seed: ?(reservation.thread_id, reservation.user_id, reservation.run_incarnation, reservation.producer_epoch, reservation.owner_worker_id, reservation.evidence_retention_revision) != (authority.thread_id, authority.user_id, authority.reservation_incarnation, authority.producer_epoch, authority.owner_worker_id, authority.retention_revision) | ?(thread.incarnation, thread.user_id) != (authority.thread_incarnation, authority.thread_user_id) | ?thread.user_id != authority.user_id | ?thread.user_id is not None | RunRepository | RunRepository._live_lease_predicate | runs x3 | threads_meta x2
-DbRunEventStore._invalidate_evidence: ?RunRow.user_id == user_id | ?user_id is not None | completed_run_snapshots x2 | runs x8
+DbRunEventStore._admit_events: ?(row.thread_id, row.user_id, row.run_incarnation, row.evidence_retention_revision, row.operation_kind) != (authority.thread_id, authority.user_id, authority.run_incarnation, authority.retention_revision, 'run') | access.run_scope.producer_stamp <- run_scope.producer_stamp(event, authority.user_id) | runs x2
+DbRunEventStore._admit_history_seed: ?(reservation.thread_id, reservation.user_id, reservation.run_incarnation, reservation.producer_epoch, reservation.owner_worker_id, reservation.evidence_retention_revision) != (authority.thread_id, authority.user_id, authority.reservation_incarnation, authority.producer_epoch, authority.owner_worker_id, authority.retention_revision) | ?(thread.incarnation, thread.user_id) != (authority.thread_incarnation, authority.thread_user_id) | RunRepository | RunRepository._live_lease_predicate | access.run_scope.may_seed <- run_scope.may_seed(thread.user_id, authority.user_id) | runs x3 | threads_meta x2
+DbRunEventStore._invalidate_evidence: ?user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | completed_run_snapshots x2 | runs x8
 DbRunEventStore._max_seq_for_thread: DbRunEventStore | DbRunEventStore._acquire_thread_mutation_fence | run_events x2
 DbRunEventStore._row_to_dict: run_events
 DbRunEventStore._user_id_from_context: ?user is not None
 DbRunEventStore.close_producer: ?(row.thread_id, row.user_id, row.run_incarnation, row.producer_epoch, row.evidence_retention_revision) != (authority.thread_id, authority.user_id, authority.run_incarnation, authority.producer_epoch, authority.retention_revision) | runs x2
-DbRunEventStore.count_messages: ?RunEventRow.user_id == resolved_user_id | ?resolved_user_id is not None | run_events x4
-DbRunEventStore.delete_by_run: ?RunEventRow.user_id == resolved_user_id | ?resolved_user_id is not None | RunRepository | RunRepository._next_change_seq | run_events x5
-DbRunEventStore.delete_by_thread: ?RunEventRow.user_id == resolved_user_id | ?owner == resolved_user_id | ?resolved_user_id is not None x3 | RunRepository | RunRepository._next_change_seq | run_events x6 | threads_meta x4
-DbRunEventStore.evidence_receipt: ?RunEventRow.user_id == run.user_id | ?RunEventRow.user_id.is_(None) | run_events x5 | runs x4
-DbRunEventStore.get_last_visible_ai_seq_by_run: ?RunEventRow.user_id == resolved_user_id | ?resolved_user_id is not None | run_events x9
-DbRunEventStore.get_message_seqs: ?RunEventRow.user_id == resolved_user_id | ?resolved_user_id is not None | run_events x7
-DbRunEventStore.list_events: ?RunEventRow.user_id == resolved_user_id | ?resolved_user_id is not None | run_events x8
-DbRunEventStore.list_messages: ?RunEventRow.user_id == resolved_user_id | ?resolved_user_id is not None | run_events x8
-DbRunEventStore.list_messages_by_run: ?RunEventRow.user_id == resolved_user_id | ?resolved_user_id is not None | run_events x9
+DbRunEventStore.count_messages: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, resolved_user_id) | run_events x4
+DbRunEventStore.delete_by_run: ?resolved_user_id is not None | RunRepository | RunRepository._next_change_seq | access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, resolved_user_id) | run_events x5
+DbRunEventStore.delete_by_thread: ?resolved_user_id is not None x3 | RunRepository | RunRepository._next_change_seq | access.conversations.owns <- conversations_access.owns(owner, resolved_user_id) | access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, resolved_user_id) | run_events x6 | threads_meta x4
+DbRunEventStore.evidence_receipt: access.run_scope.evidence_events <- run_scope.evidence_events(RunEventRow, run.user_id) | run_events x4 | runs x4
+DbRunEventStore.get_last_visible_ai_seq_by_run: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, resolved_user_id) | run_events x9
+DbRunEventStore.get_message_seqs: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, resolved_user_id) | run_events x7
+DbRunEventStore.list_events: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, resolved_user_id) | run_events x8
+DbRunEventStore.list_messages: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, resolved_user_id) | run_events x8
+DbRunEventStore.list_messages_by_run: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, resolved_user_id) | run_events x9
 DbRunEventStore.list_thread_events: run_events x4
 DbRunEventStore.put: run_events
 DbRunEventStore.put_batch: run_events
@@ -4522,7 +4539,7 @@ RecoveryTerminalPublisher.lifecycle_guard: _run_store
 RecoveryTerminalTarget.__init__: ?user_id is not None
 _RecoveryRunLifecycleGuard.__call__: get(user_id=self.user_id) | run_store | run_store.get
 _RecoveryRunLifecycleGuard.check_in_session: RunRepository | run_store x2 | run_store.get_in_session
-_matches: ?'user_id' in event | ?'user_id' not in event | ?event['user_id'] == user_id
+_matches: ?'user_id' in event | ?'user_id' not in event | access.conversations.stamped_for <- conversations_access.stamped_for(event, user_id)
 confirm_terminal_event: DbRunEventStore
 [packages/harness/deerflow/runtime/goal.py]
 _call_checkpointer_method: checkpointer x3
@@ -4553,11 +4570,11 @@ RunInputs.submit.change: ?source != 'user' | ?source == 'user'
 input_sender: ?entry.get('source', 'user') == 'user'
 [packages/harness/deerflow/runtime/runs/manager.py]
 RunManager.__init__: _event_store | event_store x3
-RunManager._admit_thread_operation: ?(saved.run_id, saved.thread_id, saved.owner_user_id) == (finalizing_run.run_id, thread_id, user_id) | ?existing.user_id != user_id | ?finalizing_run.user_id == user_id | ?record.user_id != user_id
-RunManager._admit_thread_operation.reuse_idempotent_run: ?existing.user_id != user_id
+RunManager._admit_thread_operation: access.conversations.requested_by <- conversations_access.requested_by(existing, user_id) | access.conversations.requested_by <- conversations_access.requested_by(finalizing_run, user_id) | access.conversations.requested_by <- conversations_access.requested_by(record, user_id) | access.run_scope.output_for <- run_scope.output_for(saved, user_id)
+RunManager._admit_thread_operation.reuse_idempotent_run: access.conversations.requested_by <- conversations_access.requested_by(existing, user_id)
 RunManager._after_takeover: ?publisher is not None
-RunManager._bind_admitted_producer: ?row.get('user_id') != record.user_id
-RunManager._cancel_with_local_authority: ?requested_by != target.user_id | ?requested_by == record.user_id
+RunManager._bind_admitted_producer: access.conversations.record_of <- conversations_access.record_of(row, record.user_id)
+RunManager._cancel_with_local_authority: access.conversations.requested_by <- conversations_access.requested_by(record, requested_by) | access.conversations.requested_by <- conversations_access.requested_by(target, requested_by)
 RunManager._capture_retry_sleep: ?owner is None
 RunManager._close_cancelled_admission: get(user_id=record.user_id) x2
 RunManager._compute_edit_replay_visibility: RunManager | RunManager._record_status_value
@@ -4569,7 +4586,7 @@ RunManager._persist_status: get(user_id=record.user_id)
 RunManager._read_cancel_row: get(user_id=target.user_id)
 RunManager._reconcile_orphaned_inflight_runs: get(user_id=None)
 RunManager._recover_capture_admission: ?(row.get('run_id'), row.get('thread_id'), row.get('user_id'), row.get('operation_kind'), row.get('owner_worker_id'), row.get('idempotency_key')) != (record.run_id, record.thread_id, record.user_id, 'run', self.worker_id, record.idempotency_key) | get(user_id=None)
-RunManager._request_durable_cancel: ?requested_by == local.user_id | ?target.user_id != requested_by
+RunManager._request_durable_cancel: access.conversations.requested_by <- conversations_access.requested_by(local, requested_by) | access.conversations.requested_by <- conversations_access.requested_by(target, requested_by)
 RunManager._store_put_payload: ?record.user_id is not None
 RunManager._supervise_lease_task.settled: registry.get | registry.pop
 RunManager._tell_of_recovered: ?owner is not None
@@ -4578,54 +4595,55 @@ RunManager.aget: get(user_id=user_id)
 RunManager.begin_inventory_finalization: ?(output.owner_user_id, output.thread_id, output.run_id) != (record.user_id, record.thread_id, record.run_id)
 RunManager.create_or_reject.admit_recovering_completed: admit() x2
 RunManager.finalize_inventory: ?(output.owner_user_id, output.thread_id, output.run_id, output.input_message_id) != (attempt._output.owner_user_id, attempt._output.thread_id, attempt._output.run_id, attempt._output.input_message_id)
-RunManager.finalize_output: ?record.user_id != wanted.owner_user_id
-RunManager.find_idempotent_run.validated: ?record.user_id != user_id
+RunManager.finalize_output: access.conversations.requested_by <- conversations_access.requested_by(record, wanted.owner_user_id)
+RunManager.find_idempotent_run.validated: access.conversations.requested_by <- conversations_access.requested_by(record, user_id)
 RunManager.get: get(user_id=user_id)
-RunManager.get_many_by_thread: ?record.user_id == resolved_user_id | ?resolved_user_id is None
-RunManager.get_output_snapshot: ?local.user_id == user_id | ?original.user_id == user_id | ?record.user_id == user_id | ?row['user_id'] != user_id | ?saved.owner_user_id != user_id | get(user_id=None)
-RunManager.list_by_thread: ?record.user_id == user_id | ?user_id is None
-RunManager.list_edit_replay_visibility: ?record.user_id == resolved_user_id | ?resolved_user_id is None
-RunManager.list_successful_regenerate_sources: ?record.user_id == resolved_user_id | ?resolved_user_id is None
-RunManager.lookup_idempotent_run: ?row['user_id'] != user_id
-RunManager.owns_active_admission: ?row.get('user_id') != record.user_id | get(user_id=record.user_id)
+RunManager.get_many_by_thread: ?resolved_user_id is None | access.conversations.requested_by <- conversations_access.requested_by(record, resolved_user_id)
+RunManager.get_output_snapshot: access.conversations.requested_by <- conversations_access.requested_by(local, user_id) | access.conversations.requested_by <- conversations_access.requested_by(original, user_id) | access.conversations.requested_by <- conversations_access.requested_by(record, user_id) | access.conversations.stamped_for <- conversations_access.stamped_for(row, user_id) | access.run_scope.output_for <- run_scope.output_for(saved, user_id) | get(user_id=None)
+RunManager.list_by_thread: ?user_id is None | access.conversations.requested_by <- conversations_access.requested_by(record, user_id)
+RunManager.list_edit_replay_visibility: ?resolved_user_id is None | access.conversations.requested_by <- conversations_access.requested_by(record, resolved_user_id)
+RunManager.list_successful_regenerate_sources: ?resolved_user_id is None | access.conversations.requested_by <- conversations_access.requested_by(record, resolved_user_id)
+RunManager.lookup_idempotent_run: access.conversations.stamped_for <- conversations_access.stamped_for(row, user_id)
+RunManager.owns_active_admission: access.conversations.record_of <- conversations_access.record_of(row, record.user_id) | get(user_id=record.user_id)
 RunManager.read_published_snapshot: get(user_id=None)
 RunManager.request_fenced_cancel: get(user_id=user_id)
 RunManager.reserve_thread_operation: ?(row.get('run_id'), row.get('user_id'), row.get('thread_id'), row.get('operation_kind'), row.get('owner_worker_id'), row.get('status'), row.get('cancel_action')) != (record.run_id, record.user_id, thread_id, 'checkpoint_write', self.worker_id, 'pending', None) | ?owner is not None | get(user_id=record.user_id)
-RunManager.scheduled_goal_source: ?row.get('user_id') != user_id
+RunManager.scheduled_goal_source: access.conversations.record_of <- conversations_access.record_of(row, user_id)
 _resolve_record_user_id: ?user is not None | ?user_id is not None
 [packages/harness/deerflow/runtime/runs/output_inventory.py]
 build_event_inventory_evidence: _scope(doc) | _scope(output)
 validate_inventory_pair: _scope(evidence) | _scope(output)
 [packages/harness/deerflow/runtime/runs/output_inventory_capture.py]
 OutputInventoryCapture.document.add_file: files.setdefault
-persist_output_inventory: ?row.get('user_id') != receipt.owner_user_id | event_store x4 | event_store.list_events | event_store.put_if_absent | list_events | list_events(user_id=receipt.owner_user_id)
+persist_output_inventory: access.conversations.record_of <- conversations_access.record_of(row, receipt.owner_user_id) | event_store x4 | event_store.list_events | event_store.put_if_absent | list_events | list_events(user_id=receipt.owner_user_id)
 [packages/harness/deerflow/runtime/runs/output_inventory_source.py]
 _evidence: ?(result.owner_user_id, result.thread_id, result.run_id, result.input_message_id, result.output_receipt_sha256) != (output.owner_user_id, output.thread_id, output.run_id, output.input_message_id, output_receipt_digest(output))
-audit_inventory_source_event: ?(document.owner_user_id, document.thread_id, document.run_id, document.input_message_id) != (output.owner_user_id, output.thread_id, output.run_id, output.input_message_id)
+audit_inventory_source_event: ?(document.owner_user_id, document.thread_id, document.run_id, document.input_message_id) != (output.owner_user_id, output.thread_id, output.run_id, output.input_message_id) | access.run_scope.output_event <- run_scope.output_event(event, output)
 read_durable_inventory_source: event_store
 read_durable_inventory_source.read: event_store | event_store.list_events | list_events | list_events(user_id=output.owner_user_id)
 [packages/harness/deerflow/runtime/runs/output_source.py]
+_envelope: access.run_scope.output_event <- run_scope.output_event(event, receipt)
 read_durable_output_source: event_store
 read_durable_output_source.read: event_store | event_store.list_messages_by_run | list_messages_by_run
 [packages/harness/deerflow/runtime/runs/store/base.py]
-CancelTarget.matches: ?row.get('user_id') == self.user_id
+CancelTarget.matches: access.conversations.record_of <- conversations_access.record_of(row, self.user_id)
 [packages/harness/deerflow/runtime/runs/store/memory.py]
-MemoryRunStore.active_input_run: ?row.get('user_id') == user_id | ?user_id is None
-MemoryRunStore.aggregate_tokens_by_thread: ?run.get('user_id') == user_id | ?user_id is None
-MemoryRunStore.create_thread_operation_atomic: ?r.get('user_id') != user_id
-MemoryRunStore.delete_by_thread: ?run.get('user_id') != user_id | ?user_id is not None
-MemoryRunStore.get: ?run.get('user_id') != user_id | ?user_id is not None
-MemoryRunStore.get_many_by_thread: ?run.get('user_id') == user_id | ?user_id is None
-MemoryRunStore.list_by_thread: ?run.get('user_id') == user_id | ?user_id is None
-MemoryRunStore.list_by_thread_created_at: ?row.get('user_id') != user_id
-MemoryRunStore.list_changed: ?run.get('user_id') == user_id | ?user_id is None
-MemoryRunStore.list_edit_regenerate_runs: ?run.get('user_id') != user_id | ?user_id is not None
+MemoryRunStore.active_input_run: ?user_id is None | access.conversations.record_of <- conversations_access.record_of(row, user_id)
+MemoryRunStore.aggregate_tokens_by_thread: ?user_id is None | access.conversations.record_of <- conversations_access.record_of(run, user_id)
+MemoryRunStore.create_thread_operation_atomic: access.conversations.record_of <- conversations_access.record_of(r, user_id)
+MemoryRunStore.delete_by_thread: ?user_id is not None | access.conversations.record_of <- conversations_access.record_of(run, user_id)
+MemoryRunStore.get: ?user_id is not None | access.conversations.record_of <- conversations_access.record_of(run, user_id)
+MemoryRunStore.get_many_by_thread: ?user_id is None | access.conversations.record_of <- conversations_access.record_of(run, user_id)
+MemoryRunStore.list_by_thread: ?user_id is None | access.conversations.record_of <- conversations_access.record_of(run, user_id)
+MemoryRunStore.list_by_thread_created_at: access.conversations.record_of <- conversations_access.record_of(row, user_id)
+MemoryRunStore.list_changed: ?user_id is None | access.conversations.record_of <- conversations_access.record_of(run, user_id)
+MemoryRunStore.list_edit_regenerate_runs: ?user_id is not None | access.conversations.record_of <- conversations_access.record_of(run, user_id)
 MemoryRunStore.list_input_runs: list_by_thread(user_id=user_id)
-MemoryRunStore.list_successful_regenerate_sources: ?run.get('user_id') != user_id | ?user_id is not None
-MemoryRunStore.mutate_run_inputs: ?child.get('user_id') != user_id | ?row.get('user_id') != user_id | ?user_id is not None
-MemoryRunStore.request_cancel: ?requested_by == run.get('user_id')
+MemoryRunStore.list_successful_regenerate_sources: ?user_id is not None | access.conversations.record_of <- conversations_access.record_of(run, user_id)
+MemoryRunStore.mutate_run_inputs: ?user_id is not None | access.conversations.record_of <- conversations_access.record_of(child, user_id) | access.conversations.record_of <- conversations_access.record_of(row, user_id)
+MemoryRunStore.request_cancel: access.conversations.record_of <- conversations_access.record_of(run, requested_by)
 [packages/harness/deerflow/runtime/runs/terminal.py]
-_persist_terminal: ?owner is None | ?row.get('user_id') != wanted.owner_user_id | get(user_id=record.user_id)
+_persist_terminal: ?owner is None | access.conversations.record_of <- conversations_access.record_of(row, wanted.owner_user_id) | get(user_id=record.user_id)
 [packages/harness/deerflow/runtime/runs/worker.py]
 _MessageSeqStamper.__init__: ?user is not None | event_store
 _SubagentEventBuffer.__init__: _event_store | event_store
@@ -4648,7 +4666,7 @@ _persist_run_duration: checkpointer
 _pin_run_checkpoint: checkpointer x2
 _prepare_goal_continuation_input: checkpointer x6
 _prepare_goal_continuation_input._persist: checkpointer
-_preview_publication_id: ?proof.get('owner_user_id') != record.user_id
+_preview_publication_id: access.run_scope.preview_for <- run_scope.preview_for(proof, record)
 _reread_goal_and_checkpoint: checkpointer x2
 _retired_capture_entry: RunManager | run_manager x2 | run_manager.finish_capture_io | run_manager.set_finalizing
 _rollback_to_pre_run_checkpoint: checkpointer x4
@@ -4662,7 +4680,7 @@ _run_agent._settle_captured_output: ?(sealed.owner_user_id, sealed.thread_id, se
 _run_agent.finalize: DbRunEventStore | aget_tuple | checkpointer x10 | checkpointer.aget_tuple | event_store x6 | event_store.close_producer | run_manager x21 | run_manager._mark_ownership_lost | run_manager.can_release_terminal_barrier | run_manager.cleanup | run_manager.has_later_started_run | run_manager.mark_evidence_partial | run_manager.persist_current_status x5 | run_manager.seal_completed_evidence | run_manager.set_finalizing x2 | run_manager.set_status x2 | run_manager.set_status_if_not_cancelled | run_manager.update_finalizing_progress | run_manager.update_run_completion | run_manager.wait_for_prior_finalizing | thread_store x4 | thread_store.update_display_name | thread_store.update_status
 _run_agent.finalize.confirm_terminal: event_store | run_manager x2 | run_manager.terminal_event_status x2
 _run_agent_measured: ?owner is not None | RunManager | get(user_id=record.user_id) | run_manager x4
-_scheduled_goal_objective: ?scheduled_runtime.get('user_id') != record.user_id
+_scheduled_goal_objective: access.schedules.record_of <- schedules_access.record_of(scheduled_runtime, record.user_id)
 clear_recovered_scheduled_goal: RunManager | checkpointer x2 | run_manager x2 | run_manager.scheduled_goal_source
 persist_run_durations: checkpointer
 persist_run_history_metadata: checkpointer x3
@@ -4784,7 +4802,7 @@ LocalSkillStorage._skill_projection_mutation: ?getattr(self, 'user_id', None) is
 [packages/harness/deerflow/skills/storage/skill_storage.py]
 validate_injected_skill_storage: ?storage_owner != make_safe_user_id(user_id)
 [packages/harness/deerflow/spaces/attachments.py]
-SpaceAttachments._audience: storage_space_grants x2
+SpaceAttachments._audience: access.files.may_disclose <- files_access.may_disclose(grant, destination_readers - audiences[key], acknowledgement) | access.files.may_mount_with <- files_access.may_mount_with(resource, rows, destinations) | storage_space_grants x2
 SpaceAttachments._contain_host.perform: admission(session, ((record.id, record.container_id),)) | native.admit(session, records) x2 | registry._sf | registry.host_locked x2
 SpaceAttachments._resume: ?SpaceAttachmentRow.actor_id == actor.subject_id | files._volume | registry._sf | self.registry.admitted(actor=actor, requests=requests, confirmation_pending=confirmation_pending) | self.registry.admitted(actor=actor, requests={r.space_id: (Permission.READ, r.generation) for r in resources}, confirmation_pending=confirmation_pending)
 SpaceAttachments.attach.perform: files._volume x3 | self.registry.admitted(actor=actor, requests=requests) x3
@@ -4810,7 +4828,7 @@ ChatStorageHost.publish_async: _publish
 [packages/harness/deerflow/spaces/chat_paths.py]
 ChatStoragePaths.__init__: ?user is None | ?user is not None
 ChatStoragePaths._chat_root: self._owner(user_id)
-ChatStoragePaths._owner: ?user_id != self._chat_owner | ?user_id is None
+ChatStoragePaths._owner: ?user_id is None | access.files.bound_owner <- files_access.bound_owner(user_id, self._chat_owner)
 ChatStoragePaths.check_file_capacity: self._owner(user_id)
 ChatStoragePaths.check_thread_capacity: self._owner(user_id)
 ChatStoragePaths.ensure_shared_dir: shared_dir
