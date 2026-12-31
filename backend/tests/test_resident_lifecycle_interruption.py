@@ -24,13 +24,13 @@ from deerflow.runtime.runs.worker import RunContext, run_agent
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["generation", "definition", "pause", "locked", "revoked", "left", "other_denial"])
+@pytest.mark.parametrize("change", ["generation", "attached", "definition", "pause", "locked", "revoked", "left", "other_denial"])
 async def test_worker_checks_current_access_before_reporting_lifecycle_interruption(monkeypatch, change, instances):
     agents, authority, _, sf = await conversations(instances)
     instance = await create(agents, shared_with=BOB)
     chat = await authority.create(actor=ALICE, instance_id=instance.id, thread_id=operation())
     execution = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
-    residents = SimpleNamespace(attachments=SimpleNamespace(fence_reason=AsyncMock()), run_ended=AsyncMock())
+    residents = SimpleNamespace(attachments=SimpleNamespace(fence_reason=AsyncMock(return_value=None)), run_ended=AsyncMock())
     agents.residents = residents
     config = AppConfig(sandbox={"use": "deerflow.sandbox.local.local_sandbox_provider:LocalSandboxProvider"})
     provider = runtime.InstanceSandboxProvider(execution, None, app_config=config, skill_revision="capture")
@@ -39,6 +39,8 @@ async def test_worker_checks_current_access_before_reporting_lifecycle_interrupt
     class Agent:
         async def astream(self, *_args, **_kwargs):
             assert runtime.current_environment().attachment_id is None
+            if change == "attached":
+                runtime.current_environment().attachment_id = "d" * 32
             if change == "other_denial":
                 raise AgentDenied("Agent execution authority changed", reason="lifecycle")
             if change == "definition":
@@ -68,10 +70,14 @@ async def test_worker_checks_current_access_before_reporting_lifecycle_interrupt
 
     assert record.status == RunStatus.error
     residents.run_ended.assert_awaited_once()
-    assert residents.run_ended.call_args.args[3] is None
-    residents.attachments.fence_reason.assert_not_awaited()
+    if change == "attached":
+        assert residents.run_ended.call_args.args[3] == "d" * 32
+        residents.attachments.fence_reason.assert_awaited_with("d" * 32)
+    else:
+        assert residents.run_ended.call_args.args[3] is None
+        residents.attachments.fence_reason.assert_not_awaited()
     (frame,) = [call.args[2] for call in bridge.publish.call_args_list if call.args[1] == "error"]
-    if change in ("generation", "definition", "pause", "locked"):
+    if change in ("generation", "attached", "definition", "pause", "locked"):
         assert error_facts(frame) == {"name": "ResidentInterrupted", "reason": "lifecycle", "cause": None, "status": None}
         assert record.stop_reason is None
         scope, run = scoped_run()

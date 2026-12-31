@@ -22,6 +22,7 @@ class FirstTool:
         self.run_id = run_id
         self.sandbox = None
         self.pending = None
+        self.waiters = set()
         self.stop = None
         self.closed = False
 
@@ -49,12 +50,23 @@ class FirstTool:
             with stoppable_acquisition() as stop:
                 self.stop = stop
                 self.pending = asyncio.create_task(self._start())
+                self.waiters = set()
         pending = self.pending
+        waiters = self.waiters
+        caller = asyncio.current_task()
+        waiters.add(caller)
         try:
-            await await_drained(pending, on_cancel=self.stop)
+            await asyncio.shield(pending)
         finally:
-            if self.pending is pending:
-                self.pending = self.stop = None
+            waiters.discard(caller)
+            if not waiters and self.pending is pending:
+                if not pending.done():
+                    self.stop_wait()
+                    await await_drained(asyncio.wait({pending}))
+                if not pending.cancelled():
+                    pending.exception()
+                if self.pending is pending:
+                    self.pending = self.stop = None
         return self.sandbox.id
 
     def stop_wait(self):
@@ -70,8 +82,26 @@ class FirstTool:
     async def acquire(self):
         if asyncio.get_running_loop() is self.residents.loop:
             return await self._join()
-        future = asyncio.run_coroutine_threadsafe(self._join(), self.residents.loop)
-        return await await_drained(asyncio.wrap_future(future), on_cancel=lambda: self.residents.loop.call_soon_threadsafe(self.stop_wait))
+        # Only the owner loop touches this call's task. Cancelling the
+        # concurrent future directly would return before cleanup finishes.
+        caller = None
+        cancelled = False
+
+        async def join():
+            nonlocal caller
+            if cancelled:
+                raise asyncio.CancelledError
+            caller = asyncio.current_task()
+            return await self._join()
+
+        def leave():
+            nonlocal cancelled
+            cancelled = True
+            if caller is not None:
+                caller.cancel()
+
+        future = asyncio.run_coroutine_threadsafe(join(), self.residents.loop)
+        return await await_drained(asyncio.wrap_future(future), on_cancel=lambda: self.residents.loop.call_soon_threadsafe(leave))
 
     def acquire_sync(self):
         return asyncio.run_coroutine_threadsafe(self._join(), self.residents.loop).result()

@@ -134,12 +134,11 @@ async def run_error(execution, record, exc: BaseException) -> dict:
         return plain
     try:
         sandbox, attachment_id = _workspace_identity(execution, environment)
-        if attachment_id is None and isinstance(exc, AgentLifecycleChanged) and exc.workspace_identity is execution._workspace_identity:
-            return {"name": RESIDENT_INTERRUPTED, "reason": "lifecycle", "stop_reason": None}
+        changed = isinstance(exc, AgentLifecycleChanged) and exc.workspace_identity is execution._workspace_identity
         residents = getattr(execution.authority.instances, "residents", None)
-        if residents is None:
-            return plain
-        reason = await residents.attachments.fence_reason(attachment_id) if attachment_id is not None else None
+        reason = await residents.attachments.fence_reason(attachment_id) if attachment_id is not None and residents is not None else None
+        if reason is None and changed:
+            reason = "lifecycle"
         if reason is not None:
             if getattr(sandbox, "command_outcome_uncertain", False):
                 refusal = ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)

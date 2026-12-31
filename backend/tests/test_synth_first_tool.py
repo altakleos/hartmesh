@@ -58,6 +58,43 @@ async def test_first_use_shared_with_helper_and_sync_tool(tmp_path, monkeypatch)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("whole_run", [False, True])
+async def test_helper_timeout_spares_the_main_tool(monkeypatch, whole_run):
+    from deerflow.agent_instances.first_tool import FirstTool
+    from deerflow.sandbox.acquisition_stop import acquisition_stopped, wait_unless_stopped
+
+    loop = asyncio.get_running_loop()
+    ready = loop.create_future()
+    started = asyncio.Event()
+
+    async def acquire(*args, **kwargs):
+        started.set()
+        await wait_unless_stopped(ready, 3)
+        if acquisition_stopped():
+            raise asyncio.CancelledError
+        return SimpleNamespace(sandbox=SimpleNamespace(id="shared"))
+
+    start = AsyncMock(side_effect=acquire)
+    monkeypatch.setattr("deerflow.agent_instances.first_tool.acquire_resident", start)
+    binding = FirstTool(SimpleNamespace(execution=None), SimpleNamespace(loop=loop, provider=None), None, None, "run")
+    main = asyncio.create_task(binding.acquire())
+    await started.wait()
+    helper = asyncio.create_task(binding.acquire())
+    await asyncio.sleep(0)
+    if whole_run:
+        await asyncio.wait_for(binding.finish(), 1)
+        with pytest.raises(asyncio.CancelledError):
+            await main
+    else:
+        helper.cancel()
+        loop.call_later(0.05, lambda: ready.done() or ready.set_result(None))
+        assert await main == "shared"
+    with pytest.raises(asyncio.CancelledError):
+        await helper
+    start.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_stop_cross_loop_helper_wait_and_retry(monkeypatch):
     from deerflow.agent_instances.first_tool import FirstTool
     from deerflow.sandbox.acquisition_stop import acquisition_stopped, wait_unless_stopped
