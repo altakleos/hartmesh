@@ -101,6 +101,25 @@ def share_owned_by(share, owner_id):
     return share.owner_id == owner_id
 
 
+def owner_filter(user_id):
+    """Memory-store search filter. An explicit host bypass leaves the search unscoped."""
+    return {} if user_id is None else {"user_id": user_id}
+
+
+def unclaimed_record(record):
+    """Under the thread lock, only a missing or null owner can be claimed."""
+    return record.get("user_id") is None
+
+
+def rule_sender(sender_id, user_id):
+    """An ordinary project chat can supply unstamped messages or the owner's own.
+
+    The caller checks ownership, membership and visibility and excludes imports,
+    channel messages, shared history, summaries and branch seeds.
+    """
+    return sender_id in (None, user_id)
+
+
 def record_of(record, user_id):
     """Match a stored personal record, including the source of a published copy."""
     return record.get("user_id") == user_id

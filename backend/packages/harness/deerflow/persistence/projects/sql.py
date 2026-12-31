@@ -25,6 +25,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.projects.model import ProjectDocumentRow, ProjectRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, resolve_user_id
@@ -105,7 +106,7 @@ class ProjectRepository:
             row = await session.get(ProjectRow, project_id)
             if row is None:
                 return None
-            if resolved_user_id is not None and row.user_id != resolved_user_id:
+            if resolved_user_id is not None and not conversations_access.owned_by(row, resolved_user_id):
                 return None
             return self._row_to_dict(row)
 
@@ -118,7 +119,7 @@ class ProjectRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectRepository.list")
         stmt = select(ProjectRow).order_by(ProjectRow.created_at.asc(), ProjectRow.id.asc())
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectRow, resolved_user_id))
         if status is not None:
             stmt = stmt.where(ProjectRow.status == status)
         async with self._sf() as session:
@@ -141,7 +142,7 @@ class ProjectRepository:
             if check_instructions:
                 await _begin_immediate_if_sqlite(session)
             row = await session.get(ProjectRow, project_id, with_for_update=check_instructions)
-            if row is None or (resolved_user_id is not None and row.user_id != resolved_user_id):
+            if row is None or (resolved_user_id is not None and not conversations_access.owned_by(row, resolved_user_id)):
                 return None
             if check_instructions and without_nul(row.instructions) != without_nul(expected_instructions):
                 raise ProjectInstructionsConflictError("Project instructions changed. Review the saved instructions before saving your draft.")
@@ -169,7 +170,7 @@ class ProjectRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectRepository.set_status")
         async with self._sf() as session:
             row = await session.get(ProjectRow, project_id)
-            if row is None or (resolved_user_id is not None and row.user_id != resolved_user_id):
+            if row is None or (resolved_user_id is not None and not conversations_access.owned_by(row, resolved_user_id)):
                 return None
             row.status = status
             from deerflow.spaces.workflows import mark_effect
@@ -197,7 +198,7 @@ class ProjectRepository:
                 # (RFC v2 §14.14). Missing/foreign rows keep the False result.
                 lock_stmt = select(ProjectRow).where(ProjectRow.id == project_id)
                 if resolved_user_id is not None:
-                    lock_stmt = lock_stmt.where(ProjectRow.user_id == resolved_user_id)
+                    lock_stmt = lock_stmt.where(conversations_access.owned_by(ProjectRow, resolved_user_id))
                 locked = (await session.execute(lock_stmt.with_for_update())).scalar_one_or_none()
                 if locked is None:
                     return False
@@ -206,8 +207,10 @@ class ProjectRepository:
                 # at a deleted project. No filesystem work.
                 await ProjectDocumentRepository.trash_all_for_project(session, project_id, project_name=locked.name, user_id=resolved_user_id)
                 if resolved_user_id is not None:
-                    await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.project_id == project_id, ThreadMetaRow.user_id == resolved_user_id).values(project_id=None, updated_at=ThreadMetaRow.__table__.c.updated_at))
-                    result = await session.execute(sa_delete(ProjectRow).where(ProjectRow.id == project_id, ProjectRow.user_id == resolved_user_id))
+                    await session.execute(
+                        update(ThreadMetaRow).where(ThreadMetaRow.project_id == project_id, conversations_access.owned_by(ThreadMetaRow, resolved_user_id)).values(project_id=None, updated_at=ThreadMetaRow.__table__.c.updated_at)
+                    )
+                    result = await session.execute(sa_delete(ProjectRow).where(ProjectRow.id == project_id, conversations_access.owned_by(ProjectRow, resolved_user_id)))
                 else:
                     await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.project_id == project_id).values(project_id=None, updated_at=ThreadMetaRow.__table__.c.updated_at))
                     result = await session.execute(sa_delete(ProjectRow).where(ProjectRow.id == project_id))
@@ -243,7 +246,7 @@ class ProjectDocumentRepository:
         """Lock the owned ``status='active'`` project row inside the transaction."""
         stmt = select(ProjectRow).where(ProjectRow.id == project_id, ProjectRow.status == "active")
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectRow, resolved_user_id))
         return (await session.execute(stmt.with_for_update())).scalar_one_or_none()
 
     async def insert_active(
@@ -288,7 +291,7 @@ class ProjectDocumentRepository:
                 ProjectDocumentRow.trashed_at.is_(None),
             )
             if resolved_user_id is not None:
-                dedup_stmt = dedup_stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+                dedup_stmt = dedup_stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
             existing = (await session.execute(dedup_stmt)).scalars().first()
             if existing is not None:
                 from deerflow.spaces.workflows import mark_effect
@@ -334,7 +337,7 @@ class ProjectDocumentRepository:
             ProjectDocumentRow.trashed_at.is_(None),
         )
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             row = (await session.execute(stmt)).scalars().first()
             return self._row_to_dict(row) if row is not None else None
@@ -344,7 +347,7 @@ class ProjectDocumentRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectDocumentRepository.list_active")
         stmt = select(ProjectDocumentRow).where(ProjectDocumentRow.project_id == project_id, ProjectDocumentRow.trashed_at.is_(None)).order_by(ProjectDocumentRow.updated_at.desc(), ProjectDocumentRow.id.asc()).limit(limit).offset(offset)
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             return [self._row_to_dict(r) for r in result.scalars()]
@@ -353,7 +356,7 @@ class ProjectDocumentRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectDocumentRepository.count_active")
         stmt = select(func.count()).select_from(ProjectDocumentRow).where(ProjectDocumentRow.project_id == project_id, ProjectDocumentRow.trashed_at.is_(None))
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             return int((await session.execute(stmt)).scalar_one())
 
@@ -373,7 +376,7 @@ class ProjectDocumentRepository:
             .limit(limit)
         )
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             pairs = result.all()
@@ -396,7 +399,7 @@ class ProjectDocumentRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectDocumentRepository.set_summary")
         stmt = update(ProjectDocumentRow).where(ProjectDocumentRow.id == document_id).values(summary=summary, updated_at=ProjectDocumentRow.updated_at)
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             await session.commit()
@@ -409,7 +412,7 @@ class ProjectDocumentRepository:
             row = await session.get(ProjectDocumentRow, document_id)
             if row is None:
                 return None
-            if resolved_user_id is not None and row.user_id != resolved_user_id:
+            if resolved_user_id is not None and not conversations_access.owned_by(row, resolved_user_id):
                 return None
             if row.trashed_at is not None and not include_trashed:
                 return None
@@ -437,7 +440,7 @@ class ProjectDocumentRepository:
             # Route to the owning project: the authoritative validation is the
             # locked re-read below, so this unlocked probe leaks nothing.
             probe = await session.get(ProjectDocumentRow, document_id)
-            if probe is None or (project_id is not None and probe.project_id != project_id) or (resolved_user_id is not None and probe.user_id != resolved_user_id):
+            if probe is None or (project_id is not None and probe.project_id != project_id) or (resolved_user_id is not None and not conversations_access.owned_by(probe, resolved_user_id)):
                 await session.rollback()
                 return False
             expected_project_id = project_id if project_id is not None else probe.project_id
@@ -446,7 +449,7 @@ class ProjectDocumentRepository:
                 await session.rollback()
                 return False
             locked = (await session.execute(select(ProjectDocumentRow).where(ProjectDocumentRow.id == document_id).with_for_update())).scalar_one_or_none()
-            if locked is None or locked.project_id != expected_project_id or (resolved_user_id is not None and locked.user_id != resolved_user_id):
+            if locked is None or locked.project_id != expected_project_id or (resolved_user_id is not None and not conversations_access.owned_by(locked, resolved_user_id)):
                 await session.rollback()
                 return False
             stmt = (
@@ -462,7 +465,7 @@ class ProjectDocumentRepository:
                 )
             )
             if resolved_user_id is not None:
-                stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+                stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
             result = await session.execute(stmt)
             from deerflow.spaces.workflows import mark_effect
 
@@ -490,7 +493,7 @@ class ProjectDocumentRepository:
             )
         )
         if user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, user_id))
         result = await session.execute(stmt)
         return int(result.rowcount or 0)
 
@@ -521,7 +524,7 @@ class ProjectDocumentRepository:
         async with self._sf() as session:
             await _begin_immediate_if_sqlite(session)
             locked = (await session.execute(select(ProjectDocumentRow).where(ProjectDocumentRow.id == document_id).with_for_update())).scalar_one_or_none()
-            if locked is None or locked.project_id != project_id or locked.trashed_at is not None or (resolved_user_id is not None and locked.user_id != resolved_user_id):
+            if locked is None or locked.project_id != project_id or locked.trashed_at is not None or (resolved_user_id is not None and not conversations_access.owned_by(locked, resolved_user_id)):
                 await session.rollback()
                 return None
             row = self._row_to_dict(locked)
@@ -567,7 +570,7 @@ class ProjectDocumentRepository:
         async with self._sf() as session:
             await _begin_immediate_if_sqlite(session)
             locked = (await session.execute(select(ProjectDocumentRow).where(ProjectDocumentRow.id == document_id).with_for_update())).scalar_one_or_none()
-            if locked is None or locked.project_id != project_id or locked.trashed_at is not None or (resolved_user_id is not None and locked.user_id != resolved_user_id):
+            if locked is None or locked.project_id != project_id or locked.trashed_at is not None or (resolved_user_id is not None and not conversations_access.owned_by(locked, resolved_user_id)):
                 await session.rollback()
                 return None
             row = self._row_to_dict(locked)
@@ -585,7 +588,7 @@ class ProjectDocumentRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectDocumentRepository.list_trashed")
         stmt = select(ProjectDocumentRow).where(ProjectDocumentRow.trashed_at.is_not(None)).order_by(ProjectDocumentRow.trashed_at.desc(), ProjectDocumentRow.id.asc()).limit(limit).offset(offset)
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             return [self._row_to_dict(r) for r in result.scalars()]
@@ -594,7 +597,7 @@ class ProjectDocumentRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectDocumentRepository.count_trashed")
         stmt = select(func.count()).select_from(ProjectDocumentRow).where(ProjectDocumentRow.trashed_at.is_not(None))
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             return int((await session.execute(stmt)).scalar_one())
 
@@ -608,7 +611,7 @@ class ProjectDocumentRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectDocumentRepository.list_all_trashed")
         stmt = select(ProjectDocumentRow).where(ProjectDocumentRow.trashed_at.is_not(None)).order_by(ProjectDocumentRow.trashed_at.asc(), ProjectDocumentRow.id.asc())
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             return [self._row_to_dict(r) for r in result.scalars()]
@@ -622,12 +625,12 @@ class ProjectDocumentRepository:
         resolved_user_id = resolve_user_id(user_id, method_name="ProjectDocumentRepository.list_all_for_sweep")
         documents = select(ProjectDocumentRow).order_by(ProjectDocumentRow.id.asc())
         if resolved_user_id is not None:
-            documents = documents.where(ProjectDocumentRow.user_id == resolved_user_id)
+            documents = documents.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             if project_shelves is not None:
                 projects = select(ProjectRow.user_id, ProjectRow.id)
                 if resolved_user_id is not None:
-                    projects = projects.where(ProjectRow.user_id == resolved_user_id)
+                    projects = projects.where(conversations_access.owned_by(ProjectRow, resolved_user_id))
                 project_shelves.update((owner, project_id) for owner, project_id in await session.execute(projects))
             rows = await session.scalars(documents)
             return [self._row_to_dict(row) for row in rows]
@@ -687,7 +690,7 @@ class ProjectDocumentRepository:
             by_id = {row.id: row for row in locked_rows}
             source = by_id.get(document_id)
             # Revalidate under the lock: ownership + still trashed.
-            if source is None or source.trashed_at is None or (resolved_user_id is not None and source.user_id != resolved_user_id):
+            if source is None or source.trashed_at is None or (resolved_user_id is not None and not conversations_access.owned_by(source, resolved_user_id)):
                 await session.rollback()
                 return "not_found", None
             if check_content is not None and not await await_drained(check_content(self._row_to_dict(source))):
@@ -695,7 +698,11 @@ class ProjectDocumentRepository:
                 await session.rollback()
                 return "content_missing", None
             surviving = next(
-                (row for row in locked_rows if row.id != document_id and row.project_id == target_project_id and row.sha256 == source.sha256 and row.trashed_at is None and (resolved_user_id is None or row.user_id == resolved_user_id)),
+                (
+                    row
+                    for row in locked_rows
+                    if row.id != document_id and row.project_id == target_project_id and row.sha256 == source.sha256 and row.trashed_at is None and (resolved_user_id is None or conversations_access.owned_by(row, resolved_user_id))
+                ),
                 None,
             )
             if surviving is not None:
@@ -738,7 +745,7 @@ class ProjectDocumentRepository:
         cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
         stmt = select(ProjectDocumentRow).where(ProjectDocumentRow.trashed_at.is_not(None), ProjectDocumentRow.trashed_at <= cutoff).order_by(ProjectDocumentRow.trashed_at.asc(), ProjectDocumentRow.id.asc())
         if resolved_user_id is not None:
-            stmt = stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+            stmt = stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
         async with self._sf() as session:
             result = await session.execute(stmt)
             return [self._row_to_dict(r) for r in result.scalars()]
@@ -775,7 +782,7 @@ class ProjectDocumentRepository:
             await _begin_immediate_if_sqlite(session)
             lock_stmt = select(ProjectDocumentRow).where(ProjectDocumentRow.id == document_id)
             if resolved_user_id is not None:
-                lock_stmt = lock_stmt.where(ProjectDocumentRow.user_id == resolved_user_id)
+                lock_stmt = lock_stmt.where(conversations_access.owned_by(ProjectDocumentRow, resolved_user_id))
             locked = (await session.execute(lock_stmt.with_for_update())).scalar_one_or_none()
             if locked is None or locked.trashed_at is None:
                 await session.rollback()

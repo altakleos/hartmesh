@@ -89,7 +89,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
     async def claim_unowned(self, thread_id: str, owner: str) -> bool:
         async with self._thread_locks.hold(thread_id):
             item = await self._store.aget(THREADS_NS, thread_id)
-            if item is None or item.value.get("user_id") is not None:
+            if item is None or not conversations_access.unclaimed_record(item.value):
                 return False
             record = dict(item.value)
             record["user_id"] = owner
@@ -129,8 +129,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
         filter_dict: dict[str, Any] = {}
         if status:
             filter_dict["status"] = status
-        if resolved_user_id is not None:
-            filter_dict["user_id"] = resolved_user_id
+        filter_dict.update(conversations_access.owner_filter(resolved_user_id))
 
         items = []
         search_offset = 0

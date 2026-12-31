@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from deerflow.access import conversations as conversations_access
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.projects.model import ProjectRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -136,7 +137,7 @@ def _ordinary_project_thread(project_id: str, user_id: str, thread_id: str):
         select(ThreadMetaRow)
         .where(
             ThreadMetaRow.thread_id == thread_id,
-            ThreadMetaRow.user_id == user_id,
+            conversations_access.owned_by(ThreadMetaRow, user_id),
             ThreadMetaRow.project_id == project_id,
             ~select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id).exists(),
         )
@@ -153,13 +154,13 @@ class ProjectMemoryRepository:
         with self._sf() as session:
             if session.get_bind().dialect.name == "sqlite":
                 session.execute(text("BEGIN IMMEDIATE"))
-            row = session.scalar(select(ProjectRow).where(ProjectRow.id == project_id, ProjectRow.user_id == user_id).with_for_update())
+            row = session.scalar(select(ProjectRow).where(ProjectRow.id == project_id, conversations_access.owned_by(ProjectRow, user_id)).with_for_update())
             yield session, row
             session.commit()
 
     def get(self, project_id: str, user_id: str) -> dict | None:
         with self._sf() as session:
-            row = session.scalar(select(ProjectRow).where(ProjectRow.id == project_id, ProjectRow.user_id == user_id))
+            row = session.scalar(select(ProjectRow).where(ProjectRow.id == project_id, conversations_access.owned_by(ProjectRow, user_id)))
             return memory_state(row.memory) if row is not None else None
 
     def set_enabled(self, project_id: str, user_id: str, enabled: bool) -> dict | None:

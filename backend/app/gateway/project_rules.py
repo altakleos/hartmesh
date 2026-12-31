@@ -15,6 +15,7 @@ from app.gateway.auth.models import User
 from app.gateway.channel_execution import CHANNEL_TURN_ID_KEY
 from app.gateway.conversation_reader import read_visible_message_page
 from app.gateway.deps import get_run_event_store, get_run_manager, get_thread_store
+from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agents.human_input import extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.middlewares.message_utils import _SUMMARY_MESSAGE_NAME, latest_genuine_user_message
@@ -44,7 +45,7 @@ class ProjectRuleSources:
             if isinstance(authority, AgentConversations) and await authority.binding(thread_id) is not None:
                 return None
             row = await store.get(thread_id, user_id=self.user_id)
-            belongs = row and row.get("user_id") == self.user_id and row.get("metadata", {}).get(THREAD_PROJECT_METADATA_KEY) == self.project_id
+            belongs = row and conversations_access.record_of(row, self.user_id) and row.get("metadata", {}).get(THREAD_PROJECT_METADATA_KEY) == self.project_id
             self._threads[thread_id] = (thread_version(row.get("incarnation"), row.get("created_at")) or None) if belongs else None
         return self._threads[thread_id]
 
@@ -70,7 +71,7 @@ class ProjectRuleSources:
                         and body.get("name") != _SUMMARY_MESSAGE_NAME
                         and isinstance(metadata, Mapping)
                         and not any(metadata.get(k) for k in ("hide_from_ui", SHARED_HISTORY_KEY, IMPORTED_HISTORY_KEY, CHANNEL_TURN_ID_KEY))
-                        and metadata.get(SENDER_ID_KEY) in (None, self.user_id)
+                        and conversations_access.rule_sender(metadata.get(SENDER_ID_KEY), self.user_id)
                         and not str(rows[0].get("run_id", "")).startswith("branch-seed-")
                     ):
                         original = metadata.get(ORIGINAL_USER_CONTENT_KEY)
@@ -169,7 +170,7 @@ class ProjectRuleSources:
 def can_read_rule_sources(request: Request, user_id: str | None) -> bool:
     auth = getattr(getattr(request, "state", None), "auth", None)
     owner = getattr(auth, "user", None)
-    return owner is not None and str(owner.id) == user_id and auth.has_permission("runs", "read")
+    return owner is not None and conversations_access.owns(str(owner.id), user_id) and auth.has_permission("runs", "read")
 
 
 async def visible_rule_quotes(sources: ProjectRuleSources, versions: Iterable[dict], references: Iterable[RuleEvidence]) -> list[str] | None:
@@ -210,7 +211,7 @@ async def pin_project_rules(
 
     try:
         if scheduled_owner is not None:
-            if str(scheduled_owner.id) != user_id or "runs:read" not in await authz.resolve_route_permissions(scheduled_owner, is_internal=False):
+            if not conversations_access.owns(str(scheduled_owner.id), user_id) or "runs:read" not in await authz.resolve_route_permissions(scheduled_owner, is_internal=False):
                 return
         elif not can_read_rule_sources(request, user_id):
             return
