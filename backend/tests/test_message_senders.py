@@ -270,8 +270,12 @@ async def test_without_a_stamp_the_requester_of_its_run_sent_it_and_a_copied_mes
 
 
 @pytest.mark.asyncio
-async def test_a_shared_network_card_stays_open_for_its_owner_after_a_participant_is_refused(case):
+async def test_a_shared_network_card_stays_open_for_its_owner_after_a_participant_is_refused(case, monkeypatch):
+    import asyncio
+    from unittest.mock import Mock
+
     from _edited_approval_gateway import answer_body
+    from langgraph.checkpoint.base import empty_checkpoint
     from test_agent_network_policy import agent_context, blocked_tool
 
     chat = await case.conversation(ALICE)
@@ -281,7 +285,19 @@ async def test_a_shared_network_card_stays_open_for_its_owner_after_a_participan
     notice = result.update["messages"][-1]
     card = notice.artifact["human_input"]
     # The actual instance middleware issued the owner's two-option card.
-    await _write_checkpoint(case.app.state.checkpointer, chat, str(uuid6()), [HumanMessage(content="Check the itinerary", additional_kwargs=stamp(ALICE)), notice], step=1)
+    checkpoint = empty_checkpoint()
+    checkpoint["channel_values"] = {"messages": [HumanMessage(content="Check the itinerary", additional_kwargs=stamp(ALICE)), notice], "sandbox": {"sandbox_id": "original"}}
+    checkpoint["channel_versions"] = {"messages": 1, "sandbox": 1}
+    await case.app.state.checkpointer.aput({"configurable": {"thread_id": chat, "checkpoint_ns": ""}}, checkpoint, {"step": 1, "source": "loop", "parents": {}}, checkpoint["channel_versions"])
+    original = AsyncMock()
+    monkeypatch.setattr("deerflow.agent_instances.network_answers.require_original", original)
+    relay = Mock(return_value="pending")
+    registry = Mock(admit=AsyncMock(), take_slot=AsyncMock())
+    registry.entry.return_value.lock = asyncio.Lock()
+    registry.in_flight.return_value = set()
+    registry.provider.resident_network_decision = relay
+    monkeypatch.setattr(case.agents, "residents", registry)
+    monkeypatch.setattr(case.agents.files, "quota", AsyncMock(return_value={"available_bytes": 128 << 20, "available_inodes": 1024}))
     assert (await case.leave(CAROL, chat)).is_success
     grant = answer_body(card, "allow_temporary")
     assert (await send(case, CAROL, chat, grant)).status_code == 404
@@ -290,9 +306,13 @@ async def test_a_shared_network_card_stays_open_for_its_owner_after_a_participan
     assert case.inputs == []
     # These are two independent admission checks: the recording worker leaves
     # its checkpoint intact. The served suite covers the actual first-writer effect.
-    assert (await send(case, BOB, chat, answer_body(card, "deny"))).status_code == 200
+    denial = await send(case, BOB, chat, answer_body(card, "deny"))
+    assert denial.status_code == 200, (denial.text, original.await_count, relay.call_args_list)
     assert (await send(case, ALICE, chat, grant)).status_code == 200
     assert [item["messages"][0].additional_kwargs["sender_id"] for item in case.inputs] == ["bob", "alice"]
+    assert original.await_args_list and all(call.args[1] == "original" for call in original.await_args_list)
+    assert {call.args for call in relay.call_args_list} == {("original", card["request_id"], option) for option in ("deny", "allow_temporary")}
+    assert all(call.kwargs == {"action": "inspect"} for call in relay.call_args_list)
 
 
 @pytest.mark.asyncio

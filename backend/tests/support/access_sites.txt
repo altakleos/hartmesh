@@ -4544,7 +4544,8 @@ superseded_due: subagent_batch_items x3
 [packages/harness/deerflow/persistence/team_history.py]
 stays: ?TeamStayRow.user_id == user_id | team_stays x4
 [packages/harness/deerflow/persistence/teams.py]
-initial_policy: access.team_policy.default_policy <- default_policy() | team_policy
+initial_policy: team_policy
+installation_policy: access.team_policy.default_policy <- default_policy()
 [packages/harness/deerflow/persistence/thread_meta/__init__.py]
 make_thread_store: ThreadMetaRepository
 [packages/harness/deerflow/persistence/thread_meta/beginning.py]

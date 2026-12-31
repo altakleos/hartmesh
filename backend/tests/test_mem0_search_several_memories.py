@@ -21,7 +21,7 @@ from test_person_memory_names import MEM0
 from test_synth_memory_names import pottery as pottery
 
 from app.gateway.routers import memory as memory_routes
-from deerflow.agent_instances import memory_search
+from deerflow.access.memory import agent_name_for
 from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agent_instances.memory_search import MemorySearchRefused, search_memories
 from deerflow.agents.memory import InstanceMemoryName, MemoryReadError, PersonMemoryName, reach
@@ -425,6 +425,6 @@ async def test_the_hosts_spelling_of_an_agent_is_the_default_backends(name):
         validate_agent_name(resolved)
     except ValueError:
         with pytest.raises(ValueError):
-            memory_search._agent(name)
+            agent_name_for(name)
     else:
-        assert memory_search._agent(name) == (None if resolved == "__default__" else resolved)
+        assert agent_name_for(name) == (None if resolved == "__default__" else resolved)

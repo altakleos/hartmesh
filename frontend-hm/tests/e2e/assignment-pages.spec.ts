@@ -648,7 +648,10 @@ for (const [reason, description] of [
   ],
   ["files-full", /files are full/],
   ["busy", /files are being changed/],
-  ["pending", /This change is not finished/],
+  [
+    "pending",
+    /We cannot confirm that Inventory clerk has stopped\. Inventory clerk cannot work until this change is complete\./,
+  ],
 ] as const) {
   test(`a start blocked by ${reason} stays keyboard reachable and explains why @phone`, async ({
     page,

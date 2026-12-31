@@ -541,7 +541,7 @@ for (const outcome of ["pending", "lost", "refused"] as const) {
     await expect(message).toBeDisabled();
     if (outcome === "pending") {
       await expect(message).toHaveAccessibleDescription(
-        /This change is not finished/,
+        "We cannot confirm that Stock checker has stopped. Stock checker cannot work until this change is complete.",
       );
       await expect(button(page, "Resume")).toHaveCount(0);
     } else if (outcome === "refused") {

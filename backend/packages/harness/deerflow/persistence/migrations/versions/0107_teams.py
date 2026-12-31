@@ -20,7 +20,7 @@ def _start():
 
 
 def upgrade():
-    from deerflow.access.team_policy import default_policy
+    from deerflow.persistence.teams import installation_policy
 
     db, inspector = _start()
     if not inspector.has_table("teams"):
@@ -54,16 +54,16 @@ def upgrade():
             sa.Column("digest", sa.String(64), nullable=False),
             sa.CheckConstraint("id = 1", name="single_team_policy"),
         )
-        initial = default_policy()
+        initial = installation_policy()
         db.execute(table.insert().values(id=1, version=initial.version, revision=1, rules=initial.text, digest=initial.digest))
 
 
 def downgrade():
-    from deerflow.access.team_policy import default_policy
+    from deerflow.persistence.teams import installation_policy
 
     db, inspector = _start()
     if inspector.has_table("team_policy"):
-        initial = default_policy()
+        initial = installation_policy()
         if db.execute(sa.text("SELECT id,version,revision,rules,digest FROM team_policy")).all() != [(1, initial.version, 1, initial.text, initial.digest)]:
             raise RuntimeError("Restore a backup to downgrade after changing the team policy")
     for table in ("team_stays", "teams"):

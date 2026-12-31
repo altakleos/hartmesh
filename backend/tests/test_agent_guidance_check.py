@@ -27,6 +27,7 @@ EXPECTED_GUIDANCE_PATHS = {
     "backend/app/scheduler/AGENTS.md",
     "backend/app/telegram_bots/AGENTS.md",
     "backend/packages/harness/deerflow/AGENTS.md",
+    "backend/packages/harness/deerflow/access/AGENTS.md",
     "backend/packages/harness/deerflow/agent_instances/AGENTS.md",
     "backend/packages/harness/deerflow/agents/AGENTS.md",
     "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
