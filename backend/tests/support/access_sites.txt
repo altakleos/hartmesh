@@ -10,11 +10,12 @@ _robot_send_rejection: ?user_id in failed | ?user_id is None
 DiscordChannel._is_bot_thread: ?owner_id is not None | ?str(owner_id) == str(user.id) | ?user is not None
 DiscordChannel._on_message: ?message.author.id == self._client.user.id
 [app/channels/execution_client.py]
+ChannelExecutionFacade._creating.inspect: access.channel_execution.accepts_context <- channel_access.accepts_context(carrier, self.scope, CHANNEL_TURN_ID_KEY)
 ChannelExecutionFacade._creating_status: ?(receipt.owner_user_id, receipt.thread_id, receipt.publication_id, receipt.assistant_id, receipt.agent_name) != (scope.owner_user_id, scope.thread_id, scope.publication_id, scope.assistant_id, scope.agent_name)
-ChannelExecutionFacade._publication_run: ?(proof.owner_user_id, proof.thread_id, proof.publication_id, proof.assistant_id, proof.agent_name) != (self.scope.owner_user_id, self.scope.thread_id, self.scope.publication_id, self.scope.assistant_id, self.scope.agent_name)
-ChannelExecutionFacade._run: ?receipt.owner_user_id != self.scope.owner_user_id | ?row[key] != self.scope.owner_user_id
-ChannelExecutionFacade.get_run_output: ?(output.owner_user_id, output.thread_id, output.run_id) != (self.scope.owner_user_id, self.scope.thread_id, run_id)
-_Threads.get: ?body.get('owner_user_id') != f.scope.owner_user_id
+ChannelExecutionFacade._publication_run: access.channel_execution.publication_for <- channel_access.publication_for(proof, self.scope) | access.channel_execution.receipt_for <- channel_access.receipt_for(proof, self.scope)
+ChannelExecutionFacade._run: access.channel_execution.accepts_alias <- channel_access.accepts_alias(receipt, row.get('assistant_id')) | access.channel_execution.receipt_for <- channel_access.receipt_for(receipt, self.scope) | access.channel_execution.run_stamps <- channel_access.run_stamps(row, self.scope)
+ChannelExecutionFacade.get_run_output: access.channel_execution.output_for <- channel_access.output_for(output, self.scope, run_id) | access.channel_execution.publication_for <- channel_access.publication_for(channel, self.scope)
+_Threads.get: access.channel_execution.thread_for <- channel_access.thread_for(body, f.scope)
 [app/channels/feishu.py]
 FeishuChannel._consume_pending_clarification: ?(p.get('connection_id'), p.get('owner_user_id')) == (connection_id, owner_user_id if connection_id else None)
 FeishuChannel._queue_file_inbound_batch: ?(batched_inbound.connection_id, batched_inbound.owner_user_id) == (inbound.connection_id, inbound.owner_user_id)
@@ -268,12 +269,13 @@ _runs: access.conversations.stamped_for <- conversations_access.stamped_for(run,
 _stop_jobs: agent_conversations | conversations.binding | subagent_batch_repo
 stop_work_of: run_manager | run_manager.cancel | run_store | run_store.request_cancel
 [app/gateway/answer_starts.py]
-_next: agent_work | agent_work_attempts | agent_work_events
+_next: _still_theirs(session, given) | agent_work | agent_work_attempts | agent_work_events
 _start_as: activate_work(admission=admission)
-_still_theirs: access.tasks.standing <- task_access.standing(session, given.work_id)
+_start_as.admission: _still_theirs(session, given)
+_still_theirs: access.tasks.may_resume_after_answer <- task_access.may_resume_after_answer(session, given.work_id, actor_id=given.actor_id, holder_id=given.result.get(HELD_BY))
 _went_on: agent_work_attempts | agent_work_events
 answer.perform: go_on(actor=actor)
-go_on: ?held.holder_id == actor.subject_id | access.tasks.standing <- task_access.standing(session, given.work_id) x2 | agent_work_events
+go_on: access.tasks.standing <- task_access.standing(session, given.work_id) x2 | agent_work_events
 go_on_after_a_restart: agent_instances | agent_work_events | go_on(actor=PrincipalRef('human', given.actor_id))
 [app/gateway/app.py]
 _channel_services_lifetime: run_manager
@@ -555,10 +557,10 @@ _demote_system_marker: ?metadata.get('created_by') != 'system'
 end_left_sessions: runs | threads_meta
 [app/gateway/message_senders.py]
 message_sender: get(user_id=None) | get_run_event_store | get_run_store | get_run_store.get | list_messages(user_id=None)
-require_own_changes: agent_conversations | in_it_alone(request.app.state.agent_conversations, thread_id, user_id)
-require_own_turn: _actor(request) | require_conversation(request, thread_id)
-require_sent_by: ?await message_sender(request, thread_id, message) != user_id
-sender_stamp: ?str(getattr(user, 'id', '')) == user_id
+require_own_changes: agent_conversations | in_it_alone(request.app.state.agent_conversations, thread_id, user_id) | require_sent_by(request, thread_id, existing, user_id) | require_sent_by(request, thread_id, last, user_id) | require_sent_by(request, thread_id, message, user_id)
+require_own_turn: _actor(request) | require_conversation(request, thread_id) | require_sent_by(request, thread_id, message, (await _actor(request)).subject_id)
+require_sent_by: access.conversations.owns <- conversations_access.owns(await message_sender(request, thread_id, message), user_id)
+sender_stamp: access.conversations.owns <- conversations_access.owns(str(getattr(user, 'id', '')), user_id)
 stamp_senders: ?stamp.get(SENDER_ID_KEY) != requester_id
 [app/gateway/model_lines.py]
 decorate_run: get_run_manager
@@ -1004,18 +1006,19 @@ retire_attachments: _actor(request) | retire(actor=await _actor(request))
 set_grant: _actor(request) | get(actor=actor, permission=Permission.ADMIN) | registry.get | registry.set_grant | set_grant | set_grant(actor=actor)
 write_content: _actor(request) | get(actor=actor, permission=Permission.WRITE) | registry.get | write(actor=actor)
 [app/gateway/routers/subagent_batches.py]
-_owned_batch: get_subagent_batch_repo
+_owned_batch: access.batches.in_thread <- batch_access.in_thread(batch, thread_id) | get_subagent_batch_repo | repo.get_batch(batch_id, user_id=user_id)
 _user_id: ?user_id is None
 _visible_controls: require_conversation(request, thread_id)
-cancel_batch: require_permission('threads', 'write', owner_check=True)
-export_batch_results: require_permission('threads', 'read', owner_check=True)
-get_batch: require_permission('threads', 'read', owner_check=True)
-get_batch_item: require_permission('threads', 'read', owner_check=True)
-list_batch_items: require_permission('threads', 'read', owner_check=True)
+cancel_batch: _owned_batch(request, thread_id, batch_id, action='cancel') | require_permission('threads', 'write', owner_check=True)
+export_batch_results: _owned_batch(request, thread_id, batch_id) | require_permission('threads', 'read', owner_check=True)
+export_batch_results.lines: repo.list_items(batch_id, user_id=user_id, offset=offset, limit=_RESULTS_EXPORT_PAGE_SIZE, include_result=True)
+get_batch: _owned_batch(request, thread_id, batch_id) | require_permission('threads', 'read', owner_check=True)
+get_batch_item: _owned_batch(request, thread_id, batch_id) | get_subagent_batch_service(request).read_browser_batch_item(batch_id=batch_id, user_id=user_id, thread_id=thread_id, position=position) | require_permission('threads', 'read', owner_check=True)
+list_batch_items: _owned_batch(request, thread_id, batch_id) | repo.list_items(batch_id, user_id=user_id, offset=offset, limit=limit, status=status, include_result=synth, include_retry_token=True) | require_permission('threads', 'read', owner_check=True)
 list_batches: get_subagent_batch_repo | list_by_thread(user_id=await _user_id(request)) | require_permission('threads', 'read', owner_check=True)
-pause_batch: require_permission('threads', 'write', owner_check=True)
-resume_batch: require_permission('threads', 'write', owner_check=True)
-retry_batch_item: require_permission('threads', 'write', owner_check=True)
+pause_batch: _owned_batch(request, thread_id, batch_id, action='pause') | require_permission('threads', 'write', owner_check=True)
+resume_batch: _owned_batch(request, thread_id, batch_id, action='resume') | require_permission('threads', 'write', owner_check=True)
+retry_batch_item: _owned_batch(request, thread_id, batch_id, action='retry') | require_permission('threads', 'write', owner_check=True)
 [app/gateway/routers/suggestions.py]
 _format_conversation: ?role in ('user', 'human')
 generate_suggestions: require_permission('threads', 'read', owner_check=True)
@@ -1076,10 +1079,14 @@ _find_interrupted_target_run_id: get_run_event_store | get_run_manager
 _find_target_run_id: get_run_event_store | get_run_manager
 _legacy_replay_source: ?user_id is None | RunManager | list_by_thread(user_id=user_id)
 _network_card_history: inspection_for_read(request, thread_id)
+_prepare_edit_regenerate_payload: _require_own_turns(thread_id, messages, edited, request)
+_regenerate_target: _require_own_turns(thread_id, messages, previous_human, request) x2
 _reject_multi_input_replay: get(user_id=user_id) | get_run_manager
+_require_own_turns: require_own_turn(request, thread_id, message)
 _require_run_visible_to_scope: access.conversations.unclaimed_run <- conversations_access.unclaimed_run(record, thread_id, scope) | get_run_manager | get_run_manager.get | get_trusted_internal_owner_user_id(request)
 _require_single_replay_source: get_run_event_store
 _require_successful_source_run: get_run_manager
+_resend_source: require_own_turn(request, thread_id, source)
 _run_responses: get_run_store | get_run_store.answer_history
 _run_scope_user_id: ?owner is not None | agent_conversations | get_trusted_internal_owner_user_id(request) | require_conversation(request, thread_id)
 _scan_thread_message_page: get_run_event_store | get_run_manager
@@ -1251,18 +1258,19 @@ sender_kind: ?get_trusted_internal_owner_user_id(request) is not None | get_trus
 _RawCheckpointReadAccessor.__init__: checkpointer x2
 _RawCheckpointReadAccessor.aget: aget_tuple | checkpointer | checkpointer.aget_tuple
 _RawCheckpointReadAccessor.ahistory: aget_tuple | checkpointer x2 | checkpointer.aget_tuple | checkpointer.alist
-_checkpoint_rule_query.consume: ?metadata.get(SENDER_ID_KEY) not in (None, sources.user_id)
+_checkpoint_rule_query.consume: access.conversations.rule_sender <- conversations_access.rule_sender(metadata.get(SENDER_ID_KEY), sources.user_id)
 _consume_until_terminal: RunManager | get(user_id=record.user_id)
-_ensure_thread_metadata_locked: ?unowned.get('user_id') is None | ?unscoped.get('user_id') != owner_user_id | get(user_id=None) x2 | thread_store x9 | thread_store.create | thread_store.get x5 | thread_store.update_owner
+_ensure_thread_metadata_locked: ?unowned.get('user_id') is None | access.conversations.record_of <- conversations_access.record_of(unscoped, owner_user_id) | get(user_id=None) x2 | thread_store x9 | thread_store.create | thread_store.get x5 | thread_store.update_owner
 _network_answer_was_admitted: access.conversations.requested_by <- conversations_access.requested_by(record, scope) | get_run_manager | get_run_manager.list_by_thread | list_by_thread(user_id=scope)
 _orphan_recovery_observed_after_heartbeat: RunManager | get(user_id=record.user_id)
 _output_capture_preflight: event_store x2 | run_manager x2
 _read_wait_checkpoint: aget_tuple
-_require_channel_thread: ?row.get('user_id') != owner | AgentConversations | agent_conversations | authority.allowed(actor=PrincipalRef('human', owner), thread_id=thread_id) | get(user_id=None) | thread_store | thread_store.get
+_require_channel_thread: AgentConversations | access.conversations.record_of <- conversations_access.record_of(row, owner) | agent_conversations | authority.allowed(actor=PrincipalRef('human', owner), thread_id=thread_id) | get(user_id=None) | thread_store | thread_store.get
 _require_current_network_card: get(user_id=execution.requester.subject_id) | get_run_manager | get_run_manager.get
 _require_wait_access: require_conversation(request, thread_id)
-_start_run: ?owner is not None | ?owner_user_id == AUTH_DISABLED_USER_ID | ?record.user_id != owner_user_id x2 | ?requester == SENDER_KIND_PERSON | ?user is not None x5 | event_store x3 | get_run_manager x2 | get_trusted_internal_owner_user_id(request) | instance_execution.authority.admit(instance_execution) | require_conversation(request, thread_id) | subagent_batch_repo
+_start_run: ?owner is not None | ?owner_user_id == AUTH_DISABLED_USER_ID | ?requester == SENDER_KIND_PERSON | ?user is not None x5 | access.conversations.requested_by <- conversations_access.requested_by(record, owner_user_id) x2 | event_store x3 | get_run_manager x2 | get_trusted_internal_owner_user_id(request) | instance_execution.authority.admit(instance_execution) | require_conversation(request, thread_id) | subagent_batch_repo
 _start_run._run_after_metadata: ?owner is None
+_start_run.own_changes: require_own_changes(request, thread_id, instance_execution.requester.subject_id, body=body, config=config, metadata=run_metadata, graph_input=graph_input, given_ids=given_message_ids)
 _start_run.resolve_project: thread_store
 _start_run.run_after_metadata: ?owner is not None
 _start_run.scheduled_reader: ?str(owner.id) == AUTH_DISABLED_USER_ID
@@ -1465,7 +1473,7 @@ BatchContinuations._suppress_source_followups: subagent_batch_repo | subagent_ba
 BatchContinuations.admit_submission: agent_conversations
 BatchContinuations.cancel: ?record.user_id != user_id | get(user_id=user_id) | require_conversation(request, thread_id) | run_manager x2 | run_manager.cancel | run_manager.get | subagent_batch_repo | subagent_batch_repo.continuation_run_id
 BatchContinuations.claim_agent_jobs: subagent_batch_repo
-BatchContinuations.dispatch: get(user_id=batch['user_id']) x2 | run_store | run_store.get | subagent_batch_repo x4 | subagent_batch_repo.continuation_run_id | subagent_batch_repo.finish_bound_dispatch | subagent_batch_repo.get_batch | subagent_batch_repo.latest_run_state | thread_store | thread_store.get
+BatchContinuations.dispatch: get(user_id=batch['user_id']) x2 | run_store | run_store.get | self.app.state.subagent_batch_repo.get_batch(batch['id'], user_id=batch['user_id']) | subagent_batch_repo x4 | subagent_batch_repo.continuation_run_id | subagent_batch_repo.finish_bound_dispatch | subagent_batch_repo.latest_run_state | thread_store | thread_store.get
 BatchContinuations.prepare: ?record.user_id != request.user_id | agent_conversations | agent_conversations.binding | get(user_id=request.user_id) | run_manager | run_manager.get
 BatchContinuations.source_finished: checkpointer | subagent_batch_repo
 _require_ordinary_source: agent_conversations
@@ -1617,7 +1625,8 @@ attempt_output: ?(receipt.run_id, receipt.thread_id, receipt.owner_user_id) != (
 AttentionReader._collect.complete: list_page(actor=actor)
 [app/telegram_bots/attention_authority.py]
 prepare_attention: ?UserRow.id == bot.owner_user_id | access.synths.people <- agent_access.people() | agent_instances x2
-prepare_attention.check.snapshot: ?(bound.owner_user_id, bound.provider, bound.status, bound.external_account_id, bound.workspace_id, bound.bot_user_id) != (current.owner_user_id, 'telegram', 'connected', str(current.telegram_user_id), str(current.bot_id), str(current.bot_id)) | access.synths.meets <- agent_access.meets(permissions) | agent_instances
+prepare_attention.check: with_relations(source, captured.owner_user_id, work_id=work_id)
+prepare_attention.check.snapshot: ?(bound.owner_user_id, bound.provider, bound.status, bound.external_account_id, bound.workspace_id, bound.bot_user_id) != (current.owner_user_id, 'telegram', 'connected', str(current.telegram_user_id), str(current.bot_id), str(current.bot_id)) | access.synths.meets <- agent_access.meets(permissions) | agent_instances | related(rows, width, unread=getattr(projection, 'ends_unread_work', False))
 [app/telegram_bots/authority.py]
 TelegramAuthority._connection_matches: ?connection['bot_user_id'] == str(link.bot_id) | ?connection['external_account_id'] == str(link.telegram_user_id) | ?connection['owner_user_id'] == link.owner_user_id | ?link.telegram_user_id is None
 TelegramAuthority._instance_lifecycle: AgentInstances | agent_instances x4
@@ -1830,7 +1839,7 @@ validate_notice: ?(item.link_id, item.owner_user_id, item.binding_generation, it
 [app/telegram_bots/notification_authority.py]
 authorize_notification.read: ?(bound.owner_user_id, bound.provider, bound.status, bound.external_account_id, bound.workspace_id, bound.bot_user_id) != (current.owner_user_id, 'telegram', 'connected', str(current.telegram_user_id), str(current.bot_id), str(current.bot_id)) | ?UserRow.id == bot.owner_user_id | ?settings.owner_user_id == bot.owner_user_id | access.schedules.owned_by <- schedules_access.owned_by(task, bot.owner_user_id) | access.synths.meets <- agent_access.meets(permissions) | access.synths.people <- agent_access.people() | access.tasks.may_read_now <- task_access.may_read_now(captured.item.work_id, captured.link.owner_user_id) | agent_instances x7 | scheduled_task_details | scheduled_task_pieces | scheduled_task_runs | scheduled_tasks x2 | telegram_outbox
 [app/telegram_bots/notification_disposition.py]
-retire_anothers_task: access.synths.access <- agent_access.access(writer, link.agent_ref, link.owner_user_id) | telegram_outbox
+retire_anothers_task: access.synths.access <- agent_access.access(writer, link.agent_ref, link.owner_user_id) | has_in_hand(held) | relation_to(writer, row.work_id, link.owner_user_id, await agent_access.access(writer, link.agent_ref, link.owner_user_id)) | telegram_outbox
 retire_held: telegram_outbox
 retire_obsolete_question: agent_work x5 | human_input_requests x4 | telegram_outbox
 retire_obsolete_status: agent_work x3 | telegram_outbox x4
@@ -1963,8 +1972,8 @@ ResultNoticeRecovery.repair.perform: ?(row.link_id, row.owner_user_id, row.bindi
 ResultNoticeRecovery.reveal.perform: telegram_outbox x2
 _RevealGuard.check: self.admission(session=writer, projection=_MaterializationProjection(self.host.reader, self.link, self.item, self.source))
 [app/telegram_bots/result_notice_sources.py]
-ResultNoticeProjection.check: ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, expected_class) | ?(suggestion.instance_id, suggestion.work_id, suggestion.actor_kind, suggestion.actor_id, suggestion.action) != (work.instance_id, work.id, 'nonhuman', instance.principal_id, 'suggest') | access.tasks.own_event <- task_access.own_event(event, self.link.owner_user_id) | access.tasks.requested_by <- task_access.requested_by(attempt.requester_id, self.link.owner_user_id)
-ResultNoticeProjection.extend: ?person.id == AgentInstanceRow.owner_id | agent_instances | agent_work | agent_work_attempts x2 | agent_work_events x3 | human_input_requests | scheduled_task_pieces | scheduled_tasks x2 | telegram_outbox
+ResultNoticeProjection.check: ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, expected_class) | ?(suggestion.instance_id, suggestion.work_id, suggestion.actor_kind, suggestion.actor_id, suggestion.action) != (work.instance_id, work.id, 'nonhuman', instance.principal_id, 'suggest') | access.tasks.own_event <- task_access.own_event(event, self.link.owner_user_id) | access.tasks.requested_by <- task_access.requested_by(attempt.requester_id, self.link.owner_user_id) | is_told(held, self.link.owner_user_id, heard, include_previous=self.any_owner) | name_shown(person) | waits_for_reader(held, 'review')
+ResultNoticeProjection.extend: ?person.id == AgentInstanceRow.owner_id | agent_instances | agent_work | agent_work_attempts x2 | agent_work_events x3 | holder_name(work.id, self.link.owner_user_id, person.email) | human_input_requests | scheduled_task_pieces | scheduled_tasks x2 | telegram_outbox
 ResultNoticeReader._read: admission(projection=projection) | get(actor=PrincipalRef('human', link.owner_user_id))
 [app/telegram_bots/result_suggestion_drafts.py]
 ResultSuggestionDrafts.open.perform: admission(writer) x3 | agent_work_events | reconcile_request(admission=admission) | request(admission=admission) | telegram_outbox
@@ -2043,6 +2052,7 @@ SummaryRecovery.repair.perform: telegram_outbox x2
 SummaryScheduler._page: ?settings.owner_user_id == link.owner_user_id
 [app/telegram_bots/summary_sources.py]
 SummaryRead.authorize.perform: admission(session=session, projection=_SummaryAuthorization(self, projection))
+_attention: has_in_hand(row['relation']) | waits_for_reader(work.get('relation', held), row['purpose'])
 selection_query: access.tasks.reads <- task_access.reads(reader) | access.tasks.relation <- task_access.relation(reader) | agent_instances x2 | agent_work | agent_work_attempts x2 | human_input_requests
 [app/telegram_bots/summary_view_recovery.py]
 SummaryViewRecovery.refresh.perform: telegram_outbox
@@ -2139,14 +2149,15 @@ AnswerNews.extend: agent_work_attempts x2 | agent_work_events | human_input_even
 AnswerNews.qualify: ?(receipt.instance_id, receipt.operation_id, receipt.action, receipt.actor_kind, receipt.actor_id) != (event.instance_id, event.operation_id, 'respond', 'human', event.actor_id) | ?(response.id, response.request_id, response.actor_id, response.request_revision, response.assignment_revision, response.disposition) != (intent.get('response_id'), request.id, event.actor_id, command.expected_request_revision, command.expected_assignment_revision, 'supplied')
 [app/telegram_bots/work_attempt_notices.py]
 AttemptNotice.extend: ?RunEventRow.user_id == attempt.requester_id | ?supervisor.id == AgentInstanceRow.owner_id | agent_conversations x3 | agent_instances | agent_work_attempts | agent_work_events | run_events x6 | runs x4 | scheduled_task_pieces | scheduled_tasks | threads_meta x3
-AttemptNotice.qualify: ?(event.actor_kind, event.actor_id) != ('nonhuman', instance.principal_id) | ?(run.run_id, run.thread_id, run.user_id, run.idempotency_key) != (attempt.run_id, attempt.thread_id, attempt.requester_id, 'agent-work:' + attempt.id) | access.tasks.may_show_attempt_output <- task_access.may_show_attempt_output(binding, thread, instance.id, self.link.owner_user_id)
+AttemptNotice.qualify: ?(event.actor_kind, event.actor_id) != ('nonhuman', instance.principal_id) | ?(run.run_id, run.thread_id, run.user_id, run.idempotency_key) != (attempt.run_id, attempt.thread_id, attempt.requester_id, 'agent-work:' + attempt.id) | access.tasks.may_show_attempt_output <- task_access.may_show_attempt_output(binding, thread, instance.id, self.link.owner_user_id) | is_told(rows[0][2], self.link.owner_user_id, {attempt.requester_id}) | owns_the_synth(rows[0][2])
 [app/telegram_bots/work_authority.py]
 prepare_work_owner.check: ?captured_owner != owner_id | ?user is None
 [app/telegram_bots/work_callback_denials.py]
-DenialProjection.check_with_permissions: ?(native.id, native.work_id, native.requester_id) != (callback.target_id, callback.payload.get('work_id'), shown.get('requester_id')) | ?person != self.person | ?self.person is not None | access.synths.meets <- agent_access.meets(rows[0][2]) | access.tasks.requested_by <- task_access.requested_by(native.requester_id, self.link.owner_user_id)
+DenialProjection.check_with_permissions: ?(native.id, native.work_id, native.requester_id) != (callback.target_id, callback.payload.get('work_id'), shown.get('requester_id')) | ?person != self.person | ?self.person is not None | access.synths.meets <- agent_access.meets(rows[0][2]) | access.tasks.requested_by <- task_access.requested_by(native.requester_id, self.link.owner_user_id) | may_stop(rows[0][2], started=task_access.requested_by(native.requester_id, self.link.owner_user_id))
 DenialProjection.extend: ?requester.id == native.requester_id | ?settings.owner_user_id == self.link.owner_user_id | ?supervisor.id == query.column_descriptions[1]['entity'].owner_id | agent_work | agent_work_attempts x2 | agent_work_events | telegram_outbox x3
 WorkCallbackDenials.offer.perform: telegram_outbox x5
 WorkCallbackDenials.read_part.read: ?person is None | ?requester is None
+_allowed: has_in_hand(permissions) | may_stop(permissions, started=False)
 [app/telegram_bots/work_callbacks.py]
 WorkCallbacks.execute_callback.perform: telegram_outbox
 [app/telegram_bots/work_capacity_offers.py]
@@ -2231,12 +2242,13 @@ closed_marker: ?basis['owner_user_id'] == row.owner_user_id
 command_stop_dependencies: ?(root.link_id, root.binding_generation, root.chat_id, root.instance_id, root.owner_user_id) != (mark.link_id, mark.binding_generation, mark.chat_id, basis['instance_id'], basis['owner_user_id']) | _scope(control, mark, basis) | _scope(journals[identity], mark, basis) | agent_work_attempts x2 | agent_work_events x2 | telegram_outbox x2
 [app/telegram_bots/work_command_stops.py]
 WorkCommandStops._pressed: telegram_outbox
+WorkCommandStops.command.perform: has_in_hand(detail.permissions)
 WorkCommandStops.open_choices: telegram_outbox x4
 WorkCommandStops.run_target: stage_stop(admission=admission)
 WorkCommandStops.select: telegram_outbox
 [app/telegram_bots/work_comment_cards.py]
 acknowledged_comment: ?(parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id) != (link.id, link.owner_user_id, link.binding_generation, link.chat_id)
-frozen_comment: ?response['actor_id'] != link.owner_user_id
+frozen_comment: ?response['actor_id'] != link.owner_user_id | waits_for_reader(data['permissions'], request['purpose'])
 [app/telegram_bots/work_continuation_sources.py]
 ActivationParentProjection.check: ?(promise.work_id, promise.activation_id, promise.requester_id) == (self.effective_child.work_id, self.effective_child.id, self.effective_child.owner_user_id)
 ActivationParentProjection.extend: ?card.owner_user_id == self.link.owner_user_id | agent_work_attempts | agent_work_events x2 | telegram_outbox
@@ -2261,11 +2273,13 @@ DelegateActionMethods._stage_no_due: agent_work_events x3
 DelegateActionMethods.cancel_delegation.perform: admission(writer, None) | admission(writer, result)
 DelegateActionMethods.reconcile_delegation.perform: _finish_delegate(admission=admission)
 DelegateActionMethods.stage_delegate.perform: _stage_delegate(admission=admission)
+DelegateProjection.check_with_permissions: owns_the_synth(rows[0][2])
 DelegateProjection.extend: agent_work_events | telegram_outbox
 chat_beginning: channel_conversations | threads_meta x3
 qualify_delegate_receipt: ?(event.instance_id, event.operation_id, event.work_id, event.action, event.actor_kind, event.actor_id) != (act.instance_id, act.id, receipt['id'], 'delegate', 'human', act.owner_user_id) | ?(receipt['instance_id'], receipt['creator_id']) != (act.instance_id, act.owner_user_id)
 [app/telegram_bots/work_details.py]
-WorkDetailProjection.extend: ?action.owner_user_id == self.link.owner_user_id | ?binding.owner_user_id == action.owner_user_id | ?creator.id == work.creator_id | ?marker_binding.owner_user_id == self.link.owner_user_id | ?owner.id == instance_entity.owner_id | AgentConversations | AgentConversations.readable_threads(self.link.owner_user_id) | agent_conversations | agent_definition_revisions | agent_instances | agent_lifecycle_operations x3 | agent_work | agent_work_attempts x6 | agent_work_events x3 | human_input_requests
+WorkDetailProjection.check_with_context: name_shown(owner) | waits_for_reader(permissions, request.purpose)
+WorkDetailProjection.extend: ?action.owner_user_id == self.link.owner_user_id | ?binding.owner_user_id == action.owner_user_id | ?creator.id == work.creator_id | ?marker_binding.owner_user_id == self.link.owner_user_id | ?owner.id == instance_entity.owner_id | AgentConversations | AgentConversations.readable_threads(self.link.owner_user_id) | agent_conversations | agent_definition_revisions | agent_instances | agent_lifecycle_operations x3 | agent_work | agent_work_attempts x6 | agent_work_events x3 | holder_name(work.id, self.link.owner_user_id, owner.email) | human_input_requests
 WorkDetailsReader.detail.perform: get(actor=actor)
 WorkDetailsReader.prepare_detail.check: admission(session=session, projection=projection)
 [app/telegram_bots/work_digest_delivery.py]
@@ -2289,6 +2303,8 @@ DigestNavigationSnapshot.authorize.perform: admission(session=session, projectio
 _NavigationProjection.check_with_permissions: ?selected.target_id != snapshot.member_id | ?snapshot.member_id is None
 _NavigationProjection.extend: ?settings.owner_user_id == parent.owner_user_id | telegram_outbox x2
 [app/telegram_bots/work_digest_projection.py]
+DigestProjection.check_with_permissions: related(projected, source)
+DigestProjection.extend: with_relations(source, self.link.owner_user_id)
 _member_base: access.synths.people <- agent_access.people() | agent_instances
 [app/telegram_bots/work_digest_view_recovery.py]
 DigestViewRecovery.refresh.perform: admission(session=writer, projection=_RepairProjection(snapshot, _item(row), claim_of(row))) x2 | telegram_outbox
@@ -2301,9 +2317,11 @@ DigestViews.execute_callback: telegram_outbox
 DigestViews.reveal.perform: telegram_outbox x7
 _ViewProjection.extend: telegram_outbox
 [app/telegram_bots/work_edit_drafts.py]
+EditDraftProjection.check_with_permissions: has_in_hand(rows[0][2])
 EditDraftProjection.extend: agent_work
 WorkEditDrafts.create.perform: admission(writer, None) | admission(writer, result) | get(actor=PrincipalRef('human', link.owner_user_id))
 [app/telegram_bots/work_effect_authority.py]
+_EffectProjection.check: waits_for_reader(permissions, {'respond': 'information', 'decide': 'decision'}.get(saved.kind, 'review'))
 _EffectProjection.extend: agent_instances | agent_work | human_input_requests | storage_spaces x4
 prepare_effect_admission.admission: agent_instances
 [app/telegram_bots/work_event_cursors.py]
@@ -2316,12 +2334,15 @@ event_attempt: agent_work | agent_work_attempts x4 | agent_work_events x6
 event_request: ?(proof.get('operation_id'), proof.get('request_id'), proof.get('actor_id'), proof.get('actor_kind')) != (event.operation_id, receipt.request_id, event.actor_id, event.actor_kind) | ?(receipt.action, receipt.actor_kind, receipt.actor_id) != (action, event.actor_kind, event.actor_id) | human_input_events x3 | human_input_requests x8
 event_response: ?(response.request_id, response.actor_id, response.assignment_revision, response.request_revision) != (request.id, event.actor_id, event.assignment_revision, receipt.receipt.get('request_revision')) | ?receipt.actor_id != event.actor_id | human_input_responses
 [app/telegram_bots/work_event_intents.py]
-WorkEventIntents._context: agent_instances
+WorkEventIntents._context: agent_instances | relation_to(writer, event.work_id, link.owner_user_id, held)
 _Projection.decision_edit: ?(parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id, parent.message_thread_id, parent.request_id, parent.work_id) != (self.link.id, self.person, self.link.binding_generation, self.link.chat_id, control.message_thread_id, self.request.id, self.event.work_id) | access.tasks.acted_by <- task_access.acted_by(self.event, self.person) | telegram_outbox
+_Projection.question: waits_for_reader(self.held, req.purpose)
 _Projection.question_edit: telegram_outbox x7
-_Projection.response: ?(act.kind, act.link_id, act.instance_id, act.work_id, act.request_id, act.owner_user_id) == ('respond', self.link.id, self.event.instance_id, self.event.work_id, self.request.id, self.event.actor_id) | access.tasks.acted_by <- task_access.acted_by(self.event, self.person) | agent_work_attempts x3
+_Projection.response: ?(act.kind, act.link_id, act.instance_id, act.work_id, act.request_id, act.owner_user_id) == ('respond', self.link.id, self.event.instance_id, self.event.work_id, self.request.id, self.event.actor_id) | access.tasks.acted_by <- task_access.acted_by(self.event, self.person) | agent_work_attempts x3 | may_start(self.held)
 _Projection.save: access.tasks.may_notify <- task_access.may_notify(self.event, self.person, recipient, include_actor=actor) | telegram_outbox x4
-_Projection.settled: access.tasks.own_event <- task_access.own_event(cause, self.person) | agent_work_events x9
+_Projection.settled: access.tasks.own_event <- task_access.own_event(cause, self.person) | agent_work_events x9 | waits_for_reader(self.held, 'review')
+_Projection.told: is_told(self.held, self.person, before)
+_Projection.write: waits_for_reader(self.held, 'information')
 eligible: access.synths.access <- agent_access.access(writer, parent.id, person) | access.synths.meets <- agent_access.meets(held) | agents._human(PrincipalRef('human', person), session=writer)
 [app/telegram_bots/work_event_reader.py]
 WorkEventReader._consume: agent_work | agent_work_events x6
@@ -2338,7 +2359,7 @@ prepare_refusal_clock: agent_work_attempts x2 | agent_work_events x2
 closed_stop: ?(event.work_id, event.action, event.actor_kind, event.actor_id) != (member.work_id, 'stop', 'human', member.owner_user_id)
 execution_dependencies: ?(delivery.owner_user_id, delivery.chat_id, delivery.binding_generation, delivery.instance_id) != (link.owner_user_id, link.chat_id, link.binding_generation, link.agent_ref) | ?(parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id) == (link.id, link.owner_user_id, link.binding_generation, link.chat_id) | agent_work_attempts x4 | agent_work_events x2 | telegram_outbox x4
 [app/telegram_bots/work_execution_sources.py]
-WorkExecutionProjection.check_with_permissions: ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.work_id, delivery.request_id, delivery.event_id, delivery.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, self.detail.record['id'], None, None, 'reply') | ?original.requester_id != effective.owner_user_id | ?original.requester_id != self.stop_requester | ?person is None | access.tasks.requested_by <- task_access.requested_by(original.requester_id, self.link.owner_user_id)
+WorkExecutionProjection.check_with_permissions: ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.work_id, delivery.request_id, delivery.event_id, delivery.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, self.detail.record['id'], None, None, 'reply') | ?original.requester_id != effective.owner_user_id | ?original.requester_id != self.stop_requester | ?person is None | access.tasks.requested_by <- task_access.requested_by(original.requester_id, self.link.owner_user_id) | may_stop(detail.permissions, started=task_access.requested_by(original.requester_id, self.link.owner_user_id))
 WorkExecutionProjection.extend: ?owner.id == AgentInstanceRow.owner_id | ?requester.id == original.requester_id | ?settings.owner_user_id == self.link.owner_user_id | agent_instances | agent_work_attempts x4 | agent_work_events x4 | telegram_outbox x2
 WorkExecutionReader.inspect.perform: admission(projection=projection)
 execution_origin_rows: telegram_outbox
@@ -2391,9 +2412,11 @@ ManagementActionMethods._stage_management: admission(writer, None) | admission(w
 ManagementActionMethods.cancel_management.perform: admission(writer, None) | admission(writer, result)
 ManagementActionMethods.stage_cancel.perform: _stage_cancel(admission=admission)
 ManagementActionMethods.stage_edit.perform: _stage_edit(admission=admission)
-ManagementProjection.check_with_permissions: ?(event.action, event.actor_kind, event.actor_id) != (self.act.kind, 'human', self.act.owner_user_id)
+ManagementProjection.check_with_permissions: ?(event.action, event.actor_kind, event.actor_id) != (self.act.kind, 'human', self.act.owner_user_id) | has_in_hand(rows[0][2])
 ManagementProjection.extend: agent_work | agent_work_attempts | agent_work_events
 same_binding: ?(link.id, link.owner_user_id, link.bot_id, link.binding_generation, link.telegram_user_id, link.chat_id, link.agent_kind, link.agent_ref) == (act.link_id, act.owner_user_id, act.bot_id, act.binding_generation, act.telegram_user_id, act.chat_id, 'instance', act.instance_id)
+[app/telegram_bots/work_management_cards.py]
+present_management: owns_the_synth(data['detail']['permissions'])
 [app/telegram_bots/work_management_consent.py]
 ManagementConsent.check: ?(parent.link_id, parent.owner_user_id, parent.chat_id, parent.binding_generation, parent.instance_id, parent.work_id) != (link.id, link.owner_user_id, link.chat_id, link.binding_generation, link.agent_ref, self.act.work_id)
 ManagementConsent.extend: telegram_outbox
@@ -2404,17 +2427,17 @@ WorkManagementAdmissions.stage.perform: stage_cancel(admission=admission) | stag
 WorkManagementAdmissions.stage.perform.admission: telegram_outbox
 [app/telegram_bots/work_management_delivery.py]
 WorkManagementPlans.observe.perform: telegram_outbox x2
-WorkManagementPlans.open.perform: ?(saved.owner_user_id, saved.chat_id, saved.binding_generation, saved.message_thread_id, gesture.message_id) != (link.owner_user_id, chat_id, link.binding_generation, message_thread_id, message_id) | create(admission=admission) | telegram_outbox x4
+WorkManagementPlans.open.perform: ?(saved.owner_user_id, saved.chat_id, saved.binding_generation, saved.message_thread_id, gesture.message_id) != (link.owner_user_id, chat_id, link.binding_generation, message_thread_id, message_id) | create(admission=admission) | has_in_hand(fresh.permissions) | telegram_outbox x4
 WorkManagementPlans.open.perform.stage_row: telegram_outbox
 WorkManagementPlans.open.perform.validate: telegram_outbox
 WorkManagementPlans.refuse: telegram_outbox
 [app/telegram_bots/work_management_edit_lineage.py]
 ManagementEditLineage.extend: agent_work_events | telegram_outbox
 [app/telegram_bots/work_management_edit_sources.py]
-ManagementEditFrame.check_with_permissions: ?(parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id, parent.instance_id, parent.work_id, parent.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, root.work_id, 'reply')
+ManagementEditFrame.check_with_permissions: ?(parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id, parent.instance_id, parent.work_id, parent.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, root.work_id, 'reply') | has_in_hand(rows[0][2])
 ManagementEditFrame.extend: agent_work_events | telegram_outbox
 [app/telegram_bots/work_management_editing.py]
-WorkManagementEdits._answer: admission(writer, 'captured') | admission(writer, 'extracting') x2 | require_owner(link, mark, prompt, prompt_parent, expected=typed) | telegram_outbox x3
+WorkManagementEdits._answer: admission(writer, 'captured') | admission(writer, 'extracting') x2 | owns_the_synth(detail.permissions) | require_owner(link, mark, prompt, prompt_parent, expected=typed) | telegram_outbox x3
 WorkManagementEdits._answer.admission: telegram_outbox
 WorkManagementEdits._answer.before_dispatch: admission(writer, 'extracting')
 WorkManagementEdits._finish: telegram_outbox
@@ -2430,6 +2453,7 @@ WorkManagementPromptProjection.check_with_permissions: ?(delivery.link_id, deliv
 WorkManagementPromptProjection.extend: ?settings.owner_user_id == self.link.owner_user_id | telegram_outbox x2
 WorkManagementPromptReader.read.perform: telegram_outbox
 [app/telegram_bots/work_management_recovery.py]
+RecoveryAuthority.check_with_permissions: has_in_hand(rows[0][2])
 WorkManagementRecovery.operate.perform: admission(writer, None) | cancel_management(admission=admission) | telegram_outbox
 WorkManagementRecovery.operate.perform.admission: telegram_outbox
 [app/telegram_bots/work_management_retention.py]
@@ -2437,6 +2461,7 @@ closed_command: ?(event.work_id, event.action, event.actor_kind, event.actor_id)
 expire_management: agent_work_attempts x2 | agent_work_events x2
 [app/telegram_bots/work_management_sources.py]
 WorkManagementProjection.check_ownership: ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.work_id, delivery.class_, delivery.request_id, delivery.event_id) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, self.intent['work_id'], 'reply', None, None)
+WorkManagementProjection.check_with_permissions: has_in_hand(rows[0][2])
 WorkManagementProjection.extend: ?settings.owner_user_id == self.link.owner_user_id | agent_work_events | telegram_outbox
 [app/telegram_bots/work_management_ui_retention.py]
 management_dependencies: agent_work_attempts x2 | agent_work_events x2 | telegram_outbox
@@ -2466,7 +2491,7 @@ WorkNewsRecovery.repair.perform: ?(row.link_id, row.owner_user_id, row.binding_g
 WorkNewsRecovery.reveal.perform: telegram_outbox x2
 _RevealGuard.check: self.admission(session=writer, projection=news_projection_for_item(self.host.plans, self.link, self.item, self.source, self.clock, self.projection))
 [app/telegram_bots/work_news_sources.py]
-WorkNewsProjection.check: ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, expected_class) | ?event.result.get('creator_id') != work.creator_id x2 | access.tasks.acted_by <- task_access.acted_by(event, self.link.owner_user_id) | access.tasks.own_event <- task_access.own_event(event, self.link.owner_user_id)
+WorkNewsProjection.check: ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, expected_class) | ?event.result.get('creator_id') != work.creator_id x2 | access.tasks.acted_by <- task_access.acted_by(event, self.link.owner_user_id) | access.tasks.own_event <- task_access.own_event(event, self.link.owner_user_id) | is_told(rows[0][2], self.link.owner_user_id, recipients)
 WorkNewsProjection.extend: ?actor.id == event.actor_id | agent_work | agent_work_attempts | agent_work_events x3 | telegram_outbox
 WorkNewsReader._read: admission(projection=projection) | get(actor=PrincipalRef('human', link.owner_user_id))
 [app/telegram_bots/work_notice_navigation_recovery.py]
@@ -2496,11 +2521,13 @@ outcome_primary_acts: ?(child.link_id, child.owner_user_id, child.bot_id, child.
 [app/telegram_bots/work_outcome_transfer.py]
 transfer_input_outcomes: telegram_outbox
 transfer_outcome: ?(act.link_id, act.owner_user_id, act.binding_generation, act.chat_id, act.instance_id, act.work_id) != (link.id, link.owner_user_id, link.binding_generation, link.chat_id, link.agent_ref, work_id) | ?(parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id, parent.instance_id) != (link.id, link.owner_user_id, link.binding_generation, link.chat_id, link.agent_ref if parent.instance_id is not None else None) | telegram_outbox x6
+[app/telegram_bots/work_outcomes.py]
+outcome_text: has_in_hand(permissions)
 [app/telegram_bots/work_passed_on.py]
 close_passed_on: telegram_outbox x3
 [app/telegram_bots/work_proposal_news.py]
 ProposalNews.extend: agent_work x3 | agent_work_attempts x2
-ProposalNews.qualify: ?(event.actor_kind, event.actor_id, work.creator_id) != ('nonhuman', instance.principal_id, instance.principal_id)
+ProposalNews.qualify: ?(event.actor_kind, event.actor_id, work.creator_id) != ('nonhuman', instance.principal_id, instance.principal_id) | is_told(rows[0][2], self.link.owner_user_id, {attempt.requester_id})
 [app/telegram_bots/work_question_edits.py]
 WorkQuestionEdits._materialize: admission(session=writer, projection=QuestionUpdateProjection(link, _item(row), clock, source=source)) | admission(session=writer, projection=_EditProjection(self, link, _item(row), clock)) | admission(session=writer, projection=projection) | telegram_outbox x11
 WorkQuestionEdits._refresh: admission(session=writer, projection=_EditProjection(self, link, _item(row), clock)) | admission(session=writer, projection=source) | telegram_outbox
@@ -2515,7 +2542,7 @@ moved_anchor: telegram_outbox
 retired_without_delivery: ?(row.link_id, row.owner_user_id, row.binding_generation, row.chat_id, row.instance_id, row.work_id, row.request_id) == (link.id, link.owner_user_id, link.binding_generation, link.chat_id, link.agent_ref, source['work_id'], source['request_id'])
 [app/telegram_bots/work_question_readers.py]
 QuestionReaders._tell: agent_work_events | human_input_requests | telegram_outbox
-QuestionReaders._untold: ?request.creator_id != link.owner_user_id | ?settings.owner_user_id == link.owner_user_id | access.tasks.has_left <- task_access.has_left(link.owner_user_id) | agent_instances x4 | agent_work x3 | human_input_requests | telegram_outbox
+QuestionReaders._untold: ?request.creator_id != link.owner_user_id | ?settings.owner_user_id == link.owner_user_id | access.tasks.has_left <- task_access.has_left(link.owner_user_id) | agent_instances x4 | agent_work x3 | human_input_requests | telegram_outbox | waits_in_query(link.owner_user_id, request.purpose)
 [app/telegram_bots/work_question_updates.py]
 QuestionUpdateProjection._command: ?(receipt.instance_id, receipt.request_id, receipt.operation_id, receipt.actor_kind, receipt.actor_id, receipt.action, receipt.revision) != (event.instance_id, request.id, event.operation_id, 'human', event.actor_id, command.action, command.expected_revision + 1)
 QuestionUpdateProjection.check: ?(act.kind, act.link_id, act.binding_generation, act.owner_user_id, act.request_id) != ('decide', self.link.id, self.link.binding_generation, self.link.owner_user_id, request.id) | ?(assessment.instance_id, assessment.request_id, assessment.actor_kind, assessment.actor_id) != (instance.id, request.id, 'nonhuman', instance.principal_id) | ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_, delivery.dedupe_key) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, instance.id, 'question', 'edit:' + event.id) | ?(event.actor_kind, event.actor_id) != ('nonhuman', instance.principal_id) | ?(event.result.get('id'), event.result.get('instance_id'), event.result.get('creator_id')) != (work.id, instance.id, work.creator_id) | ?event.actor_id == self.link.owner_user_id
@@ -2547,12 +2574,14 @@ WorkRequestRecovery._refresh: telegram_outbox
 WorkRequestRecovery._replace: ?(row.link_id, row.owner_user_id, row.binding_generation, row.chat_id) != (link.id, link.owner_user_id, link.binding_generation, link.chat_id) | ?TelegramActRow.owner_user_id == link.owner_user_id | agent_work | human_input_requests
 WorkRequestRecovery.refresh_anchor.perform: ?(row.link_id, row.owner_user_id, row.binding_generation, row.chat_id) != (link.id, link.owner_user_id, link.binding_generation, link.chat_id) | telegram_outbox x2
 WorkRequestRecovery.reveal.perform: telegram_outbox x2
+_RecoveryProjection.check: waits_for_reader(permissions, request.purpose)
 _RecoveryProjection.extend: ?TelegramActRow.owner_user_id == bot.owner_user_id | agent_work | human_input_requests
 [app/telegram_bots/work_request_source.py]
+_RequestProjection.check: waits_for_reader(permissions, request.purpose)
 _RequestProjection.extend: ?settings.owner_user_id == bot.owner_user_id | agent_work | agent_work_events | human_input_events | human_input_requests | telegram_outbox x3
 cleanup_ready: ?(cleanup.link_id, cleanup.owner_user_id, cleanup.binding_generation, cleanup.chat_id) != (parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id)
 [app/telegram_bots/work_requests.py]
-WorkRequestReader._read_request: ?giver_id is not None | ?record.get('giver_id') != link.owner_user_id | ?user is not None | get(actor=actor) x2
+WorkRequestReader._read_request: ?giver_id is not None | ?record.get('giver_id') != link.owner_user_id | ?user is not None | get(actor=actor) x2 | name_shown(names.get(giver_id)) | name_shown(names.get(identity))
 [app/telegram_bots/work_result_delivery.py]
 WorkReviewPlans._freeze: agent_work
 _change_result_part: telegram_outbox
@@ -2580,6 +2609,7 @@ RetryDenialProjection.prepare_source: agent_work_attempts | telegram_outbox
 WorkRetryDenials.offer.perform: telegram_outbox x5
 WorkRetryDenials.prepare_person: ?person is None | agent_work_attempts
 action_requirements: access.tasks.requested_by <- task_access.requested_by((source['work'].get('original') or {}).get('requester_id'), owner_id) | access.tasks.requested_by <- task_access.requested_by(requester_id, owner_id)
+denial_reason: has_in_hand(permissions) | may_stop(permissions, started=not manage)
 qualify_retry: ?(actual.link_id, actual.owner_user_id, actual.bot_id, actual.binding_generation, actual.telegram_user_id, actual.chat_id, actual.instance_id) != (link.id, link.owner_user_id, link.bot_id, link.binding_generation, link.telegram_user_id, link.chat_id, link.agent_ref) | agent_work_attempts x2 | agent_work_events x2 | telegram_outbox
 requester_for: agent_work_attempts
 [app/telegram_bots/work_review_event_delivery.py]
@@ -2589,6 +2619,7 @@ WorkReviewRecovery._conclusive_confirmation: ?(saved.link_id, saved.owner_user_i
 WorkReviewRecovery._replacement: list(actor=PrincipalRef('human', link.owner_user_id))
 WorkReviewRecovery.from_callback.perform: telegram_outbox
 _ClosedGuard.check: self.admission(session=writer, projection=projection)
+_ClosedProjection.check: has_in_hand(rows[0][2])
 _ClosedProjection.extend: agent_work | human_input_requests
 [app/telegram_bots/work_saved_assignment_refusals.py]
 SavedAssignmentProof.check_source: ?(canonical.link_id, canonical.owner_user_id, canonical.binding_generation, canonical.chat_id, canonical.instance_id, canonical.work_id, canonical.message_thread_id) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, None, self.item.message_thread_id)
@@ -2601,10 +2632,10 @@ SavedCompositeProof.read: access.synths.meets <- agent_access.meets(view.access)
 SavedManagementProof.extend: agent_work | agent_work_attempts x3 | agent_work_events x2
 SavedManagementProof.read: agent_work | agent_work_attempts x3 | telegram_outbox
 [app/telegram_bots/work_saved_refusals.py]
-SavedStartProof.check: ?(connection.owner_user_id, connection.provider, connection.status, connection.external_account_id, connection.workspace_id, connection.bot_user_id) != (self.link.owner_user_id, 'telegram', 'connected', str(self.link.telegram_user_id), str(self.link.bot_id), str(self.link.bot_id)) | access.synths.meets <- agent_access.meets(permissions) | access.tasks.requested_by <- task_access.requested_by(self.stop_requester, self.link.owner_user_id)
+SavedStartProof.check: ?(connection.owner_user_id, connection.provider, connection.status, connection.external_account_id, connection.workspace_id, connection.bot_user_id) != (self.link.owner_user_id, 'telegram', 'connected', str(self.link.telegram_user_id), str(self.link.bot_id), str(self.link.bot_id)) | access.synths.meets <- agent_access.meets(permissions) | access.tasks.requested_by <- task_access.requested_by(self.stop_requester, self.link.owner_user_id) | has_in_hand(permissions) | may_stop(permissions, started=task_access.requested_by(self.stop_requester, self.link.owner_user_id))
 SavedStartProof.check_source: ?(canonical.link_id, canonical.owner_user_id, canonical.binding_generation, canonical.chat_id, canonical.work_id, canonical.message_thread_id, canonical.instance_id) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, root.work_id, self.item.message_thread_id, self.link.agent_ref)
-SavedStartProof.extend: ?disabled.subject == user.id | ?grant.c.user_id == self.link.owner_user_id | ?settings.owner_user_id == self.link.owner_user_id | ?supervisor.id == instance.owner_id | ?user.id == self.link.owner_user_id | access.synths.people <- agent_access.people() | agent_instances | agent_work_attempts x2 | agent_work_events x2 | telegram_outbox x3
-WorkSavedRefusals.metadata: ?person is None | access.tasks.requested_by <- task_access.requested_by(stop_requester, link.owner_user_id)
+SavedStartProof.extend: ?disabled.subject == user.id | ?grant.c.user_id == self.link.owner_user_id | ?settings.owner_user_id == self.link.owner_user_id | ?supervisor.id == instance.owner_id | ?user.id == self.link.owner_user_id | access.synths.people <- agent_access.people() | access_to(self.task_id, self.link.owner_user_id, grant.c.access) | agent_instances | agent_work_attempts x2 | agent_work_events x2 | telegram_outbox x3
+WorkSavedRefusals.metadata: ?person is None | access.tasks.requested_by <- task_access.requested_by(stop_requester, link.owner_user_id) | has_in_hand(access) | may_stop(access, started=task_access.requested_by(stop_requester, link.owner_user_id)) | relation_to(session, work_id, link.owner_user_id, access)
 WorkSavedRefusals.offer.perform: telegram_outbox x5
 WorkSavedRefusals.read_part.read: telegram_outbox
 [app/telegram_bots/work_saved_stop_refusals.py]
@@ -2661,8 +2692,8 @@ WorkStartReviewReplies.restore.perform: telegram_outbox x2
 [app/telegram_bots/work_start_status.py]
 seed_activation_status: ?(event.work_id, event.action, event.actor_kind, event.actor_id) != (act.work_id, 'activate', 'human', act.owner_user_id) | ?(link.id, link.owner_user_id, link.bot_id, link.binding_generation, link.telegram_user_id, link.chat_id, link.agent_ref, link.state, link.health) != (act.link_id, act.owner_user_id, act.bot_id, act.binding_generation, act.telegram_user_id, act.chat_id, act.instance_id, 'connected', 'ok') | access.tasks.requested_by <- task_access.requested_by(attempt.requester_id, act.owner_user_id) | agent_work_attempts x3 | agent_work_events x3
 [app/telegram_bots/work_status.py]
-StatusProjection.check: ?(act.link_id, act.owner_user_id, act.bot_id, act.binding_generation, act.telegram_user_id, act.chat_id) == (self.link.id, self.link.owner_user_id, self.link.bot_id, self.link.binding_generation, self.link.telegram_user_id, self.link.chat_id) | ?(activation.action, activation.instance_id, activation.work_id, activation.actor_kind, activation.actor_id) != ('activate', instance.id, work.id, 'human', self.link.owner_user_id) | ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_, delivery.silent) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, instance.id, 'reply' if self.item.payload.get('work_news_basis', {}).get('reveal') else 'progress', True) | ?(run.run_id, run.thread_id, run.user_id, run.idempotency_key) != (attempt.run_id, attempt.thread_id, attempt.requester_id, 'agent-work:' + attempt.id) | ?(terminal.actor_kind, terminal.actor_id) != ('nonhuman', instance.principal_id) | ?cause.actor_id == self.link.owner_user_id | access.tasks.requested_by <- task_access.requested_by(attempt.requester_id, self.link.owner_user_id)
-StatusProjection.extend: ?recipient.id == AgentInstanceRow.owner_id | ?settings.owner_user_id == delivery.owner_user_id | agent_instances | agent_work | agent_work_attempts | agent_work_events | human_input_events | human_input_requests x2 | runs x3 | telegram_outbox
+StatusProjection.check: ?(act.link_id, act.owner_user_id, act.bot_id, act.binding_generation, act.telegram_user_id, act.chat_id) == (self.link.id, self.link.owner_user_id, self.link.bot_id, self.link.binding_generation, self.link.telegram_user_id, self.link.chat_id) | ?(activation.action, activation.instance_id, activation.work_id, activation.actor_kind, activation.actor_id) != ('activate', instance.id, work.id, 'human', self.link.owner_user_id) | ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_, delivery.silent) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, instance.id, 'reply' if self.item.payload.get('work_news_basis', {}).get('reveal') else 'progress', True) | ?(run.run_id, run.thread_id, run.user_id, run.idempotency_key) != (attempt.run_id, attempt.thread_id, attempt.requester_id, 'agent-work:' + attempt.id) | ?(terminal.actor_kind, terminal.actor_id) != ('nonhuman', instance.principal_id) | ?cause.actor_id == self.link.owner_user_id | access.tasks.requested_by <- task_access.requested_by(attempt.requester_id, self.link.owner_user_id) | name_shown(person) | waits_for_reader(rows[0][2], request.purpose)
+StatusProjection.extend: ?recipient.id == AgentInstanceRow.owner_id | ?settings.owner_user_id == delivery.owner_user_id | agent_instances | agent_work | agent_work_attempts | agent_work_events | holder_name(work.id, self.link.owner_user_id, recipient.email) | human_input_events | human_input_requests x2 | runs x3 | telegram_outbox
 WorkStatusReader.read.read: admission(projection=projection)
 [app/telegram_bots/work_status_control_cleanup.py]
 dependencies: telegram_outbox x4
@@ -2697,7 +2728,7 @@ StopActionMethods._attempt_stop: command(actor=PrincipalRef('human', act.owner_u
 StopActionMethods._dispatch_stop: ?(link.owner_user_id, link.bot_id, link.agent_ref, link.binding_generation, link.telegram_user_id, link.chat_id) != (act.owner_user_id, act.bot_id, act.instance_id, act.binding_generation, act.telegram_user_id, act.chat_id) | attempt_for_stop(actor=PrincipalRef('human', act.owner_user_id)) | dispatch_work_stop(actor=PrincipalRef('human', act.owner_user_id))
 StopActionMethods._stage_stop: admission(writer, None) | admission(writer, act) | get(actor=PrincipalRef('human', link.owner_user_id))
 StopActionMethods.stage_stop.perform: _stage_stop(admission=admission)
-StopDispatchProjection.check: ?(attempt.id, attempt.thread_id, attempt.run_id, attempt.status, attempt.requester_id) != (original['id'], original['thread_id'], original['run_id'], original['status'], original['requester_id']) | ?(event.action, event.actor_kind, event.actor_id) != (self.act.kind, 'human', self.act.owner_user_id) | access.tasks.requested_by <- task_access.requested_by(attempt.requester_id, self.act.owner_user_id)
+StopDispatchProjection.check: ?(attempt.id, attempt.thread_id, attempt.run_id, attempt.status, attempt.requester_id) != (original['id'], original['thread_id'], original['run_id'], original['status'], original['requester_id']) | ?(event.action, event.actor_kind, event.actor_id) != (self.act.kind, 'human', self.act.owner_user_id) | access.tasks.requested_by <- task_access.requested_by(attempt.requester_id, self.act.owner_user_id) | may_stop(permissions, started=task_access.requested_by(attempt.requester_id, self.act.owner_user_id))
 StopDispatchProjection.extend: agent_work_events x5
 StopProjection.extend: agent_work x5 | agent_work_attempts x4
 [app/telegram_bots/work_stop_controls.py]
@@ -2705,7 +2736,7 @@ WorkStopAdmissions.stage.perform: attempt_for_stop(actor=PrincipalRef('human', l
 WorkStopAdmissions.stage.perform.admit: telegram_outbox
 [app/telegram_bots/work_stop_news.py]
 StopNews.extend: ?actor.id == cause.actor_id | ?settings.owner_user_id == TelegramBotLinkRow.owner_user_id | agent_work_events
-StopNews.qualify: ?(cause.result.get('id'), cause.result.get('instance_id'), cause.result.get('creator_id')) != (work.id, work.instance_id, work.creator_id) | ?(event.actor_kind, event.actor_id) != ('nonhuman', instance.principal_id) | access.tasks.acted_by <- task_access.acted_by(cause, self.link.owner_user_id)
+StopNews.qualify: ?(cause.result.get('id'), cause.result.get('instance_id'), cause.result.get('creator_id')) != (work.id, work.instance_id, work.creator_id) | ?(event.actor_kind, event.actor_id) != ('nonhuman', instance.principal_id) | access.tasks.acted_by <- task_access.acted_by(cause, self.link.owner_user_id) | is_told(rows[0][2], self.link.owner_user_id, {attempt.requester_id})
 [app/telegram_bots/work_stop_refusals.py]
 StopRefusalProof.extend: agent_work_attempts x2 | agent_work_events x2
 [app/telegram_bots/work_stop_retention.py]
@@ -2723,6 +2754,7 @@ WorkTextInputs.handle_text.perform: telegram_outbox
 WorkTextInputs.resume.perform: files.resume
 [app/telegram_bots/work_untied_delivery.py]
 WorkAnswerNotice.authorize.perform: admission(projection=_NoticeProjection(host, captured, origin))
+_NoticeProjection.check: waits_for_reader(permissions, source.request['purpose'])
 _NoticeProjection.extend: telegram_outbox x2
 [app/telegram_bots/work_untied_inputs.py]
 WorkUntiedInputs._stage: telegram_outbox x2
@@ -2750,9 +2782,14 @@ WorkViewProjection._extend_local: ?settings.owner_user_id == self.link.owner_use
 WorkViewProjection.check_delivery: ?(delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.class_) != (self.link.id, self.link.owner_user_id, self.link.binding_generation, self.link.chat_id, self.link.agent_ref, 'reply')
 WorkViewReader.read.perform: admission(projection=projection)
 [app/telegram_bots/work_views.py]
-work_buttons: access.synths.meets <- agent_access.meets(permissions) | access.tasks.requested_by <- task_access.requested_by(attempt.get('requester_id'), owner_id)
+work_buttons: access.synths.meets <- agent_access.meets(permissions) | access.tasks.requested_by <- task_access.requested_by(attempt.get('requester_id'), owner_id) | has_in_hand(permissions) | may_start(permissions) | may_stop(permissions, started=task_access.requested_by(attempt.get('requester_id'), owner_id)) | waits_for_reader(permissions, request['purpose'])
 [app/telegram_bots/work_voice_inputs.py]
 WorkVoiceInputs.capture.perform: ?(parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id, parent.message_thread_id) == (link.id, link.owner_user_id, link.binding_generation, mark.chat_id, mark.message_thread_id) | telegram_outbox
+[packages/harness/deerflow/access/channel_execution.py]
+output_for: access.run_scope.output_for <- run_scope.output_for(output, scope.owner_user_id)
+receipt_for: access.run_scope.output_for <- run_scope.output_for(receipt, scope.owner_user_id)
+run_stamps: ?row[key] == scope.owner_user_id
+thread_for: ?body.get('owner_user_id') != scope.owner_user_id
 [packages/harness/deerflow/access/conversations.py]
 alone_since_creation: ?RunRow.user_id != user_id | ?RunRow.user_id.is_(None) | ?person.user_id != user_id | agent_conversation_participants x2 | runs x3
 artifact_owner: ?owner is None | ?str(owner) in (str(request.state.auth.user.id), trusted_owner(request))
@@ -2787,10 +2824,12 @@ bound_owner: ?user_id == owner
 chat_target: ?owner == user_id
 grant_for: ?grant.subject_id == actor.subject_id
 home_target: ?execution.requester.subject_id == user_id
+human_grant: ?row.subject_id == user_id
 matches_source: ?(row.id, row.generation, grant.principal_kind, grant.subject_id) == (space_id, generation, actor.kind, actor.subject_id)
 may_remove: ?record.get('published_by') == user_id
 mounted_for: ?prepared.mounts.user_id == user_id
 published_by: ?publication.published_by == user_id
+receipt_for: ?(row.actor_kind, row.actor_id, row.generation) == (principal.kind, principal.subject_id, generation) | ?row.request.get('on_behalf_of') == requester.subject_id
 same_publisher: ?member['published_by'] == manifest['published_by']
 saved_by: ?record.saved_by == user_id
 [packages/harness/deerflow/access/memory.py]
@@ -2830,6 +2869,7 @@ area.rights: access(session, instance.id, actor.subject_id)
 file_rights: ?held.c.user_id == user_id | agent_instances
 granted_to: ?grant.user_id == user_id
 has_access: agent_instance_grants | agent_instances x3 | owned_by(AgentInstanceRow, user_id)
+library_writer: ?writer.c.user_id == requester.subject_id
 owner: access(session, instance_id, user_id, deleted=deleted, lock=lock)
 owner_matches: ?owner_id == user_id
 people: ?AgentInstanceRow.owner_id.is_not(None) | agent_instance_grants | agent_instances x6
@@ -2839,7 +2879,7 @@ sharing: ?rows.c.user_id == user_id | agent_instance_grants | agent_instances x3
 AgentFiles.apply: ?(row.actor_kind, row.actor_id) != (instance.principal.kind, instance.principal.subject_id) | admission(session, admitted) | files.copy_tree | files.put_unique | files.quota | files.registry.admitted(actor=instance.principal, requests={instance.home_id: (Permission.READ, None)}, operation_id=(instance.home_id, operation_id), **early) | files.remove_tree | files.rename | files.write | get(actor=instance.principal) | quota(actor=instance.principal) | registry.get | storage_space_file_operations x2
 AgentFiles.apply.change: admission(session, admitted)
 AgentFiles.recorded: storage_space_file_operations
-AgentFiles.status: ?(row.actor_kind, row.actor_id, row.generation) != (instance.principal.kind, instance.principal.subject_id, generation) | ?request.get('on_behalf_of') != requester.subject_id | ?writer.c.user_id == requester.subject_id | ?writer.subject_id == principal.subject_id | access.synths.people <- agent_access.people() | agent_instances x6 | files._operation_id | self.agents.files.registry._actor(principal, session=session) | storage_space_file_operations x4 | storage_space_grants x2 | storage_spaces x6
+AgentFiles.status: access.files.conversation_writer <- files_access.conversation_writer(writer, principal) | access.files.receipt_for <- files_access.receipt_for(row, instance.principal, generation, requester) | access.synths.library_writer <- agent_access.library_writer(writer, requester) | access.synths.people <- agent_access.people() | agent_instances x6 | files._operation_id | self.agents.files.registry._actor(principal, session=session) | storage_space_file_operations x4 | storage_space_grants x2 | storage_spaces x6
 [packages/harness/deerflow/agent_instances/areas.py]
 Area.admission.admit: self.admit(session, change=change)
 Area.admit: access.synths.access <- agent_access.access(session, self.instance.id, self.person.subject_id) | access.synths.manages <- agent_access.manages(held) | access.tasks.may_read <- task_access.may_read(session, self.key, self.person.subject_id) | agent_conversations | agent_instances | agent_work x3 | self.agents._human(self.person, session=session) | self.authority._reads(session, self.key, self.person.subject_id) | threads_meta
@@ -3117,7 +3157,7 @@ complete_environment.perform: get(user_id=record.user_id) | run_manager x2
 qualified_attachments: ?host.pool_runtime_owner is not owner | ?owner is None | ?owner is not None x4
 requester_can_manage: access.synths.manages <- agent_access.manages(getattr(execution.instance, 'access', None))
 require_live_workspace: run_manager | run_manager.check_operator_stop
-validate_bound_job: ?execution.requester.subject_id != bound.user_id | ?record.user_id != bound.user_id
+validate_bound_job: ?execution.requester.subject_id != bound.user_id | access.conversations.requested_by <- conversations.requested_by(record, bound.user_id)
 [packages/harness/deerflow/agent_instances/service.py]
 AgentInstances.__init__: SpaceFiles | agent_files
 AgentInstances._bind_home: ?row.creator_id != actor.subject_id | agent_instances x2 | files.provisioning | get(actor=actor, owner=True) x3 | provisioning(actor=None, admission=admission) | self._human(actor, session=session)
@@ -3168,7 +3208,7 @@ giver_answered: ?_given_by == user_id | ?event.actor_id == user_id
 has_in_hand: access.synths.manages <- agent_access.manages(held)
 held_by: access.synths.has_access <- agent_access.has_access(user_id) | agent_instances x2 | agent_work x3
 holds_task: access.synths.owned_by <- agent_access.owned_by(AgentInstanceRow, user_id) | agent_instances
-is_told: ?person in before x2
+is_told: ?person in before x2 | has_in_hand(held)
 just_started: ?(attempt.id, attempt.requester_id) == (started, user_id)
 may_answer_first: ?first == user_id
 may_answer_legacy: access.synths.owned_by <- agent_access.owned_by(parent, user_id)
@@ -3177,7 +3217,10 @@ may_notify: ?recipient == user_id
 may_read: agent_instances x2 | agent_work x3
 may_read_now: agent_instances x2 | agent_work x3
 may_read_task: agent_instances x2 | scheduled_task_details x3
+may_resume_after_answer: ?holder_id not in {None, actor_id}
 may_show_attempt_output: ?(binding.instance_id, binding.requester_id, thread.user_id) == (instance_id, user_id, user_id)
+may_start: has_in_hand(held)
+may_stop: has_in_hand(held)
 may_stop_without_holding: access.synths.manages <- agent_access.manages(access)
 owns_the_synth: access.synths.manages <- agent_access.manages(held.rpartition('/')[2] if isinstance(held, str) else held)
 read_of: agent_instances x2 | agent_work x3
@@ -3187,6 +3230,7 @@ reads_task: access.synths.has_access <- agent_access.has_access(user_id) | sched
 relation: access.synths.has_access <- agent_access.has_access(user_id) | agent_instances x3 | agent_work x4
 requested_by: ?requester_id == user_id
 standings: access.synths.has_access <- agent_access.has_access(_given_by) | agent_instances x4 | agent_work x4
+waits_for_reader: has_in_hand(held)
 who_else: access.synths.has_access <- agent_access.has_access(account.id) | agent_instances
 whose: access.synths.has_access <- agent_access.has_access(user_id) | agent_instances x3 | agent_work x3
 [packages/harness/deerflow/agent_instances/task_switch.py]
@@ -3297,7 +3341,7 @@ AgentWork._reported_by: agent_work_attempts x3
 AgentWork._require_in_hand: access.tasks.held_by <- task_access.held_by(session, [work_id], actor.subject_id) | self.agents.require_owner(view, view.access, session)
 AgentWork._require_may_stop: access.tasks.may_stop_without_holding <- task_access.may_stop_without_holding(view.access, attempt, actor.subject_id, legacy=not timed_tasks.SYNTH_TASKS_READY)
 AgentWork._row: ?reader is not None | access.tasks.may_read <- task_access.may_read(session, work_id, reader.subject_id) | agent_work x3
-AgentWork._sources_read: ?SpaceGrantRow.subject_id == actor.subject_id | access.synths.has_access <- agent_access.has_access(actor.subject_id) | access.tasks.read_of <- task_access.read_of(session, tasks, actor.subject_id) | agent_instances x5 | storage_space_grants x4 | storage_spaces x3
+AgentWork._sources_read: access.files.human_grant <- files_access.human_grant(SpaceGrantRow, actor.subject_id) | access.synths.has_access <- agent_access.has_access(actor.subject_id) | access.tasks.read_of <- task_access.read_of(session, tasks, actor.subject_id) | agent_instances x5 | storage_space_grants x3 | storage_spaces x3
 AgentWork._sources_read.reads: access.files.readable <- files_access.readable(self.agents.files.registry._view(spaces[ref.space_id], grants[ref.space_id].permissions)) | registry._view
 AgentWork._validate_snapshot: agent_work_attempts
 AgentWork._whose: access.tasks.standings <- task_access.standings(session, [snapshot['id'] for _parent, snapshot, _attempt in found]) | agent_work
@@ -3760,7 +3804,7 @@ FeaturePaths._volume: ?user_id is not None | access.files.bound_owner <- files_a
 FeaturePaths.ensure_shared_dir: shared_dir
 FeaturePaths.ensure_user_files_dir: user_files_dir
 [packages/harness/deerflow/features/plugins.py]
-FeatureService.admitted_behavior: ?owner is None | ?paths._feature_user != actor.subject_id
+FeatureService.admitted_behavior: ?owner is None | access.files.bound_owner <- files_access.bound_owner(actor.subject_id, paths._feature_user)
 FeatureService.settle_publication.perform: ?(current.space_id, current.operation_id, current.actor_kind, current.actor_id, current.generation, current.request) != expected | ?owner is None | SharedPublicationRepository | files._volume | hm_storage_feature_links | storage_space_file_operations | storage_spaces
 FeatureService.settle_workflow: ?owner is None
 _install: registry.plugin | registry.service
@@ -3895,7 +3939,7 @@ SqlChannelThreadBindingRepository.insert_missing: channel_thread_bindings x2
 SqlChannelThreadBindingRepository.list: channel_thread_bindings x3
 SqlChannelThreadBindingRepository.upsert: channel_thread_bindings x2
 [packages/harness/deerflow/persistence/extension_leases/fence.py]
-lock_execution_fence: ?row.user_id != user_id
+lock_execution_fence: ?row.holder_id != fence.holder_id | ?row.user_id != user_id
 [packages/harness/deerflow/persistence/feedback/sql.py]
 FeedbackRepository.create: ?FeedbackRow.user_id == resolved_user_id | ?resolved_user_id is None
 FeedbackRepository.delete: ?resolved_user_id is not None | ?row.user_id != resolved_user_id
@@ -4294,23 +4338,24 @@ SharedPublicationRepository.record_publication: access.files.published_by <- fil
 SharedPublicationRepository.record_removal: shared_publications x3
 [packages/harness/deerflow/persistence/subagent_batches/bound.py]
 BoundBatchDispatch._prepare_replacement: runs | subagent_batch_items x7
-BoundBatchDispatch.cancel_bound_batch: ?batch.user_id != user_id | runs
+BoundBatchDispatch.cancel_bound_batch: access.conversations.owned_by <- conversations_access.owned_by(batch, user_id) | runs
 BoundBatchDispatch.claim_bound_dispatch: runs x4
 BoundBatchDispatch.list_bound_jobs: subagent_batches x3
-admitted_run: ?run.user_id == batch.user_id
+admitted_run: access.conversations.requested_by <- conversations_access.requested_by(run, batch.user_id)
 advance_thread_generation: subagent_batches x4
 attributed_stop: ?run.cancel_actor_kind == 'requester'
-bind_run_admission: ?batch.user_id != user_id | runs x4 | subagent_batches
+bind_run_admission: access.batches.matching_grant <- batch_access.matching_grant(batch) | access.conversations.owned_by <- conversations_access.owned_by(batch, user_id) | runs x4 | subagent_batches
+check_submission_replay: access.batches.may_replay <- batch_access.may_replay(existing, thread_id=thread_id, run_id=run_id, execution_spec=execution_spec)
 close_job: subagent_batch_items x3
-confirmed_reply: ?RunEventRow.user_id == batch.user_id | run_events x8
-live_job: ?batch.user_id != user_id | runs
+confirmed_reply: access.conversations.requested_by <- conversations_access.requested_by(RunEventRow, batch.user_id) | run_events x8
+live_job: access.conversations.owned_by <- conversations_access.owned_by(batch, user_id) | runs
 locked_job: subagent_batches
-matching_thread: agent_conversations x3 | threads_meta x4
+matching_thread: access.batches.thread_binding <- batch_access.thread_binding(ThreadMetaRow, AgentConversationRow, batch, doc['thread_incarnation'], scope) | agent_conversations x3 | threads_meta x3
 pending_job: subagent_batches
 reconcile_unavailable_final: runs
 record_outcome: subagent_batch_items x3
-reserve_submission: ?Batch.user_id == batch.user_id | runs | subagent_batches x6
-source_run: ?run.user_id == batch.user_id
+reserve_submission: access.batches.matching_grant <- batch_access.matching_grant(batch) | access.conversations.owned_by <- conversations_access.owned_by(Batch, batch.user_id) | runs | subagent_batches x6
+source_run: access.conversations.requested_by <- conversations_access.requested_by(run, batch.user_id)
 unsettled_final: subagent_batches x2
 [packages/harness/deerflow/persistence/subagent_batches/bound_items.py]
 BoundBatchItems.timeout_bound_items: ?saved['owner'] != lease_owner
@@ -4322,16 +4367,16 @@ known_scope_candidate: subagent_batches
 ordinary_batch: subagent_batches
 [packages/harness/deerflow/persistence/subagent_batches/sql.py]
 SubagentBatchRepository._batch_dict: subagent_batches
-SubagentBatchRepository._check_legacy_submission: subagent_batches x5
+SubagentBatchRepository._check_legacy_submission: access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, user_id) | subagent_batches x6
 SubagentBatchRepository._counts: subagent_batch_items
-SubagentBatchRepository._dependencies_ready: subagent_batch_items x2
+SubagentBatchRepository._dependencies_ready: subagent_batch_dependencies x3 | subagent_batch_items x2
 SubagentBatchRepository._execution_batch_dict: subagent_batches
-SubagentBatchRepository._fail_blocked_dependencies: subagent_batch_items x7 | subagent_batches
+SubagentBatchRepository._fail_blocked_dependencies: subagent_batch_dependencies x4 | subagent_batch_items x7 | subagent_batches
 SubagentBatchRepository._item_dict: subagent_batch_items
 SubagentBatchRepository._owned_item_for_update: subagent_batch_items x7 | subagent_batches x2
 SubagentBatchRepository._promises_work: subagent_batches x2
 SubagentBatchRepository._refresh_batch_status: subagent_batch_items | subagent_batches
-SubagentBatchRepository._set_control: ?RunRow.user_id == user_id | ?batch.user_id != user_id | runs x6 | subagent_batches
+SubagentBatchRepository._set_control: access.conversations.owned_by <- conversations_access.owned_by(batch, user_id) | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x6 | subagent_batches
 SubagentBatchRepository._submission_receipt: subagent_batches
 SubagentBatchRepository._suppress_continuations: subagent_batches x8
 SubagentBatchRepository._with_counts: subagent_batches
@@ -4340,31 +4385,31 @@ SubagentBatchRepository.cancel_unavailable_bound_batch: subagent_batch_items x3 
 SubagentBatchRepository.claim_continuations: subagent_batches x12
 SubagentBatchRepository.claim_items: subagent_batch_items x37 | subagent_batches x10
 SubagentBatchRepository.confirm_item_stopped: subagent_batch_items
-SubagentBatchRepository.continuation_run_id: ?RunRow.user_id == user_id | runs x3
-SubagentBatchRepository.create_batch: ?SubagentBatchRow.user_id == user_id | subagent_batch_items | subagent_batches x4
-SubagentBatchRepository.find_submission: subagent_batches
-SubagentBatchRepository.finish_continuation: subagent_batches x3
-SubagentBatchRepository.get_batch: ?batch.user_id != user_id | subagent_batches
-SubagentBatchRepository.has_submission: subagent_batches
+SubagentBatchRepository.continuation_run_id: access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x3
+SubagentBatchRepository.create_batch: access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, user_id) | subagent_batch_dependencies | subagent_batch_items | subagent_batches x4
+SubagentBatchRepository.find_submission: access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, user_id) | subagent_batches x2
+SubagentBatchRepository.finish_continuation: ?ExtensionExecutionLeaseRow.holder_id == lease_owner | subagent_batches x3
+SubagentBatchRepository.get_batch: access.conversations.owned_by <- conversations_access.owned_by(batch, user_id) | subagent_batches
+SubagentBatchRepository.has_submission: access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, user_id) | subagent_batches x2
 SubagentBatchRepository.hold_item_stop: subagent_batch_items
-SubagentBatchRepository.latest_run_state: ?RunRow.user_id == user_id | runs x7
-SubagentBatchRepository.list_active_by_user: ?SubagentBatchRow.user_id == user_id | subagent_batches x3
-SubagentBatchRepository.list_by_thread: ?SubagentBatchRow.user_id == user_id | subagent_batches x5
+SubagentBatchRepository.latest_run_state: access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x7
+SubagentBatchRepository.list_active_by_user: access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, user_id) | subagent_batches x3
+SubagentBatchRepository.list_by_thread: access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, user_id) | subagent_batches x5
 SubagentBatchRepository.list_continuation_batches_for_run: subagent_batches x3
-SubagentBatchRepository.list_item_token_usage: ?SubagentBatchRow.user_id == user_id | ?user_id is not None | subagent_batch_items x8 | subagent_batches x4
-SubagentBatchRepository.list_items: ?batch.user_id != user_id | subagent_batch_items x7 | subagent_batches
+SubagentBatchRepository.list_item_token_usage: ?user_id is not None | access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, user_id) | subagent_batch_items x8 | subagent_batches x4
+SubagentBatchRepository.list_items: access.conversations.owned_by <- conversations_access.owned_by(batch, user_id) | subagent_batch_items x7 | subagent_batches
 SubagentBatchRepository.list_unavailable_bound_batches: subagent_batches x4
 SubagentBatchRepository.renew_item_lease: subagent_batch_items x3
-SubagentBatchRepository.retry_item: ?batch.user_id != user_id x2 | subagent_batch_items x10 | subagent_batches
+SubagentBatchRepository.retry_item: access.conversations.owned_by <- conversations_access.owned_by(batch, user_id) x2 | subagent_batch_items x10 | subagent_batches
 SubagentBatchRepository.suppress_run_continuations: subagent_batches
 SubagentBatchRepository.suppress_thread_continuations: subagent_batches x3
-SubagentBatchRepository.unconfirmed_cancelled_items: ?SubagentBatchRow.user_id == user_id | subagent_batch_items x2 | subagent_batches x3
-_cancel_locked_batch: ?SubagentBatchRow.user_id == batch.user_id | subagent_batch_items x3 | subagent_batches x4
+SubagentBatchRepository.unconfirmed_cancelled_items: access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, user_id) | subagent_batch_items x2 | subagent_batches x3
+_cancel_locked_batch: access.conversations.owned_by <- conversations_access.owned_by(SubagentBatchRow, batch.user_id) | subagent_batch_items x3 | subagent_batches x4
 _due: subagent_batch_items x2
 _outage_paused: subagent_batches
 _record_provider_outcome: subagent_batches
 _retry_token: subagent_batch_items
-_source_hard_stopped: ?RunRow.user_id == SubagentBatchRow.user_id | runs x7 | subagent_batches x4
+_source_hard_stopped: access.conversations.requested_by <- conversations_access.requested_by(RunRow, SubagentBatchRow.user_id) | runs x7 | subagent_batches x4
 _with_capacity: subagent_batch_items x2
 cancel_stopped_source_batches: subagent_batches x10
 [packages/harness/deerflow/persistence/subagent_batches/stops.py]
@@ -4466,7 +4511,7 @@ prepare_project_extraction.apply: _eligible(f)
 SummaryGenerator._run_job: get(user_id=user_id)
 [packages/harness/deerflow/projects/tools.py]
 _read_project_document_impl: get(user_id=user_id)
-_resolve_pin_and_repo: ?user_id != paths._feature_user
+_resolve_pin_and_repo: access.files.bound_owner <- files_access.bound_owner(user_id, paths._feature_user)
 [packages/harness/deerflow/projects/trash.py]
 _reconcile_storage: ?user_id is None x2
 restore_document: get(user_id=user_id)
@@ -5043,6 +5088,11 @@ check_batch_acceptance: update(user_id=user_id)
 known_agent_batch_scope: ?role not in ('user', 'admin')
 [packages/harness/deerflow/subagents/batch_service.py]
 SubagentBatchService._bind_principal_resolver.resolve: ?principal.user_id != batch['user_id']
+SubagentBatchService._continue_batch: self._repository.get_batch(batch['id'], user_id=batch['user_id'])
+SubagentBatchService.cancel_batch: self._repository.get_batch(batch_id, user_id=user_id)
+SubagentBatchService.get_batch: self._repository.get_batch(batch_id, user_id=user_id)
+SubagentBatchService.read_batch_item: self._repository.get_batch(batch_id, user_id=user_id) | self._repository.list_items(batch_id, user_id=user_id, offset=position, limit=1, include_result=True)
+SubagentBatchService.read_browser_batch_item: self._repository.get_batch(batch_id, user_id=user_id) | self._repository.list_items(batch_id, user_id=user_id, offset=position, limit=1, include_result=True, include_retry_token=True)
 [packages/harness/deerflow/subagents/checkpoints.py]
 SubagentCheckpointRuntime.owns_parent_saver: ?source is owner
 subagent_checkpoint_runtime: checkpointer
@@ -5051,6 +5101,9 @@ SubagentExecutor._aexecute: ?principal.user_id != self.user_id
 [packages/harness/deerflow/tools/artifact_registry.py]
 _NextPositions.__init__: _found
 _NextPositions.after: _found x2
+[packages/harness/deerflow/tools/builtins/batch_task_tool.py]
+_outside_agent_thread: submitter.get_batch(batch_id=batch_id, user_id=resolve_runtime_user_id(runtime))
+batch_status: submitter.get_batch(batch_id=batch_id, user_id=resolve_runtime_user_id(runtime))
 [packages/harness/deerflow/tools/builtins/list_uploaded_files_tool.py]
 _list_uploaded_files_impl: sandbox_uploads_dir
 [packages/harness/deerflow/tools/builtins/present_file_tool.py]
