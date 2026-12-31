@@ -30,6 +30,10 @@ _UNRESOLVED = ("starting", "running", "stopping", "uncertain")
 _ENDED = ("success", "error", "timeout", "interrupted")
 
 
+class _WorkspaceChanged(Exception):
+    """Retry native proof before committing any stop or containment intent."""
+
+
 async def _run_action(operation, effects):
     try:
         return await operation()
@@ -103,13 +107,14 @@ class OperatorActions:
         return row
 
     async def _open_workspace(self, session, instance):
+        # Keep scalar identities usable after a rejected admission rolls back.
         query = (
-            select(SpaceAttachmentRow)
+            select(SpaceAttachmentRow.id, SpaceAttachmentRow.host_id)
             .join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id)
             .where(SpaceMountRow.space_id == instance.home_id, SpaceAttachmentRow.phase != "fenced")
             .order_by(SpaceAttachmentRow.created_at, SpaceAttachmentRow.id)
         )
-        rows = list((await session.scalars(query)).all())
+        rows = list((await session.execute(query)).all())
         replacements = set((await session.execute(select(StorageHostReplacementRow.old_host_id, StorageHostReplacementRow.new_host_id))).all())
         for row in rows:
             if row.host_id != self.adapter.host_id and (row.host_id, self.adapter.host_id) not in replacements:
@@ -194,6 +199,13 @@ class OperatorActions:
             async def admission(session, identities):
                 # Native proof can await filesystem/daemon I/O. Re-read the
                 # durable run set under the actual Home containment transaction.
+                if identities and not result["attachments"] and not result["attachments_unconfirmed"]:
+                    current = await self._open_workspace(session, instance)
+                    if any(row not in rows for row in current):
+                        # Proof for a fenced predecessor cannot cover a new
+                        # mount. Abort this transaction and prove the new set.
+                        rows[:] = current
+                        raise _WorkspaceChanged
                 live = await RunRepository.live_synth_run_ids(session, instance.id)
                 if live and end_running_work is not True:
                     count = len(live)
@@ -237,9 +249,14 @@ class OperatorActions:
 
             if rows and self.attachments is None:
                 await self._attachment_factory()
-            for original in rows:
+            while rows:
+                original = rows[0]
                 reason = "host-replaced" if original.host_id != self.adapter.host_id else "operator"
-                confirmed = await self.attachments.contain_host(original.id, reason, admission=admission)
+                try:
+                    confirmed = await self.attachments.contain_host(original.id, reason, admission=admission)
+                except _WorkspaceChanged:
+                    continue
+                rows.pop(0)
                 async with self.files.registry._sf() as session:
                     row = await session.get(SpaceAttachmentRow, original.id)
                     if confirmed and row is not None and row.phase == "fenced" and row.fenced_at is not None:

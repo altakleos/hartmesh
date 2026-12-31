@@ -1337,7 +1337,7 @@ class RunRepository(RunStore):
                 RunRow.operation_kind == "run",
                 RunRow.metadata_json["agent_instance_id"].as_string() == instance_id,
                 RunRow.status.in_(("pending", "running")),
-                cls._live_lease_predicate(session),
+                RunRow.lease_expires_at.is_(None) | cls._live_lease_predicate(session),
             )
             .order_by(RunRow.run_id)
         )
