@@ -63,6 +63,9 @@ STORES = KEEPERS | frozenset(
     """
     shared_publications_repo thread_share_repo thread_shares_repo thread_meta_store
     thread_reads_repo thread_read_repo scheduled_task_service scheduled_task_store
+    project_repo project_document_repo scheduled_task_event_repo
+    ProjectRepository ProjectDocumentRepository ScheduledTaskEventRepository
+    project_backend project_document_repository project_memory_repository ProjectRepositoryFacade ProjectMemoryRepository
     memory_manager memory_service instance_memory_service memory_store
     mcp_task_repo McpTaskRepository
     space_files space_registry agent_instances agent_conversations agent_files instance_authority
@@ -109,7 +112,7 @@ OPERATIONS = frozenset(
     read_presented read_agent_presented_file presented_root capture_source prepare_feature_source
     read_conversation read_snapshot read_collection publish_snapshot own_snapshots remove_snapshot
     live_publication live_publications live_by_publisher list_messages_by_run
-    list_by_user list_by_user_with_synths list_by_user_and_thread list_manageable_from_thread list_by_origin_thread get_internal
+    list_by_user list_by_user_with_synths list_by_user_and_thread list_manageable_from_thread list_by_origin_thread list_for_thread get_internal
     aget_tuple get_tuple list_events list_runs get_memory reload_memory create_fact update_fact delete_fact
     search_memories clear_memory import_memory for_run_sync to_learn to_learn_sync read_then_admit
     list_directory read_regular export_file set_grant host_grant
@@ -250,7 +253,7 @@ class _Sites(ast.NodeVisitor):
             params = [ast.unparse(arg) for arg in node.keywords if arg.arg in {"actor", "owner", "admission", "controller_admission", "permission"}]
             if params:
                 self.record(f"{name}({', '.join(params)})")
-        if name in {"get", "create", "list", "search", "delete", "update", "list_by_thread", "list_events", "list_messages"}:
+        if name in {"get", "create", "list", "search", "delete", "update", "list_by_thread", "list_for_thread", "list_events", "list_messages"}:
             for arg in node.keywords:
                 if arg.arg == "user_id":
                     self.record(f"{name}({ast.unparse(arg)})")

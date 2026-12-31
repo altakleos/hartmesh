@@ -686,7 +686,7 @@ def validate_bound_job(record, execution, bound):
         or record.run_id != bound.run_id
         or record.thread_id != bound.thread_id
         or not conversations.requested_by(record, bound.user_id)
-        or execution.requester.subject_id != bound.user_id
+        or not conversations.owned_by(bound, execution.requester.subject_id)
         or execution.thread_id != bound.thread_id
         or execution.instance.id != bound.instance_id
     ):
