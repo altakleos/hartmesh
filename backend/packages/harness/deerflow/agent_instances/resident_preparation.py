@@ -224,7 +224,7 @@ async def _refresh_closed(execution, residents, mounts):
         raise AttachmentPending("The previous resident's closure was not observed")
 
 
-async def _attachment(execution, environment, residents, mounts, run_id, startup):
+async def _attachment(execution, environment, residents, mounts, run_id, startup=None):
     instance = execution.instance
     entry = residents.entry(instance)
     resources = [ResourceMount(instance.home_id, execution.home_generation, "home", writable=True)]
@@ -296,7 +296,8 @@ async def _attachment(execution, environment, residents, mounts, run_id, startup
         claim = residents.preparing(instance, incarnation=uuid4().hex, generation=execution.home_generation, host_id=mounts.provider.host_id)
         returned = None
         try:
-            startup.enter_context(entry.announce_start(residents.max_runs_per_synth_sandbox))
+            if startup is not None:
+                startup.enter_context(entry.announce_start(residents.max_runs_per_synth_sandbox))
             with phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
             returned = attached
