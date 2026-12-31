@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from deerflow.access import files as files_access
 from deerflow.access import synths as agent_access
 from deerflow.agent_instances.brief import settings_of
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, Refusal
@@ -49,7 +50,7 @@ class InstanceLifecycle:
         await self.agents._stored_definition(session, view.definition_revision)
         home = await session.get(SpaceRow, view.home_id)
         grant = await session.get(SpaceGrantRow, (view.home_id, view.principal.kind, view.principal.subject_id))
-        if home is None or home.status != "active" or home.mode != "native" or grant is None or _stored_permissions(grant.permissions, MutationMode.NATIVE) & (Permission.READ | Permission.WRITE) != Permission.READ | Permission.WRITE:
+        if home is None or home.status != "active" or home.mode != "native" or grant is None or not files_access.resident_ready(_stored_permissions(grant.permissions, MutationMode.NATIVE)):
             raise AgentDenied("Restore requires an active Home and current resident read/write grants")
         # Existing provider verification; never adopt a folder or reconstruct roots.
         await self.agents.files._volume(session, home)

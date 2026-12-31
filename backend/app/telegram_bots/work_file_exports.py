@@ -10,6 +10,7 @@ from app.telegram_bots.instance_file_exports import require_moved
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
 from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
+from deerflow.access import files as files_access
 from deerflow.access import synths as agent_access
 from deerflow.access import tasks as task_access
 from deerflow.agent_instances import timed_tasks
@@ -123,7 +124,7 @@ class _WorkFileProjection:
             query.add_columns(work, space, agent_access.file_rights(space.id, value.link.owner_user_id, grant.permissions))
             .join(work, and_(work.instance_id == value.link.agent_ref, work.id == value.work_id))
             .join(space, space.id == value.source["space_id"])
-            .outerjoin(grant, and_(grant.space_id == space.id, grant.principal_kind == "human", grant.subject_id == value.link.owner_user_id))
+            .outerjoin(grant, and_(grant.space_id == space.id, *files_access.human_grant(grant, value.link.owner_user_id)))
         )
         # A result may name a file of another task, which the reader of this one may not read.
         task = task_of(value.source["path"]) if value.source["space_id"] == value.instance.home_id else None
@@ -166,12 +167,7 @@ class _WorkFileProjection:
             or not same_body(sources[value.source_index], value.source)
         ):
             raise ProductSourceRetired()
-        if (
-            space.status not in {"active", "archived"}
-            or space.generation != value.generation
-            or permission is None
-            or value.files.registry._view(space, permission).permissions & (Permission.READ | Permission.EXPORT) != Permission.READ | Permission.EXPORT
-        ):
+        if space.status not in {"active", "archived"} or space.generation != value.generation or permission is None or not files_access.role_allows(value.files.registry._view(space, permission), Permission.READ | Permission.EXPORT):
             raise SpaceDenied("The original result file is unavailable")
         if rows[0][3] == "protected" and self.protect_content is False:
             raise DeliveryClaimRetired()

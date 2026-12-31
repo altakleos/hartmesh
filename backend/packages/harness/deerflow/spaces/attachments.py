@@ -579,7 +579,7 @@ class SpaceAttachments:
         audiences = {}
         for key, (row, _) in rows.items():
             grants = (await session.execute(select(SpaceGrantRow).where(SpaceGrantRow.space_id == key))).scalars().all()
-            audiences[key] = {(g.principal_kind, g.subject_id) for g in grants if _stored_permissions(g.permissions, MutationMode(row.mode)) & (Permission.READ | Permission.EXPORT)}
+            audiences[key] = {(g.principal_kind, g.subject_id) for g in grants if files_access.in_audience(_stored_permissions(g.permissions, MutationMode(row.mode)))}
         destination_readers = set().union(*(audiences[key] for key in destinations))
         for key, (_, grant) in rows.items():
             if not files_access.may_disclose(grant, destination_readers - audiences[key], acknowledgement):
