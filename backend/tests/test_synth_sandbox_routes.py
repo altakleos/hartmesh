@@ -135,7 +135,7 @@ class Gateway:
 
     async def attach(self, **kwargs):
         self.starts.append(operation())
-        return SimpleNamespace(id=self.starts[-1])
+        return SimpleNamespace(id=self.starts[-1], container_id=operation())
 
     async def contain_host(self, attachment_id, reason):
         await self.residents.contained(attachment_id, [self.entry.home_id], reason)
@@ -201,6 +201,8 @@ async def gateway(instances, tmp_path, monkeypatch):
     state.checkpointer, state.store, state.stream_bridge = InMemorySaver(), InMemoryStore(), _make_bridge()
     state.checkpoint_channel_mode, state.run_events_config, state.scheduled_task_service = "full", None, None
     capture = public_skills.PublicSkillCapture(REVISION, frozenset({"packing"}), (("public/packing/SKILL.md", b"Use paper."),))
+    gateway.capture = public_skills.capture_public_skills
+    gateway.prepare_client = runtime._prepare_client
     monkeypatch.setattr(public_skills, "capture_public_skills", lambda *_: capture)
     monkeypatch.setattr(memory.reach, "for_run_sync", Mock(return_value=SimpleNamespace(search=Mock(return_value=[{"content": "Blue ribbon"}]))))
     monkeypatch.setattr(deps, "get_config", lambda: config)
@@ -491,3 +493,90 @@ async def test_path_hint_only_prewarms_an_ordinary_chat(gateway, monkeypatch):
     await chat.finish()
     provider.acquire_async.assert_awaited_once()
     assert len(provider._backend.created) == 1
+
+
+def offline_lead(gateway, monkeypatch):
+    from deerflow.agents.lead_agent import agent
+
+    config = deps.get_config()
+    config.memory.enabled = config.summarization.enabled = config.title.enabled = False
+    monkeypatch.setattr(agent, "create_chat_model", lambda **kwargs: gateway.replies[-1])
+    monkeypatch.setattr(agent, "_load_enabled_available_skills", lambda *args, **kwargs: [])
+    monkeypatch.setattr(agent, "build_tracing_callbacks", lambda: [])
+    monkeypatch.setattr(agent, "apply_prompt_template", lambda **kwargs: "Check the parcel.")
+    monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: [read_file_tool, bash_tool])
+
+    def assemble(config, app_config):
+        result = agent.assemble_lead_agent(config, app_config=app_config)
+        gateway.descriptor = result.descriptor
+        return result
+
+    monkeypatch.setattr(services, "resolve_agent_factory", lambda *_: assemble)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [False, True])
+async def test_skill_capture_precedes_the_model_and_survives_changes(gateway, change, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    import httpx
+
+    from deerflow.runtime.assembly_evidence import EVIDENCE_KEY, project_assembly_evidence
+
+    offline_lead(gateway, monkeypatch)
+    root = tmp_path / "packing"
+    root.mkdir()
+    guide = root / "SKILL.md"
+    guide.write_text("Use paper.", encoding="utf-8")
+    skill = SimpleNamespace(skill_dir=root, skill_file=guide, name="packing", relative_path=root.relative_to(tmp_path))
+    monkeypatch.setattr(public_skills, "_selected", lambda *_: [skill])
+    monkeypatch.setattr(public_skills, "capture_public_skills", gateway.capture)
+    revision = gateway.capture(None, None).revision
+    path = GUIDE.replace(REVISION, revision)
+    copied = {}
+
+    def command(text, **kwargs):
+        if "HARTMESH_HOME_READY" in text:
+            return "HARTMESH_HOME_READY"
+        if text.startswith("mkdir"):
+            return ""
+        assert f"cat {path}" in text
+        return copied[path].decode()
+
+    def client(identifier, *args, **kwargs):
+        return SimpleNamespace(id=identifier, close=Mock(), release_command_scope=Mock(), execute_command=command, update_file=copied.__setitem__, download_file=copied.__getitem__)
+
+    monkeypatch.setattr(runtime, "_prepare_client", gateway.prepare_client)
+    monkeypatch.setattr("deerflow.agent_instances.docker_transport.DockerControlTransport", lambda *_: httpx.MockTransport(lambda request: httpx.Response(200)))
+    monkeypatch.setattr("deerflow.community.aio_sandbox.aio_sandbox.AioSandbox", client)
+    calls = [call("read_file", path=path), call("bash", command=f"cat {path}")] if change else []
+    reply = await gateway.send(*calls, hold=1)
+    await reply.held()
+    thread, run = reply.record.thread_id, reply.record.run_id
+    checkpoint = await gateway.state.checkpointer.aget_tuple({"configurable": {"thread_id": thread}})
+    assert checkpoint.metadata["agent_public_package_revision"] == revision
+    [event] = await gateway.state.run_event_store.list_events(thread, run, event_types=["agent.environment"])
+    descriptor = gateway.descriptor
+    policies = descriptor.effective_policies
+    for facts in (event["content"], policies):
+        assert facts["public_package_capture_revision"] == revision
+        assert facts["native_package_copy"] == "deferred"
+    stored = (await gateway.state.run_store.get(run))["metadata"][EVIDENCE_KEY]
+    assert stored == project_assembly_evidence(descriptor, thread_id=thread, run_id=run)
+    assert "public_package_capture_revision" not in stored
+    changed = replace(descriptor, effective_policies={**policies, "public_package_capture_revision": "e" * 64})
+    assert stored["policy_version"] != project_assembly_evidence(changed, thread_id=thread, run_id=run)["policy_version"]
+    assert not gateway.starts and not copied
+    if change:
+        guide.write_text("Use cotton.", encoding="utf-8")
+        reply._hold = 2
+        reply.release()
+        reply._open.clear()
+        await reply.held()
+        assert "Use paper." in reply.results[0] and not gateway.starts and not copied
+    await reply.finish()
+    if change:
+        assert len(reply.results) == 2 and all("Use paper." in result for result in reply.results)
+        assert copied == {path: b"Use paper."}
+    else:
+        assert not gateway.starts and not copied
