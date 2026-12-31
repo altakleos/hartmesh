@@ -10,6 +10,7 @@ import re
 import threading
 import time
 from collections.abc import Iterable
+from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
@@ -52,6 +53,13 @@ except ImportError:
 # template strings, so values are not double-escaped.
 
 _PROMPTS_DEFAULT_DIR = Path(__file__).resolve().parent / "prompts"
+
+
+@cache
+def default_synth_memory_update() -> str:
+    """The complete literal system text for learning into a synth's own database memory."""
+    return (_PROMPTS_DEFAULT_DIR / "synth_memory_update.txt").read_text(encoding="utf-8")
+
 
 # Cache for load_prompt: repeated calls with the same (name, agent, dir) return
 # the cached template string without re-reading the yaml file. The shim constants
@@ -834,13 +842,14 @@ def _sender_label(message: Any) -> str:
     return "Person " + html.escape(encoded, quote=False)
 
 
-def format_conversation_for_update(messages: list[Any], *, label_senders: bool = False) -> str:
+def format_conversation_for_update(messages: list[Any], *, label_senders: bool = False, as_reply: bool = False) -> str:
     """Format conversation messages for memory update prompt.
 
     Args:
         messages: List of conversation messages.
         label_senders: Label each human turn with the name of the person who sent it,
             in place of ``User:``. A synth's conversation has several people in it.
+        as_reply: Render host input as a reply even if the host recorded a requester.
 
     Returns:
         Formatted conversation string.
@@ -884,7 +893,8 @@ def format_conversation_for_update(messages: list[Any], *, label_senders: bool =
         content = html.escape(str(content), quote=False)
 
         if role == "human":
-            lines.append(f"{_sender_label(msg)}: {content}" if label_senders else f"User: {content}")
+            label = "Reply" if as_reply else _sender_label(msg) if label_senders else "User"
+            lines.append(f"{label}: {content}")
         elif role == "ai":
             lines.append(f"Assistant: {content}")
 

@@ -29,6 +29,7 @@ from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
 from deerflow.agents.memory.backends.deermem.deermem.core import learn as step
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem, choose, facts_text, number_messages, read_answer, sections
+from deerflow.agents.memory.backends.deermem.deermem.core.prompt import default_synth_memory_update
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.persistence import memory_items
 from deerflow.persistence.memory_items import MemoryItemRow
@@ -425,12 +426,18 @@ class Step:
 
     def invoke(self, prompt, config=None):
         system, human = str(prompt[0].content), str(prompt[-1].content)
-        listed = human.split("<current_memory>", 1)[1].split("</current_memory>", 1)[0].strip()
-        facts = {line["content"]: line["id"] for line in map(json.loads, listed.splitlines())} if listed.startswith("{") else {}
+        if human.startswith("<durable_context_data>"):
+            data = json.loads(human.split("</durable_context_data>", 1)[0].removeprefix("<durable_context_data>"))
+            facts = {line["content"]: line["id"] for line in data["facts"]}
+            tag = data["tag"]
+            review = [item["id"] for item in data["review"]]
+        else:
+            listed = human.split("<current_memory>", 1)[1].split("</current_memory>", 1)[0].strip()
+            facts = {line["content"]: line["id"] for line in map(json.loads, listed.splitlines())} if listed.startswith("{") else {}
+            tag = re.search(r"The tag of this conversation is (\w+):", human)[1]
+            review = [int(number) for number in re.findall(r"- \[(\d+) \| .*valid:\d+d\]", human)]
         talk = human.split("<conversation>", 1)[1].split("</conversation>", 1)[0]
-        tag = re.search(r"The tag of this conversation is (\w+):", human)[1]
         messages = {text.rsplit(": ", 1)[1].strip(): int(number) for number, text in re.findall(rf"\[#{tag}-(\d+)\] (.*)", talk)}
-        review = [int(number) for number in re.findall(r"valid:\d+d\]", human) and re.findall(r"- \[(\d+) \| .*valid:\d+d\]", human)]
         self.shown.append(SimpleNamespace(system=system, human=human, facts=facts, messages=messages, review=review))
         if self.during is not None:
             during, self.during = self.during, None
@@ -520,10 +527,8 @@ async def test_the_model_is_given_numbers_and_told_how_to_answer(pottery, model)
     await run(pottery, await pottery.run(BOB), [said("It is 9 now", id="m1", at=5), reply("Noted")])
     [shown] = model.shown
     assert shown.facts == {OLD_PIER: 1} and learned not in shown.human and "threadId" not in shown.human and "message-1" not in shown.human
-    # After what the installation wrote, and before what is told of the synth.
-    assert shown.system.index("Our own last word.") < shown.system.index(step.INSTRUCTION) < shown.system.index("Each human turn below")
-    # The part a provider can keep is the same in every call.
-    assert re.search(r"tag of this conversation is (\w+)", shown.human)[1] not in shown.system.replace(step.INSTRUCTION, "").split()
+    assert shown.system.startswith(default_synth_memory_update() + "\n\nOur own last word.\n\n<memory_guidance>")
+    assert step.INSTRUCTION not in shown.system and '"tag":' not in shown.system
     [item] = await whole(pottery)
     assert item["content"] == NEW_PIER and item["origin"]["message"] == "m1"
 

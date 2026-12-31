@@ -1329,7 +1329,9 @@ def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple
     summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
     themes = import_module("deerflow.mcp.theme_pack").load_themes(path)
     apps = import_module("deerflow.config.channel_catalog").load_channels(path, bool(section and section.get("channel_verification")))
-    lines = apps.lines()
+    prompt_root = os.environ.get(path[1:]) if isinstance(path, str) and path.startswith("$") else path
+    prompts = import_module("deerflow.config.prompt_pack").read_prompts(prompt_root)
+    lines = [*apps.lines(), *prompts.lines()]
     starters = import_module("deerflow.config.starter_catalog").read_file(path, "pack")
     if starters is not None and not starters.unreadable:
         lines = [*lines, f"starters in the pack: {len(starters.rows)}"]

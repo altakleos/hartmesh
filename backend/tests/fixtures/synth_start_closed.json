@@ -19,6 +19,8 @@
   "features": "{\"channel_pictures\":{},\"where_text_goes\":true,\"customer_administration\":{\"plugin_management\":false,\"local_skill_management\":false,\"local_mcp_management\":false,\"provider_operations\":false},\"connection_sign_in\":{\"enabled\":false,\"reason\":\"no-database\",\"attention\":0,\"attention_services\":[],\"verification\":false},\"file_browser\":{\"versions\":[1],\"storage_mode\":\"ordinary\",\"operations\":{\"personal\":[\"select\",\"folder\",\"remove\"],\"shared\":[\"select\",\"folder\",\"remove\"],\"agent\":[]}},\"shared_conversations\":{\"version\":1,\"operations\":[\"read\",\"publish\",\"continue\"]},\"storage_spaces\":{\"enabled\":false,\"backend\":null,\"native_attachments\":false,\"editor_concurrency\":null,\"user_spaces\":false,\"state\":\"off\",\"reason\":null,\"own\":\"ready\"},\"accounts\":{\"seats\":{\"allowed\":0,\"in_use\":0}},\"agent_instances\":{\"connections\":false,\"enabled\":false,\"administrator\":false,\"execution\":\"unavailable\",\"reason\":null,\"synths\":{\"allowed\":0,\"in_use\":0,\"per_user\":0,\"mine\":0}},\"people_search\":\"prefix\",\"agents_api\":{\"enabled\":true},\"browser_control\":{\"enabled\":false},\"mcp_tasks\":{\"enabled\":false},\"subagent_batches\":{\"enabled\":false,\"repository_available\":false,\"worker_running\":false,\"max_running\":3},\"conversation_references\":{\"enabled\":false,\"max_references\":3},\"knowledge_base\":{\"scope_selection_enabled\":false},\"ui\":{\"technical_screens\":false,\"profile\":\"business\"},\"branding\":{\"company_name\":null,\"colors\":{\"primary\":null,\"secondary\":null},\"has_logo\":false,\"provider\":{\"display_name\":null,\"support_url\":null}},\"telegram\":null,\"first_page\":true,\"scheduled_tasks\":{\"available\":false,\"running\":false,\"tool_enabled\":false,\"min_interval_seconds\":60,\"max_active_tasks_per_user\":20,\"group_notifications\":false},\"synth_tasks\":true,\"thread_activity\":{\"available\":false},\"run_inputs\":false,\"message_search\":false,\"voice_input\":{\"enabled\":false,\"max_audio_bytes\":0,\"max_duration_seconds\":0}}",
   "pack report": [
    "identity: absent",
+   "prompts/prompts.json: absent",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -43,7 +45,9 @@
     "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
     "product pack themes at <folder>/pack: none (no folder themes)",
     [
-     "chat apps: none, 0 offered, 0 pictures"
+     "chat apps: none, 0 offered, 0 pictures",
+     "prompts/prompts.json: absent",
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -56,6 +60,8 @@
   "features": "{\"channel_pictures\":{},\"where_text_goes\":true,\"customer_administration\":{\"plugin_management\":false,\"local_skill_management\":false,\"local_mcp_management\":false,\"provider_operations\":false},\"connection_sign_in\":{\"enabled\":false,\"reason\":\"no-database\",\"attention\":0,\"attention_services\":[],\"verification\":false},\"file_browser\":{\"versions\":[1],\"storage_mode\":\"ordinary\",\"operations\":{\"personal\":[\"select\",\"folder\",\"remove\"],\"shared\":[\"select\",\"folder\",\"remove\"],\"agent\":[]}},\"shared_conversations\":{\"version\":1,\"operations\":[\"read\",\"publish\",\"continue\"]},\"storage_spaces\":{\"enabled\":false,\"backend\":null,\"native_attachments\":false,\"editor_concurrency\":null,\"user_spaces\":false,\"state\":\"off\",\"reason\":null,\"own\":\"ready\"},\"accounts\":{\"seats\":{\"allowed\":0,\"in_use\":0}},\"agent_instances\":{\"connections\":false,\"enabled\":false,\"administrator\":false,\"execution\":\"unavailable\",\"reason\":null,\"synths\":{\"allowed\":0,\"in_use\":0,\"per_user\":0,\"mine\":0}},\"people_search\":\"prefix\",\"agents_api\":{\"enabled\":true},\"browser_control\":{\"enabled\":false},\"mcp_tasks\":{\"enabled\":false},\"subagent_batches\":{\"enabled\":false,\"repository_available\":false,\"worker_running\":false,\"max_running\":3},\"conversation_references\":{\"enabled\":false,\"max_references\":3},\"knowledge_base\":{\"scope_selection_enabled\":false},\"ui\":{\"technical_screens\":false,\"profile\":\"business\"},\"branding\":{\"company_name\":null,\"colors\":{\"primary\":null,\"secondary\":null},\"has_logo\":false,\"provider\":{\"display_name\":null,\"support_url\":null}},\"telegram\":null,\"first_page\":true,\"scheduled_tasks\":{\"available\":false,\"running\":false,\"tool_enabled\":false,\"min_interval_seconds\":60,\"max_active_tasks_per_user\":20,\"group_notifications\":false},\"synth_tasks\":true,\"thread_activity\":{\"available\":false},\"run_inputs\":false,\"message_search\":false,\"voice_input\":{\"enabled\":false,\"max_audio_bytes\":0,\"max_duration_seconds\":0}}",
   "pack report": [
    "identity: absent",
+   "prompts/prompts.json: absent",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -78,7 +84,9 @@
     "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
     "product pack themes at <folder>/pack: none (no folder themes)",
     [
-     "chat apps: none, 0 offered, 0 pictures"
+     "chat apps: none, 0 offered, 0 pictures",
+     "prompts/prompts.json: absent",
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -91,6 +99,8 @@
   "features": "{\"channel_pictures\":{},\"where_text_goes\":true,\"customer_administration\":{\"plugin_management\":false,\"local_skill_management\":false,\"local_mcp_management\":false,\"provider_operations\":false},\"connection_sign_in\":{\"enabled\":false,\"reason\":\"no-database\",\"attention\":0,\"attention_services\":[],\"verification\":false},\"file_browser\":{\"versions\":[1],\"storage_mode\":\"ordinary\",\"operations\":{\"personal\":[\"select\",\"folder\",\"remove\"],\"shared\":[\"select\",\"folder\",\"remove\"],\"agent\":[]}},\"shared_conversations\":{\"version\":1,\"operations\":[\"read\",\"publish\",\"continue\"]},\"storage_spaces\":{\"enabled\":false,\"backend\":null,\"native_attachments\":false,\"editor_concurrency\":null,\"user_spaces\":false,\"state\":\"off\",\"reason\":null,\"own\":\"ready\"},\"accounts\":{\"seats\":{\"allowed\":0,\"in_use\":0}},\"agent_instances\":{\"connections\":false,\"enabled\":false,\"administrator\":false,\"execution\":\"unavailable\",\"reason\":null,\"synths\":{\"allowed\":0,\"in_use\":0,\"per_user\":0,\"mine\":0}},\"people_search\":\"prefix\",\"agents_api\":{\"enabled\":true},\"browser_control\":{\"enabled\":false},\"mcp_tasks\":{\"enabled\":false},\"subagent_batches\":{\"enabled\":false,\"repository_available\":false,\"worker_running\":false,\"max_running\":3},\"conversation_references\":{\"enabled\":false,\"max_references\":3},\"knowledge_base\":{\"scope_selection_enabled\":false},\"ui\":{\"technical_screens\":false,\"profile\":\"business\"},\"branding\":{\"company_name\":null,\"colors\":{\"primary\":null,\"secondary\":null},\"has_logo\":false,\"provider\":{\"display_name\":null,\"support_url\":null}},\"telegram\":null,\"first_page\":true,\"scheduled_tasks\":{\"available\":false,\"running\":false,\"tool_enabled\":false,\"min_interval_seconds\":60,\"max_active_tasks_per_user\":20,\"group_notifications\":false},\"synth_tasks\":true,\"thread_activity\":{\"available\":false},\"run_inputs\":false,\"message_search\":false,\"voice_input\":{\"enabled\":false,\"max_audio_bytes\":0,\"max_duration_seconds\":0}}",
   "pack report": [
    "identity: absent",
+   "prompts/prompts.json: absent",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -113,7 +123,9 @@
     "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
     "product pack themes at <folder>/pack: none (no folder themes)",
     [
-     "chat apps: none, 0 offered, 0 pictures"
+     "chat apps: none, 0 offered, 0 pictures",
+     "prompts/prompts.json: absent",
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -126,6 +138,8 @@
   "features": "{\"channel_pictures\":{},\"where_text_goes\":true,\"customer_administration\":{\"plugin_management\":false,\"local_skill_management\":false,\"local_mcp_management\":false,\"provider_operations\":false},\"connection_sign_in\":{\"enabled\":false,\"reason\":\"no-database\",\"attention\":0,\"attention_services\":[],\"verification\":false},\"file_browser\":{\"versions\":[1],\"storage_mode\":\"ordinary\",\"operations\":{\"personal\":[\"select\",\"folder\",\"remove\"],\"shared\":[\"select\",\"folder\",\"remove\"],\"agent\":[]}},\"shared_conversations\":{\"version\":1,\"operations\":[\"read\",\"publish\",\"continue\"]},\"storage_spaces\":{\"enabled\":false,\"backend\":null,\"native_attachments\":false,\"editor_concurrency\":null,\"user_spaces\":false,\"state\":\"off\",\"reason\":null,\"own\":\"ready\"},\"accounts\":{\"seats\":{\"allowed\":0,\"in_use\":0}},\"agent_instances\":{\"connections\":false,\"enabled\":false,\"administrator\":false,\"execution\":\"unavailable\",\"reason\":null,\"synths\":{\"allowed\":0,\"in_use\":0,\"per_user\":0,\"mine\":0}},\"people_search\":\"prefix\",\"agents_api\":{\"enabled\":true},\"browser_control\":{\"enabled\":false},\"mcp_tasks\":{\"enabled\":false},\"subagent_batches\":{\"enabled\":false,\"repository_available\":false,\"worker_running\":false,\"max_running\":3},\"conversation_references\":{\"enabled\":false,\"max_references\":3},\"knowledge_base\":{\"scope_selection_enabled\":false},\"ui\":{\"technical_screens\":false,\"profile\":\"business\"},\"branding\":{\"company_name\":null,\"colors\":{\"primary\":null,\"secondary\":null},\"has_logo\":false,\"provider\":{\"display_name\":null,\"support_url\":null}},\"telegram\":null,\"first_page\":true,\"scheduled_tasks\":{\"available\":false,\"running\":false,\"tool_enabled\":false,\"min_interval_seconds\":60,\"max_active_tasks_per_user\":20,\"group_notifications\":false},\"synth_tasks\":true,\"thread_activity\":{\"available\":false},\"run_inputs\":false,\"message_search\":false,\"voice_input\":{\"enabled\":false,\"max_audio_bytes\":0,\"max_duration_seconds\":0}}",
   "pack report": [
    "identity: absent",
+   "prompts/prompts.json: absent",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -150,7 +164,9 @@
     "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
     "product pack themes at <folder>/pack: none (no folder themes)",
     [
-     "chat apps: none, 0 offered, 0 pictures"
+     "chat apps: none, 0 offered, 0 pictures",
+     "prompts/prompts.json: absent",
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -163,6 +179,8 @@
   "features": "{\"channel_pictures\":{},\"where_text_goes\":true,\"customer_administration\":{\"plugin_management\":false,\"local_skill_management\":false,\"local_mcp_management\":false,\"provider_operations\":false},\"connection_sign_in\":{\"enabled\":false,\"reason\":\"no-database\",\"attention\":0,\"attention_services\":[],\"verification\":false},\"file_browser\":{\"versions\":[1],\"storage_mode\":\"ordinary\",\"operations\":{\"personal\":[\"select\",\"folder\",\"remove\"],\"shared\":[\"select\",\"folder\",\"remove\"],\"agent\":[]}},\"shared_conversations\":{\"version\":1,\"operations\":[\"read\",\"publish\",\"continue\"]},\"storage_spaces\":{\"enabled\":false,\"backend\":null,\"native_attachments\":false,\"editor_concurrency\":null,\"user_spaces\":false,\"state\":\"off\",\"reason\":null,\"own\":\"ready\"},\"accounts\":{\"seats\":{\"allowed\":0,\"in_use\":0}},\"agent_instances\":{\"connections\":false,\"enabled\":false,\"administrator\":false,\"execution\":\"unavailable\",\"reason\":null,\"synths\":{\"allowed\":0,\"in_use\":0,\"per_user\":0,\"mine\":0}},\"people_search\":\"prefix\",\"agents_api\":{\"enabled\":true},\"browser_control\":{\"enabled\":false},\"mcp_tasks\":{\"enabled\":false},\"subagent_batches\":{\"enabled\":false,\"repository_available\":false,\"worker_running\":false,\"max_running\":3},\"conversation_references\":{\"enabled\":false,\"max_references\":3},\"knowledge_base\":{\"scope_selection_enabled\":false},\"ui\":{\"technical_screens\":false,\"profile\":\"business\"},\"branding\":{\"company_name\":null,\"colors\":{\"primary\":null,\"secondary\":null},\"has_logo\":false,\"provider\":{\"display_name\":null,\"support_url\":null}},\"telegram\":null,\"first_page\":true,\"scheduled_tasks\":{\"available\":false,\"running\":false,\"tool_enabled\":false,\"min_interval_seconds\":60,\"max_active_tasks_per_user\":20,\"group_notifications\":false},\"synth_tasks\":true,\"thread_activity\":{\"available\":false},\"run_inputs\":false,\"message_search\":false,\"voice_input\":{\"enabled\":false,\"max_audio_bytes\":0,\"max_duration_seconds\":0}}",
   "pack report": [
    "identity: absent",
+   "prompts/prompts.json: absent",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -185,7 +203,9 @@
     "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
     "product pack themes at <folder>/pack: none (no folder themes)",
     [
-     "chat apps: none, 0 offered, 0 pictures"
+     "chat apps: none, 0 offered, 0 pictures",
+     "prompts/prompts.json: absent",
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"
@@ -198,6 +218,8 @@
   "features": "{\"channel_pictures\":{},\"where_text_goes\":true,\"customer_administration\":{\"plugin_management\":false,\"local_skill_management\":false,\"local_mcp_management\":false,\"provider_operations\":false},\"connection_sign_in\":{\"enabled\":false,\"reason\":\"no-database\",\"attention\":0,\"attention_services\":[],\"verification\":false},\"file_browser\":{\"versions\":[1],\"storage_mode\":\"ordinary\",\"operations\":{\"personal\":[\"select\",\"folder\",\"remove\"],\"shared\":[\"select\",\"folder\",\"remove\"],\"agent\":[]}},\"shared_conversations\":{\"version\":1,\"operations\":[\"read\",\"publish\",\"continue\"]},\"storage_spaces\":{\"enabled\":false,\"backend\":null,\"native_attachments\":false,\"editor_concurrency\":null,\"user_spaces\":false,\"state\":\"off\",\"reason\":null,\"own\":\"ready\"},\"accounts\":{\"seats\":{\"allowed\":0,\"in_use\":0}},\"agent_instances\":{\"connections\":false,\"enabled\":false,\"administrator\":false,\"execution\":\"unavailable\",\"reason\":null,\"synths\":{\"allowed\":0,\"in_use\":0,\"per_user\":0,\"mine\":0}},\"people_search\":\"prefix\",\"agents_api\":{\"enabled\":true},\"browser_control\":{\"enabled\":false},\"mcp_tasks\":{\"enabled\":false},\"subagent_batches\":{\"enabled\":false,\"repository_available\":false,\"worker_running\":false,\"max_running\":3},\"conversation_references\":{\"enabled\":false,\"max_references\":3},\"knowledge_base\":{\"scope_selection_enabled\":false},\"ui\":{\"technical_screens\":false,\"profile\":\"business\"},\"branding\":{\"company_name\":null,\"colors\":{\"primary\":null,\"secondary\":null},\"has_logo\":false,\"provider\":{\"display_name\":null,\"support_url\":null}},\"telegram\":null,\"first_page\":true,\"scheduled_tasks\":{\"available\":false,\"running\":false,\"tool_enabled\":false,\"min_interval_seconds\":60,\"max_active_tasks_per_user\":20,\"group_notifications\":false},\"synth_tasks\":true,\"thread_activity\":{\"available\":false},\"run_inputs\":false,\"message_search\":false,\"voice_input\":{\"enabled\":false,\"max_audio_bytes\":0,\"max_duration_seconds\":0}}",
   "pack report": [
    "identity: absent",
+   "prompts/prompts.json: absent",
+   "prompts: fallback is the bundled text unless prompts_dir selects legacy learning",
    "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
    "product pack: roles: not a folder this release reads",
    "chat apps: none, 0 offered, 0 pictures",
@@ -222,7 +244,9 @@
     "product pack at <folder>/pack: connections.json format 1, revision as-before, sha256 6b18d708887c; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 1 problem",
     "product pack themes at <folder>/pack: none (no folder themes)",
     [
-     "chat apps: none, 0 offered, 0 pictures"
+     "chat apps: none, 0 offered, 0 pictures",
+     "prompts/prompts.json: absent",
+     "prompts: fallback is the bundled text unless prompts_dir selects legacy learning"
     ],
     [
      "product pack: roles: not a folder this release reads"

@@ -2697,6 +2697,8 @@ memory:
   # information?").
   #   off (default) - no request, no behavior change.
   #   shadow - decide and record the verdict, still extract (the safe first step).
+  #   A synth learning work facts always extracts, even after a skip verdict.
+  #   The evaluator lists those calls separately.
   #   enforce - a low-probability batch skips the call AND advances the watermark,
   #     so that batch is consumed as "nothing durable here". Enable only after the
   #     measurement gate that scripts/eval_memory_prescreen.py implements and
