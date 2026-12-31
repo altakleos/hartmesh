@@ -3227,17 +3227,17 @@ class LocalContainerBackend(SandboxBackend):
             elif "not found" not in stderr.lower():
                 logger.warning("Failed to remove sandbox network %s: %s", identifier, stderr)
 
-    def _run_proxy_command(self, sandbox_id: str, purpose: str, *args: str) -> subprocess.CompletedProcess[str] | None:
+    def _run_proxy_command(self, sandbox_id: str, purpose: str, *args: str, proxy_id: str | None = None) -> subprocess.CompletedProcess[str] | None:
         """Run one command in the sandbox's proxy, or return None when it gives no answer.
 
         The outcome is then unknown: a timeout can follow a command that the
         proxy already carried out. The log names the *purpose* only. A timeout
         quotes the whole command line, with the request id a client sent.
         """
-        proxy_name, _ = self._resource_names(sandbox_id)
+        proxy = proxy_id if proxy_id is not None else self._resource_names(sandbox_id)[0]
         try:
             return self._run(
-                ["docker", "exec", proxy_name, "python", *args],
+                ["docker", "exec", proxy, "python", *args],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -3294,6 +3294,35 @@ print("pending" if row else "closed")
         if result is None or result.returncode or result.stdout.strip() not in {"pending", "closed"}:
             raise RuntimeError("Could not read the sandbox network request")
         return result.stdout.strip() == "pending"
+
+    def resident_network_decision(self, sandbox_id: str, request_id: str, decision: str, *, action: str) -> str:
+        """Operate only on the relay retained for this prepared attachment."""
+        from .resident_network import DECISION_COMMAND
+
+        pending_result = {"inspect": "pending", "apply": "applied", "retire": "retired"}
+        if decision not in {"allow_temporary", "deny"} or action not in pending_result:
+            raise ValueError("Invalid resident network operation")
+        bridge = self._native_creation
+        if bridge is None or not bridge.ready:
+            raise RuntimeError("Resident accounting is unavailable")
+        bridge.assert_current()
+        record = bridge.residents.for_attachment(sandbox_id)
+        if (
+            record is None
+            or record.phase != "prepared"
+            or record.network_mode != "allowlist"
+            or self._network_mode != "allowlist"
+            or self._network_config.get("approval", "prompt") != "prompt"
+            or record.policy_digest != self._network_policy_digest()
+        ):
+            raise RuntimeError("Cannot verify the resident network policy")
+        (proxy_id,) = (member.identity for member in record.resources if member.role == "network-proxy")
+        ttl = int(self._network_config.get("temporary_grant_ttl", 300))
+        result = self._run_proxy_command(sandbox_id, "resident decision", "-c", DECISION_COMMAND, request_id, decision, str(ttl), action, proxy_id=proxy_id)
+        outcome = result.stdout.strip() if result is not None and result.returncode == 0 else None
+        if outcome is None or outcome not in {"confirmed", "conflict", "retired", "missing", pending_result[action]}:
+            raise RuntimeError("Could not confirm the resident network decision")
+        return outcome
 
     def decide_network_policy_request(self, sandbox_id: str, request_id: str, decision: str) -> bool:
         if self._network_mode != "allowlist" or decision not in {"deny", "allow_temporary", "allow_sandbox"}:

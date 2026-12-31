@@ -313,11 +313,31 @@ class InstanceSandboxProvider(SandboxProvider):
         return self.baseline.deny_pending_network_policy_events(sandbox_id)
 
     def network_policy_request_pending(self, sandbox_id, request_id):
-        return self.baseline is not None and sandbox_id == self.sandbox.id and self.baseline.network_policy_request_pending(sandbox_id, request_id)
+        if self.baseline is None or sandbox_id != self.sandbox.id:
+            return False
+        if self._uses_resident_relay():
+            return self.resident_network_decision(sandbox_id, request_id, "deny", action="inspect") == "pending"
+        return self.baseline.network_policy_request_pending(sandbox_id, request_id)
+
+    def _uses_resident_relay(self):
+        from deerflow.community.aio_sandbox.aio_sandbox_provider import AioSandboxProvider
+
+        return isinstance(self.baseline, AioSandboxProvider)
+
+    def resident_network_decision(self, sandbox_id, request_id, decision, *, action):
+        """Caller owns card and requester checks, including authority to retire."""
+        if self.baseline is None or sandbox_id != self.sandbox.id:
+            raise RuntimeError("The original sandbox is unavailable")
+        return self.baseline.resident_network_decision(sandbox_id, request_id, decision, action=action)
 
     def decide_network_policy_request(self, sandbox_id, request_id, decision):
         if self.baseline is None or sandbox_id != self.sandbox.id:
             return False
+        if self._uses_resident_relay():
+            try:
+                return self.resident_network_decision(sandbox_id, request_id, decision, action="apply") in {"applied", "confirmed"}
+            except (RuntimeError, ValueError):
+                return False
         return self.baseline.decide_network_policy_request(sandbox_id, request_id, decision)
 
     def acquire(self, thread_id=None, *, user_id=None):

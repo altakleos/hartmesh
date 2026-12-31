@@ -742,6 +742,11 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
     def network_policy_request_pending(self, sandbox_id: str, request_id: str) -> bool:
         return isinstance(self._backend, LocalContainerBackend) and self._backend.network_policy_request_pending(sandbox_id, request_id)
 
+    def resident_network_decision(self, sandbox_id: str, request_id: str, decision: str, *, action: str) -> str:
+        if not isinstance(self._backend, LocalContainerBackend) or not self._pool_runtime_current():
+            raise RuntimeError("Resident network policy is unavailable")
+        return self._backend.resident_network_decision(sandbox_id, request_id, decision, action=action)
+
     def decide_network_policy_request(self, sandbox_id: str, request_id: str, decision: str) -> bool:
         if not isinstance(self._backend, LocalContainerBackend):
             return False
