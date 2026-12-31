@@ -274,7 +274,7 @@ async def test_only_extraction_changes_how_a_host_launch_is_labelled(pottery, mo
     backend._config.embedding_settings = lambda: EmbeddingConfig(**SERVICE)
     backend._config.embedding_submission = None
 
-    def questions(self, texts, within):
+    def questions(self, texts, within, *, source):
         asked.append(texts)
         return SimpleNamespace(result=lambda: [[1, 0]] * len(texts))
 

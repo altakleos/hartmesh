@@ -39,7 +39,7 @@ def test_old_and_new_messages_choose_over_all_readable_memories(db, process, mon
     prepare(db, memory, 3000)
     calls = []
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         calls.append((texts, within))
         return SimpleNamespace(result=lambda: [[0, 1], [1, 0]])
 
@@ -59,7 +59,7 @@ def test_a_change_while_reading_the_items_never_sends_to_the_old_service(db, pro
     prepare(db, memory)
     calls = []
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         calls.append(self._config.url)
         return SimpleNamespace(result=lambda: [[1, 0]])
 
@@ -108,7 +108,7 @@ def test_a_synth_uses_the_speaker_and_also_finds_the_previous_wording(monkeypatc
 
     calls = []
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         calls.append(texts)
         return SimpleNamespace(result=lambda: [[1, 0]])
 
@@ -132,7 +132,7 @@ def test_a_long_conversation_combines_batches_on_one_deadline(monkeypatch):
 
     publication = Lock()
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         assert publication.locked()
         calls.append((len(texts), within))
 
@@ -175,7 +175,7 @@ def test_a_pause_between_batches_discards_partial_answers(monkeypatch):
     settings = config(embedding=SERVICE, staleness_review_enabled=False)
     calls = []
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         calls.append(len(texts))
 
         def done():
@@ -202,7 +202,7 @@ def test_the_service_only_gets_messages_the_update_can_learn_from(db, process, m
     updater._llm = Step()
     calls = []
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         calls.append(texts)
         return SimpleNamespace(result=lambda: [[1, 0]] * len(texts))
 
@@ -235,7 +235,7 @@ def test_the_model_changes_between_read_and_submission(db, process, monkeypatch)
         updater._config.embedding = settings.model_copy(update={"model": "replacement"})
         return found
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         calls.append(texts)
         return SimpleNamespace(result=lambda: [[1, 0]])
 

@@ -423,7 +423,10 @@ with `questions` or `items`, then use `await call.wait()` on the loop or
 Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.
 After schema setup the Gateway starts `vectors.background` for enabled database
 DeerMem. Send a synthetic question before indexing, outside query backoff.
-Allow three vector readers. A save signals the worker after commit. No transaction spans
+Allow three vector readers. During recovery, keep at most two questions
+beside the single probe. Give each its own deadline and ranking. Recheck
+the service before sending a deferred question. Waiting uses no worker.
+A save signals the worker after commit. No transaction spans
 a service call. On PostgreSQL the session holding the advisory lock writes
 the results. After a disconnect a new session must win the lock again.
 The Gateway observes operator memory settings through `watch_memory_settings`.

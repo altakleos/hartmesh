@@ -274,7 +274,7 @@ def _by_meaning(items: Sequence[StoredItem], messages: Sequence[Any], config: An
                 deadline = now + 30
             if service is None or service.model_id != items[0].model or now >= deadline:
                 return []
-            call = mixed.question(service, list(batch), within=deadline - now)
+            call = mixed.question(service, list(batch), within=deadline - now, source=config)
         questions = call.result() if call else None
         if not questions:
             return []
