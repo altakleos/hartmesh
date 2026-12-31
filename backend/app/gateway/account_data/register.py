@@ -310,7 +310,9 @@ TABLES: tuple[Table, ...] = (
         people="thread_id user_id display_name metadata_json",
         plain="incarnation assistant_id project_id status created_at updated_at began_at began_as",
     ),
-    Table("run_events", GOES, _THREAD, found={"thread_id": CHAT, "user_id": LEFTOVER}, people="thread_id user_id content event_metadata", plain="id run_id event_type category content_sha256 seq created_at"),
+    Table("run_events", GOES, _THREAD, found={"thread_id": CHAT, "user_id": LEFTOVER}, people="thread_id user_id content event_metadata", plain="id run_id event_type category content_sha256 seq created_at contribution_key colleague_seq"),
+    Table("conversation_walks", GOES, "Short-lived list positions for this account.", found={"user_id": PERSON}, people="user_id", plain="id scope expires secret"),
+    Table("conversation_places", GOES, "Positions disappear with the list or conversation.", found={"walk": "conversation_walks.id", "thread_id": CHAT}, people="thread_id", plain="walk n incarnation participation"),
     Table("run_event_thread_seq", GOES, _THREAD, found={"thread_id": CHAT}, people="thread_id", plain="seq"),
     Table(
         "runs",
@@ -331,6 +333,7 @@ TABLES: tuple[Table, ...] = (
         "That this person was in a conversation that is gone. In one that stays, the row stays too.",
         found={"user_id": LEFTOVER},
         people="thread_id user_id added_by added_at left_at pinned archived",
+        plain="participation_id colleague_version seen_message_seq",
         after=("threads_meta",),
     ),
     Table("agent_conversations", STAYS, "Only ids and how it began. It keeps a deleted conversation's id from being used again.", people="thread_id requester_id", plain="instance_id creation_id kind work_id begun_alone"),

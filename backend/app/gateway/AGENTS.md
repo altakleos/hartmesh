@@ -1,5 +1,8 @@
 ### Gateway API (`app/gateway/`)
 
+Keep conversation order in SQL and recheck each reader before showing a row.
+See [paging and read positions](../../../docs/CONVERSATION_PAGES.md).
+
 `work_execution.activate_work_run` forwards optional caller admission through
 resident exact-replay probes too. An existing runless promise may still launch;
 its original consent must pass the final borrowed Work transaction.

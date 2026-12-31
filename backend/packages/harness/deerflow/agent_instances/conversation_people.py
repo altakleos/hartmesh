@@ -8,6 +8,7 @@ words, because the names in it are the host's.
 """
 
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from sqlalchemy import func, select
 
@@ -17,6 +18,7 @@ from deerflow.agent_instances import areas
 from deerflow.agent_instances.contract import PRIVATE, AgentDenied, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.thread_reads.colleagues import high_water
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
 
@@ -99,7 +101,7 @@ async def participants(authority, *, actor, instance_id, thread_id):
         return binding.kind, binding.requester_id, rows
 
 
-async def add(authority, *, actor, instance_id, thread_id, person_id):
+async def add(authority, *, actor, instance_id, thread_id, person_id, sql_history=False):
     """Put a colleague in the conversation; also while the synth is paused or has no owner."""
     person = PrincipalRef("human", person_id)
     async with authority._sf() as session, session.begin():
@@ -124,8 +126,17 @@ async def add(authority, *, actor, instance_id, thread_id, person_id):
         elif row.left_at is None:
             raise PeopleRefusal("already-participant", user_id=person_id)
         row.left_at, row.added_by, row.added_at = None, actor.subject_id, datetime.now(UTC)
+        row.participation_id = uuid4().hex
+        row.seen_message_seq = await high_water(session, thread_id) if sql_history else 0
+        row.colleague_version = 0
         row.pinned = row.archived = False
         return row
+
+
+def _end_participation(row):
+    row.left_at = datetime.now(UTC)
+    row.participation_id = None
+    row.seen_message_seq = row.colleague_version = 0
 
 
 async def leave(authority, *, actor, instance_id, thread_id, reserved):
@@ -140,7 +151,7 @@ async def leave(authority, *, actor, instance_id, thread_id, reserved):
             raise PeopleRefusal(f"{binding.kind}-conversation", **({"work_id": binding.work_id} if binding.kind == "assignment" else {}))
         if conversations_access.has_others((row.user_id for row in await current(session, thread_id)), actor.subject_id):
             row = await session.get(AgentConversationParticipantRow, (thread_id, actor.subject_id), populate_existing=True)
-            row.left_at = datetime.now(UTC)
+            _end_participation(row)
             return LEFT
         if not reserved:
             raise ReservedElsewhere()
@@ -156,7 +167,7 @@ async def ends(session, thread_id):
     has in it would stay for the sake of somebody who no longer has it either.
     """
     for row in await current(session, thread_id):
-        row.left_at = datetime.now(UTC)
+        _end_participation(row)
 
 
 async def require_alone(authority, session, thread_id, user_id):

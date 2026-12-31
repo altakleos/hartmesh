@@ -66,6 +66,7 @@ ROUTES = {
     "read": ("GET", AGENT, {}),
     "read-deleted": ("GET", AGENT + "?include_deleted=true", {}),
     "conversations": ("GET", AGENT + "/conversations", {}),
+    "conversation-page": ("POST", AGENT + "/conversations/page", {"json": {"limit": 4}}),
     "definition": ("GET", AGENT + "/definition", {}),
     "connections": ("GET", AGENT + "/connections", {}),
     "my-connections": ("GET", AGENT + "/my-connections", {}),
@@ -232,8 +233,9 @@ def _application(agents, authority, threads, monkeypatch):
 async def _tables(sf):
     from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+    from deerflow.persistence.conversation_pages import Place, Walk
 
-    models = (AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow)
+    models = (AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow, Walk, Place)
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[model.__table__ for model in models]))
 
@@ -266,6 +268,12 @@ async def surface(instances, tmp_path, monkeypatch):
         (await session.get(AgentInstanceRow, removed.id)).status = "deleted"
         (await session.get(SpaceRow, removed.home_id)).status = "deleted"
     app = _application(agents, authority, threads, monkeypatch)
+    from app.gateway import deps
+    from deerflow.persistence.user.model import UserRow
+
+    deps.get_current_user_from_request.return_value.token_version = 0
+    async with sf.begin() as session:
+        session.add(UserRow(id="bob", email="bob", system_role="user", password_hash="stand-in"))
     gate = partial(monkeypatch.setattr, synth_start, "SYNTH_START_READY")
     return SimpleNamespace(gate=gate, agents=agents, authority=authority, sf=sf, agent=agent, removed=removed, chat=chat["thread_id"], removed_chat=removed_chat["thread_id"], work=work["id"], app=app)
 

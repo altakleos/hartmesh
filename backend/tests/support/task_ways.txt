@@ -3,6 +3,8 @@
 # A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
 
 [asks]
+app/gateway/colleague_reads.py: _reader _scope acknowledge position
+app/gateway/conversation_pages.py: page _transcripts
 h/access/conversations.py: read_bound
 # A person reads or acts through these: they ask the task's rule, or the conversation's, which asks it.
 app/gateway/agent_discovery.py: conversations detail
@@ -224,6 +226,10 @@ h/persistence/user/im_notifications.py: ImNotificationPreferencesRepository.patc
 h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 
 [other]
+# Only after participant admission, inside the list or view operation.
+app/gateway/colleague_reads.py: _latest unread
+app/gateway/conversation_pages.py: start _preview _run_versions _snapshot
+app/gateway/routers/thread_runs.py: _message_page_response
 # About the synth itself, or about conversations that belong to no task.
 app/connections/personal_grants.py: _accessible
 app/gateway/agent_discovery.py: _conversations _earlier _view
