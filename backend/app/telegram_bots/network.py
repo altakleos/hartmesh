@@ -17,6 +17,12 @@ def is_temporary_allow(kwargs):
     return reply.get("source") == "sandbox_network" and reply.get("option_id") == "allow_temporary"
 
 
+def interrupted_choice(proof):
+    row = proof.get("row", {})
+    facts = proof.get("error", {}).get("facts", {})
+    return row.get("status") == "interrupted" or (row.get("status") == "error" and (row.get("stop_reason") == "network-allow-unapplied" or facts.get("name") == "ResidentInterrupted"))
+
+
 async def suppress_interrupted_retry(session, parent):
     """Older queued outcomes can already contain a Try again button."""
     from app.telegram_bots.inbox import _callback_owner, publication_identity
@@ -24,7 +30,7 @@ async def suppress_interrupted_retry(session, parent):
     basis = parent.payload.get("turn_outcome_basis", {})
     publication = basis.get("publication", {})
     callback_id = publication.get("owner_callback_id")
-    if callback_id is None or basis.get("proof", {}).get("row", {}).get("status") != "interrupted":
+    if callback_id is None or not interrupted_choice(basis.get("proof", {})):
         return False
     owner = await session.get(TelegramCallbackRow, callback_id)
     if owner is None or owner.link_id != parent.link_id:

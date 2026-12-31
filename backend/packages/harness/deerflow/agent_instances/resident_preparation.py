@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from contextlib import ExitStack
 from uuid import uuid4
 
 from deerflow.agent_instances import upgrade_move
@@ -234,7 +235,7 @@ async def _refresh_closed(execution, residents, mounts):
         raise AttachmentPending("The previous resident's closure was not observed")
 
 
-async def _attachment(execution, environment, residents, mounts, run_id):
+async def _attachment(execution, environment, residents, mounts, run_id, startup=None):
     instance = execution.instance
     entry = residents.entry(instance)
     resources = [ResourceMount(instance.home_id, execution.home_generation, "home", writable=True)]
@@ -252,6 +253,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
                 from deerflow.agent_instances.network_answers import require_original
 
                 original = await require_original(execution, environment.network_answer.sandbox_id)
+                await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
                 await _check_hold(execution)
                 if acquisition_stopped():
                     raise asyncio.CancelledError
@@ -330,6 +332,8 @@ async def _attachment(execution, environment, residents, mounts, run_id):
         claim = residents.preparing(instance, incarnation=uuid4().hex, generation=execution.home_generation, host_id=mounts.provider.host_id)
         returned = None
         try:
+            if startup is not None:
+                startup.enter_context(entry.announce_start(residents.max_runs_per_synth_sandbox))
             with phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
             returned = attached
@@ -365,7 +369,7 @@ async def acquire_resident(execution, environment, residents, *, baseline_provid
     """One drained acquisition on the authority loop. Only publish a successful tool attempt."""
     from deerflow.agent_instances import runtime
 
-    attempt = environment if eager else runtime.ExecutionEnvironment(execution, run_record=environment.run_record)
+    attempt = environment if eager else runtime.ExecutionEnvironment(execution, run_record=environment.run_record, synth_start=getattr(environment, "synth_start", None))
     try:
         client = await _acquire(execution, attempt, residents, baseline_provider, app_config, capture, run_id)
     except BaseException:
@@ -392,13 +396,23 @@ async def _acquire(execution, environment, residents, baseline_provider, app_con
         raise ResidentStartFailed(execution.instance.name) from exc
     if residents.provider is not provider or residents.attachments is not mounts:
         raise ResidentStartFailed(execution.instance.name)
-    attached = await _attachment(execution, environment, residents, mounts, run_id)
+    entry = residents.entry(execution.instance)
+    with ExitStack() as startup:
+        startup.enter_context(entry.watch_start(run_id, getattr(environment, "synth_start", None), residents.max_runs_per_synth_sandbox, reservations=residents.reservations, attempt_id=getattr(execution.work, "attempt_id", None)))
+        attached = await _attachment(execution, environment, residents, mounts, run_id, startup)
+        return await _open_client(execution, environment, residents, provider, attached, capture, app_config, run_id, startup)
+
+
+async def _open_client(execution, environment, residents, provider, attached, capture, app_config, run_id, startup):
+    from deerflow.agent_instances import runtime
+
     try:
-        client = await runtime._prepare_client(execution, provider, attached, capture, app_config, validate=False)
+        client = await runtime._prepare_client(execution, provider, attached, capture, app_config, validate=False, on_ready=startup.close)
         environment.provider = client
     except runtime.RunSetupFailed as exc:
         raise ResidentStartFailed(execution.instance.name) from exc
     except BaseException as exc:
+        startup.close()
         environment.recycle_required = True
         await await_drained(residents.request_recycle(execution.instance.id, execution.instance.home_id, attached.id, "start-failed", exclude_run_id=run_id))
         if isinstance(exc, asyncio.CancelledError):

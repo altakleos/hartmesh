@@ -5,7 +5,7 @@ import logging
 import shlex
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -40,6 +40,7 @@ class ExecutionEnvironment:
     defer_sandbox: bool = False
     # Where the files this conversation had before each had a folder of its own lie now, by their old names.
     earlier_files: dict[str, str] = field(default_factory=dict)
+    synth_start: Callable[[], Callable[[], None]] | None = None
 
 
 _environment = ContextVar("agent_execution_environment", default=None)
@@ -222,6 +223,7 @@ def helper_workspace_scope(execution):
         child.run_record = parent.run_record
         child.attachment_id = parent.attachment_id
         child.run_record = parent.run_record
+        child.synth_start = parent.synth_start
         child.recycle_required = parent.recycle_required
         provider = parent.provider
         if provider is not None:
@@ -597,7 +599,7 @@ class RunSetupFailed(AgentDenied):
     """This run's layout or copy failed verification with a clean client."""
 
 
-async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True):
+async def _prepare_client(execution, baseline_provider, attached, capture, app_config, *, validate=True, on_ready=None):
     from deerflow.agent_instances.docker_transport import DockerControlTransport
     from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
     from deerflow.spaces.docker import StorageAdapterUnsupported
@@ -618,6 +620,8 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
         raise StorageAdapterUnsupported("Instance readiness is unconfirmed; retain its storage attachment")
 
     await await_drained(run_file_io(ready))
+    if on_ready is not None:
+        on_ready()
     paths = execution.thread_paths
     folder = paths["workspace_path"]
     sandbox = AioSandbox(

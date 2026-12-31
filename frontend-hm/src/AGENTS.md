@@ -1,5 +1,9 @@
 ### Data Flow
 
+The synth waiting line uses `synth_start` intervals. Match completion by run
+and sequence. Display the current notice above any active tool heading and
+resume the heading on completion. Ordinary chat keeps its ordered stages.
+
 Localize stream 5xx retries with status. Preserve agent and storage refusals,
 drafts, pending/view fences and upload notice ownership. Only admission or
 the SDK callback reports a generic send error, once. Never log raw bodies.

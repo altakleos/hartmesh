@@ -1662,10 +1662,10 @@ class InboxRepository:
                         _source_row, source_data = await self._callback_state(previous, session)
                         closed_source = source_data["route_complete"] and source_data["outbox_id"] == parent.id
                         if link.agent_kind == "instance" and source_data["version"] == 2:
-                            from app.telegram_bots.network import is_temporary_allow
+                            from app.telegram_bots.network import interrupted_choice, is_temporary_allow
 
                             proof = parent.payload.get("turn_outcome_basis", {}).get("proof", {})
-                            if proof.get("row", {}).get("status") == "interrupted" and is_temporary_allow(source_data["submission"]["human_message_kwargs"]):
+                            if interrupted_choice(proof) and is_temporary_allow(source_data["submission"]["human_message_kwargs"]):
                                 raise ValueError("interrupted-network-answer")
                     elif source_owner_id is not None:
                         closed_source = True
@@ -1782,18 +1782,27 @@ class InboxRepository:
             raise ValueError("input-outcome-conflict") from None
         if data["outbox_id"] not in (None, outbox_id) or data["route_complete"] and data["outbox_id"] != outbox_id:
             raise ValueError("input-outcome-conflict") from None
-        if part["source_ref"]["key"] == "net.expired" and row.kind == "network":
+        if part["source_ref"]["key"] == "net.expired":
             from app.telegram_bots.acts import _network_body
             from deerflow.persistence.telegram_bots.model import TelegramActRow
 
-            act = await session.get(TelegramActRow, callback_id, with_for_update=True, populate_existing=True)
+            # A retry owns new controls but carries the validated original
+            # submission. Only the original network gesture owns the Act.
+            gesture = (stage.submission or {}).get("gesture", {})
+            if gesture.get("callback_kind") != "network" or row.kind != ("network" if gesture["callback_id"] == callback_id else "retry_message"):
+                raise ValueError("network-act-conflict")
+            act = await session.get(TelegramActRow, gesture["callback_id"], with_for_update=True, populate_existing=True)
             response = stage.human_message_kwargs["human_input_response"]
-            if act is None or act.link_id != link.id or act.kind != "network" or act.owner_user_id != link.owner_user_id or act.binding_generation != link.binding_generation:
+            scope = ("bot_id", "owner_user_id", "binding_generation", "telegram_user_id", "chat_id")
+            if act is None or act.link_id != link.id or act.kind != "network" or any(getattr(act, key) != getattr(link, key) for key in scope):
                 raise ValueError("network-act-conflict")
             body = _network_body(act.body)
-            if (body["thread_id"], body["request_id"], body["option_id"]) != (stage.thread_id, response["request_id"], response["option_id"]) or act.state not in {"pending", "refused"}:
+            if (body["thread_id"], body["request_id"], body["option_id"]) != (stage.thread_id, response["request_id"], response["option_id"]):
                 raise ValueError("network-act-conflict")
-            act.state, act.reason, act.updated_at = "refused", "network-request-expired", _now()
+            if act.state == "pending":
+                act.state, act.reason, act.updated_at = "refused", "network-request-expired", _now()
+            elif not (act.state == "refused" and act.reason == "network-request-expired" or act.state == "done" and row.kind == "retry_message"):
+                raise ValueError("network-act-conflict")
         data.update(route_complete=True, outbox_id=outbox_id, state="reply_pending")
         if outbox_id not in data["delivery_ids"]:
             data["delivery_ids"].append(outbox_id)

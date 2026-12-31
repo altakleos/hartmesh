@@ -53,6 +53,45 @@ class ResidentEntry:
     recycle_due_since: float | None = None
     recycle_reason: str | None = None
     reconciling: bool = False
+    start_watchers: dict[str, tuple[Callable[[], Callable[[], None]], str | None, dict[str, WorkReservation] | None]] = field(default_factory=dict, repr=False)
+    start_endings: dict[str, Callable[[], None]] | None = field(default=None, repr=False)
+
+    def _notify_start(self, run_id, limit):
+        begin, _, reservations = self.start_watchers[run_id]
+        watching = self.start_endings.keys() | {run_id}
+        attempts = {self.start_watchers[key][1] for key in watching}
+        promised = sum(promise.home_id == self.home_id and (promise.attempt_id is None or promise.attempt_id not in attempts) for promise in (reservations or {}).values())
+        if len(self.users | watching) + promised <= limit:
+            self.start_endings[run_id] = begin()
+
+    @contextmanager
+    def watch_start(self, run_id, begin, limit, *, reservations=None, attempt_id=None):
+        """Observe a start even while waiting for its owner to drop the lock."""
+        if begin is None:
+            yield
+            return
+        self.start_watchers[run_id] = (begin, attempt_id, reservations)
+        try:
+            if self.start_endings is not None:
+                self._notify_start(run_id, limit)
+            yield
+        finally:
+            self.start_watchers.pop(run_id, None)
+            if self.start_endings is not None and run_id in self.start_endings:
+                self.start_endings.pop(run_id)()
+
+    @contextmanager
+    def announce_start(self, limit):
+        endings = self.start_endings = {}
+        try:
+            for run_id in self.start_watchers:
+                self._notify_start(run_id, limit)
+            yield
+        finally:
+            if self.start_endings is endings:
+                self.start_endings = None
+            for finish in endings.values():
+                finish()
 
     def wake_waiters(self) -> None:
         for waiter in self.waiters:
@@ -360,6 +399,8 @@ class ResidentRegistry:
             self.require_eligible(instance)
             del self.reservations[promise.id]
         entry.users.add(run_id)
+        if entry.start_endings is not None and run_id in entry.start_watchers and run_id not in entry.start_endings:
+            entry._notify_start(run_id, self.max_runs_per_synth_sandbox)
 
     @asynccontextmanager
     async def _retry_lock(self, entry, instance, deadline):

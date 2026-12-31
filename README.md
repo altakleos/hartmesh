@@ -166,6 +166,9 @@ Each synth sandbox accepts two concurrent runs by default. The provider can chan
 and recreate the Gateway. Each sandbox still uses one slot with the same CPU and memory limits.
 English sentences capitalize unnamed providers and colleagues while preserving the spelling of real names.
 The pause notice in Settings clears when the synth resumes.
+Chat and Telegram show when a synth is starting its sandbox, even partway
+through a reply. After 30 seconds the message explains the longer wait.
+
 An operator can [stop active replies](docs/STORAGE_SPACES.md) even when a synth has no open sandbox.
 In synth Settings, heavier labels distinguish rows from their values.
 A synth card opens the synth from anywhere on the card. Open **Share several**

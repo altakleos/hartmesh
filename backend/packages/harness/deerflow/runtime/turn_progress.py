@@ -22,6 +22,10 @@ verdict frame this rides beside.
 
 Vocabulary
 ----------
+Synth sandbox starts have a separate paired custom event, ``synth_start``.
+Its sequence advances per run. A subscriber can join an ongoing creation
+without learning about the other users of that sandbox.
+
 Three stages, closed: ``preparing`` (from admission -- the workspace and the
 accepted skills are being made ready), ``workspace_starting`` (a sandbox is
 being created; a cold start, tens of seconds on the tenant class) and
@@ -124,6 +128,30 @@ class TurnProgressPublisher:
         # collected mid-flight; the set also lets a test drain publication.
         self._pending: set[asyncio.Task[None]] = set()
         self._handed = 0
+        self._starts = 0
+
+    def synth_start(self) -> Callable[[], None]:
+        """Give one creation its own lifetime, independent of model phases."""
+        with self._lock:
+            self._starts += 1
+            number = self._starts
+        ended = False
+
+        def send(active: bool):
+            nonlocal ended
+            payload = {"type": "synth_start", "run_id": self._run_id, "sequence": number, "active": active}
+            with self._lock:
+                if ended or self._closed:
+                    return
+                ended = not active
+                if not self._opened:
+                    self._held.append(payload)
+                    return
+                self._handed += 1
+            self._hand_off(payload)
+
+        send(True)
+        return lambda: send(False)
 
     def __call__(self, phase: TurnPhase, at_ms: float) -> None:
         stage = stage_for_phase(phase)
@@ -167,7 +195,7 @@ class TurnProgressPublisher:
             # The loop is closed: the run is over and nobody is listening.
             with self._lock:
                 self._handed -= 1
-            logger.debug("turn progress %s dropped for run %s: loop closed", payload["stage"], self._run_id)
+            logger.debug("turn progress %s dropped for run %s: loop closed", payload.get("stage", payload["type"]), self._run_id)
 
     def close(self) -> None:
         """Stop publishing: the run has ended and its stream is finishing.

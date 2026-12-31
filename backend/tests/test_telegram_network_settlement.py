@@ -65,10 +65,10 @@ async def dispatched(staged):
     return e
 
 
-async def interrupt(e, reason):
+async def interrupt(e, reason, status="interrupted"):
     record = await e.inbox.bind_publication_run(e.turn.record, run_id="interrupted-choice", guard=e.guard)
     row = run_row(record, run_id=record.run_id)
-    row.update(status="interrupted", stop_reason=reason, metadata={"channel_turn_id": record.publication_id})
+    row.update(status=status, stop_reason=reason, metadata={"channel_turn_id": record.publication_id})
     run = ValidatedRun(MappingProxyType(row), receipt_from_run_kwargs(row["kwargs"]))
     e.turns.observer.read_run.return_value = run
     return record, run
@@ -80,6 +80,40 @@ async def saved_outcome(e):
     assert identity
     item = _item(await _primary(e.db, identity))
     return validate_publication_outcome(item).source_ref["key"], bool(item.payload["product_keyboard_basis"])
+
+
+@pytest.mark.parametrize("reason", [None, "network-allow-unapplied"])
+async def test_operator_evidence_keeps_interruption_and_suppresses_retry(dispatched, reason):
+    from dataclasses import replace
+
+    from app.channels.run_errors import _issue_run_error
+    from app.telegram_bots.publication import channel_execution_scope
+
+    e = dispatched
+    record, run = await interrupt(e, reason, "error")
+    facts = dict(name="ResidentInterrupted", reason="operator", cause=None, status=None)
+    evidence = _issue_run_error(channel_execution_scope(record), record.run_id, facts)
+    e.turns.observer.read_run.return_value = replace(run, error_evidence=evidence)
+    await asyncio.wait_for(e.turns._drive(e.turn), 4)
+    assert await saved_outcome(e) == ("refused.interrupted", False)
+    e.request.enqueue("editMessageText", result=sent(e, identity=701))
+    e.request.enqueue("sendMessage", result=sent(e, identity=702))
+    await drain(e)
+    await drain(e)
+    messages = [call.parameters["text"] for call in e.request.calls if call.endpoint == "sendMessage"]
+    assert len(messages) == 2
+    assert ("didn’t take effect" in messages[-1]) == bool(reason)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_operator_stopped_before_allow(dispatched, restart):
+    e = dispatched
+    record, run = await interrupt(e, "network-allow-unapplied", "error")
+    if restart:
+        await e.coordinator._close_run(record, e.link, run, e.guard, answered=False)
+    else:
+        await asyncio.wait_for(e.turns._drive(e.turn), 4)
+    assert await saved_outcome(e) == ("net.unapplied", False)
 
 
 async def test_accepted_stop_keeps_proved_unapplied_guidance(dispatched):

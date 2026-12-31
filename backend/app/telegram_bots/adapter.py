@@ -2270,6 +2270,13 @@ class TelegramBotChannel(TelegramChannel):
             text = work_part[1] if part.get("plain_fallback", False) else work_part[0]
         elif model_part is None:
             text = await self._render_source(saved.link, part["source_ref"], plain=part.get("plain_fallback", False))
+            if source_key == "refused.interrupted" and saved.link.agent_kind == "instance" and "turn_outcome_basis" in saved.item.payload:
+                from app.telegram_bots.producer import validate_publication_outcome
+
+                outcome = validate_publication_outcome(saved.item)
+                proof = saved.item.payload["turn_outcome_basis"]["proof"]
+                if outcome.source_ref == part["source_ref"] and proof.get("row", {}).get("stop_reason") == "network-allow-unapplied":
+                    text += "\n" + await self._render_source(saved.link, {"key": "net.unapplied", "values": {}}, plain=part.get("plain_fallback", False))
             if uses_provider_copy(saved.link, source_key) or time_notice:
                 # Its words are read from the database, and read again before it goes out.
                 support_source = part["source_ref"]
