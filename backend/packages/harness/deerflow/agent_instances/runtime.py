@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, AgentDenied, ExecutionUnavailable, NotOwner, Ownerless, Refusal
+from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, AgentDenied, AgentLifecycleChanged, ExecutionUnavailable, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.runtime.turn_phases import TurnPhase, phase_span
 from deerflow.sandbox.acquisition_stop import stoppable_acquisition
@@ -132,10 +132,12 @@ async def run_error(execution, record, exc: BaseException) -> dict:
     if execution is None:
         return plain
     try:
+        sandbox, attachment_id = _workspace_identity(execution, environment)
+        if attachment_id is None and isinstance(exc, AgentLifecycleChanged) and exc.workspace_identity is execution._workspace_identity:
+            return {"name": RESIDENT_INTERRUPTED, "reason": "lifecycle", "stop_reason": None}
         residents = getattr(execution.authority.instances, "residents", None)
         if residents is None:
             return plain
-        sandbox, attachment_id = _workspace_identity(execution, current_environment())
         reason = await residents.attachments.fence_reason(attachment_id) if attachment_id is not None else None
         if reason is not None:
             if getattr(sandbox, "command_outcome_uncertain", False):
