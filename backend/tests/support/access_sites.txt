@@ -3951,12 +3951,19 @@ probe_lark_auth: ?user is None
 _current_binding: ?user_id not in binding.owners
 capture_agent_authority: ?user_id in binding.owners
 runtime_agent_authority: ?authority.user_id == resolve_runtime_user_id(runtime)
+[packages/harness/deerflow/mcp/attempts.py]
+Attempts.cancel: ?row['owner'] == owner
+Attempts.forget: ?row['owner'] == owner
+_get: ?row['owner'] == owner
 [packages/harness/deerflow/mcp/draft_files.py]
 Drafts._check: self.host.admission(authority, files)
 Drafts.prepare: self.host.admission(authority, files)
 [packages/harness/deerflow/mcp/oauth_store.py]
 McpOAuthTokenKey.for_server: ?owner_user_id is None
 McpOAuthTokenStore.forget_unconfigured: ?owner_user_id is None
+[packages/harness/deerflow/mcp/protected_calls.py]
+Calls.status: ?self.host.authorize().binding == call.owner
+Calls.submit.validate: ?self.host.authorize().binding != call.owner
 [packages/harness/deerflow/mcp/service_choice_notes.py]
 _who: ?owner is None | ?reader == owner.id | agent_instances
 [packages/harness/deerflow/mcp/service_connections.py]

@@ -157,6 +157,16 @@ class Vault:
         _deadline(deadline)
         return body
 
+    def claim(self, binding, handle, proposal, expected):
+        """Transfer custody once. The old binding cannot consume this preparation."""
+        _key(proposal)
+        with self._transaction() as db:
+            deadline, body = _get(db, binding, handle)
+            _require(body == expected and proposal != binding)
+            db.execute("UPDATE drafts SET binding=?,checksum=? WHERE handle=?", (proposal, _checksum(proposal, handle, deadline, body), handle))
+            _deadline(deadline)
+        return _deadline(deadline)
+
     def replace(self, binding: str, handle: str, body: bytes) -> None:
         with self._transaction() as db:
             deadline, _ = _get(db, binding, handle)
