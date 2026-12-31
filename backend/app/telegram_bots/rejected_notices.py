@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from sqlalchemy import and_, select, text
+from sqlalchemy import select, text
 
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.pages import page_address
@@ -90,7 +90,7 @@ class RejectedProjection:
             return query
         synth, people = aliased(AgentInstanceRow), agent_access.people()
         query = query.add_columns(synth, people.c.access).outerjoin(synth, synth.id == rejected.agent_ref)
-        return query.outerjoin(people, and_(people.c.instance_id == synth.id, people.c.user_id == rejected.owner_user_id))
+        return query.outerjoin(people, agent_access.for_person(people, synth, rejected.owner_user_id))
 
     def check(self, rows):
         row = rows[0]
@@ -118,7 +118,7 @@ class _PlanProjection(RejectedProjection):
         return (
             query.add_columns(instance, grant.c.access, policy.policy)
             .outerjoin(instance, instance.id == self.link.agent_ref)
-            .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id))
+            .outerjoin(grant, agent_access.for_person(grant, instance, self.link.owner_user_id))
             .outerjoin(policy, policy.instance_id == instance.id)
         )
 

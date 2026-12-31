@@ -61,6 +61,11 @@ def may_answer(held, purpose) -> bool:
     return meets(held) if purpose == "information" else manages(held)
 
 
+def for_person(grant, instance, user_id):
+    """Match an owner or grant from people() to this synth and person."""
+    return and_(grant.c.instance_id == instance.id, grant.c.user_id == user_id)
+
+
 def people():
     """The people who have access, as a relation to join: ``c.instance_id``, ``c.user_id`` and ``c.access``.
 

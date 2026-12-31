@@ -10,6 +10,7 @@ from app.gateway.channel_execution import CHANNEL_TURN_ID_KEY, receipt_from_run_
 from app.gateway.channel_execution_reads import ChannelReadDenied, ChannelReadMissing, channel_read_headers, channel_read_scope, strict_channel_read
 from app.gateway.deps import get_run_event_store, get_run_manager
 from app.gateway.run_output import OUTPUT_INVENTORY_REQUIRE_HEADER, OUTPUT_INVENTORY_VERSION, OUTPUT_INVENTORY_VERSION_2, OUTPUT_INVENTORY_VERSION_HEADER, RunOutputProjection, RunOutputProjectionV2
+from deerflow.access import channel_execution as channel_access
 from deerflow.access import conversations as conversations_access
 from deerflow.runtime.runs.output import OutputEvidenceError, OutputEvidenceScopeError, TextOutputReceipt, capture_from_kwargs, receipt_from_kwargs, validate_receipt_status
 from deerflow.runtime.runs.output_inventory import EventInventoryEvidence, inventory_evidence_from_kwargs, validate_inventory_pair
@@ -30,7 +31,7 @@ class _ScopeDenied(HTTPException):
 async def _refresh_scope(request, thread_id, owner):
     try:
         async with channel_read_scope(request, thread_id) as current:
-            if current != owner:
+            if not channel_access.same_reader(current, owner):
                 raise _ScopeDenied(404, "Run output is unavailable")
     except HTTPException as error:
         if error.status_code in {403, 404}:
@@ -43,15 +44,12 @@ def _unavailable():
 
 
 def _admission(snapshot, *, owner, thread_id, run_id):
-    if (snapshot.owner_user_id, snapshot.thread_id, snapshot.run_id) != (owner, thread_id, run_id):
+    if not channel_access.snapshot_for(snapshot, owner, thread_id, run_id):
         raise ChannelReadDenied()
     if capture_from_kwargs(snapshot.kwargs) is None:
         raise OutputEvidenceError()
     admission = receipt_from_run_kwargs(snapshot.kwargs)
-    if admission is None or (admission.owner_user_id, admission.thread_id, admission.assistant_id) != (owner, thread_id, "lead_agent"):
-        raise OutputEvidenceError()
-    alias = snapshot.assistant_id
-    if alias not in (None, "lead_agent") and (type(alias) is not str or alias.strip().lower().replace("_", "-") != admission.agent_name):
+    if admission is None or not channel_access.lead_receipt(admission, owner, thread_id, snapshot.assistant_id):
         raise OutputEvidenceError()
     return admission
 

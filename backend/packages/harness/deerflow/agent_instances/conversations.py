@@ -12,6 +12,7 @@ from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from deerflow.access import conversations
+from deerflow.access import files as file_access
 from deerflow.access import synths as agent_access
 from deerflow.access import tasks as task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentLifecycleChanged, DefinitionSnapshot, InstanceIdentity, LeftConversation
@@ -514,7 +515,7 @@ class AgentConversations:
         async with self._sf() as session:
             definition = await self.instances._stored_definition(session, view.definition_revision)
         home = await self.instances.files.registry.get(actor=view.principal, space_id=view.home_id)
-        if home.permissions & (Permission.READ | Permission.WRITE) != Permission.READ | Permission.WRITE:
+        if not file_access.role_allows(home, Permission.READ | Permission.WRITE):
             raise AgentDenied("Agent home is unavailable for execution")
         async with self._sf() as session:
             thread = await session.get(ThreadMetaRow, thread_id)
@@ -575,7 +576,7 @@ class AgentConversations:
     async def validate(self, execution):
         current = await self._validate_authority(execution)
         home = await self.instances.files.registry.get(actor=current.principal, space_id=current.home_id)
-        if home.generation != execution.home_generation or home.permissions & (Permission.READ | Permission.WRITE) != Permission.READ | Permission.WRITE:
+        if home.generation != execution.home_generation or not file_access.role_allows(home, Permission.READ | Permission.WRITE):
             raise AgentDenied("Agent storage authority changed")
         await self.context_admission(execution)
 

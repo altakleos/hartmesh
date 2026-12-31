@@ -88,6 +88,10 @@ def matches_source(row, grant, space_id, generation, actor):
     return (row.id, row.generation, grant.principal_kind, grant.subject_id) == (space_id, generation, actor.kind, actor.subject_id)
 
 
+def staged_for(manifest, thread_id, user_id):
+    return (manifest["thread_id"], manifest["user_id"]) == (thread_id, user_id)
+
+
 def role_allows(view, required):
     """Role bindings already project effective permissions, including archived restrictions."""
     return view is not None and view.permissions & required == required

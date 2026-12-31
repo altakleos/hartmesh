@@ -100,6 +100,7 @@ from app.gateway.services import (
 )
 from app.gateway.sse_headers import sse_response_headers
 from app.gateway.utils import sanitize_log_param
+from deerflow.access import channel_execution as channel_access
 from deerflow.access import conversations as conversations_access
 from deerflow.agent_instances import areas
 from deerflow.agent_instances.contract import AgentDenied, ResidentFilesBusy
@@ -1924,7 +1925,7 @@ async def lookup_run_by_idempotency_key(thread_id: ThreadId, request: Request, i
         # Authority may have changed while the indexed read or projection was
         # settling. Recheck before either buffered data or absence leaves scope.
         async with channel_read_scope(request, thread_id) as current_owner:
-            if current_owner != owner:
+            if not channel_access.same_reader(current_owner, owner):
                 raise ChannelReadDenied()
             return result
 
