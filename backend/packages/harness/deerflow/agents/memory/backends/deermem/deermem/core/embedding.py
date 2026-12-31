@@ -75,6 +75,7 @@ class Call:
         self._owner = owner
         self._deadline = deadline
         self._question = question
+        self._generation: int | None = None
         self._answer: Future[Vectors | None] = Future()
         self._sending: asyncio.Task | None = None
         self.status_code: int | None = None
@@ -84,7 +85,7 @@ class Call:
         try:
             return self._answer.result(timeout=max(0, self._deadline - monotonic()))
         except TimeoutError:
-            self._finish(None, None)
+            self._finish(None, None, expired=True)
             return self._answer.result()
 
     async def wait(self) -> Vectors | None:
@@ -114,15 +115,16 @@ class Call:
         finally:
             self._sending = None
 
-    def _finish(self, status: int | None, answer: Vectors | None) -> None:
+    def _finish(self, status: int | None, answer: Vectors | None, *, expired: bool = False) -> None:
         with self._owner._lock:
             if self._answer.done():
                 return
-            if monotonic() > self._deadline:
+            if expired or monotonic() >= self._deadline:
+                expired = True
                 status, answer = None, None
             self.status_code = status
-            if self._question:
-                self._owner._record(self, answer is not None)
+            if self._generation == self._owner._generation:
+                self._owner._record(self, answer is not None, expired)
             self._answer.set_result(answer)
 
     def _send(self, texts: Sequence[str]) -> None:
@@ -142,27 +144,35 @@ class Client:
     def __init__(self, config: EmbeddingConfig):
         self._config = config
         self._lock = threading.Lock()
-        self._retry_at = 0.0
+        self._generation = 0
+        self._retry_at: float | None = None
         self._probe: Call | None = None
 
     def questions(self, texts: Sequence[str], within: float = 1.0) -> Call:
         """Start now. Background learning can allow more time than a reply."""
         return self._start(texts, within, question=True)
 
+    def warm_up(self) -> Call:
+        """Exercise the question path without changing the readers' retry state."""
+        return self._start(["warm up"], 3, question=True, warm_up=True)
+
     def items(self, texts: Sequence[str]) -> Call:
         """Background writes have their own retry policy and need the HTTP status."""
         return self._start(texts, 30, question=False)
 
-    def _start(self, texts: Sequence[str], within: float, *, question: bool) -> Call:
+    def _start(self, texts: Sequence[str], within: float, *, question: bool, warm_up: bool = False) -> Call:
         now = monotonic()
         call = Call(self, now + min(30, within), question)
         with self._lock:
-            paused = question and (now < self._retry_at or self._probe is not None)
+            reader = question and not warm_up
+            paused = reader and self._retry_at is not None and (now < self._retry_at or self._probe is not None)
             if paused or not texts or within <= 0 or not _slots.acquire(blocking=False):
                 call._answer.set_result(None)
                 return call
-            if question and self._retry_at:
-                self._probe = call
+            if reader:
+                call._generation = self._generation
+                if self._retry_at is not None:
+                    self._probe = call
         try:
             _workers.submit(call._send, tuple(texts))
         except RuntimeError:  # The process is shutting down.
@@ -170,20 +180,39 @@ class Client:
             call._finish(None, None)
         return call
 
-    def _record(self, call: Call, succeeded: bool) -> None:
-        # Under the lock. A late answer from before a failure cannot end a pause.
-        if self._probe is call:
-            self._probe = None
-            if succeeded:
-                self._retry_at = 0
+    def _record(self, call: Call, succeeded: bool, expired: bool) -> None:
+        # Under the lock. Once a failure starts recovery, older calls may
+        # still return their own answers but cannot change the new state.
+        if succeeded and self._probe is not call:
+            return
+        self._generation += 1
+        self._probe = None
+        if succeeded:
+            if self._retry_at:
                 logger.info("Memory search by meaning is available again")
-                return
-        if not succeeded:
+            self._retry_at = None
+        elif expired and self._retry_at is None:
+            # A single missed deadline allows one immediate probe. Explicit
+            # errors and any failed probe still impose the full pause.
+            self._retry_at = 0.0
+        else:
             if not self._retry_at:
                 logger.warning("Memory search by meaning is unavailable. Using words")
             self._retry_at = monotonic() + RETRY_SECONDS
 
 
+_clients_lock = threading.Lock()
+
+
 @lru_cache(maxsize=4)
-def client(config: EmbeddingConfig | None) -> Client | None:
+def _client(config: EmbeddingConfig | None) -> Client | None:
     return Client(config) if config is not None else None
+
+
+def client(config: EmbeddingConfig | None) -> Client | None:
+    # lru_cache allows duplicate construction on concurrent misses.
+    with _clients_lock:
+        return _client(config)
+
+
+client.cache_clear = _client.cache_clear
