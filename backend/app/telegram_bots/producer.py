@@ -210,6 +210,7 @@ _TURN_OUTCOME_KEYS = frozenset(
         "refused.interrupted_manager",
         "refused.interrupted_recovery",
         "net.blocked_ask",
+        "net.unapplied",
         "busy.queued",
         "busy.thread",
     }
@@ -274,6 +275,8 @@ def _prepare_publication_outcome(record, *, run, creation_refusal, source_ref, u
     proof = {"kind": "run", "row": dict(run.row)} if run is not None else {"kind": "creation_refusal", "scope": asdict(execution)}
     if classified.text_key == "error.no_model":
         proof["kind"] = "no_model"
+    if run is None and classified.text_key == "net.expired":
+        proof["kind"] = "network_expired"
     if run is not None and run.error_evidence is not None:
         from app.channels.run_errors import saved_run_error
 
@@ -341,6 +344,9 @@ def validate_publication_outcome(item: OutboxItem) -> PublicationOutcomeBasis:
             if source["values"].get("code") != proof["code"]:
                 raise ValueError
             if source["key"] != classified.text_key and not (classified.retry_later and source["key"] in {"busy.gave_up", "busy.cancelled"}):
+                raise ValueError
+        elif proof.get("kind") == "network_expired" and set(proof) == {"kind", "scope"}:
+            if execution.instance_id is None or record.run_id is not None or source != {"key": "net.expired", "values": {}} or _canonical_primary(proof["scope"]) != _canonical_primary(asdict(execution)):
                 raise ValueError
         elif proof.get("kind") == "no_model" and set(proof) == {"kind", "scope"}:
             if record.run_id is not None or source != {"key": "error.no_model", "values": {}} or _canonical_primary(proof["scope"]) != _canonical_primary(asdict(execution)):

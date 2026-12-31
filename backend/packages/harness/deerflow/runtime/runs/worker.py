@@ -963,6 +963,7 @@ class RunContext:
     # Recheck a web card after acquiring the durable thread slot, before the
     # answer is journaled, a sandbox policy is changed or inference starts.
     verify_network_reply: Callable[[str], Coroutine[Any, Any, None]] | None = None
+    network_answer: object | None = None
 
 
 def _install_runtime_context(config: dict, runtime_context: dict[str, Any]) -> None:
@@ -1776,6 +1777,14 @@ async def _run_agent(
             shutdown_reason = None
             if ctx.bound_batch_items is not None and record.stop_reason == GATEWAY_STOP_REASON:
                 shutdown_reason = MODEL_STREAM_INTERRUPTED_STOP_REASON if ctx.bound_batch_items.unsettled_interruption else GATEWAY_STOP_REASON
+            if ctx.network_answer is not None and action == "interrupt" and accessor is not None:
+                from deerflow.agent_instances.network_answers import interrupted_allow
+
+                try:
+                    if await interrupted_allow(ctx.agent_execution, record, accessor):
+                        shutdown_reason = "network-allow-unapplied"
+                except Exception:
+                    logger.warning("Could not verify the interrupted website decision for run %s", run_id)
             await run_manager.set_status(
                 run_id,
                 RunStatus.interrupted,
@@ -2083,6 +2092,7 @@ async def _run_agent(
                 raise ValueError("Instance execution is missing its trusted host scope")
             environment.bound_batch_items = ctx.bound_batch_items
             environment.run_record = record
+            environment.network_answer = ctx.network_answer
             environment.provider = await prepare_environment(ctx.agent_execution, app_config=ctx.app_config, run_id=record.run_id)
             if ctx.agent_execution.work is not None and getattr(ctx.agent_execution.authority.instances, "residents", None) is not None:
                 await ctx.agent_execution.work.workspace_ready(ctx.agent_execution, environment.provider.sandbox.id)

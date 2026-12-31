@@ -35,6 +35,7 @@ class ExecutionEnvironment:
     recycle_required: bool = False
     bound_batch_items: object | None = None
     run_record: object | None = None
+    network_answer: object | None = None
     # Where the files this conversation had before each had a folder of its own lie now, by their old names.
     earlier_files: dict[str, str] = field(default_factory=dict)
 
@@ -107,6 +108,17 @@ async def require_live_workspace(execution, environment) -> None:
 
 async def run_error(execution, record, exc: BaseException) -> dict:
     """Map host facts without mutating the winning run outcome."""
+    from deerflow.agent_instances.network_answers import NetworkRequestExpired, require_original
+
+    environment = current_environment()
+    answer = getattr(environment, "network_answer", None)
+    if answer is not None and not answer.submitted and not answer.applied and not answer.replay:
+        try:
+            await require_original(execution, answer.sandbox_id)
+        except NetworkRequestExpired as expired:
+            return {"name": type(expired).__name__, "reason": expired.reason, "stop_reason": expired.reason, "refusal": expired}
+        except Exception:
+            pass
     plain = {"name": type(exc).__name__, "reason": None, "stop_reason": None}
     if isinstance(exc, Refusal):
         return {"name": type(exc).__name__, "reason": exc.reason, "stop_reason": exc.reason}

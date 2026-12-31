@@ -34,7 +34,7 @@ from app.channels.catalog import get_channel_definition
 from app.channels.commands import KNOWN_CHANNEL_COMMANDS
 from app.channels.connection_identity import fallback_store_channel, lookup_thread_id
 from app.channels.dedupe_store import InboundDedupeStore, MemoryInboundDedupeStore
-from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionContext, ChannelExecutionNoModelError, ChannelExecutionProtocolError, ChannelOperation, ChannelUploadRefused
+from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionContext, ChannelExecutionNoModelError, ChannelExecutionProtocolError, ChannelNetworkExpired, ChannelOperation, ChannelUploadRefused
 from app.channels.goal_status import goal_reply_text, goal_status_text, is_active_goal_state
 from app.channels.inbound_leases import InboundFileLease, inbound_file_context, saved_file_key
 from app.channels.message_bus import (
@@ -3802,10 +3802,13 @@ class ChannelManager:
                 headers={"Idempotency-Key": execution.publication_id, **accepted_at_headers(msg.created_at)},
             )
             await self._start_execution_run(execution, kwargs)
-        except (ChannelExecutionBusyError, ChannelExecutionNoModelError) as error:
+        except (ChannelExecutionBusyError, ChannelExecutionNoModelError, ChannelNetworkExpired) as error:
             await self._release_inbound_dedupe_key(msg)
             await _authorize_execution(execution, "run_read")
-            text = THREAD_BUSY_MESSAGE if type(error) is ChannelExecutionBusyError else await model_error("error.no_model", await self._reply_locale.locale_for(execution.owner_user_id), execution.owner_user_id)
+            if type(error) is ChannelNetworkExpired:
+                text = str(error)
+            else:
+                text = THREAD_BUSY_MESSAGE if type(error) is ChannelExecutionBusyError else await model_error("error.no_model", await self._reply_locale.locale_for(execution.owner_user_id), execution.owner_user_id)
             await self._send_error(msg, text, execution=execution, creation_refusal=capture_creation_refusal(execution, error))
         except ChannelExecutionProtocolError:
             raise

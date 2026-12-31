@@ -1661,6 +1661,11 @@ class InboxRepository:
                     if source is not None and previous.owner_callback_id is not None:
                         _source_row, source_data = await self._callback_state(previous, session)
                         closed_source = source_data["route_complete"] and source_data["outbox_id"] == parent.id
+                        if link.agent_kind == "instance" and source_data["version"] == 2:
+                            reply = source_data["submission"]["human_message_kwargs"].get("human_input_response", {})
+                            proof = parent.payload.get("turn_outcome_basis", {}).get("proof", {})
+                            if reply.get("source") == "sandbox_network" and reply.get("option_id") == "allow_temporary" and proof.get("row", {}).get("status") == "interrupted":
+                                raise ValueError("interrupted-network-answer")
                     elif source_owner_id is not None:
                         closed_source = True
                     else:
@@ -1776,6 +1781,18 @@ class InboxRepository:
             raise ValueError("input-outcome-conflict") from None
         if data["outbox_id"] not in (None, outbox_id) or data["route_complete"] and data["outbox_id"] != outbox_id:
             raise ValueError("input-outcome-conflict") from None
+        if part["source_ref"]["key"] == "net.expired" and row.kind == "network":
+            from app.telegram_bots.acts import _network_body
+            from deerflow.persistence.telegram_bots.model import TelegramActRow
+
+            act = await session.get(TelegramActRow, callback_id, with_for_update=True, populate_existing=True)
+            response = stage.human_message_kwargs["human_input_response"]
+            if act is None or act.link_id != link.id or act.kind != "network" or act.owner_user_id != link.owner_user_id or act.binding_generation != link.binding_generation:
+                raise ValueError("network-act-conflict")
+            body = _network_body(act.body)
+            if (body["thread_id"], body["request_id"], body["option_id"]) != (stage.thread_id, response["request_id"], response["option_id"]) or act.state not in {"pending", "refused"}:
+                raise ValueError("network-act-conflict")
+            act.state, act.reason, act.updated_at = "refused", "network-request-expired", _now()
         data.update(route_complete=True, outbox_id=outbox_id, state="reply_pending")
         if outbox_id not in data["delivery_ids"]:
             data["delivery_ids"].append(outbox_id)
@@ -1804,7 +1821,7 @@ class InboxRepository:
             # A 404 for the thread says nothing about a run. Its run went with it, and the row may still name one.
             or proof.kind != "conversation_deleted"
             and proof.run_id != fresh.run_id
-            or proof.kind not in {"run", "undeliverable", "creation_refusal", "instance_creation_refusal", "no_run", "no_model", "conversation_deleted", "cancelled_stop"}
+            or proof.kind not in {"run", "undeliverable", "creation_refusal", "instance_creation_refusal", "network_expired", "no_run", "no_model", "conversation_deleted", "cancelled_stop"}
             or proof.kind in {"run", "undeliverable", "cancelled_stop"}
             and fresh.run_id is None
         ):
