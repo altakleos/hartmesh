@@ -36,7 +36,7 @@ OTHER = PersonMemoryName(ANN, "rides")
 def asked(monkeypatch):
     calls = []
 
-    def start(self, texts, within=1):
+    def start(self, texts, within=1, *, source):
         calls.append((texts, within))
         return SimpleNamespace(result=lambda: [[1, 0]])
 
@@ -113,9 +113,9 @@ async def test_private_hit_requires_the_person_to_still_be_alone(pottery, asked,
     monkeypatch.setattr(manager._memory_manager._config, "embedding_submission", app_config.submitting_memory_question)
     send = embedding.Client.questions
 
-    def submit(self, texts, within):
+    def submit(self, texts, within, *, source):
         assert app_config._publish_lock.locked()
-        return send(self, texts, within)
+        return send(self, texts, within, source=source)
 
     monkeypatch.setattr(embedding.Client, "questions", submit)
     setting = EmbeddingConfig(**SERVICE)
@@ -194,7 +194,7 @@ def test_question_runs_during_word_search_and_a_timeout_uses_only_words(db, proc
         events.append("words")
         return original(*args, **kw)
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         assert within == 1
         events.append("sent")
 
@@ -285,7 +285,7 @@ def test_cached_manager_follows_operator_changes_without_reset(db, process, monk
     calls = []
     locked = []
 
-    def ask(self, texts, within):
+    def ask(self, texts, within, *, source):
         locked.append(app_config._publish_lock.locked())
         calls.append(str(self._config.url))
 

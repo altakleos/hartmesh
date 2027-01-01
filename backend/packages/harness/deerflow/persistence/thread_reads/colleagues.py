@@ -70,5 +70,14 @@ async def high_water(session, thread_id):
     return int(await session.scalar(select(func.max(RunEventRow.seq)).where(RunEventRow.thread_id == thread_id)) or 0)
 
 
+async def replay_versions(session, ids):
+    # Edits and regenerations can change visibility without changing the journal.
+    if not ids:
+        return {}
+    source = RunRow.metadata_json["regenerate_from_run_id"].as_string()
+    query = select(RunRow.thread_id, func.max(RunRow.change_seq), func.count()).where(RunRow.thread_id.in_(ids), source.is_not(None), source != "").group_by(RunRow.thread_id)
+    return {thread: (version, count) for thread, version, count in await session.execute(query)}
+
+
 async def latest_change(session, thread_id, user_id):
     return int(await session.scalar(select(func.max(RunRow.change_seq)).where(RunRow.thread_id == thread_id, access.requested_by(RunRow, user_id))) or 0)

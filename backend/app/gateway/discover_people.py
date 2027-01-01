@@ -13,19 +13,23 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.auth import people
+from app.gateway.auth.mode import require_live_account
 from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
+from app.gateway.authz import resolve_route_permissions_for_request
 from app.gateway.conversation_pages import limits
 from app.gateway.routers import agent_instances, auth
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.persistence.readers import one_moment
+from deerflow.utils.file_io import run_file_io
 
 
-async def _directory(query):
+async def _directory(query, *, session=None):
     if not 2 <= len(query) <= 320:
         return [], False
     if people.get_user_repo() is None:
         return [], False
     try:
-        rows = await people.lookup_people(query=query, ids=None, limit=people.DIRECTORY_LIMIT)
+        rows = await people.lookup_people(query=query, ids=None, limit=people.DIRECTORY_LIMIT, session=session)
     except HTTPException as error:
         if error.status_code != 400:
             raise
@@ -38,7 +42,7 @@ def _words(query):
     return [term for term in re.split(r"[\s._-]+", query.casefold()) if term]
 
 
-async def _synths(request, query, after, limit):
+async def _synths(request, query, after, limit, *, session=None):
     if not request.state.auth.has_permission("agents", "read"):
         return [], 0
     try:
@@ -53,7 +57,7 @@ async def _synths(request, query, after, limit):
     ranked = []
     count = offset = 0
     while True:
-        rows = await service.list(actor=actor, limit=batch, offset=offset, include_provisioning=False)
+        rows = await service.list(actor=actor, limit=batch, offset=offset, include_provisioning=False, session=session)
         for instance in rows:
             name = instance.name.casefold()
             if not all(term in name for term in words):
@@ -71,15 +75,15 @@ async def _synths(request, query, after, limit):
     return ranked, count
 
 
-async def _read(request, query, after, limit):
+async def _read(request, query, after, limit, *, session=None, synths=True):
     auth.require_session_source(request)
     await auth.get_current_user_from_request(request)
     try:
-        ranked, count = await _synths(request, query, after, limit)
+        ranked, count = await _synths(request, query, after, limit, session=session) if synths else ([], 0)
     except (SQLAlchemyError, AgentDenied):
         ranked, count = [], None
     try:
-        directory, complete = await _directory(query)
+        directory, complete = await _directory(query, session=session)
     except (SQLAlchemyError, ValidationError):
         directory, complete = [], False
     if directory and await people.exact_only() and any(row["email"].lower() != query.lower() for row in directory):
@@ -104,7 +108,19 @@ async def matches(request, query: str, *, after, limit: int):
         previous = current
     else:
         raise HTTPException(409, "Search results changed. Start the search again.")
-    directory, complete, ranked, count = current
+    # Agreement between scans detects churn, but does not authorize disclosure.
+    # Resolve the live account, ordinary directory and grants at one instant.
+    repo = people.get_user_repo()
+    if repo is None:
+        raise HTTPException(503, "Account checks are unavailable.")
+    signed_in = request.state.auth.require_user()
+    async with one_moment(repo.sessions) as session:
+        user = await repo.get_user_by_id(str(signed_in.id), session=session)
+        if user is None or user.token_version != signed_in.token_version or user.system_role != signed_in.system_role:
+            raise HTTPException(401, "Please sign in again")
+        await run_file_io(require_live_account, user)
+        permissions = await resolve_route_permissions_for_request(request, user)
+        directory, complete, ranked, count = await _read(request, query, cursor.get("synth"), limit, session=session, synths="agents:read" in permissions)
     cohort = cursor.get("people", [row["id"] for row in directory])
     directory = [row for row in directory if row["id"] in cohort]
     done = cursor.get("done", 0)

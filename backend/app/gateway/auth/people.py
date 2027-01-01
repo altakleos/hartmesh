@@ -25,15 +25,16 @@ UserIdentifier = Annotated[str, AfterValidator(_identifier)]
 DIRECTORY_LIMIT = 50
 
 
-async def _pages(repository, query, ids, exact):
+async def _pages(repository, query, ids, exact, session):
+    borrowed = {"session": session} if session is not None else {}
     if query is not None and not exact and hasattr(repository, "directory_candidates"):
-        async with aclosing(repository.directory_candidates(query, batch=DIRECTORY_LIMIT)) as candidates:
+        async with aclosing(repository.directory_candidates(query, batch=DIRECTORY_LIMIT, **borrowed)) as candidates:
             async for batch in candidates:
                 yield batch
         return
     offset = 0
     while True:
-        batch = await repository.lookup_users(query=query, ids=ids, exact=exact, offset=offset)
+        batch = await repository.lookup_users(query=query, ids=ids, exact=exact, offset=offset, **borrowed)
         yield batch
         if ids is not None or len(batch) < DIRECTORY_LIMIT:
             return
@@ -47,7 +48,7 @@ async def exact_only():
         return True
 
 
-async def lookup_people(*, query: str | None, ids: list[str] | None, limit: int) -> list[dict]:
+async def lookup_people(*, query: str | None, ids: list[str] | None, limit: int, session=None) -> list[dict]:
     if (query is None) == (ids is None):
         raise HTTPException(400, "Give either query or ids")
     if ids is not None and len(ids) > 50:
@@ -63,7 +64,7 @@ async def lookup_people(*, query: str | None, ids: list[str] | None, limit: int)
         return []
     people, seen = [], set()
     ranked = []
-    async with aclosing(_pages(repository, query, ids, exact)) as pages:
+    async with aclosing(_pages(repository, query, ids, exact, session)) as pages:
         async for users in pages:
             active = await run_file_io(lambda: [account_refusal(user) is None for user in users])
             for user, live in zip(users, active, strict=True):

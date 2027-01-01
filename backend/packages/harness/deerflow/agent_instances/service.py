@@ -36,7 +36,7 @@ from deerflow.agent_instances.contract import (
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config.agents_api_config import company_synth_limit, per_person_synth_limit
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceJobRow, AgentInstanceRow, AgentLifecycleRow
-from deerflow.persistence.readers import reader_session
+from deerflow.persistence.readers import lent_or_own, reader_session
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.contract import Custody, MutationMode, Permission, PrincipalRef, SpaceConflict, validate_generation, validate_name
 from deerflow.spaces.service import SpaceCapacityExhausted, SpaceFiles
@@ -209,13 +209,13 @@ class AgentInstances:
                 raise AgentDenied("Agent instance is unavailable")
             await self.require_owner(row, held, session)
 
-    async def list(self, *, actor, limit=100, offset=0, relation=None, include_provisioning=True):
+    async def list(self, *, actor, limit=100, offset=0, relation=None, include_provisioning=True, session=None):
         """The synths this person owns (``mine``), those shared with them (``shared``), or both, owned first."""
-        await self._human(actor)
+        await self._human(actor, session=session)
         if type(limit) is not int or not 1 <= limit <= 500 or type(offset) is not int or offset < 0 or relation not in {None, "mine", "shared"}:
             raise ValueError("Invalid instance pagination")
         person = agent_access.people()
-        async with self._sf() as session:
+        async with lent_or_own(session, self._sf) as session:
             results = (
                 await session.execute(
                     select(AgentInstanceRow, person.c.access)
@@ -229,6 +229,7 @@ class AgentInstances:
                     .order_by((person.c.access == agent_access.OWNER).desc(), AgentInstanceRow.created_at, AgentInstanceRow.id)
                     .limit(limit)
                     .offset(offset)
+                    .execution_options(populate_existing=True)
                 )
             ).all()
         return [self._view(*value) for value in results]

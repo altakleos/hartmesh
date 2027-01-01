@@ -15,7 +15,7 @@ from app.gateway.agent_conversations import require_conversation
 from app.gateway.agent_discovery import _conversations, _date
 from app.gateway.authz import require_permission
 from app.gateway.colleague_reads import unread_in_view
-from app.gateway.conversation_reader import default_history_hidden_run_ids, read_visible_message_page
+from app.gateway.conversation_reader import history_visibility, read_visible_message_page
 from app.gateway.deps import get_run_event_store
 from app.gateway.hidden_context import hide_context
 from deerflow.agent_instances import conversation_people
@@ -24,9 +24,8 @@ from deerflow.persistence.agent_instances.model import AgentConversationParticip
 from deerflow.persistence.conversation_pages import Place, Walk
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.readers import one_moment
-from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow as Chat
-from deerflow.persistence.thread_reads.colleagues import displayed_turn
+from deerflow.persistence.thread_reads.colleagues import displayed_turn, replay_versions
 from deerflow.persistence.thread_reads.sql import ThreadReadRepository
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.utils.file_io import run_file_io
@@ -107,33 +106,47 @@ async def _admit(request, thread_id):
     return get_run_event_store(request)
 
 
-async def _run_versions(session, ids):
-    # Edits and regenerations can change visibility without changing the journal.
-    if not ids:
-        return {}
-    source = RunRow.metadata_json["regenerate_from_run_id"].as_string()
-    query = select(RunRow.thread_id, func.max(RunRow.change_seq), func.count()).where(RunRow.thread_id.in_(ids), source.is_not(None), source != "").group_by(RunRow.thread_id)
-    return {thread: (version, count) for thread, version, count in await session.execute(query)}
-
-
 @asynccontextmanager
-async def _snapshot(sf, manager, ids):
+async def _snapshot(sf, manager, admitted):
     """Keep the feed's replay decisions consistent with the page's SQL snapshot.
 
     The manager combines live overrides with committed replays. Check both
     across that lookup. Never hold a SQL connection while the manager reads.
     """
+    ids = list(admitted)
     for _ in range(2):
         async with sf() as session:
-            versions = await _run_versions(session, ids)
+            versions = await replay_versions(session, ids)
         live = await manager.live_search_replays(ids) if ids else {}
-        hidden = {thread: await default_history_hidden_run_ids(manager, thread, user_id=None) for thread in ids}
+        local = {}
+        changes = []
+        for thread, (_, store) in admitted.items():
+            if not isinstance(store, DbRunEventStore):
+                changes.append(store.history_changes.watch(thread))
+                local[thread], _ = await read_visible_message_page(event_store=store, run_manager=manager, thread_id=thread, user_id=None, limit=1, message_filter=_displayed, bounded_replays=True)
+        hidden = {thread: await history_visibility(manager, thread, user_id=None) for thread in ids}
         if ids and live != await manager.live_search_replays(ids):
             continue
         async with one_moment(sf) as session:
-            if versions == await _run_versions(session, ids):
-                yield session, hidden
-                return
+            if versions != await replay_versions(session, ids) or any(change.is_set() for change in changes):
+                continue
+            withdrawn = False
+            for thread, rows in local.items():
+                if await hidden[thread]((row["run_id"] for row in rows), session=session):
+                    withdrawn = True
+                    break
+            if withdrawn:
+                continue
+            yield session, hidden, local
+        # Local journals and the live manager can change independently of
+        # the SQL transaction, including while the response is assembled.
+        for thread, rows in local.items():
+            check = await history_visibility(manager, thread, user_id=None)
+            if rows and await check([rows[0]["run_id"]]):
+                raise HTTPException(503, "Conversation history changed. Retry this page.")
+        if any(change.is_set() for change in changes):
+            raise HTTPException(503, "Conversation history changed. Retry this page.")
+        return
     raise HTTPException(503, "Conversation history changed. Retry this page.")
 
 
@@ -143,8 +156,9 @@ async def _preview(session, thread, hidden):
     query = base
     while True:
         batch = (await session.scalars(query)).all()
+        excluded = await hidden((event.run_id for event in batch), session=session)
         for event in batch:
-            if event.run_id not in hidden:
+            if event.run_id not in excluded:
                 row = DbRunEventStore._row_to_dict(event)
                 if _displayed(row):
                     return [row]
@@ -160,11 +174,8 @@ async def _transcripts(request, ids):
         child = Request({**request.scope, "state": dict(request.scope["state"])})
         try:
             store = await _admit(child, thread)
-            if isinstance(store, DbRunEventStore):
-                admitted[thread] = (child, None)
-            else:
-                rows, _ = await read_visible_message_page(event_store=store, run_manager=request.app.state.run_manager, thread_id=thread, user_id=None, limit=1, message_filter=_displayed)
-                admitted[thread] = (child, rows)
+            if isinstance(store, DbRunEventStore) or hasattr(store, "history_changes"):
+                admitted[thread] = (child, store)
         except HTTPException as exc:
             if exc.status_code not in {403, 404, 501, 503}:
                 raise
@@ -223,11 +234,10 @@ async def page(request, service, actor, instance_id, body):
     repo = getattr(state, "thread_read_repo", None)
     work = await repo.unread_thread_ids(user_id=reader, thread_ids=ids) if repo and ids else None
     admitted = await _transcripts(request, ids)
-    sql_ids = [thread for thread, (_, rows) in admitted.items() if rows is None]
     await service.get(actor=actor, instance_id=instance_id)
     final = await ordered()
     result = []
-    async with _snapshot(sf, state.run_manager, sql_ids) as (session, hidden):
+    async with _snapshot(sf, state.run_manager, admitted) as (session, hidden, local):
         await require_session(request, session, reader)
         if not await session.get(Walk, walk.id) or datetime.now(UTC) >= walk.expires:
             restart()
@@ -238,8 +248,10 @@ async def page(request, service, actor, instance_id, body):
                 continue
             preview, mark = "", None
             if thread in admitted:
-                child, rows = admitted[thread]
-                if rows is None:
+                child, _ = admitted[thread]
+                if thread in local:
+                    rows = local[thread]
+                else:
                     rows = await _preview(session, thread, hidden[thread])
                     if isinstance(repo, ThreadReadRepository):
                         mark = await unread_in_view(session, thread, reader, hidden[thread])

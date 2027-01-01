@@ -28,6 +28,12 @@ also exercise the startup census's removal of unclaimed relay and network
 leftovers. The resident cases qualify synth Home containment and replacement.
 [Operator qualification](../deploy/compose/README.md#storage-and-agents).
 
+`sandbox/slim.py` checks the vendor sources at image build time. Only the full
+set of slim switches and a zero-sized Jupyter pool select deferred kernel
+imports and the on-demand web terminal. On a base update check the API
+lifespan, kernel creation and both web terminal handlers before updating
+the digests. Keep the persistent command shell and its pool independent.
+
 ```bash
 cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 ```

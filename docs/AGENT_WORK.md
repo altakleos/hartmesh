@@ -178,7 +178,7 @@ response-set acknowledgement. See [Attention](HUMAN_INPUT_REQUESTS.md).
 Migration `0041_storage_host_replacements` follows `0040_work_execution` and
 adds nullable `contained_reason`, `workspace_ready_at` and `attachment_id` to
 `agent_work_attempts`, and permits `host` as an actor in `agent_work_events`.
-The host writes those existing columns when preparation confirms the workspace
+The host writes those existing columns when preparation confirms the sandbox
 and when containment settles an interrupted attempt. This integration adds no
 database schema or configuration-version change.
 
@@ -208,7 +208,7 @@ An attempt records its actual conversation/run identity. Starting, Running,
 Stop pending and Outcome uncertain all prohibit a replacement attempt. Retry the
 same activation operation and body after an unknown acknowledgement. Recovering
 its receipt never creates a second worker for an existing run. When the host
-confirms the original workspace is gone and no run remains in flight, it settles
+confirms the original sandbox is gone and no run remains in flight, it settles
 an orphaned attempt as failed, preserving its candidate and next action without
 promoting an outcome. One host-attributed `attempt_contained` event records the
 exact attachment, attempt and reason. A new explicit activation is then possible.
@@ -230,13 +230,13 @@ the owner, or access for the exact attempt requester, with
 `agents:read`/`agents:write` and `runs:cancel`. The command names the exact
 `attempt_id` with current row and assignment revisions. The attempt first becomes
 `stopping`, then `cancelled` on a confirmed nonsuccessful run end; a run already
-finishing successfully can still succeed. Its workspace stays available;
+finishing successfully can still succeed. Its sandbox stays available;
 Resume is a new explicit activation. `no-running-attempt` refuses a stale Stop.
 Cancellation follow-up reads the original attempt, including a run bound later;
 it never substitutes a successor. A missing run or cancellation acknowledgment
 does not establish settlement. Current stop grants and route ceilings still apply.
 
-Changes of the instructions close the workspace and end work in flight. Sharing closes nothing:
+Changes of the instructions close the sandbox and end work in flight. Sharing closes nothing:
 removing a person ends only the work that person started.
 `only_if_idle` instead refuses a busy change with `work-in-flight` and its run IDs.
 

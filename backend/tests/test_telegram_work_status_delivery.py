@@ -191,7 +191,7 @@ async def test_status_final_sdk_check_revalidates_source_and_authority(work_deli
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gone", [False, True])
 async def test_a_status_whose_source_moves_during_its_renewal_is_read_again(work_delivery, monkeypatch, gone):
-    """Between the read and the write of a renewal the workspace becomes ready. Only a source that is gone ends the message."""
+    """Between the read and the write of a renewal the sandbox becomes ready. Only a source that is gone ends the message."""
     from _telegram_bot_test_support import ManualClock
 
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow

@@ -13,6 +13,8 @@ Implementations:
 from __future__ import annotations
 
 import abc
+import asyncio
+import weakref
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING
 
@@ -78,6 +80,20 @@ def match_ai_message_run_id(event: object, message_ids: set[str]) -> tuple[str, 
     if not isinstance(message_id, str) or message_id not in message_ids:
         return None
     return message_id, run_id
+
+
+class LocalHistoryChanges:
+    """Local journal readers share one invalidation signal per active thread."""
+
+    def __init__(self):
+        self._signals: weakref.WeakValueDictionary[str, asyncio.Event] = weakref.WeakValueDictionary()
+
+    def watch(self, thread_id: str) -> asyncio.Event:
+        return self._signals.setdefault(thread_id, asyncio.Event())
+
+    def invalidate(self, thread_id: str) -> None:
+        if signal := self._signals.pop(thread_id, None):
+            signal.set()
 
 
 class RunEventStore(abc.ABC):

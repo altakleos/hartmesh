@@ -1,9 +1,11 @@
 """A team's hierarchy and membership intervals are independent of resource grants."""
 
+import asyncio
 from datetime import datetime
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.util.concurrency import await_only, in_greenlet
 
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
@@ -41,9 +43,16 @@ class TeamPolicyRow(Base):
     __table_args__ = (sa.CheckConstraint("id = 1", name="single_team_policy"),)
 
 
-@sa.event.listens_for(TeamPolicyRow.__table__, "after_create")
-def initial_policy(table, connection, **kw):
+def installation_policy():
+    """Read the packaged seed off the event loop during async schema setup."""
     from deerflow.access.team_policy import default_policy
 
-    policy = default_policy()
+    if in_greenlet():
+        return await_only(asyncio.to_thread(default_policy))
+    return default_policy()
+
+
+@sa.event.listens_for(TeamPolicyRow.__table__, "after_create")
+def initial_policy(table, connection, **kw):
+    policy = installation_policy()
     connection.execute(table.insert().values(id=1, version=policy.version, revision=1, rules=policy.text, digest=policy.digest))
