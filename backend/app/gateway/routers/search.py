@@ -10,12 +10,13 @@ from collections import defaultdict
 from dataclasses import asdict
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_run_event_store, get_run_manager, get_thread_store
 from app.gateway.search_corpus import GatewaySearchCorpus, available_message_search_provider
+from app.gateway.work_discovery import Query as GroupQuery
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,15 @@ async def _admitted_title_page(corpus, matches, limit):
         if exhausted or len(confirmed) > limit:
             return confirmed
         page = [thread for thread, _ in confirmed]
+
+
+@router.post("/search/groups")
+@require_permission("threads", "read")
+async def grouped(request: Request, body: GroupQuery, response: Response):
+    from app.gateway.discovery_groups import search
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return await search(request, body, _corpus(request))
 
 
 @router.post("/search")

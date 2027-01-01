@@ -12,12 +12,12 @@ from sqlalchemy import select, text
 from app.gateway.agent_conversations import require_conversation
 from app.gateway.auth.config import existing_signing_key
 from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
-from app.gateway.conversation_reader import default_history_hidden_run_ids
+from app.gateway.conversation_reader import history_visibility
 from deerflow.access import conversations
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow as Participant
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
-from deerflow.persistence.thread_reads.colleagues import displayed_turn, latest_change
+from deerflow.persistence.thread_reads.colleagues import displayed_turn, latest_change, replay_versions
 from deerflow.persistence.thread_reads.sql import ThreadReadRepository
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.events.store.db import DbRunEventStore
@@ -29,7 +29,7 @@ async def unread(request, thread_id, user_id):
     store = getattr(state, "run_event_store", None)
     if not isinstance(store, DbRunEventStore) or not isinstance(getattr(state, "thread_read_repo", None), ThreadReadRepository):
         return None
-    hidden = await default_history_hidden_run_ids(state.run_manager, thread_id, user_id=None)
+    hidden = await history_visibility(state.run_manager, thread_id, user_id=None)
     async with store._sf() as session:
         return await unread_in_view(session, thread_id, user_id, hidden)
 
@@ -47,8 +47,9 @@ async def _latest(session, thread_id, user_id, seen, hidden):
     query = base
     while True:
         batch = (await session.scalars(query.order_by(RunEventRow.colleague_seq.desc(), RunEventRow.seq.desc()).limit(32))).all()
+        excluded = await hidden((row.run_id for row in batch), session=session)
         for row in batch:
-            if row.run_id not in hidden and displayed_turn(DbRunEventStore._row_to_dict(row)["content"], row.event_metadata):
+            if row.run_id not in excluded and displayed_turn(DbRunEventStore._row_to_dict(row)["content"], row.event_metadata):
                 return row.colleague_seq
         if len(batch) < 32:
             return seen
@@ -91,19 +92,43 @@ async def _scope(request, session, thread_id, user_id):
     return [thread_id, thread.incarnation, user_id, participant.participation_id], participant
 
 
-async def position(request, thread_id, expected=None):
-    """Capture before opening. Confirm that the same participation survived the read."""
+async def position(request, thread_id):
+    """Capture the read position before opening the newest page."""
     user_id = await _reader(request, thread_id)
-    hidden = await default_history_hidden_run_ids(request.app.state.run_manager, thread_id, user_id=None) if expected is None else None
+    hidden = await history_visibility(request.app.state.run_manager, thread_id, user_id=None)
     async with request.app.state.thread_read_repo._sf.begin() as session:
         scope, participant = await _scope(request, session, thread_id, user_id)
-        if expected is not None:
-            if expected != scope:
-                raise HTTPException(409, "Please reopen this conversation")
-            return
         change = await latest_change(session, thread_id, user_id)
         seq = await _latest(session, thread_id, user_id, participant.seen_message_seq, hidden)
         return scope, _cipher().encrypt(json.dumps([scope, seq, change]).encode()).decode()
+
+
+async def confirm_view(request, thread_id, expected, rows):
+    """Confirm participation and every original journal row after enrichment.
+
+    A regeneration can hide a message without replacing its journal row.
+    New replies alone do not invalidate the view or advance its read position.
+    """
+    user_id = await _reader(request, thread_id)
+    state = request.app.state
+    sf = state.thread_read_repo._sf
+    async with sf() as session:
+        versions = await replay_versions(session, [thread_id])
+    live = await state.run_manager.live_search_replays([thread_id])
+    hidden = await history_visibility(state.run_manager, thread_id, user_id=None)
+    changed = HTTPException(409, "Please reopen this conversation")
+    if live != await state.run_manager.live_search_replays([thread_id]):
+        raise changed
+    async with sf.begin() as session:
+        scope, _ = await _scope(request, session, thread_id, user_id)
+        if scope != expected or versions != await replay_versions(session, [thread_id]):
+            raise changed
+        if await hidden((row["run_id"] for row in rows), session=session):
+            raise changed
+        query = select(RunEventRow).where(RunEventRow.thread_id == thread_id, RunEventRow.seq.in_([row["seq"] for row in rows])).order_by(RunEventRow.seq)
+        current = await session.scalars(query)
+        if [DbRunEventStore._row_to_dict(row) for row in current] != rows:
+            raise changed
 
 
 async def acknowledge(request, thread_id, token):

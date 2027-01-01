@@ -116,7 +116,7 @@ async def people_case(instances, monkeypatch, *, shared_with=(BOB, CAROL), shari
         person = request.cookies["access_token"]
         return SimpleNamespace(id=person, email=f"{person}@example.com", system_role="admin" if person == ADMIN.subject_id else "user", token_version=0)
 
-    async def directory(*, query, ids, limit):
+    async def directory(*, query, ids, limit, session=None):
         return [{"id": user_id, "email": f"{user_id}@example.com", "name": None, "active": True} for user_id in ids or () if user_id in {person.subject_id for person in everyone}]
 
     monkeypatch.setattr(deps, "get_current_user_from_request", signed_in)

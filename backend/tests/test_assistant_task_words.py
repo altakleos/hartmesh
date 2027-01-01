@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
+from sqlalchemy.orm import undefer
 from test_scheduled_task_details import CHAT, MONDAYS, OWNER, RUN, _gateway, _give
 from test_scheduled_task_details import stores as stores
 
@@ -317,13 +318,17 @@ async def test_a_task_that_comes_once_keeps_both(page):
 async def test_other_words_leave_all_the_rest_of_an_older_task(page, kind):
     async def row() -> dict:
         async with page.stores.sf() as session:
-            found = await session.get(ScheduledTaskRow, "old")
+            found = await session.get(ScheduledTaskRow, "old", options=[undefer(ScheduledTaskRow.instruction_sources)])
             return {column.key: getattr(found, column.key) for column in ScheduledTaskRow.__table__.columns}
 
     await _give(page.stores.tasks, "old", title="My report", **{"context_mode": RUN, **kind})
     before = await row()
+    started = datetime.now(UTC)
     await change(page, "old", prompt="Something else.")
+    finished = datetime.now(UTC)
     after = await row()
     # Other words begin a new count of missed goals, and a launch with them begins now.
-    assert {key for key in before if before[key] != after[key]} == {"prompt", "prompt_changed_at", "updated_at", "unmet_streak_after_seq"}
+    assert {key for key in before if before[key] != after[key]} == {"prompt", "prompt_changed_at", "instructions_edited_at", "updated_at", "unmet_streak_after_seq"}
+    edited = after["instructions_edited_at"]
+    assert started <= (edited if edited.tzinfo else edited.replace(tzinfo=UTC)) <= finished
     assert await beside(page.stores) == []

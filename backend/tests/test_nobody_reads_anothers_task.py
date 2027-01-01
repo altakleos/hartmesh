@@ -355,7 +355,7 @@ OWN = {"/api/console/runs", *(THREAD + "/subagent-batches" + rest for rest in ("
 # Asked too, and without words of a task for anybody. What is under a conversation is closed with it (tested below).
 SILENT = {
     THREAD + rest
-    for rest in """/artifacts/{path:path} /goal /inputs /mcp-tasks /mcp-tasks/{task_id} /model-choice /presented-files /scheduled-task-events /scheduled-tasks
+    for rest in """/artifacts/{path:path} /goal /inputs /mcp-tasks /mcp-tasks/{task_id} /messages/view /model-choice /presented-files /scheduled-task-events /scheduled-tasks
     /service-questions/{request_id} /shared-files /shared-history /subagent-batches/{batch_id}/items/{position} /token-usage /uploads/limits /uploads/list
     /runs /runs/by-idempotency-key /runs/page /runs/{run_id} /runs/{run_id}/artifacts/archive /runs/{run_id}/delivery /runs/{run_id}/feedback
     /runs/{run_id}/feedback/stats /runs/{run_id}/join /runs/{run_id}/output /runs/{run_id}/stream /runs/{run_id}/workspace-changes""".split()
@@ -415,6 +415,7 @@ ACTS = {
 }
 # These find something, or fetch what the question names. Who reads the task finds it with each.
 FINDS = {
+    ("POST", "/api/search/groups"): lambda values: {"group": "tasks", "query": values["word"], "locale": "en-US", "time_zone": "UTC"},
     ("POST", "/api/search"): lambda values: {"query": values["word"], "types": ["thread", "message"]},
     ("POST", "/api/threads/search"): lambda values: {"query": values["word"]},
     ("POST", COPY): lambda values: {"source": {"kind": "synth_assignment", "instance_id": values["instance_id"], "work_id": values["work_id"], "path": values["file"]}},
@@ -422,6 +423,7 @@ FINDS = {
 # What changes a conversation or its files, where a body is asked for before the conversation is.
 _file = {"files": {"file": ("note.txt", b"note")}, "params": {"operation_id": "b" * 32}}
 TALKS = {
+    ("POST", THREAD + "/messages/acknowledge"): {"json": {"position": "unknown"}},
     ("PUT", THREAD + "/model-choice"): {"json": {"model_name": None, "mode": None}},
     ("POST", TALK + "/participants"): {"json": {"user_id": "carol"}},
     ("POST", TALK + "/files"): _file,
@@ -429,7 +431,7 @@ TALKS = {
     ("POST", TALK + "/files/from-conversation"): {"json": {"source_thread_id": "other", "source_run_id": "run", "path": "/mnt/user-data/outputs/a.txt"}, "params": {"operation_id": "b" * 32}},
     **{("POST", TALK + rest): {"json": {"operation_id": "b" * 32, "path": "uploads/note.txt"}} for rest in ("/files/remove", "/files/from-library", "/files/save-to-library")},
 }
-BODIES = ACTS | FINDS
+BODIES = ACTS | FINDS | {("POST", SYNTH + "/conversations/page"): lambda _values: {}}
 # Here the synth's owner learns that there is a task and whose, and nothing else of it.
 THERE = {("GET", SYNTH + "/others-tasks"), ("POST", SYNTH + "/others-tasks/{work_id}/stop")}
 # These change something that is not a task, or make something new.

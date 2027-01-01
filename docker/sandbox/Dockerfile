@@ -68,5 +68,10 @@ RUN set -eux; \
     test "$(grep -c '^        while should_continue():' "$P")" = 1; \
     sed -i 's/^        while should_continue():/        while should_continue() and not self._closed:/' "$P"
 
+# The slim API registers the same services, but ordinary shell and file calls
+# need neither the browser terminal's Tornado loop nor a Jupyter kernel client.
+COPY --chmod=0644 slim.py /opt/python3.12/lib/python3.12/site-packages/app/hm_slim.py
+RUN /opt/python3.12/bin/python -I /opt/python3.12/lib/python3.12/site-packages/app/hm_slim.py
+
 ENV BROWSER_NO_SANDBOX=--no-sandbox
 USER 1000:1000

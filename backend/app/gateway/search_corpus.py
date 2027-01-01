@@ -13,7 +13,9 @@ from app.gateway.conversation_access import _visible_text
 from app.gateway.conversation_reader import default_history_hidden_run_ids, read_visible_message_page
 from app.gateway.hidden_context import administrator_session
 from app.gateway.model_lines import captions, row_caption
+from deerflow.agent_instances.hidden_context import is_hidden_context
 from deerflow.models.call_failures import person_view_of_messages
+from deerflow.persistence.thread_reads.colleagues import displayed_turn
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.time import coerce_iso
@@ -47,6 +49,8 @@ def _strip_hidden_blocks(text: str) -> str:
 
 def visible_search_text(row: dict, *, thread_id: str, allow_empty_assistant: bool = False):
     """Use the transcript reader and the chat UI's display-only exclusions."""
+    if is_hidden_context(row):
+        return None
     content = row.get("content")
     if isinstance(content, dict) and content.get("name") in {"summary", "loop_warning", "todo_reminder", "todo_completion_reminder"}:
         return None
@@ -73,6 +77,9 @@ def available_message_search_provider(request):
 
 
 class GatewaySearchCorpus:
+    # Existing provider page size. Grouped requests use their own work budget.
+    page_size = 200
+
     def __init__(self, thread_store, event_store, run_manager, user_id: str, *, request=None):
         self.thread_store = thread_store
         self.event_store = event_store
@@ -220,19 +227,32 @@ class GatewaySearchCorpus:
             return SearchMessagePage()
         if before_seq is None:
             await self.seed_legacy_history(thread)
-        rows, more = await self._page(thread.thread_id, limit=200, before_seq=before_seq)
+        rows, more = await self._page(thread.thread_id, limit=self.page_size, before_seq=before_seq)
         if not await self.owns(thread):
             return SearchMessagePage()
         items = tuple(message for row in rows if (message := self.project(thread, row)) is not None)
         return SearchMessagePage(items, rows[0]["seq"] if more else None)
 
-    async def _page(self, thread_id: str, *, limit: int, before_seq=None, after_seq=None, allow_empty_assistant=False):
+    async def _page(self, thread_id: str, *, limit: int, before_seq=None, after_seq=None, versions=False, activity=False):
         try:
             user_id = await self._evidence_user(thread_id)
         except HTTPException as exc:
             if exc.status_code == 404:
                 return [], False
             raise
+
+        def eligible(row):
+            content = row.get("content")
+            # Activity needs a displayed turn, even without text or a search anchor.
+            if activity:
+                return displayed_turn(content, row.get("metadata"))
+            if not isinstance(content, dict) or not message_identity(content):
+                return False
+            # A displayed file-only replacement still supersedes older text.
+            if versions:
+                return displayed_turn(content, row.get("metadata"))
+            return visible_search_text(row, thread_id=thread_id) is not None
+
         return await read_visible_message_page(
             event_store=self.event_store,
             run_manager=self.run_manager,
@@ -241,7 +261,9 @@ class GatewaySearchCorpus:
             limit=limit,
             before_seq=before_seq,
             after_seq=after_seq,
-            message_filter=lambda row: visible_search_text(row, thread_id=thread_id, allow_empty_assistant=allow_empty_assistant) is not None and message_identity(row.get("content", {})) is not None,
+            message_filter=eligible,
+            batch_size=self.page_size + 1,
+            bounded_replays=hasattr(type(self.run_manager), "candidate_replay_lookup"),
         )
 
     async def around(self, thread_id: str, message_id: str, *, limit: int = 20, seq: int | None = None) -> dict | None:
@@ -251,7 +273,7 @@ class GatewaySearchCorpus:
         await self.seed_legacy_history(thread)
         # Walk backward from the head so later versions win even when they
         # live on another storage page. Sequence hints never select old text.
-        rows = await self.latest_rows(thread_id)
+        rows = await self.latest_rows(thread_id, target=f"message:{message_id}")
         index = next((i for i, item in enumerate(rows) if message_identity(item["content"]) == f"message:{message_id}"), None)
         if index is None or (seq is not None and rows[index]["seq"] != seq):
             return None
@@ -265,7 +287,7 @@ class GatewaySearchCorpus:
             return None
         return {"incarnation": thread.incarnation, "data": older + [target] + newer, "target_seq": seq, "has_before": has_before, "has_after": has_after}
 
-    async def latest_rows(self, thread_id: str) -> list[dict]:
+    async def latest_rows(self, thread_id: str, *, target=None) -> list[dict]:
         # In reverse order a tool call can label the next answer in its run,
         # including across a storage page. Only text takes a window position.
         matches = await captions(self.event_store, thread_id, ())
@@ -273,11 +295,14 @@ class GatewaySearchCorpus:
         latest = {}
         before = None
         while True:
-            rows, more = await self._page(thread_id, limit=200, before_seq=before, allow_empty_assistant=True)
+            rows, more = await self._page(thread_id, limit=200, before_seq=before, versions=True)
             for row in reversed(rows):
                 identity = message_identity(row["content"])
                 if identity in latest:
                     continue
+                # Keep the current target position even if its replacement
+                # offers no search text. Other empty rows take no window slot.
+                latest[identity] = row if identity == target else None
                 run = row["run_id"]
                 visible = visible_search_text(row, thread_id=thread_id)
                 if visible:
@@ -291,7 +316,7 @@ class GatewaySearchCorpus:
             if not more:
                 break
             before = rows[0]["seq"]
-        return sorted(latest.values(), key=lambda row: row["seq"])
+        return sorted((row for row in latest.values() if row is not None), key=lambda row: row["seq"])
 
     async def latest_message(self, thread: SearchThread, message_id: str) -> SearchMessage | None:
         return (await self.latest_messages(thread, {message_id})).get(message_id)
@@ -304,7 +329,7 @@ class GatewaySearchCorpus:
         found = {}
         before = None
         while remaining:
-            rows, more = await self._page(thread.thread_id, limit=200, before_seq=before)
+            rows, more = await self._page(thread.thread_id, limit=self.page_size, before_seq=before, versions=True)
             for row in reversed(rows):
                 identity = message_identity(row["content"])
                 if identity in remaining:

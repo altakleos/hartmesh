@@ -1,5 +1,6 @@
 """A list keeps the order of its first page and checks the current reader each time."""
 
+import asyncio
 from datetime import UTC, datetime
 
 import pytest
@@ -88,7 +89,7 @@ async def test_data_changes_page_preview_retention_and_capacity(instances, monke
     await page(case, status=503)
 
     def configure(**changes):
-        data = dict(preview=4, page=1, seconds=60, orders=1, positions=10, batch=4)
+        data = dict(preview=4, page=1, seconds=60, orders=1, positions=10, batch=4, group_page=4)
         path.write_text(json.dumps(data | changes), encoding="utf-8")
 
     configure()
@@ -111,3 +112,40 @@ async def test_data_changes_page_preview_retention_and_capacity(instances, monke
     async with case.sf.begin() as session:
         (await session.get(UserRow, "bob")).token_version += 1
     await page(case, status=401)
+
+
+@pytest.mark.parametrize("backend", ["memory", "jsonl"])
+@pytest.mark.parametrize("withdraw", ["regenerate", "delete"])
+async def test_preview_withdrawn_while_reading_another_chat(instances, monkeypatch, tmp_path, backend, withdraw):
+    from app.gateway import conversation_pages
+    from deerflow.runtime.events.store.jsonl import JsonlRunEventStore
+
+    case = await setup(instances, monkeypatch)
+    state = case.app.state
+    if backend == "jsonl":
+        state.run_event_store = JsonlRunEventStore(tmp_path / "events")
+    chats = sorted([await case.conversation(BOB) for _ in range(2)])
+    async with case.sf.begin() as session:
+        await session.execute(update(ThreadMetaRow).values(updated_at=datetime(2020, 1, 1, tzinfo=UTC)))
+    for chat in chats:
+        await state.run_event_store.put(thread_id=chat, run_id="source", category="message", event_type="llm.ai.response", content={"type": "ai", "id": "a", "content": "old words"})
+
+    read = conversation_pages.read_visible_message_page
+    waiting, resume = asyncio.Event(), asyncio.Event()
+
+    async def delayed(**kwargs):
+        if kwargs["thread_id"] == chats[1]:
+            waiting.set()
+            await resume.wait()
+        return await read(**kwargs)
+
+    monkeypatch.setattr(conversation_pages, "read_visible_message_page", delayed)
+    async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
+        pending = tasks.create_task(page(case))
+        await waiting.wait()
+        if withdraw == "regenerate":
+            await state.run_store.put("replacement", thread_id=chats[0], user_id="bob", status="success", metadata={"regenerate_from_run_id": "source"}, model_name="m")
+        else:
+            await state.run_event_store.delete_by_run(chats[0], "source", user_id=None)
+        resume.set()
+    assert [row["preview"] for row in pending.result()["conversations"]] == ["", "old words"]

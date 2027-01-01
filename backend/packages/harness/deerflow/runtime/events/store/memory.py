@@ -13,7 +13,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 
 from deerflow.runtime.events.message_identity import message_identity
-from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore
+from deerflow.runtime.events.store.base import LocalHistoryChanges, RunEventLifecycleRejected, RunEventStore
 from deerflow.runtime.user_context import AUTO, _AutoSentinel
 
 
@@ -32,6 +32,7 @@ class MemoryRunEventStore(RunEventStore):
         # the per-run analogue of the thread-wide ``_messages`` projection.
         self._events_by_run: dict[str, dict[str, list[dict]]] = {}  # thread_id -> run_id -> seq-sorted events
         self._messages_by_run: dict[str, dict[str, list[dict]]] = {}  # thread_id -> run_id -> seq-sorted messages
+        self.history_changes = LocalHistoryChanges()
         self._seq_counters: dict[str, int] = {}  # thread_id -> last assigned seq
         # Guarded singleton writes may await a lifecycle callback, so deletion
         # needs an explicit fence rather than relying on no-await atomicity.
@@ -75,6 +76,7 @@ class MemoryRunEventStore(RunEventStore):
         self._events.setdefault(thread_id, []).append(record)
         self._events_by_run.setdefault(thread_id, {}).setdefault(run_id, []).append(record)
         if category == "message":
+            self.history_changes.invalidate(thread_id)
             self._messages.setdefault(thread_id, []).append(record)
             self._messages_by_run.setdefault(thread_id, {}).setdefault(run_id, []).append(record)
         return record
@@ -244,6 +246,7 @@ class MemoryRunEventStore(RunEventStore):
         — the same convention as this store's read methods.
         """
         async with self._get_mutation_lock(thread_id):
+            self.history_changes.invalidate(thread_id)
             events = self._events.pop(thread_id, [])
             self._messages.pop(thread_id, None)
             self._events_by_run.pop(thread_id, None)
@@ -257,6 +260,7 @@ class MemoryRunEventStore(RunEventStore):
             events_by_run = self._events_by_run.get(thread_id)
             if not events_by_run or run_id not in events_by_run:
                 return 0
+            self.history_changes.invalidate(thread_id)
             removed = len(events_by_run.pop(run_id))
             if not events_by_run:
                 # Drop the projections but retain the thread's seq watermark.

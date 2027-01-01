@@ -15,9 +15,10 @@ class Limits:
     orders: int
     positions: int
     batch: int
+    group_page: int
 
 
-MAXIMUM = Limits(100, 1024, 3600, 32, 250000, 512)
+MAXIMUM = Limits(100, 1024, 3600, 32, 250000, 512, 16)
 
 
 def _unique(pairs):

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
 from deerflow.access import conversations as conversations_access
+from deerflow.persistence.readers import lent_or_own
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunModelAnswerRow, RunRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import AccountIsOff, hold_account
@@ -510,6 +511,63 @@ class RunRepository(RunStore):
         async with self._sf() as session:
             result = await session.execute(select(RunRow).where(RunRow.thread_id == thread_id, conversations_access.requested_by(RunRow, user_id), RunRow.created_at == timestamp))
             return [self._row_to_dict(row) for row in result.scalars()]
+
+    async def hidden_for_candidates(self, thread_id, candidates, live, *, user_id, session=None):
+        """Project only visibility facts relevant to one bounded journal batch.
+
+        A source can have arbitrarily many attempts. Stream those facts and
+        retain just its newest edit, plus failed attempts in this batch.
+        """
+        if not candidates:
+            return set()
+        source = RunRow.metadata_json["regenerate_from_run_id"].as_string()
+        kind = RunRow.metadata_json["replay_kind"].as_string()
+        # The newest edit can be overridden in memory. Keep enough runners-up
+        # for that case without binding an unbounded list of live identifiers.
+        edit_first = case((kind == "edit", 1), else_=0)
+        rank = func.row_number().over(partition_by=source, order_by=(edit_first.desc(), RunRow.created_at.desc(), RunRow.run_id.desc()))
+        succeeded = func.max(case((and_(RunRow.operation_kind == "run", RunRow.status == "success"), 1), else_=0)).over(partition_by=source)
+        facts = select(RunRow.run_id, source.label("source"), kind.label("kind"), succeeded.label("succeeded"), RunRow.status, RunRow.created_at, rank.label("position")).where(
+            RunRow.thread_id == thread_id,
+            source.is_not(None),
+            source != "",
+            or_(source.in_(candidates), and_(kind == "edit", RunRow.run_id.in_(candidates))),
+        )
+        if user_id is not None:
+            facts = facts.where(conversations_access.requested_by(RunRow, user_id))
+        ranked = facts.subquery().c
+        query = select(ranked.run_id, ranked.source, ranked.kind, ranked.succeeded, ranked.status, ranked.created_at).where(or_(ranked.position <= 1 + len(live), ranked.run_id.in_(candidates))).order_by(ranked.position.desc())
+        successful, failed, latest = set(), set(), {}
+
+        def edit(run_id, original, status, created):
+            if run_id in candidates and status in {"error", "timeout", "interrupted"}:
+                failed.add(run_id)
+            if original in candidates and (original not in latest or created >= latest[original][0]):
+                latest[original] = created, status
+
+        async with lent_or_own(session, self._sf) as reader:
+            rows = await reader.stream(query.execution_options(yield_per=32))
+            try:
+                async for run_id, original, replay, succeeded, status, created in rows:
+                    if succeeded and original in candidates:
+                        successful.add(original)
+                    if replay == "edit" and run_id not in live:
+                        edit(run_id, original, status, coerce_iso(created))
+            finally:
+                await rows.close()
+
+        # Regeneration uses the last live attempt in registry order. Edits
+        # replace the matching persisted run and compete by creation time.
+        for run_id, (original, replay, operation, status, created) in live.items():
+            if not isinstance(original, str) or not original:
+                continue
+            if operation == "run" and original in candidates:
+                successful.discard(original)
+                if status == "success":
+                    successful.add(original)
+            if replay == "edit":
+                edit(run_id, original, status, created)
+        return successful | failed | {key for key, (_, status) in latest.items() if status in {"pending", "running", "success"}}
 
     async def list_successful_regenerate_sources(
         self,

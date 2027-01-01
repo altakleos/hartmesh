@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from _storage_spaces_test_support import BOB
 from fastapi import Request
 from sqlalchemy import event
 from test_agent_conversation_http import app_for
@@ -25,8 +24,10 @@ from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.directory import normalize_display_name
 from deerflow.persistence.user.model import UserRow
+from deerflow.spaces.contract import PrincipalRef, ResolvedPrincipal
 
 pytestmark = pytest.mark.asyncio
+BOB = PrincipalRef("human", str(uuid4()))
 
 
 def account(email, name, *, released=False):
@@ -37,11 +38,22 @@ async def setup(instances, monkeypatch):
     from app.gateway.discover_people import matches
 
     agents, authority, threads, sf = await conversations(instances)
+    # Use a persisted account so the live session check exercises the same
+    # identity and grant lookup as a normal browser.
+    original = agents.directory.human
+
+    async def resolve(actor):
+        return ResolvedPrincipal(actor, False) if actor == BOB else await original(actor)
+
+    agents.directory.human = agents.files.registry._resolver._human = resolve
+    async with sf.begin() as session:
+        session.add(UserRow(id=BOB.subject_id, email="bob@example.com", token_version=0))
     repo = SQLiteUserRepository(sf)
     monkeypatch.setattr(people, "get_user_repo", lambda: repo)
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "auth": {"local": {"enabled": True, "allow_registration": False}}})
     monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: config)
     app = app_for(agents, authority, threads, monkeypatch, actor=BOB)
+    monkeypatch.setattr("app.gateway.deps.get_current_user_from_request", AsyncMock(return_value=SimpleNamespace(id=BOB.subject_id, system_role="user", token_version=0)))
     app.include_router(auth.router)
 
     @app.post("/probe")
@@ -262,3 +274,45 @@ async def test_continually_changing_grants_require_restart(instances, monkeypatc
     assert reads == [1, 0, 1]
     assert response.status_code == 409
     assert response.json() == {"detail": "Search results changed. Start the search again."}
+
+
+@pytest.mark.parametrize("change", ["revoke", "end_sessions", "disable", "release"])
+async def test_authority_changes_during_second_directory_read(instances, monkeypatch, change):
+    sf, agents, _, client = await setup(instances, monkeypatch)
+    shared = await create(agents, name="Zia Shared", shared_with=BOB)
+    original = discover_people._directory
+    reads = 0
+    waiting, resume = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        nonlocal reads
+        rows = await original(*args, **kwargs)
+        reads += 1
+        if reads == 2:
+            waiting.set()
+            await resume.wait()
+        return rows
+
+    monkeypatch.setattr(discover_people, "_directory", delayed)
+    async with client, asyncio.timeout(30), asyncio.TaskGroup() as tasks:
+        pending = tasks.create_task(client.post("/probe", json={"query": "zia", "after": None, "limit": 1}))
+        await waiting.wait()
+        if change == "revoke":
+            await set_access(sf, shared.id, BOB, None)
+        else:
+            async with sf.begin() as session:
+                user = await session.get(UserRow, BOB.subject_id)
+                if change == "disable":
+                    session.add(DisabledIdentityRow(subject=user.id, issuer=LOCAL_ACCOUNT_ISSUER, disabled_at=datetime.now(UTC)))
+                elif change == "release":
+                    user.released_at = datetime.now(UTC)
+                else:
+                    user.token_version += 1
+        resume.set()
+    response = pending.result()
+    if change == "revoke":
+        assert response.status_code == 200
+        assert response.json() == dict(items=[], total=0, after=None, more=False, coverage="complete")
+    else:
+        assert response.status_code == 401
+    assert shared.id not in response.text and shared.name not in response.text

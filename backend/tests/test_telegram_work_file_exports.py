@@ -133,7 +133,7 @@ async def prepare(e):
 
 
 @pytest.mark.asyncio
-async def test_canonical_result_file_exports_as_recipient_without_workspace(work_exports):
+async def test_canonical_result_file_exports_as_recipient_without_sandbox(work_exports):
     e = work_exports
     access = await prepare(e)
     assert await access.read(max_bytes=50) == b"verified result"

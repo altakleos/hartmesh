@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from collections import defaultdict
 from contextlib import nullcontext
 
 from sqlalchemy import String, any_, bindparam, func, select
@@ -10,6 +9,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import aliased
 
 from app.gateway.agent_conversations import _authority
+from app.gateway.hidden_context import administrator_session
 from deerflow.access import conversations as conversations_access
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
@@ -62,6 +62,30 @@ async def sql_threads(corpus, *, check_actor):
         yield corpus.project_thread(record)
 
 
+class _ReplayHead:
+    """Stream the existing JSON fingerprint in replay order, without retaining edits."""
+
+    def __init__(self, incarnation, instance, user_id, privileged):
+        self.user_id = user_id
+        prefix = json.dumps([incarnation, instance, user_id, privileged])[:-1]
+        self.digest = hashlib.sha256((prefix + ", [").encode())
+        self.separator = b""
+
+    def add(self, fact):
+        if self.user_id is None or fact[0] == self.user_id:
+            self.digest.update(self.separator)
+            self.digest.update(json.dumps(fact[1:]).encode())
+            self.separator = b", "
+
+    def finish(self, live):
+        self.digest.update(b"], [")
+        self.separator = b""
+        for fact in live:
+            self.add(fact)
+        self.digest.update(b"]]")
+        return self.digest.hexdigest()
+
+
 async def index_heads(corpus, threads, *, session=None):
     """Fingerprint the live projection separately from its append position."""
     if not threads or not shared_journal(corpus.thread_store, corpus.event_store):
@@ -89,8 +113,8 @@ async def index_heads(corpus, threads, *, session=None):
     )
     source = RunRow.metadata_json["regenerate_from_run_id"].as_string()
     replay = select(RunRow.thread_id, RunRow.user_id, RunRow.run_id, source, RunRow.metadata_json["replay_kind"].as_string(), RunRow.status).where(source.is_not(None), source != "").order_by(RunRow.created_at, RunRow.run_id)
-    persisted = defaultdict(list)
-    rows = []
+    privileged = administrator_session(corpus.request) if corpus.request is not None else False
+    heads = {}
     async with nullcontext(session) if session is not None else store._sf() as reader:
         ids = list(expected)
         postgres = reader.get_bind().dialect.name == "postgresql"
@@ -104,26 +128,21 @@ async def index_heads(corpus, threads, *, session=None):
             else:
                 metadata_scope = ThreadMetaRow.thread_id.in_(batch)
                 replay_scope = RunRow.thread_id.in_(batch)
-            rows.extend(await reader.execute(stmt.where(metadata_scope)))
-            for thread_id, *fact in await reader.execute(replay.where(replay_scope)):
-                persisted[thread_id].append(fact)
+            for thread_id, incarnation, created_at, metadata, instance, high_water in await reader.execute(stmt.where(metadata_scope)):
+                incarnation = incarnation or coerce_iso(created_at)
+                if incarnation != expected[thread_id] or (metadata or {}).get("deerflow_sidecar") is True:
+                    continue
+                user_id = None if instance is not None else corpus.user_id
+                heads[thread_id] = _ReplayHead(incarnation, instance, user_id, privileged), high_water
+            rows = await reader.stream(replay.where(replay_scope).execution_options(yield_per=corpus.page_size))
+            try:
+                async for thread_id, *fact in rows:
+                    if thread_id in heads:
+                        heads[thread_id][0].add(fact)
+            finally:
+                await rows.close()
     live = await corpus.run_manager.live_search_replays(expected)
-    heads = {}
-    for thread_id, incarnation, created_at, metadata, instance, high_water in rows:
-        incarnation = incarnation or coerce_iso(created_at)
-        if incarnation != expected[thread_id] or (metadata or {}).get("deerflow_sidecar") is True:
-            continue
-        user_id = None if instance is not None else corpus.user_id
-
-        # The canonical feed combines durable replay attempts with this
-        # process's ordered status overrides. Fingerprint both inputs so a
-        # visibility change without a journal append triggers a full read.
-        def visible_facts(facts):
-            return [fact[1:] for fact in facts if user_id is None or fact[0] == user_id]
-
-        scope = json.dumps([incarnation, instance, user_id, visible_facts(persisted[thread_id]), visible_facts(live.get(thread_id, ()))])
-        heads[thread_id] = (hashlib.sha256(scope.encode()).hexdigest(), high_water)
-    return heads
+    return {thread: (head.finish(live.get(thread, ())), high_water) for thread, (head, high_water) in heads.items()}
 
 
 async def admit_index_write(corpus, session, thread):

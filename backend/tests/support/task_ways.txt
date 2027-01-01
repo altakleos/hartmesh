@@ -3,8 +3,11 @@
 # A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
 
 [asks]
+app/gateway/discovery_groups.py: search confirm
+app/gateway/discover_chats.py: admission candidates readable heads positions replay_check
+app/gateway/discover_files.py: _sources _presented confirm matches unchanged
 app/gateway/discover_tasks.py: _read _sources parent
-app/gateway/colleague_reads.py: _reader _scope acknowledge position
+app/gateway/colleague_reads.py: _reader _scope acknowledge position confirm_view
 app/gateway/conversation_pages.py: page _transcripts
 h/access/conversations.py: read_bound
 # A person reads or acts through these: they ask the task's rule, or the conversation's, which asks it.
@@ -81,7 +84,7 @@ app/gateway/conversation_access.py: prepare_conversation_reader prepare_schedule
 app/gateway/conversation_file_import.py: receipt_paths require_presented_file
 app/gateway/conversation_file_tools.py: _file_page
 app/gateway/conversation_file_upload.py: record_source
-app/gateway/conversation_reader.py: default_history_hidden_run_ids read_visible_message_page scan_visible_thread_messages
+app/gateway/conversation_reader.py: default_history_hidden_run_ids history_visibility read_visible_message_page scan_visible_thread_messages
 app/gateway/conversation_shared_files.py: _presented_paths
 app/gateway/history_seed.py: reserve_history_seed write_history_seed
 app/gateway/message_senders.py: message_sender require_sent_by
@@ -229,11 +232,16 @@ h/persistence/user/im_notifications.py: ImNotificationPreferencesRepository.patc
 h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 
 [other]
+# Rank already admitted rows. The route uses the ordinary corpus.
+app/gateway/discover_files.py: _item _key
+app/gateway/discovery_groups.py: ranked
+app/gateway/routers/search.py: grouped
 # Task rows are admitted by _sources before grouping or loading occurrences.
-app/gateway/discover_tasks.py: Task.discussions _attempts _assignments _schedules
+app/gateway/discover_tasks.py: Task.discussions _attempts _assignments _schedules unchanged
 # Only after participant admission, inside the list or view operation.
 app/gateway/colleague_reads.py: _latest unread
-app/gateway/conversation_pages.py: start _preview _run_versions _snapshot
+app/gateway/conversation_pages.py: start _preview _snapshot
+h/persistence/thread_reads/colleagues.py: replay_versions
 app/gateway/routers/thread_runs.py: _message_page_response
 # About the synth itself, or about conversations that belong to no task.
 app/connections/personal_grants.py: _accessible
@@ -400,6 +408,7 @@ app/telegram_bots/work_views.py: work_buttons
 app/telegram_bots/source_state.py: source_state
 
 [uses a step]
+app/gateway/discover_chats.py: participant_names
 app/gateway/services.py: _verify_or_reuse_network_reply
 # These use a step, or what reads a conversation, after the person was asked about, for the host, or to refuse. They hand out nothing of a task that the reader may not read.
 app/gateway/account_export.py: AccountExportService._build

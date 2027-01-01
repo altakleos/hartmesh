@@ -31,6 +31,7 @@ async def read_visible_message_page(
     after_seq: int | None = None,
     message_filter: Callable[[dict[str, Any]], bool] | None = None,
     batch_size: int = 201,
+    bounded_replays: bool = False,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Read a backward page, filtering before counting rows and looking ahead.
 
@@ -41,7 +42,7 @@ async def read_visible_message_page(
     without walking older history.
     No feedback, duration, or other UI-only enrichment is performed here.
     """
-    hidden_run_ids = await default_history_hidden_run_ids(run_manager, thread_id, user_id=user_id)
+    hidden_run_ids = await history_visibility(run_manager, thread_id, user_id=user_id) if bounded_replays else await default_history_hidden_run_ids(run_manager, thread_id, user_id=user_id)
     return await scan_visible_thread_messages(
         thread_id,
         limit=limit,
@@ -55,6 +56,19 @@ async def read_visible_message_page(
         batch_size=batch_size,
         message_filter=message_filter,
     )
+
+
+async def history_visibility(manager, thread_id, *, user_id):
+    """Resolve replay exclusions per candidate batch where the store supports it."""
+    lookup = await manager.candidate_replay_lookup(thread_id, user_id=user_id)
+    if lookup is not None:
+        return lookup
+    excluded = await default_history_hidden_run_ids(manager, thread_id, user_id=user_id)
+
+    async def hidden(candidates, *, session=None):
+        return excluded.intersection(candidates)
+
+    return hidden
 
 
 async def default_history_hidden_run_ids(run_mgr: RunManager, thread_id: str, *, user_id: str | None) -> set[str]:
@@ -96,7 +110,7 @@ async def scan_visible_thread_messages(
     after_seq: int | None,
     event_store: RunEventStore,
     user_id: str | None,
-    hidden_run_ids: set[str],
+    hidden_run_ids: set[str] | Callable,
     include_middleware: bool,
     include_extra: bool,
     batch_size: int,
@@ -120,12 +134,13 @@ async def scan_visible_thread_messages(
             if not raw:
                 break
             _validate_message_scan_rows(raw, thread_id=thread_id, scan_before=None, scan_after=scan_after)
+            hidden = await hidden_run_ids(row["run_id"] for row in raw) if callable(hidden_run_ids) else hidden_run_ids
             reached_before_bound = False
             for row in raw:
                 if before_seq is not None and row["seq"] >= before_seq:
                     reached_before_bound = True
                     break
-                if (not include_middleware and _is_thread_history_hidden_message_row(row, thread_id=thread_id)) or row.get("run_id") in hidden_run_ids or (message_filter is not None and not message_filter(row)):
+                if (not include_middleware and _is_thread_history_hidden_message_row(row, thread_id=thread_id)) or row.get("run_id") in hidden or (message_filter is not None and not message_filter(row)):
                     continue
                 visible.append(row)
                 if len(visible) == needed:
@@ -153,8 +168,9 @@ async def scan_visible_thread_messages(
         if not raw:
             break
         _validate_message_scan_rows(raw, thread_id=thread_id, scan_before=scan_before, scan_after=None)
+        hidden = await hidden_run_ids(row["run_id"] for row in raw) if callable(hidden_run_ids) else hidden_run_ids
         for row in reversed(raw):
-            if (not include_middleware and _is_thread_history_hidden_message_row(row, thread_id=thread_id)) or row.get("run_id") in hidden_run_ids or (message_filter is not None and not message_filter(row)):
+            if (not include_middleware and _is_thread_history_hidden_message_row(row, thread_id=thread_id)) or row.get("run_id") in hidden or (message_filter is not None and not message_filter(row)):
                 continue
             visible_desc.append(row)
             if len(visible_desc) == needed:

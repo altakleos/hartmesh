@@ -249,6 +249,175 @@ def test_one_late_question_uses_words_then_mixed_ranking_resumes_immediately(ser
     assert first.result() is None and len(calls) == 3
 
 
+@pytest.mark.parametrize("outcome", ["ready", "error", "late", "changed", "cancel", "expired", "full"])
+def test_readers_during_a_probe_keep_their_own_deadline_and_ranking(service, monkeypatch, outcome):
+    from contextlib import ExitStack
+
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed, nearness
+
+    embedding, calls, _ = service
+    now = 100.0
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+    current = settings()
+    config = DeerMemConfig(embedding_settings=lambda: current)
+    sender = embedding.client(current)
+    started, release = threading.Event(), threading.Event()
+    directions = {"lights": [1, 0], "seeds": [0, 1]}
+
+    async def send(self, request):
+        nonlocal now
+        name = json.loads(request.content)["input"][0]
+        calls.append(name)
+        if name == "slow":
+            now += 1.1
+        if name == "check":
+            started.set()
+            assert release.wait(4)
+            if outcome == "error":
+                return reply(status=503)
+        return reply((0, directions.get(name, [-1, -1])))
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    assert sender.questions(["slow"]).result() is None
+    assert now == 101.1
+    with ExitStack() as stack:
+        probe, first, second = [stack.enter_context(mixed.reading(config, name))[0] for name in ("check", "lights", "seeds")]
+        try:
+            assert started.wait(2)
+            assert stack.enter_context(mixed.reading(config, "excess")) == (None, None)
+            assert sender.questions(["extra"]).result() is None
+            assert calls == ["slow", "check"]
+            if outcome == "changed":
+                current = settings(url="http://next.invalid")
+            if outcome == "cancel":
+                first.cancel()
+            if outcome == "expired":
+                first._deadline = now + 0.05
+            if outcome == "full":
+                monkeypatch.setattr(embedding._slots, "acquire", lambda blocking: False)
+            now = 102.2 if outcome == "late" else 101.2
+        finally:
+            release.set()
+        failed = outcome in ("error", "late")
+        assert probe.result() == (None if failed else [[-1, -1]])
+        for name, call, expected in (("lights", first, "stage"), ("seeds", second, "soil")):
+            rows = [(name, nearness.pack([-1, -1])), (expected, nearness.pack(directions[name]))]
+            keys = mixed.order(call, rows, [name], 1) or [name]
+            sent = outcome == "ready" or (outcome in ("cancel", "expired") and call is second)
+            assert keys == [expected if sent else name]
+            assert calls.count(name) == int(sent)
+            assert call._deadline <= 102.1
+        assert calls.count("check") == 1
+        assert sender._retry_at == (now + 30 if failed else None)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_resumed_readers_recheck_admission_at_dispatch(service, monkeypatch, replace):
+    from contextlib import contextmanager
+
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+
+    embedding, calls, answers = service
+    queued, admissions = [], []
+    now = 100
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts: queued.append((send, texts)))
+    current = settings()
+    sender = embedding.client(current)
+
+    @contextmanager
+    def publishing():
+        yield
+        if checking:
+            admissions.append(first._generation)
+
+    def read(name):
+        with mixed.reading(config, name) as (call, _):
+            return call
+
+    def dispatch():
+        send, texts = queued.pop(0)
+        send(texts)
+
+    checking = False
+    config = DeerMemConfig(embedding_settings=lambda: current, embedding_submission=publishing)
+    answers.extend([reply(status=503), reply((0, [1, 2])), reply(status=503)])
+    initial = read("first")
+    dispatch()
+    assert initial.result() is None
+    now += 30
+    probe = read("probe")
+    assert sender.questions([])._answer.done()
+    assert sender.questions(["late"], within=0)._answer.done()
+    abandoned = read("cancel")
+    elapsed = sender.questions(["elapsed"], within=0.05)
+    abandoned.cancel()
+    now += 0.1
+    assert elapsed.result() is None
+    first, second = read("one"), read("two")
+    assert len(queued) == 1
+    dispatch()
+    assert probe.result() == [[1, 2]] and len(queued) == 2
+    checking = True
+    generation = sender._generation
+    if replace:
+        current = None
+    dispatch()
+    assert admissions == [None if replace else generation]
+    assert sender._retry_at == (None if replace else now + 30)
+    dispatch()
+    assert first.result() is None and second.result() is None
+    assert len(calls) == (2 if replace else 3) and not queued
+
+
+def test_resuming_and_new_searches_leave_an_indexing_slot(service, monkeypatch):
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+
+    embedding, calls, answers = service
+    queued = []
+    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts: queued.append((send, texts)))
+    monkeypatch.setattr(embedding, "RETRY_SECONDS", 0)
+    config = DeerMemConfig(embedding=settings())
+    sender = embedding.client(config.embedding)
+    answers.extend([reply(status=503), *(reply((0, [1, 2])) for _ in range(5))])
+
+    def read(name):
+        with mixed.reading(config, name) as (call, _):
+            return call
+
+    def dispatch():
+        send, texts = queued.pop(0)
+        send(texts)
+
+    initial = read("first")
+    dispatch()
+    assert initial.result() is None
+    probe, first, second = map(read, ("probe", "one", "two"))
+    dispatch()
+    third, fourth = read("three"), read("four")
+    item = sender.items(["save"])
+    while queued:
+        dispatch()
+    assert item.result() == [[1, 2]]
+    assert all(call.result() == [[1, 2]] for call in (probe, first, second, third))
+    assert fourth.result() is None and len(calls) == 6
+
+
+@pytest.mark.asyncio
+async def test_expired_async_wait_never_blocks_the_event_loop(service, monkeypatch):
+    embedding, _, _ = service
+    monkeypatch.setattr(embedding, "monotonic", lambda: 100)
+    call = embedding.Call(embedding.client(settings()), 100.01, True)
+    result = call._answer.result
+
+    def ready(*args, **kwargs):
+        assert call._answer.done()
+        return result(*args, **kwargs)
+
+    monkeypatch.setattr(call._answer, "result", ready)
+    assert await call.wait() is None
+
+
 def test_persistent_timeouts_allow_one_probe_then_pause_and_retry_after_failed_probe(service, monkeypatch):
     embedding, calls, answers = service
     now = 100
@@ -271,11 +440,14 @@ def test_persistent_timeouts_allow_one_probe_then_pause_and_retry_after_failed_p
     retry = sender.questions(["retry"])
     try:
         assert started.wait(2)
-        assert all(sender.questions(["busy"]).result() is None for _ in range(20))
+        readers = [sender.questions(["busy"]) for _ in range(20)]
+        assert sum(not r._answer.done() for r in readers) == 2
         assert len(calls) == 2
     finally:
         release.set()
     assert retry.result() is None
+    assert all(r.result() is None for r in readers)
+    assert len(calls) == 2 and now == pytest.approx(102.2)
     assert sender.items(["item"]).result() == [[1, 2]]
     for count in (3, 4):
         now += 29
@@ -361,7 +533,14 @@ async def test_one_probe_after_the_pause_and_recovery(service, monkeypatch, capl
     probe = sender.questions(["b"])
     try:
         assert await asyncio.to_thread(started.wait, 2)
-        assert await sender.questions(["c"]).wait() is None
+        assert await sender.questions(["c"], within=0.05).wait() is None
+        abandoned = sender.questions(["abandoned"])
+        task = asyncio.create_task(abandoned.wait())
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert abandoned.result() is None and len(calls) == 2
     finally:
         release.set()
     assert await probe.wait() == [[1, 3]]

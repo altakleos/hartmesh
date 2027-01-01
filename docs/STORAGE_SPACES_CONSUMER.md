@@ -26,7 +26,7 @@ aliases do not authenticate it. No human user or AgentInstance row is required.
 The Gateway configures human resolution and the persistent agent-instance
 directory when Storage Spaces is enabled. A synth is private to its owner or shared with colleagues.
 [Synth execution](AGENT_EXECUTION.md) describes its
-creation and host-bound conversations. Qualified Compose workspaces use the AIO
+creation and host-bound conversations. Qualified Compose sandboxes use the AIO
 restricted network and configured read-only mounts. Compose enables managed
 storage and agent creation at its documented defaults; custom embeddings
 configure their backing and policy explicitly. Other embedding consumers supply their
@@ -127,7 +127,7 @@ attachment whose outcome remains uncertain.
 The qualified `DockerStorageAdapter` validates a canonical root-owned local Unix
 Docker endpoint and daemon identity. A uid-1000, read-only, network-isolated
 container reads a fresh nonce from the pool at admission and from each bound
-view before workspace creation. This proves byte/path coherence even when the
+view before sandbox creation. This proves byte/path coherence even when the
 Gateway itself runs in a container through a socket bind; matching path strings
 are insufficient. Remote/proxied Docker and Docker Desktop remain unsupported.
 The AIO resident builder supports restricted networking and configured read-only

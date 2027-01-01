@@ -417,6 +417,7 @@ _latest: DbRunEventStore | DbRunEventStore._row_to_dict | access.conversations.r
 _reader: DbRunEventStore | require_conversation(request, thread_id) | run_event_store | thread_read_repo
 _scope: ?UserRow.id == user_id | access.conversations.participant <- conversations.participant(Participant, user_id) | agent_conversation_participants x3 | agent_conversations | authority.locked_permission(session, thread_id, user_id) | threads_meta
 acknowledge: _reader | _scope(request, session, thread_id, user_id) | thread_read_repo
+confirm_view: DbRunEventStore | DbRunEventStore._row_to_dict | _reader | _scope(request, session, thread_id, user_id) | run_events x4 | run_manager x3 | run_manager.live_search_replays x2 | thread_read_repo
 position: _reader | _scope(request, session, thread_id, user_id) | run_manager | thread_read_repo
 unread: DbRunEventStore | run_event_store | run_manager | thread_read_repo
 unread_in_view: access.conversations.participant <- conversations.participant(Participant, user_id) | agent_conversation_participants x3
@@ -478,8 +479,8 @@ record_source: get_thread_store
 [app/gateway/conversation_pages.py]
 _admit: get_run_event_store | require_conversation(request, thread_id) | require_permission('runs', 'read', owner_check=True, require_existing=True)
 _preview: DbRunEventStore | DbRunEventStore._row_to_dict | run_events x5
-_run_versions: runs x5
-_transcripts: DbRunEventStore | run_manager
+_snapshot: DbRunEventStore
+_transcripts: DbRunEventStore
 page: ?Person.user_id == reader | agent_conversation_participants x4 | agent_conversations | get(actor=actor) x2 | run_manager x2 | run_manager.has_inflight | thread_read_repo | threads_meta
 page.current: authority.clause(reader, assignments=False)
 page.ordered: agent_conversation_participants | threads_meta x2
@@ -500,7 +501,7 @@ person_name: ?user_id is None
 require_alone: conversation_people.require_alone(authority, session, thread_id, user_id)
 [app/gateway/conversation_reader.py]
 default_history_hidden_run_ids: RunManager
-read_visible_message_page: RunManager | event_store | run_manager
+read_visible_message_page: RunManager | event_store | run_manager x2
 scan_visible_thread_messages: event_store x2 | event_store.list_messages x2 | list_messages(user_id=user_id) x2
 [app/gateway/conversation_shared_files.py]
 _presented_paths: access.conversations.run_in <- conversations_access.run_in(run, thread_id, user_id) | get_run_manager | get_run_manager.list_by_thread | list_by_thread(user_id=user_id)
@@ -548,8 +549,34 @@ langgraph_runtime.seal_and_drain.drain_late_admissions: run_manager | run_manage
 langgraph_runtime.terminalize_recovered_runs: checkpointer | run_manager
 require_admin_user: ?user is None
 resolve_session_cookie: ?user is None
+[app/gateway/discover_chats.py]
+candidates: thread_store | threads_meta x2
+heads: thread_store | thread_store._sf
+participant_names: agent_conversations
+positions: agent_conversations x2 | event_store | run_events x4 | runs x3 | thread_store | threads_meta x8
+positions.stamp: access.conversations.requested_by <- conversations.requested_by(table, corpus.user_id) | threads_meta x2
+readable: store._scope(corpus.user_id, include_synths=synth_reads_allowed(corpus.request)) | thread_store | threads_meta
+replay_check.snapshot: run_manager | run_manager.live_search_replays
+[app/gateway/discover_file_entries.py]
+_chat_folder: acting_user_id(request)
+_chat_folder.browse: sandbox_outputs_dir | sandbox_uploads_dir
+home_files: _read(actor=area.reader, permission=READ, controller_admission=area.admission()) | area.admission() | files._read
+output_stat: _actor(request) | acting_user_id(request)
+output_stat.observe: sandbox_outputs_dir
+outputs: storage_feature('hm.projects', workflow_name='list_project_thread_files')
+personal: acting_user_id(request) | storage_feature('hm.my-files')
+shared: storage_feature('hm.shared')
+uploads: access.refresh(request)
+[app/gateway/discover_files.py]
+_presented: _shown | conversation_scope(request, thread) | require_scope(request, thread, scope)
+_scan: conversation_scope(request, row[0]) | open_area(request, row[-1], source, row[0] if len(row) == 2 else None) | require_scope(request, row[0], scope)
+_sources: _actor(request) | access.conversations.owned_by <- conversations.owned_by(Event, reader) | access.conversations.owned_by <- conversations.owned_by(ProjectRow, reader) | access.conversations.requested_by <- conversations.requested_by(Run, reader) | access.files.bound_owner <- files.bound_owner(actor.subject_id, reader) | access.synths.has_access <- synths.has_access(reader) | access.synths.owned_by <- synths.owned_by(Synth, reader) | access.tasks.reads <- task_access.reads(reader) | agent_conversations x2 | agent_instances x6 | agent_work x3 | instance_authority | projects x3 | run_events x6 | runs x8 | service._human(actor) | store._scope(reader, include_synths=bound_allowed) | threads_meta x6
+confirm: get_thread_store
+matches: ThreadMetaRepository | get_thread_store
+unchanged: get_thread_store
 [app/gateway/discover_people.py]
 _synths: agent_instances x2 | agent_instances._actor(request) | agent_instances._service
+confirm: ?user is None
 [app/gateway/discover_tasks.py]
 Task.discussions: agent_conversations x6 | scheduled_task_pieces x3 | threads_meta x8
 _assignments: agent_work_attempts
@@ -558,6 +585,11 @@ _read: agent_work | scheduled_tasks
 _schedules: agent_work x6 | scheduled_task_pieces x9 | scheduled_task_runs x14
 _sources: access.schedules.owned_by <- schedules.owned_by(Schedule, owner) | access.tasks.reads <- task_access.reads(actor.subject_id) | access.tasks.reads_task <- task_access.reads_task(actor.subject_id) | agent_instances x7 | agent_instances._actor(request) | agent_instances._service | agent_work x2 | agents._human(actor) | scheduled_task_details x7 | scheduled_task_repo | scheduled_tasks x7
 parent: agent_conversations x6 | scheduled_task_pieces x3 | thread_store | threads_meta x3
+unchanged: agent_work | scheduled_tasks
+[app/gateway/discovery_groups.py]
+confirm: chats.admission(corpus, threads, before, used, participants) | event_store x2 | thread_store
+ranked: thread_store
+search: admission(session) | thread_store x2
 [app/gateway/earlier_files.py]
 _close_idle: registry.request_recycle
 move_earlier_files: agent_instances
@@ -1004,6 +1036,7 @@ update_scheduled_task: ?user is None | get(user_id=str(user.id)) | get_scheduled
 get_scheduler_state: require_permission('threads', 'read') | scheduled_task_service
 [app/gateway/routers/search.py]
 _corpus: get_run_event_store | get_run_manager | get_thread_store
+grouped: require_permission('threads', 'read')
 message_context: require_permission('runs', 'read', owner_check=True, require_existing=True)
 search_workspace: require_permission('threads', 'read')
 [app/gateway/routers/service_questions.py]
@@ -1291,7 +1324,7 @@ validate_scheduled_task_update: owned_by(thread_store, str(effective_thread_id),
 GatewaySearchCorpus.__init__: event_store x2 | run_manager x2 | thread_store x2
 GatewaySearchCorpus._evidence_user: evidence_user_id(self.request, thread_id, self.user_id)
 GatewaySearchCorpus._inspect: require_conversation(self.request, thread_id)
-GatewaySearchCorpus._page: event_store | run_manager
+GatewaySearchCorpus._page: event_store | run_manager x2
 GatewaySearchCorpus.admitted_row: get(user_id=self.user_id) | thread_store | thread_store.get
 GatewaySearchCorpus.latest_rows: event_store
 GatewaySearchCorpus.listed_threads: search(user_id=self.user_id) | thread_store | thread_store.search
@@ -1302,10 +1335,10 @@ GatewaySearchCorpus.thread: get(user_id=self.user_id) | thread_store | thread_st
 available_message_search_provider: run_event_store | thread_store
 visible_search_text: ?visible[0] == 'user'
 [app/gateway/search_storage.py]
+_ReplayHead.add: ?fact[0] == self.user_id | ?self.user_id is None
 admit_index_write: ?(await _actor(corpus.request)).subject_id != corpus.user_id | _actor(corpus.request) | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, corpus.user_id) | agent_conversations | authority.locked_permission(session, thread.thread_id, corpus.user_id, shared=True) | event_store | instance_authority | thread_store | threads_meta x3
 can_list_sql: ThreadMetaRepository | instance_authority | thread_store x2
 index_heads: agent_conversations | event_store | run_events x2 | run_manager | run_manager.live_search_replays | runs x10 | store._scope(corpus.user_id) | thread_store x2 | threads_meta x10
-index_heads.visible_facts: ?fact[0] == user_id | ?user_id is None
 shared_journal: DbRunEventStore | ThreadMetaRepository | event_store x2 | thread_store x2
 sql_threads: ?(await _actor(corpus.request)).subject_id != corpus.user_id | _actor(corpus.request) | agent_conversations | instance_authority | store._scope(corpus.user_id) | thread_store | threads_meta
 [app/gateway/sender_kinds.py]
@@ -1490,6 +1523,8 @@ _added: ?user_id is not None
 _stored_outside: checkpointer x3
 bind_for_the_ai: ?user_id is None
 read: _memory_service
+[app/gateway/work_discovery.py]
+View.__init__: state.auth.permissions
 [app/gateway/work_execution.py]
 activate_work: _actor(request) | activate_work_run(admission=admission) | agent_conversations | agent_conversations.assignment | assignment(actor=actor) | get(actor=execution.requester) | require_startable(actor=actor)
 activate_work_run.exact_replay: reserve(admission=admission)
@@ -3285,7 +3320,7 @@ AgentInstances.creator_or_owner: ?row.creator_id == actor.subject_id | access.sy
 AgentInstances.definition: _stored_definition | get(actor=actor)
 AgentInstances.get: access.synths.granted_to <- agent_access.granted_to(person.c, actor.subject_id) | access.synths.manages <- agent_access.manages(view.access) | access.synths.people <- agent_access.people() | agent_instances x4 | self._human(actor) | self.require_owner(view, view.access)
 AgentInstances.host_delete.perform: host_delete | remove_names(names, announced=logging.WARNING)
-AgentInstances.list: access.synths.granted_to <- agent_access.granted_to(person.c, actor.subject_id) | access.synths.people <- agent_access.people() | agent_instances x6 | self._human(actor)
+AgentInstances.list: access.synths.granted_to <- agent_access.granted_to(person.c, actor.subject_id) | access.synths.people <- agent_access.people() | agent_instances x6 | self._human(actor, session=session)
 AgentInstances.owned: access.synths.access <- agent_access.access(session, instance_id, actor.subject_id) | agent_instances x2 | self._human(actor, session=session) | self.require_owner(row, held, session)
 AgentInstances.rename: self._human(actor)
 AgentInstances.rename.perform: self.owned(session, actor, instance_id)
@@ -4294,6 +4329,7 @@ RunRepository.finalize_if_not_cancelled: runs x11
 RunRepository.get_by_idempotency_key: runs x2
 RunRepository.get_in_session: ?resolved_user_id is not None | RunRepository | access.conversations.requested_by <- conversations_access.requested_by(row, resolved_user_id) | get(user_id=user_id) | runs
 RunRepository.get_many_by_thread: ?resolved_user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunRow, resolved_user_id) | runs x5
+RunRepository.hidden_for_candidates: ?user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x12
 RunRepository.interrupt_synth_runs: runs x4
 RunRepository.latest_change: access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x5
 RunRepository.list_active_by_user: access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | runs x5
@@ -4569,7 +4605,8 @@ superseded_due: subagent_batch_items x3
 [packages/harness/deerflow/persistence/team_history.py]
 stays: ?TeamStayRow.user_id == user_id | team_stays x4
 [packages/harness/deerflow/persistence/teams.py]
-initial_policy: access.team_policy.default_policy <- default_policy() | team_policy
+initial_policy: team_policy
+installation_policy: access.team_policy.default_policy <- default_policy()
 [packages/harness/deerflow/persistence/thread_meta/__init__.py]
 make_thread_store: ThreadMetaRepository
 [packages/harness/deerflow/persistence/thread_meta/beginning.py]
@@ -4626,6 +4663,7 @@ contribute: access.conversations.owns <- access.owns(extra.get(SENDER_ID_KEY), r
 displayed_turn: ?(message.get('type') or message.get('role')) not in ('human', 'user', 'ai', 'assistant')
 high_water: run_events x2
 latest_change: access.conversations.requested_by <- access.requested_by(RunRow, user_id) | runs x3
+replay_versions: runs x5
 [packages/harness/deerflow/persistence/thread_reads/sql.py]
 ThreadReadRepository.advance: ?ThreadReadMarkerRow.user_id == user_id | thread_read_markers x8 | thread_read_versions x3
 ThreadReadRepository.delete_by_thread: thread_read_markers x2
@@ -4819,6 +4857,7 @@ RunManager._tell_of_recovered: ?owner is not None
 RunManager._try_start_capture_owned: get(user_id=record.user_id)
 RunManager.aget: get(user_id=user_id)
 RunManager.begin_inventory_finalization: ?(output.owner_user_id, output.thread_id, output.run_id) != (record.user_id, record.thread_id, record.run_id)
+RunManager.candidate_replay_lookup: ?user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(record, user_id)
 RunManager.check_operator_stop: get(user_id=record.user_id)
 RunManager.create_or_reject.admit_recovering_completed: admit() x2
 RunManager.finalize_inventory: ?(output.owner_user_id, output.thread_id, output.run_id, output.input_message_id) != (attempt._output.owner_user_id, attempt._output.thread_id, attempt._output.run_id, attempt._output.input_message_id)
