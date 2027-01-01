@@ -1,0 +1,73 @@
+# A controlled call at the end of a scheduled run
+
+The internal host can associate one [catalogue action](action-review.md)
+with a running occurrence. The application does not install this host.
+The extension API has no transaction for schedule admission and the final
+handoff together.
+
+## Installation
+
+Stop all writers and take a consistent backup. Check the installation and
+database identity, including the current action revision, against independent
+records. Use one SQL primary with the scheduled tables, service connections
+and an explicitly provisioned [action store](action-store.md). Call
+`FinalSteps.provision(store)` once, offline. This registers existing tasks
+and creates three private tables for task generations, links and dates.
+Never provision over missing or damaged state.
+
+All participants must use the same version, clock and primary. Supply
+`FinalSteps(store).sessions(engine)` to the scheduler, task repositories
+and assignment services. Use the normal locked editing paths. Other writers,
+bulk SQL edits and mixed versions cannot maintain these associations.
+Keep decisions, identifiers, exact dates and service data off shared surfaces.
+
+## Life of a call
+
+1. After real launch accounting, the owner takes the task, occurrence, run
+   and authenticated requester from that launch and obtains `origin`. Use
+   its work binding on the controlled caller. A thread alone cannot name a run.
+   Hold the usual live admissions. Supply only trusted permission and
+   provenance evidence. A personal task allowance requires explicit authority
+   and applies to this unchanged task, connection period and tool. The host
+   provides current restrictions at every check. A company action always asks.
+2. Use `review` with the installed provider wait duration. Issue and create
+   the action while the launch is still live. Its preparation and link commit
+   together. Keep the key within that host. A fresh process opens the same
+   store and recovers the original origin and key from trusted work records.
+   The review supplies the current question and deadline. Only its original
+   requester can view or decide. A response continues the stored call.
+3. Let the existing completion path record any actual processing verdict.
+   For a neutral ordinary run call `drained` once after the owner observes
+   physical completion. A task timeout still needs its independent fenced
+   retirement confirmation. Use normal assignment settlement for synth work.
+4. A poll inspects at most the requested batch plus 32 candidates and rotates
+   past blocked rows. It advances a retained recurring date covered by the
+   decision, keeping one date per task and instant. It omits intervals already
+   lost to downtime. An overdue date before a trial stays due. Use `skips`
+   with the last returned instant as the next cursor, up to 100 dates per page.
+   Every date in that list was withheld by the linked call. A one-time edit
+   follows the existing rule for its task kind.
+5. Use `outcome` for the delivery result, independently of the processing
+   result. An unknown or acknowledged submission has no confirmed completion.
+   Never replay it. Fresh preparations compare prior effects. Call `retire`
+   with the original trusted association on loss of authority, deletion,
+   cancellation or a new sign-in, before forgetting the actor's history.
+   It preserves evidence of work that already left. Use `reap` to reclaim
+   closed payloads after polling. Polling needs no sweep to observe expiry.
+
+## Recovery
+
+Stop the affected writers on a missing or inconsistent association. Check
+the task incarnation, original launch, account and action store against the
+same backup and the receiver's independent records. Restore a consistent set
+only after reconciling later changes. Preserve uncertainty and keep a damaged
+task out of service if evidence is incomplete. Never fabricate a replacement
+link or release an unconfirmed execution hold.
+
+For an offline rollback, drain execution and finish or cancel decisions,
+reconcile possible effects, poll retained dates, then reclaim closed payloads.
+Back up the private history. `downgrade()` refuses outstanding work and removes
+the three additional tables, including dated history and grant generations.
+It keeps the ordinary scheduler and action data. After a later upgrade obtain
+new allowances. An old database copy cannot by itself establish the latest
+permissions or prove that nothing was sent.

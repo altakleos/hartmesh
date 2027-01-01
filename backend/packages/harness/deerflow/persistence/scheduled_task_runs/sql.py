@@ -408,6 +408,9 @@ class ScheduledTaskRunRepository:
             if status in ACTIVE_RUN_STATUSES and await session.scalar(select(ScheduledTaskRunRow.id).where(ScheduledTaskRunRow.task_id == task_id, retirement_pending(ScheduledTaskRunRow)).limit(1)):
                 await session.rollback()
                 raise ActiveScheduledRunConflict(task_id)
+            if task is not None and status in ACTIVE_RUN_STATUSES and (steps := session.info.get("final_steps")) and await steps.held(session, task, scheduled_for, due=trigger == "scheduled", trial=trigger == "manual"):
+                await session.commit()
+                raise ScheduledTaskAdmissionRejected(task_id, reason="stale")
             piece = schedule_error = None
             if held is not None and trigger != "manual":
                 piece = await self._skip_before(session, task, held)
@@ -866,6 +869,8 @@ class ScheduledTaskRunRepository:
             task = await self._lock_task(session, row.task_id)
             row = await session.get(ScheduledTaskRunRow, run_record_id, with_for_update=True, populate_existing=True)
             if row is None or row.status != "queued":
+                return None
+            if task is not None and (steps := session.info.get("final_steps")) and await steps.held(session, task, now):
                 return None
             if task is not None and row.trigger == "scheduled" and await end_condition_reached(session, task, now=now):
                 await finalize_occurrence(session, task, row, status="skipped", error=RUN_ERROR_END_REACHED, finished_at=now, run_id=None, observer=self._finalization_observer)

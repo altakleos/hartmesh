@@ -3440,7 +3440,7 @@ forget: ?person is not None | scheduled_task_details x2 | scheduled_task_runs x2
 forget_person: ?act.actor_id == user_id | ?column == user_id | ?details.opened_by == user_id | ?piece.pressed_by == user_id | scheduled_task_acts | scheduled_task_details | scheduled_task_pieces
 goes_without_review: scheduled_task_pieces x2
 gone_on: scheduled_task_pieces | scheduled_task_runs | scheduled_tasks
-holds_back: agent_instances x2 | agent_work x2 | agent_work_attempts x3 | agent_work_events | human_input_requests | human_input_responses | scheduled_task_details | scheduled_task_pieces | scheduled_task_runs
+holds_back: agent_instances x2 | agent_work x2 | agent_work_attempts x3 | agent_work_events | human_input_requests | human_input_responses | scheduled_task_details | scheduled_task_pieces | scheduled_task_runs | scheduled_tasks
 last_made: scheduled_task_pieces | scheduled_task_runs
 listed: agent_work x2 | agent_work_attempts x2
 made_by: scheduled_task_pieces
@@ -3450,7 +3450,7 @@ note_end: agent_work_attempts | scheduled_task_pieces
 owner_away: ?ScheduledTaskRow.user_id.in_(user_ids) | scheduled_task_details | scheduled_tasks x2
 owner_back: ?synth.owner_id.in_(user_ids) | agent_instances | scheduled_task_details | scheduled_tasks
 pass_on: ?owner_id is not None x2 | ?task.user_id != nobody | scheduled_task_details
-require_newest: scheduled_task_pieces | scheduled_task_runs | scheduled_tasks x6
+require_newest: scheduled_task_pieces | scheduled_task_runs | scheduled_tasks x7
 settles: agent_instances | agent_work_attempts | scheduled_task_pieces
 started_by_schedule: agent_work_attempts | runs | scheduled_task_pieces | scheduled_task_runs
 use_up_date: scheduled_task_pieces | scheduled_task_runs | scheduled_tasks x2
@@ -4000,6 +4000,7 @@ Reviews.forget: ?a['owner'] == owner | ?row.get('owner') == owner
 Reviews.view: self._eligible(person, auth.actor)
 [packages/harness/deerflow/mcp/action_store.py]
 ActionStore.__init__: mcp_action_head | mcp_action_history
+ActionStore.snapshot: mcp_action_head | mcp_action_history
 ActionStore.write: mcp_action_head | mcp_action_history
 _head: mcp_action_head x4
 _payload: mcp_action_history x3
@@ -5048,6 +5049,21 @@ _sandbox_for_owner: ?owner_id is None
 _user_identity_prefix: ?user_id is not None
 bash_tool: ?windows_user_id is not None
 ensure_sandbox_initialized: ?owner_id is None x2
+[packages/harness/deerflow/scheduler/final_steps.py]
+FinalSteps._check: ?parent.user_id == origin.actor | scheduled_task_runs x3
+FinalSteps._permit: ?row.owner_user_id == auth.actor
+FinalSteps.allowance: ?host.person() == auth.actor == parent.user_id | scheduled_tasks x2
+FinalSteps.claimable: scheduled_tasks x2
+FinalSteps.downgrade: scheduled_task_runs | scheduled_tasks x2
+FinalSteps.drained: ?task.user_id == origin.actor | scheduled_task_runs | scheduled_tasks
+FinalSteps.origin: scheduled_tasks x2
+FinalSteps.outcome: ?host.person() == auth.actor == origin.actor | scheduled_tasks x2
+FinalSteps.provision: scheduled_tasks
+FinalSteps.retire: ?host.person() == origin.actor | scheduled_tasks x2
+FinalSteps.skips: ?host.person() == auth.actor == origin.actor | scheduled_tasks x2
+_Review._access: ?auth.actor == person == self.origin.actor
+_Review._write: scheduled_tasks x2
+_revisions: scheduled_task_runs | scheduled_tasks x7
 [packages/harness/deerflow/scheduler/instruction_sources.py]
 _previous: _reads(data)
 at_launch: ?Task.user_id == task['user_id'] | _reads(data) | scheduled_tasks x7

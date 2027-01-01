@@ -1,0 +1,419 @@
+"""Opt-in scheduled launches linked to the existing controlled action store.
+
+Scheduler writers lock the task and read the committed action without taking
+a history lock. The caller takes the history writer first, then the task.
+Neither lock spans an external operation.
+"""
+
+import json
+import time
+from base64 import urlsafe_b64encode
+from contextlib import contextmanager
+from dataclasses import dataclass
+from uuid import uuid4
+
+import sqlalchemy as sa
+from cryptography.exceptions import InvalidTag
+from cryptography.fernet import Fernet
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.orm import Session
+
+from deerflow.mcp.action_review import _DONE, _UNCERTAIN, Reviews, _age, _close, _compact, _hide, _release, _require, _settle
+from deerflow.persistence.scheduled_task_runs.finalization import finalize_occurrence, utc
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow as Run
+from deerflow.persistence.scheduled_task_runs.projection import pause_unschedulable
+from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow as Task
+from deerflow.scheduler.schedules import stored_next_run_at
+
+_tables = sa.MetaData()
+_tasks = sa.Table(
+    "controlled_schedules",
+    _tables,
+    sa.Column("id", sa.String(64), primary_key=True),
+    sa.Column("epoch", sa.String(32), nullable=False),
+    sa.Column("generation", sa.String(32), nullable=False),
+    sa.Column("last", sa.String(64)),
+    sa.Column("prior", sa.Text),
+    sa.Column("seal", sa.String(64), nullable=False),
+)
+_steps = sa.Table(
+    "controlled_occurrences",
+    _tables,
+    sa.Column("id", sa.String(64), primary_key=True),
+    sa.Column("task", sa.String(64), index=True, nullable=False),
+    sa.Column("data", sa.JSON, nullable=False),
+    sa.Column("seal", sa.String(64), nullable=False),
+)
+_skips = sa.Table("controlled_skips", _tables, sa.Column("task", sa.String(64), primary_key=True), sa.Column("due", sa.DateTime(timezone=True), primary_key=True), sa.Column("occurrence", sa.String(64), nullable=False))
+_FIELDS = ("prompt", "standing_notes", "stop_condition", "goal_objective", "done_when_changed_at", "schedule_spec", "schedule_type", "timezone", "context_mode", "user_id", "thread_id", "assistant_id")
+
+
+@dataclass(frozen=True, repr=False)
+class Origin:
+    task: str
+    occurrence: str
+    run: str
+    actor: str
+    work: str
+
+
+def _prior(store, task):
+    return Fernet(urlsafe_b64encode(bytes.fromhex(store.seal(["launch-projection", task]))))
+
+
+def _save(db, store, row, *, new=False):
+    values = dict(row)
+    values["seal"] = store.seal(["schedule", row])
+    db.execute((_tasks.insert() if new else _tasks.update().where(_tasks.c.id == row["id"])).values(**values))
+
+
+def _registered(db, store, task):
+    row = dict(db.execute(sa.select(_tasks).where(_tasks.c.id == task)).mappings().one())
+    _require(row.pop("seal") == store.seal(["schedule", row]))
+    return row
+
+
+def _step(db, store, task, occurrence):
+    row = db.execute(sa.select(_steps).where(_steps.c.id == occurrence, _steps.c.task == task)).one()
+    _require(row.seal == store.seal([task, occurrence, row.data]))
+    return row.data
+
+
+def _record(db, store, task, occurrence, data, *, new=False):
+    query = (_steps.insert() if new else _steps.update().where(_steps.c.id == occurrence)).values(id=occurrence, task=task, data=data, seal=store.seal([task, occurrence, data]))
+    _require(db.execute(query.returning(_steps.c.id)).scalar_one() == occurrence)
+
+
+def _register(db, store, task):
+    _save(db, store, dict(id=task, epoch=uuid4().hex, generation=uuid4().hex, last=None, prior=None), new=True)
+
+
+def _changed(task):
+    attrs = sa.inspect(task).attrs
+    if any(attrs[k].history.has_changes() for k in _FIELDS):
+        return True
+    for k in ("max_runs", "end_at"):
+        h = attrs[k].history
+        if h.has_changes():
+            if not h.deleted or not h.added or h.added[0] is None:
+                return True
+            old, new = h.deleted[0], h.added[0]
+            if old is not None and (utc(new) > utc(old) if k == "end_at" else new > old):
+                return True
+    return False
+
+
+class _Session(Session):
+    """Used only by the controlled host."""
+
+
+@sa.event.listens_for(_Session, "after_flush")
+def _revisions(session, context):
+    store = session.info["final_steps"].store
+    for task in session.new:
+        if isinstance(task, Task):
+            _register(session.connection(), store, task.id)
+        elif isinstance(task, Run) and task.status == "queued":
+            db = session.connection()
+            parent = db.execute(sa.select(Task.last_run_id, Task.last_thread_id, Task.last_error).where(Task.id == task.task_id)).one_or_none()
+            if parent:
+                row = _registered(db, store, task.task_id)
+                row["prior"] = _prior(store, task.task_id).encrypt(json.dumps([task.id, *parent]).encode()).decode()
+                _save(db, store, row)
+    for task in session.dirty:
+        if isinstance(task, Task) and _changed(task):
+            db = session.connection()
+            row = _registered(db, store, task.id)
+            row["generation"] = uuid4().hex
+            _save(db, store, row)
+    for task in session.deleted:
+        if isinstance(task, Task):
+            _remove(session.connection(), task.id)
+
+
+def _remove(db, task):
+    for table, field in ((_skips, _skips.c.task), (_steps, _steps.c.task), (_tasks, _tasks.c.id)):
+        db.execute(table.delete().where(field == task))
+
+
+class FinalSteps:
+    def __init__(self, store):
+        self.store = store
+
+    @classmethod
+    def provision(cls, store):
+        with store.write():
+            db = store.transaction()
+            _tables.create_all(db, checkfirst=False)
+            for task in db.scalars(sa.select(Task.id)):
+                _register(db, store, task)
+
+    def downgrade(self):
+        """Offline only, after stopping all writers and draining launches."""
+        from deerflow.persistence.scheduled_task_runs.retirement import holds_occurrence
+
+        with self.store.write() as rows:
+            db = self.store.transaction()
+            _require(not any(a.get("scheduled") and (not a.get("schedule_closed") or a["state"] in _UNCERTAIN) for a in rows["actions"].values()))
+            _require(not db.scalar(sa.select(sa.exists().where(holds_occurrence(Run)))))
+            for task, due in db.execute(sa.select(Task.id, Task.next_run_at)):
+                state = _registered(db, self.store, task)
+                if state["last"]:
+                    data = _step(db, self.store, task, state["last"])
+                    _require(data["end"] is not None and not (due and data["start"] <= utc(due).timestamp() < data["end"]))
+            _tables.drop_all(db, checkfirst=False)
+
+    def sessions(self, engine):
+        return async_sessionmaker(engine, expire_on_commit=False, sync_session_class=_Session, info={"final_steps": self})
+
+    def origin(self, task, occurrence, run, actor):
+        with self.store.write():
+            db = self.store.transaction()
+            parent = db.execute(sa.select(Task.__table__).where(Task.id == task).with_for_update()).one()
+            row = _registered(db, self.store, task)
+            work = self.store.seal(["scheduled", task, row["epoch"], occurrence, run, actor])
+            origin = Origin(task, occurrence, run, actor, work)
+            self._check(db, parent, row, origin)
+            return origin
+
+    def _check(self, db, parent, row, origin):
+        _require(parent.user_id == origin.actor and parent.status != "cancelled")
+        _require(origin.work == self.store.seal(["scheduled", origin.task, row["epoch"], origin.occurrence, origin.run, origin.actor]))
+        run = db.execute(sa.select(Run.__table__).where(Run.task_id == origin.task, Run.id == origin.occurrence).with_for_update()).one()
+        _require(run.run_id == origin.run and run.launch_accounted and run.status in ("running", "interrupted", "success", "unmet"))
+        return run
+
+    def review(self, origin, host, adapter, **kwargs):
+        return _Review(self, origin, host, adapter, **kwargs)
+
+    def _permit(self, db, task, host, auth):
+        from deerflow.mcp.account_continuity import current
+        from deerflow.persistence.service_connections.model import ServiceConnectionRow
+
+        store, entry = host.account_context()
+        row = db.execute(sa.select(ServiceConnectionRow.__table__).where(ServiceConnectionRow.id == auth.route.connection).with_for_update()).one()
+        proof = current(store, entry, row)
+        _require(proof and proof.sign_in == auth.credential_sign_in and proof.account == auth.route.account and row.owner_user_id == auth.actor and row.scope == "personal")
+        schedule = _registered(db, self.store, task)
+        return self.store.seal(["permission", task, schedule["epoch"], schedule["generation"], auth.actor, proof.connection, proof.period, auth.route.tool])
+
+    def allowance(self, task, host):
+        with self.store.write():
+            db = self.store.transaction()
+            parent = db.execute(sa.select(Task.__table__).where(Task.id == task).with_for_update()).one()
+            auth = host.authorize()
+            _require(host.person() == auth.actor == parent.user_id and not host.company and parent.context_mode != "agent_work" and host.may_grant(task, auth) is True)
+            return self._permit(db, task, host, auth)
+
+    def outcome(self, origin, host):
+        with self.store.write():
+            db = self.store.transaction()
+            parent = db.execute(sa.select(Task.__table__).where(Task.id == origin.task).with_for_update()).one()
+            self._check(db, parent, _registered(db, self.store, origin.task), origin)
+            auth = host.authorize()
+            _require(host.person() == auth.actor == origin.actor and auth.work == origin.work)
+            return _step(db, self.store, origin.task, origin.occurrence)["outcome"]
+
+    def skips(self, origin, host, *, after=None, limit=100):
+        _require(type(limit) is int and 1 <= limit <= 100)
+        auth = host.authorize()
+        _require(host.person() == auth.actor == origin.actor and auth.work == origin.work)
+        with self.store.write():
+            db = self.store.transaction()
+            parent = db.execute(sa.select(Task.__table__).where(Task.id == origin.task).with_for_update()).one()
+            self._check(db, parent, _registered(db, self.store, origin.task), origin)
+            query = sa.select(_skips.c.due).where(_skips.c.task == origin.task, _skips.c.occurrence == origin.occurrence)
+            if after:
+                query = query.where(_skips.c.due > utc(after))
+            return [utc(v) for v in db.scalars(query.order_by(_skips.c.due).limit(limit))]
+
+    async def drained(self, sf, origin, *, now):
+        """Called by the launch owner only after physical execution has drained."""
+        async with sf() as session, session.begin():
+            if session.get_bind().dialect.name == "sqlite":
+                await session.execute(sa.text("BEGIN IMMEDIATE"))
+            task = await session.get(Task, origin.task, with_for_update=True)
+            row = await session.get(Run, origin.occurrence, with_for_update=True)
+            _require(row.status == "running" and row.run_id == origin.run and task.user_id == origin.actor)
+            data = await session.run_sync(lambda s: _step(s.connection(), self.store, origin.task, origin.occurrence))
+            _require(data["work"] == origin.work)
+            state = await session.run_sync(lambda s: _registered(s.connection(), self.store, task.id))
+            previous = json.loads(_prior(self.store, task.id).decrypt(state["prior"].encode()))
+            _require(previous[0] == row.id)
+            await finalize_occurrence(session, task, row, status="interrupted", error=None, finished_at=now, run_id=origin.run)
+            task.last_run_id, task.last_thread_id, task.last_error = previous[1:]
+            state["prior"] = None
+            await session.run_sync(lambda s: _save(s.connection(), self.store, state))
+
+    def retire(self, origin, host, adapter):
+        """Reconcile a withdrawn server association under the handoff locks."""
+        with self.store.write() as rows:
+            db = self.store.transaction()
+            task = db.execute(sa.select(Task.__table__).where(Task.id == origin.task).with_for_update()).one_or_none()
+            candidates = [a for a in rows["actions"].values() if a.get("scheduled") == origin.work]
+            if not candidates:
+                return False
+            [a] = candidates
+            data = None
+            if task:
+                state = _registered(db, self.store, origin.task)
+                data = _step(db, self.store, origin.task, origin.occurrence)
+                _require(data["work"] == origin.work and data["key"] == a["key"])
+                if data["end"] is not None:
+                    return False
+                _require(host.person() == origin.actor)
+                try:
+                    self._check(db, task, state, origin)
+                    self.review(origin, host, adapter)._access(a)
+                except ValueError:
+                    pass
+                else:
+                    return False
+            _age(rows, a)
+            if a["state"] == "active":
+                if a["lease"]["out"]:
+                    a["state"] = "unknown"
+                    _settle(rows, a, "unknown")
+                else:
+                    _release(rows, a)
+            if a["state"] in _UNCERTAIN:
+                _hide(a)
+            elif a["state"] not in _DONE:
+                _close(rows, a, "cancelled")
+            a["schedule_closed"] = True
+            if data:
+                data.update(end=time.time(), outcome="withdrawn" if a["state"] == "cancelled" else a["state"])
+                _record(db, self.store, origin.task, origin.occurrence, data)
+            return True
+
+    def reap(self):
+        """Retire expired payloads after their linked task has durable evidence."""
+        with self.store.write() as rows:
+            db = self.store.transaction()
+            for a in rows["actions"].values():
+                if not a.get("scheduled") or a.get("schedule_closed"):
+                    continue
+                _age(rows, a)
+                if a["state"] not in _DONE | _UNCERTAIN:
+                    continue
+                link = db.execute(sa.select(_steps.c.id, _steps.c.task).where(_steps.c.data["work"].as_string() == a["scheduled"])).one_or_none()
+                if link and _step(db, self.store, link.task, link.id)["end"] is not None:
+                    a["schedule_closed"] = True
+            _compact(rows)
+
+    async def claimable(self, session, stmt, now, limit):
+        # Keep a bounded rotating start point so an overdue held manual
+        # trial cannot consume the last available slot on every pass.
+        start = getattr(self, "_cursor", None)
+        if start:
+            stmt = stmt.where(sa.tuple_(Task.next_run_at, Task.id) > start)
+        batch = list(await session.scalars(stmt.limit(limit + 32)))
+        eligible = []
+        self._cursor = None
+        for task in batch:
+            if not await self.held(session, task, now, due=True):
+                eligible.append(task)
+                if len(eligible) == limit:
+                    return eligible
+        if len(batch) == limit + 32:
+            self._cursor = (batch[-1].next_run_at, batch[-1].id)
+        return eligible
+
+    def _current(self, db, task, now):
+        row = _registered(db, self.store, task)
+        if not row["last"]:
+            return None
+        data = _step(db, self.store, task, row["last"])
+        if data["end"] is None:
+            rows = self.store.snapshot(db)
+            a = rows["actions"][data["key"]]
+            _require(a["scheduled"] == data["work"])
+            _age(rows, a)
+            if a["state"] in _DONE | _UNCERTAIN:
+                data.update(end=a["schedule_expired"], outcome=a["state"])
+                _record(db, self.store, task, row["last"], data)
+        return row["last"], data
+
+    async def held(self, session, task, now, *, due=False, trial=False):
+        try:
+            latest = await session.run_sync(lambda s: self._current(s.connection(), task.id, now))
+        except (ValueError, KeyError, TypeError, InvalidTag, sa.exc.NoResultFound):
+            return True
+        if not latest or (due and task.end_at and utc(task.end_at) <= utc(now)):
+            return False
+        occurrence, data = latest
+        date = utc(task.next_run_at) if task.next_run_at else None
+        if due and task.schedule_type == "once" and task.context_mode == "agent_work":
+            return False
+        inspect_date = due or (trial and data["end"] is not None and task.status in ("enabled", "running"))
+        if inspect_date and date and date <= utc(now) and data["start"] <= date.timestamp() and (data["end"] is None or date.timestamp() < data["end"]):
+            if task.schedule_type != "once":
+                if not await session.scalar(sa.select(_skips.c.occurrence).where(_skips.c.task == task.id, _skips.c.due == date)):
+                    await session.execute(_skips.insert().values(task=task.id, due=date, occurrence=occurrence))
+                task.next_run_at, error = stored_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=date if task.schedule_type == "interval" else utc(now))
+                if task.next_run_at and task.next_run_at <= utc(now):
+                    period = task.next_run_at - date
+                    task.next_run_at += period * ((utc(now) - task.next_run_at) // period + 1)
+                pause_unschedulable(task, error)
+                task.lease_owner = task.lease_expires_at = None
+                return due or task.status == "paused"
+        return data["end"] is None
+
+
+class _Review(Reviews):
+    def __init__(self, steps, origin, host, adapter, **kwargs):
+        super().__init__(steps.store, host, adapter, **kwargs)
+        self.steps, self.origin = steps, origin
+
+    def _access(self, a, *, delegate=False):
+        auth, person = super()._access(a)
+        _require(auth.credential_sign_in and auth.actor == person == self.origin.actor and auth.work == self.origin.work)
+        return auth, person
+
+    def _reasons(self):
+        reasons = super()._reasons()
+        _require(type(reasons) in (list, tuple))
+        permission = getattr(self.host, "task_permission", None)
+        if self.host.company or not permission or permission != self.steps._permit(self.store.transaction(), self.origin.task, self.host, self.host.authorize()):
+            if "approval" not in reasons:
+                return [*reasons, "approval"]
+        return reasons
+
+    def _prepare(self, db, a, args, valid, draft, revised):
+        a["scheduled"] = self.origin.work
+        return super()._prepare(db, a, args, valid, draft, revised)
+
+    @contextmanager
+    def _write(self):
+        with super()._write() as rows:
+            db = self.store.transaction()
+            o = self.origin
+            task = db.execute(sa.select(Task.__table__).where(Task.id == o.task).with_for_update()).one_or_none()
+            _require(task is not None)
+            state = _registered(db, self.store, o.task)
+            run = self.steps._check(db, task, state, o)
+            _require(task.context_mode != "agent_work" or self.host.company)
+            existing = state["last"] == o.occurrence
+            if existing:
+                data = _step(db, self.store, o.task, o.occurrence)
+                _require(data["work"] == o.work and data["end"] is None)
+            else:
+                _require(run.status == "running" and task.schedule_type != "once")
+                if state["last"]:
+                    _require(_step(db, self.store, o.task, state["last"])["end"] is not None)
+            yield rows
+            found = [a for a in rows["actions"].values() if a.get("scheduled") == o.work]
+            if not found:
+                _require(not existing)
+                return
+            _require(len(found) == 1)
+            a = found[0]
+            if not existing:
+                state["last"] = o.occurrence
+                _save(db, self.store, state)
+                data = dict(work=o.work, key=a["key"], start=time.time(), end=None, outcome=None)
+            _require(a["key"] == data["key"])
+            if a["state"] in _DONE | _UNCERTAIN:
+                data.update(end=a.get("schedule_expired", time.time()), outcome="refused" if a.get("refused") else a["state"])
+                a["schedule_closed"] = True
+            _record(db, self.store, o.task, o.occurrence, data, new=not existing)

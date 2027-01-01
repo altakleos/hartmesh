@@ -139,7 +139,17 @@ class ActionStore:
         return nonce + self._cipher.encrypt(nonce, body, revision.to_bytes(8))
 
     def _load(self, db: sa.Connection, revision: int) -> tuple[dict, bytes]:
-        payload = _payload(db)
+        return self._decode(_payload(db), revision)
+
+    def snapshot(self, db: sa.Connection) -> dict:
+        """Read one committed version without waiting for a writer that may need our task lock."""
+        head, history = _ACTION_HEAD, _ACTION_HISTORY
+        query = sa.select(head.c.store_id, head.c.revision, history.c.payload).select_from(head.join(history, head.c.id == history.c.id))
+        identity, revision, payload = db.execute(query.where(head.c.id == 1, sa.func.length(history.c.payload) <= MAX_BYTES + _OVERHEAD)).one()
+        _require(identity == self._identity and revision >= self._revision)
+        return self._decode(payload, revision)[0]
+
+    def _decode(self, payload: bytes, revision: int) -> tuple[dict, bytes]:
         body = self._cipher.decrypt(payload[:12], payload[12:], revision.to_bytes(8))
         rows = json.loads(body)
         _validate(rows)

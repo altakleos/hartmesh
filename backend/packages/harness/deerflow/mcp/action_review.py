@@ -75,6 +75,8 @@ def _age(db, a):
         if now < lease["until"]:
             return
         if lease["out"]:
+            if "scheduled" in a:
+                a["schedule_expired"] = lease["until"]
             a.pop("lease")
             a["state"] = "unknown"
             _settle(db, a, "unknown")
@@ -95,13 +97,15 @@ def _age(db, a):
                 missing = "review"
             elif a.get("question") and not a.get("choice"):
                 missing = "service"
+            if "scheduled" in a:
+                a["schedule_expired"] = _limit(a)
             _close(db, a, "expired", missing)
 
 
 def _compact(db):
     for key, a in list(db["actions"].items()):
         _age(db, a)
-        if a["state"] in _DONE or (a["state"] == "issued" and a["valid"] <= time.time()):
+        if (not a.get("scheduled") or a.get("schedule_closed")) and (a["state"] in _DONE or (a["state"] == "issued" and a["valid"] <= time.time())):
             del db["actions"][key]
     db["floor"] = min((a["born"] for a in db["actions"].values() if a["state"] not in _UNCERTAIN or a.get("lost")), default=db["serial"])
     for chain, row in list(db["attempts"].items()):
@@ -145,6 +149,7 @@ class Reviews:
         return check(person) is True if check else person == actor
 
     def _access(self, a, *, delegate=False):
+        _require(a.get("scheduled", a.get("schedule_issue")) == getattr(getattr(self, "origin", None), "work", None))
         auth = self.host.authorize()
         person = self.host.person()
         _require(type(person) is str and person and auth.binding == a["owner"] and self.adapter.supports(auth.route))
@@ -183,6 +188,8 @@ class Reviews:
             _require(len(db["actions"]) < 1024)
             cmd = _id()
             a = dict(owner=self.host.authorize().binding, state="issued", born=_tick(db), valid=time.time() + 86400)
+            if hasattr(self, "origin"):
+                a["schedule_issue"] = self.origin.work
             self._access(a)
             db["actions"][self.store.seal(cmd)] = a
             return cmd
@@ -248,12 +255,15 @@ class Reviews:
     def _options(self, actor):
         return dict(company=self.host.company, admin=self.host.admin(actor), now=time.time())
 
+    def _reasons(self):
+        return self.host.reasons()
+
     def _assess(self, db, a, call, original):
         chain = a["chain"]
         rows = db["attempts"].copy()
         rows[chain] = dict(state="draft", owner=call.owner, call=call.digest, born=a["born"], deadline=_limit(a), cancelled=False)
         d = _compare(rows, chain, call.owner, call.digest, call.proof)
-        source = self.host.reasons()
+        source = self._reasons()
         _require(type(source) in (list, tuple))
         reasons = list(source)
         _require(all(type(item) is str and item for item in reasons))
@@ -375,7 +385,7 @@ class Reviews:
         with self._write() as db:
             auth = self.host.authorize()
             a = db["actions"].get(key)
-            _require(a and auth.credential_sign_in and self._origin(auth) == a.get("origin") and auth.binding != a["owner"])
+            _require(a and "scheduled" not in a and auth.credential_sign_in and self._origin(auth) == a.get("origin") and auth.binding != a["owner"])
             self._access({"owner": auth.binding})
             _age(db, a)
             _require(a["state"] in {"ready", "review", "service", "editing", "wait"})
@@ -462,6 +472,8 @@ class Reviews:
             if not lease or lease["token"] != token or not lease["out"]:
                 return a["state"]
             del a["lease"]
+            if a.get("scheduled") and exchange.continuation and exchange.continuation["refusal"] and reply.outcome in ("success", "unsent"):
+                a["refused"] = True
             if reply.outcome == "success":
                 _close(db, a, "success")
             elif reply.outcome == "unsent" and not exchange.retry:

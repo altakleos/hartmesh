@@ -798,8 +798,11 @@ class ScheduledTaskRepository:
                 .limit(limit)
                 .with_for_update(skip_locked=True)
             )
-            result = await session.execute(stmt)
-            rows = list(result.scalars())
+            if steps := session.info.get("final_steps"):
+                rows = await steps.claimable(session, stmt, now, limit)
+            else:
+                result = await session.execute(stmt)
+                rows = list(result.scalars())
             for row in rows:
                 row.lease_owner = lease_owner
                 row.lease_expires_at = lease_expires_at
@@ -994,7 +997,10 @@ class ScheduledTaskRepository:
                 if not keep_pause_marker:
                     row.last_error = last_error
             previous_due_at = row.next_run_at
-            row.next_run_at = _coerce_datetime(next_run_at)
+            # Manual admission may already have advanced a date covered by
+            # an earlier decision. The caller has the pre-admission snapshot.
+            if not (session.info.get("final_steps") and occurrence is not None and occurrence.trigger == "manual" and row.schedule_type != "once"):
+                row.next_run_at = _coerce_datetime(next_run_at)
             row.last_run_at = _coerce_datetime(last_run_at)
             previous_notice = row.web_notice
             if unrecorded_scheduled_failure:
