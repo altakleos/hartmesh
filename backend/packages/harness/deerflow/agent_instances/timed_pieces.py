@@ -426,6 +426,11 @@ class TimedPieces:
             piece.outcome = await cls._outcome(session, piece, attempt)
             time.status = _ENDS.get(piece.outcome, "failed")
             time.error = None if time.status == "success" else attempt.contained_reason or piece.outcome
+            if piece.outcome == "no_report" and (steps := session.info.get("final_steps")):
+                previous = await steps.before_delivery(session, task, time)
+                if previous is not None:
+                    time.status, time.error = "interrupted", None
+                    task.last_run_id, task.last_thread_id, task.last_error = previous
             time.finished_at = attempt.settled_at or now
             piece.ended_at = piece.ended_at or time.finished_at
         time.run_id, time.thread_id = attempt.run_id, attempt.thread_id

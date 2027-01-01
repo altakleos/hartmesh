@@ -118,6 +118,10 @@ async def require_newest(session, work_id: str, *, starts: str | None = None, ch
         return False
     if status == "cancelled":
         raise task_withdrawn()
+    if starts and (steps := session.info.get("final_steps")):
+        task = await session.get(ScheduledTaskRow, task_id, with_for_update=True, populate_existing=True)
+        if await steps.held(session, task, datetime.now(UTC)):
+            raise Refusal("The task still waits for a person.", reason="piece-waits", because="question")
     # A repeating task skips the time if this piece waits for a person by
     # then. A task for one time goes on with what waits for "Resume", and else makes its next piece.
     time, last = ScheduledTaskRunRow, await last_made(session, task_id)
@@ -225,6 +229,10 @@ async def holds_back(session, task_id: str, *, besides: str | None = None) -> He
     synth = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update().execution_options(populate_existing=True))
     if synth is None or synth.status != "active":
         return Held("synth_paused")
+    if steps := session.info.get("final_steps"):
+        task = await session.get(ScheduledTaskRow, task_id, with_for_update=True, populate_existing=True)
+        if task and await steps.held(session, task, datetime.now(UTC), assignment=True):
+            return Held("question", await last_made(session, task_id))
     active = select(piece.work_id, time.id).join(time, time.id == piece.occurrence_id).where(piece.task_id == task_id, time.id != (besides or ""), time.status.in_(ACTIVE_RUN_STATUSES))
     before = (await session.execute(active.limit(1))).one_or_none()
     if before is not None and before.work_id is not None:
@@ -367,6 +375,8 @@ async def forget(session, instance_ids, *, person: str | None = None, others=())
     also = [_of_synths(others), _naming(person)] if person is not None else []
     await _lock_tasks(session, _of_synths(instance_ids), *also)
     task_ids = list(await session.scalars(select(ScheduledTaskDetailsRow.task_id).where(ScheduledTaskDetailsRow.instance_id.in_(instance_ids))))
+    if steps := session.info.get("final_steps"):
+        await steps.remove(session, task_ids)
     await session.execute(delete(ScheduledTaskRunRow).where(ScheduledTaskRunRow.task_id.in_(task_ids)))
     await session.execute(delete(ScheduledTaskRow).where(ScheduledTaskRow.id.in_(task_ids)))
 

@@ -62,6 +62,20 @@ STOPPED_EARLY_ERRORS: dict[str, str] = {
 }
 
 
+def stopped_run_error(status: str, stop_reason: str | None, *, has_goal: bool) -> str | None:
+    """Which stops fail the occurrence, including an already evaluated goal."""
+    if status not in {"success", "unmet"} or not stop_reason:
+        return None
+    from deerflow.mcp.service_questions import unattended_error
+
+    approval_error = unattended_error(stop_reason)
+    if approval_error is not None:
+        return approval_error
+    if status == "success" and not has_goal:
+        return STOPPED_EARLY_ERRORS.get(stop_reason, STOPPED_EARLY_ERROR)
+    return None
+
+
 def utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
@@ -167,6 +181,11 @@ async def finalize_occurrence(
     # "no verdict" outcome.
     if verdict is not None and not isinstance(verdict, dict):
         verdict = None
+    previous = None
+    if task is not None and (steps := session.info.get("final_steps")) and verdict is None:
+        previous = await steps.before_delivery(session, task, occurrence, status=status, stop_reason=stop_reason)
+        if previous is not None:
+            status, error = "interrupted", None
     if status in {"success", "unmet"} and occurrence.goal_objective is not None and stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:
         # A failed checkpoint publication may leave an earlier verdict or no
         # verdict. The run's durable stop rules out a satisfied occurrence.
@@ -182,18 +201,8 @@ async def finalize_occurrence(
         }
         if type(continuations) is int and continuations >= 0:
             verdict["continuations"] = continuations
-    elif status in {"success", "unmet"} and stop_reason:
-        from deerflow.mcp.service_questions import unattended_error
-
-        # The scheduler can already have evaluated the goal when the completion
-        # callback arrives. Recovery may pass the original run status instead.
-        approval_error = unattended_error(stop_reason)
-        if approval_error is not None:
-            status = "failed"
-            error = approval_error
-        elif status == "success" and occurrence.goal_objective is None:
-            status = "failed"
-            error = STOPPED_EARLY_ERRORS.get(stop_reason, STOPPED_EARLY_ERROR)
+    elif (failure := stopped_run_error(status, stop_reason, has_goal=occurrence.goal_objective is not None)) is not None:
+        status, error = "failed", failure
     if status == "success" and occurrence.goal_objective is not None and (verdict is None or verdict.get("satisfied") is not True):
         status = "unmet"
         error = (verdict or {}).get("stand_down_reason") or "no_verdict"
@@ -265,6 +274,10 @@ async def finalize_occurrence(
             events += ("task_paused",)
             record_pause(task, reason="consecutive_unmet", when=finished_at)
     pause_unschedulable(task, schedule_error, notice_at=finished_at if occurrence.trigger == "scheduled" else None)
+    if previous is not None:
+        task.last_run_id, task.last_thread_id, prior_error = previous
+        if not is_host_pause_marker(task.last_error):
+            task.last_error = prior_error
     task.updated_at = finished_at
     await observe_web_notice(web_notice_observer, session, task, occurrence, previous_notice)
     if observer is not None:

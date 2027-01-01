@@ -24,7 +24,7 @@ def _attest(contract, context, material):
 
 
 class Accounts:
-    def __init__(self, case, *, personal=False, method="sign-in", other=False, existing=None):
+    def __init__(self, case, *, personal=False, method="sign-in", other=False, existing=None, provisioned=False):
         self.case = case
         if other:
             self.args = case.change()
@@ -47,7 +47,8 @@ class Accounts:
             self.connection, self.contract = existing
             self.reopen()
         else:
-            ServiceConnectionRow.__table__.create(case.engine, checkfirst=False)
+            if not provisioned:
+                ServiceConnectionRow.__table__.create(case.engine, checkfirst=False)
             self.save()
 
     def bound_definition(self):

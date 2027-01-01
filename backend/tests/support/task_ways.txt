@@ -150,6 +150,8 @@ app/gateway/routers/synth_tasks.py: _tasks
 h/agent_instances/timed_acts.py: TimedTasks._act TimedTasks.change TimedTasks.make TimedTasks.pause TimedTasks.run_now TimedTasks.withdraw
 
 [host]
+# Internal execution bookkeeping and producer fences for a linked launch.
+h/scheduler/final_steps.py: FinalSteps.before_delivery FinalSteps.drained _locked_producer
 # The host's own work: no person asked, and what comes out holds no word of a task.
 # The name is one that others have as well, so that its users can't be told by it.
 app/gateway/account_ends.py: HereEnds.look

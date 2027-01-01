@@ -71,3 +71,11 @@ owner, task, occurrence and composed prompt. The run worker attaches it to
 the scheduled human message before model work, even when a reference follows.
 Missing or edited evidence leaves a gap. Preserve known reads while any
 original instruction remains. Deleting the schedule deletes its private field.
+
+## Controlled final actions
+
+Only a host using [FinalSteps](../../docs/scheduled-delivery.md) installs the
+extra session hooks. Use its session factory for every participant, including
+edits and synth activation. Keep the action writer ahead of the task lock.
+Pollers read committed history without taking the writer. Never infer physical
+retirement from delivery state. A private skip cannot create a conversation.

@@ -1,8 +1,9 @@
 # Reviewing a controlled catalogue call
 
 This is an internal synchronous component for offline callers. It has no
-route, worker registration, model tool, notification, scheduler integration or
+route, worker registration, model tool, notification, live schedule binding or
 production provider. Normal calls and existing prompts keep their own behaviour.
+An offline host may bind the [last action of a recurring run](scheduled-delivery.md).
 The extension API cannot serialize approvals with a credential-bound handoff.
 This code runs beside the [existing call checks](attempts.md) and shares their
 preparation and effect comparison. Use one [action store](action-store.md)
