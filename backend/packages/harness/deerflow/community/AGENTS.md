@@ -4,6 +4,14 @@ Optional search, fetch, knowledge and sandbox providers. The rules here apply to
 every provider. A provider directory has its own guide only when it has a trap of
 its own.
 
+Call `web_reads.web_read` with the built-in name for delivered web material,
+including service diagnostics and published screenshot artifacts. The search
+guard forwards these signals only for the accepted reply. For a client that
+returns errors as strings, `LocalWebFailure` distinguishes local guidance
+without inspecting the wording. Convert it to plain text at the tool boundary.
+Keep arguments, URLs and result data out of the signal. Test with
+`tests/test_tool_sources.py` and `tests/test_web_read_delivery.py`.
+
 ## Verify
 
 ```bash

@@ -5,6 +5,8 @@ from typing import Any
 
 import httpx
 
+from deerflow.community.web_reads import LocalWebFailure
+
 logger = logging.getLogger(__name__)
 
 
@@ -32,6 +34,7 @@ class Crawl4AiClient:
             headers["Authorization"] = f"Bearer {self.token}"
 
         logger.debug(f"Fetching URL via Crawl4AI: {url}")
+        client = None
         try:
             # Client construction loads TLS trust synchronously; keep it off the loop.
             async with await asyncio.to_thread(httpx.AsyncClient, timeout=self.timeout_s) as client:
@@ -68,10 +71,12 @@ class Crawl4AiClient:
                 return markdown
 
         except httpx.TimeoutException:
-            return f"Error: Crawl4AI request timed out after {self.timeout_s}s"
+            return LocalWebFailure(f"Error: Crawl4AI request timed out after {self.timeout_s}s")
         except httpx.RequestError as e:
             logger.error(f"Crawl4AI request failed: {e}")
-            return f"Error: Crawl4AI request failed: {e!s}"
+            message = f"Error: Crawl4AI request failed: {e!s}"
+            return LocalWebFailure(message) if client is None else message
         except Exception as e:
             logger.error(f"Crawl4AI fetch failed: {e}")
-            return f"Error: Crawl4AI fetch failed: {e!s}"
+            message = f"Error: Crawl4AI fetch failed: {e!s}"
+            return LocalWebFailure(message) if client is None else message

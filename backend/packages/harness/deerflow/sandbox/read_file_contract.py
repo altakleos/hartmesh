@@ -28,11 +28,14 @@ class SandboxReadFailure(str):
     # Only a provider-confirmed absence of the requested file permits
     # creation. An unavailable endpoint or a missing command does not.
     missing: bool
+    # A fixed notice displays no text from the underlying failure.
+    local_notice: bool
 
-    def __new__(cls, text: str, error: Exception, *, missing: bool = False):
+    def __new__(cls, text: str, error: Exception, *, missing: bool = False, local_notice: bool = False):
         value = super().__new__(cls, text)
         value.error = error
         value.missing = missing
+        value.local_notice = local_notice
         return value
 
     def __copy__(self):

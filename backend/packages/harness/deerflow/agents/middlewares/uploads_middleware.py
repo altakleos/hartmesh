@@ -335,10 +335,15 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
         context_files, omitted_files = self._select_files_for_context(new_files)
 
         # Attach outlines to context files
+        from deerflow.sandbox import delayed_material
+
+        origins = []
         if uploads_dir:
             for file in context_files:
                 phys_path = uploads_dir / file["filename"]
-                outline, preview = extract_outline_for_file(phys_path)
+                outline, preview, origin = delayed_material.outline(runtime, phys_path, extract_outline_for_file)
+                if outline or preview:
+                    origins.append(origin)
                 file["outline"] = outline
                 file["outline_preview"] = preview
                 # Recorded here, where the bytes are reachable, so the prompt
@@ -378,6 +383,8 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
         )
 
         messages[last_message_index] = updated_message
+        if isinstance(original_content, (str, list)):
+            delayed_material.receive(updated_message, origins)
 
         return {
             "uploaded_files": new_files,

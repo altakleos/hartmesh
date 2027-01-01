@@ -4389,6 +4389,10 @@ async def _start_run(
                         )
                     return RunStart(record, created=False, reused=True)
 
+                if getattr(request.state, "auth_source", None) == AUTH_SOURCE_INTERNAL and getattr(request.state, "_notification_source", None) is not None:
+                    # Only a freshly admitted host delivery can attach a source.
+                    # Neither run metadata nor a reused record supplies it.
+                    record._notification_source = request.state._notification_source
                 worker = run_after_metadata(record)
                 try:
                     # The stream lease was established before durable admission.
@@ -4590,12 +4594,13 @@ async def launch_mcp_task_notification_run(
     dispatch_version: int,
     dispatch_attempt: int,
     event: dict[str, Any],
+    _notification_source=None,
 ) -> dict[str, Any]:
     """Idempotently launch the Agent run that delivers one task event."""
     request = SimpleNamespace(
         app=app,
         headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: owner_user_id},
-        state=SimpleNamespace(user=get_internal_user(), auth_source=AUTH_SOURCE_INTERNAL, customer_management_notification=True, run_origin=make_origin("mcp_notification")),
+        state=SimpleNamespace(user=get_internal_user(), auth_source=AUTH_SOURCE_INTERNAL, customer_management_notification=True, run_origin=make_origin("mcp_notification"), _notification_source=_notification_source),
         cookies={},
     )
     body = RunCreateRequest(

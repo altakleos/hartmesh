@@ -13,7 +13,7 @@ takes the place, and before a creator that holds one makes its second attempt. A
 layer that waits an acquisition out has to pass it on. It
 does not shorten every wait: the E2B provider still waits for its own capacity, 30
 seconds by default, and a second run of a synth still waits for the lock that the
-first one holds on their workspace.
+first one holds on their sandbox.
 """
 
 from __future__ import annotations

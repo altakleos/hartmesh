@@ -21,6 +21,7 @@ from deerflow.knowledge_scope import (
     strip_message_knowledge_scope,
 )
 from deerflow.runtime.context_keys import CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY
+from deerflow.runtime.tool_sources import delivery
 
 _KNOWLEDGE_SEARCH_TOOL_NAMES = frozenset({"knowledge_search", "knowledge_entries_search", "entity_relations_search"})
 
@@ -121,8 +122,9 @@ class KnowledgeScopeMiddleware(AgentMiddleware[AgentState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolMessage | Command],
     ) -> ToolMessage | Command:
-        blocked = self._disabled_tool_message(request)
-        return blocked if blocked is not None else handler(request)
+        with delivery(request) as deliver:
+            blocked = self._disabled_tool_message(request)
+            return deliver(blocked if blocked is not None else handler(request))
 
     @override
     async def awrap_tool_call(
@@ -130,5 +132,6 @@ class KnowledgeScopeMiddleware(AgentMiddleware[AgentState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
     ) -> ToolMessage | Command:
-        blocked = self._disabled_tool_message(request)
-        return blocked if blocked is not None else await handler(request)
+        with delivery(request) as deliver:
+            blocked = self._disabled_tool_message(request)
+            return deliver(blocked if blocked is not None else await handler(request))

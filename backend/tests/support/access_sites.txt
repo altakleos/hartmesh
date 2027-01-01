@@ -3185,7 +3185,8 @@ confirmed: agent_instances x2 | synth_library_entries x3
 covering: synth_library_entries x3
 own: synth_library_entries
 [packages/harness/deerflow/agent_instances/library_save.py]
-save: agent_files x2 | agent_files.apply x2 | apply(admission=admission) x2 | entry_stat(actor=reader, controller_admission=admission) | export_regular(actor=reader, controller_admission=admission) | files.entry_stat | files.export_regular | synth_library_entries
+_save: agent_files x2 | agent_files.apply x2 | apply(admission=admission) x2 | entry_stat(actor=reader, controller_admission=admission) | export_regular(actor=reader, controller_admission=admission) | files.entry_stat | files.export_regular | synth_library_entries
+save: _save(admission=admission)
 [packages/harness/deerflow/agent_instances/lifecycle.py]
 InstanceLifecycle._match: SpaceFiles | SpaceFiles._operation_id
 InstanceLifecycle._parent: self.agents.owned(session, actor, instance_id)
@@ -4800,6 +4801,9 @@ RunJournal.__init__: DbRunEventStore | event_store x2
 RunJournal._make_event: ?self._evidence_owner_id is not AUTO
 RunJournal.finish_evidence: DbRunEventStore
 RunJournal.record_connection_call: update(user_id=receipts[0].get('user_id'))
+[packages/harness/deerflow/runtime/result_history.py]
+branch_sources: aget_tuple
+selected: aget_tuple
 [packages/harness/deerflow/runtime/runs/capture_io.py]
 capture_io_scope: ?owner is not None
 run_capture_io: ?owner is None
@@ -4918,7 +4922,7 @@ _reread_goal_and_checkpoint: checkpointer x2
 _retired_capture_entry: RunManager | run_manager x2 | run_manager.finish_capture_io | run_manager.set_finalizing
 _rollback_to_pre_run_checkpoint: checkpointer x4
 _run_accepts_inputs: RunManager | run_manager
-_run_agent: ?prepared_chat.mounts.user is not None | ?record.user_id is not None | RunManager | checkpointer x21 | ensure_thread_dirs | event_store x15 | event_store.put | list_by_thread(user_id=record.user_id) | mcp_task_repo x2 | mcp_task_repo.list_by_thread | run_manager x17 | run_manager.record_assembly_evidence | run_manager.set_status | run_manager.set_status_if_not_cancelled x3 | run_manager.try_start | run_manager.update_model_name | run_manager.update_run_progress | run_manager.wait_for_prior_finalizing | thread_store x3 | thread_store.update_status
+_run_agent: ?prepared_chat.mounts.user is not None | ?record.user_id is not None | RunManager | checkpointer x23 | ensure_thread_dirs | event_store x15 | event_store.put | list_by_thread(user_id=record.user_id) | mcp_task_repo x2 | mcp_task_repo.list_by_thread | run_manager x17 | run_manager.record_assembly_evidence | run_manager.set_status | run_manager.set_status_if_not_cancelled x3 | run_manager.try_start | run_manager.update_model_name | run_manager.update_run_progress | run_manager.wait_for_prior_finalizing | thread_store x3 | thread_store.update_status
 _run_agent._close_fenced_stream: run_manager | run_manager.set_finalizing
 _run_agent._fallback_scope: checkpointer
 _run_agent._finish_cancellation: checkpointer x2 | run_manager x6 | run_manager.resolve_shutdown_interrupt | run_manager.set_finalizing | run_manager.set_status x2
@@ -4945,6 +4949,13 @@ bind_authenticated_user: ?user_id != user_id.strip() | ?user_id is not None
 get_effective_user_id: ?user is None
 require_current_user: ?user is None
 resolve_user_id: ?user is None
+[packages/harness/deerflow/sandbox/file_material.py]
+copying: publication
+reading: publication
+writing: files.pop | publication
+[packages/harness/deerflow/sandbox/file_transfers.py]
+TreeCopy.published: _publish
+rename: _publish x2
 [packages/harness/deerflow/sandbox/lease.py]
 SandboxClientLease.release: ?self.owner_id is None
 SandboxLeaseManager._active_owner_binding: ?self._bindings_by_owner.get(owner_id) is not existing

@@ -1,5 +1,11 @@
 ### Checkpoint History Cache
 
+Keep result origins at the checkpoint root, outside graph channels and
+metadata. Only bind observations from the running server. Carry the selected
+turn's evidence across branch creation, rollback and state updates. Rebuild
+the active set from retained messages and summaries. Treat missing coverage
+as uncertain. Never retry a tool because recording failed.
+
 Lock registry/LRU/stats/lifecycle without awaits, saver I/O or copy callbacks.
 Deep-copy writes/seeds on caller-thread ingest/read (async too): O(payload)
 CPU/allocation per entry, O(N²) across N growing seeds. LRU bounds entries, not

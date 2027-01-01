@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMes
 
 from deerflow.agents.thread_state import ThreadState
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX, current_thread_file_path
+from deerflow.sandbox import delayed_material
 from deerflow.sandbox.download import MAX_IMAGE_BYTES as _MAX_IMAGE_BYTES
 from deerflow.sandbox.lease import run_sync_lifecycle_operation
 from deerflow.utils.thread_id import thread_id_from_storage_name, thread_storage_name, validate_thread_id
@@ -158,6 +159,7 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         if expected_sha256 is not None and hashlib.sha256(image_bytes).hexdigest() != expected_sha256:
             return None
         base64_data = base64.b64encode(image_bytes).decode("utf-8")
+        delayed_material.encoded(image_bytes)
         return f"data:{mime_type};base64,{base64_data}"
 
     @classmethod
@@ -272,6 +274,8 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         if blob_data_url is not None:
             return blob_data_url
 
+        delayed_material.watch_live(sandbox_path or image_path)
+
         from deerflow.agent_instances.first_tool import deferred_provider
 
         provider = deferred_provider()
@@ -354,6 +358,8 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         host_path_allowed: Callable[[str, str], bool] | None = None,
         resolve_host_path: Callable[[str, str, str | None], str | None] | None = None,
         sandbox_path: Callable[[str], str] | None = None,
+        runtime=None,
+        carrier=None,
     ) -> list[str | dict]:
         """Create bounded image context, prioritizing the most recently viewed paths.
 
@@ -409,6 +415,8 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
             estimated_bytes = 4 * ((expected_size + 2) // 3) if isinstance(expected_size, int) and expected_size >= 0 else _MAX_CONTEXT_BASE64_BYTES + 1
             estimated_chars = estimated_bytes + len(f"data:{mime_type};base64,")
             blocks = [{"type": "text", "text": f"\n- **{image_path}** ({mime_type})"}]
+            if carrier is not None:
+                delayed_material.metadata_only(runtime, image_path, image_data, carrier)
             # Failed reads also consume slots, bounding potentially remote read attempts.
             if attempted_images >= min(_MAX_CONTEXT_IMAGES, self._max_injected_images) or encoded_bytes + estimated_bytes > _MAX_CONTEXT_BASE64_BYTES or admitted_chars + estimated_chars > self._max_injected_total_chars:
                 omitted += 1
@@ -429,19 +437,22 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
                 allow_host_copy = host_path_allowed(image_path, actual_path)
 
             # Read the image file on-demand and encode as base64 for the model
-            data_url = self._read_image_as_data_url(
-                state,
-                image_path,
-                actual_path,
-                mime_type,
-                expected_size,
-                expected_sha256,
-                source_sandbox_id if isinstance(source_sandbox_id, str) else None,
-                blob_ref if isinstance(blob_ref, Mapping) else None,
-                allow_host_copy=allow_host_copy,
-                sandbox_path=sandbox_path(image_path) if sandbox_path is not None and isinstance(image_path, str) else None,
-            )
+            with delayed_material.image(runtime, image_path, image_data) as image:
+                data_url = self._read_image_as_data_url(
+                    state,
+                    image_path,
+                    actual_path,
+                    mime_type,
+                    expected_size,
+                    expected_sha256,
+                    source_sandbox_id if isinstance(source_sandbox_id, str) else None,
+                    blob_ref if isinstance(blob_ref, Mapping) else None,
+                    allow_host_copy=allow_host_copy,
+                    sandbox_path=sandbox_path(image_path) if sandbox_path is not None and isinstance(image_path, str) else None,
+                )
             if data_url:
+                if carrier is not None:
+                    delayed_material.receive(carrier, [image.origin])
                 encoded_bytes += estimated_bytes
                 blocks.append(
                     {
@@ -718,6 +729,8 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         run_folders = run_paths(self._authorization_context(request))
         image_content = self._create_image_details_message(
             request.state or {},
+            runtime=request.runtime,
+            carrier=messages[-1],
             resolve_host_path=lambda image_path, actual_path, expected_sha256: self._resolve_host_path_for_request(request, image_path, actual_path, expected_sha256=expected_sha256),
             sandbox_path=(lambda image_path: translate_path(image_path, run_folders)) if run_folders is not None else None,
         )

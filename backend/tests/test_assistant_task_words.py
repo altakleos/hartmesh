@@ -322,8 +322,12 @@ async def test_other_words_leave_all_the_rest_of_an_older_task(page, kind):
 
     await _give(page.stores.tasks, "old", title="My report", **{"context_mode": RUN, **kind})
     before = await row()
+    started = datetime.now(UTC)
     await change(page, "old", prompt="Something else.")
+    finished = datetime.now(UTC)
     after = await row()
     # Other words begin a new count of missed goals, and a launch with them begins now.
-    assert {key for key in before if before[key] != after[key]} == {"prompt", "prompt_changed_at", "updated_at", "unmet_streak_after_seq"}
+    assert {key for key in before if before[key] != after[key]} == {"prompt", "prompt_changed_at", "instructions_edited_at", "updated_at", "unmet_streak_after_seq"}
+    edited = after["instructions_edited_at"]
+    assert started <= (edited if edited.tzinfo else edited.replace(tzinfo=UTC)) <= finished
     assert await beside(page.stores) == []

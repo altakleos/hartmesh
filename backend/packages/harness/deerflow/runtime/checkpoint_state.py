@@ -21,6 +21,7 @@ from typing import Any
 
 from deerflow.agents.thread_state import get_thread_state_schema
 from deerflow.config.database_config import CheckpointChannelMode
+from deerflow.runtime import result_history
 from deerflow.runtime.checkpoint_mode import (
     aensure_checkpoint_mode_compatible,
     ensure_checkpoint_mode_compatible,
@@ -276,7 +277,8 @@ class CheckpointStateAccessor:
     ) -> dict[str, Any]:
         prepared = self._prepare_config(config)
         ensure_checkpoint_mode_compatible(self.checkpointer, prepared, self.mode)
-        return self.graph.update_state(prepared, values, as_node=as_node)
+        with result_history.state_edit(prepared):
+            return self.graph.update_state(prepared, values, as_node=as_node)
 
     async def aupdate(
         self,
@@ -287,4 +289,5 @@ class CheckpointStateAccessor:
     ) -> dict[str, Any]:
         prepared = self._prepare_config(config)
         await aensure_checkpoint_mode_compatible(self.checkpointer, prepared, self.mode)
-        return await self.graph.aupdate_state(prepared, values, as_node=as_node)
+        with result_history.state_edit(prepared):
+            return await self.graph.aupdate_state(prepared, values, as_node=as_node)

@@ -14,6 +14,7 @@ from deerflow.community.search_guard import SearchUnavailable, kind_for_status
 from deerflow.community.search_max_results import DEFAULT_MAX_RESULTS, coerce_max_results
 from deerflow.community.url_safety import safe_public_result_url, validate_delegated_backend_url, validate_public_http_url
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 from deerflow.utils.file_io import await_drained
 
@@ -182,6 +183,7 @@ async def web_search_tool(query: str) -> str:
     client = await _open_fastcrw_client("web_search", cfg=cfg)
     try:
         try:
+            web_read("web_search")
             result = await client.search(query, limit=max_results)
 
             # result.web contains list of SearchResultWeb objects
@@ -228,6 +230,7 @@ async def web_fetch_tool(url: str) -> str:
     client = await _open_fastcrw_client("web_fetch", cfg=cfg, base_url=base_url)
     try:
         try:
+            web_read("web_fetch")
             result = await client.scrape(url, formats=["markdown"])
 
             markdown_content = result.markdown or ""

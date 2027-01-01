@@ -1,0 +1,346 @@
+"""Private checkpoint evidence. No message fields are accepted as evidence."""
+
+import hashlib
+import json
+from contextlib import contextmanager
+from contextvars import ContextVar
+from threading import RLock
+from typing import NamedTuple
+
+LIMIT = 96
+MAX_LINKS = 256
+KEY = "_result_history_v1"
+
+
+class Read(NamedTuple):
+    run: str
+    dispatch: str
+    connection: str
+    tool: str
+
+
+class Contribution(NamedTuple):
+    reads: frozenset[Read]
+    unknown: bool
+
+
+class Transfer(NamedTuple):
+    dispatch_id: str
+    material: Contribution
+    outside: bool = True
+
+
+def active_history():
+    active = _active.get()
+    return active[1] if active and isinstance(active[1], History) else None
+
+
+def contribution():
+    active = _active.get()
+    if active and isinstance(active[1], History):
+        history = active[1]
+        with history.lock:
+            return Contribution(frozenset(history.reads), history.unknown or history.incomplete)
+    return Contribution(frozenset(), True)
+
+
+def inherit(material=None):
+    """Forward earlier evidence without changing the identity of a read."""
+    from uuid import uuid4
+
+    from deerflow.mcp.call_checkpoint import _emit
+
+    _emit(Transfer(uuid4().hex, material or Contribution(frozenset(), True)))
+
+
+def _key(kind, ident, body):
+    raw = json.dumps([kind, ident, body], sort_keys=True, default=str, ensure_ascii=True)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _message(message):
+    if message.type == "human":
+        return _key("notification", None, message.content) + "." + _key("id", message.id, None)
+    return _key(message.type, message.id, message.content)
+
+
+class History:
+    """One graph invocation. Each message points at a subset of a shared read table."""
+
+    def __init__(self, run, stored=None, messages=(), summary=None):
+        self.run = run
+        self.lock = RLock()
+        self.reads = set()
+        self.unknown = False
+        self.incomplete = False
+        self.links = {}
+        self.compacted = None
+        self.files = {}
+        try:
+            self.files = dict(stored.get("files", {})) if stored else {}
+            table = [Read(*item) for item in stored["reads"]] if stored else []
+            links = stored["links"] if stored else {}
+            self.incomplete = bool(stored and stored.get("incomplete"))
+            prior_sources = bool(table) or any(gap for _, gap in links.values())
+            notices = {key.split(".")[0] for key in links if "." in key}
+            for msg in messages:
+                if getattr(msg, "type", None) in ("ai", "tool", "human"):
+                    key = _message(msg)
+                    required = msg.type == "tool" or (msg.type == "ai" and prior_sources) or (msg.type == "human" and key.split(".")[0] in notices)
+                    self._restore(key, links, table, self.incomplete or required)
+            if summary:
+                self._restore(_key("summary", None, summary), links, table, True)
+        except Exception:
+            self.unknown = True
+
+    def _restore(self, key, links, table, required):
+        if key not in links:
+            if required:
+                self._bind(key, (), True)
+            return
+        bits, gap = links[key]
+        sources = frozenset(item for i, item in enumerate(table) if int(bits, 16) & (1 << i))
+        self.reads.update(sources)
+        self.unknown |= gap
+        self._bind(key, sources, gap)
+
+    def _bind(self, key, sources, gap):
+        if key not in self.links and len(self.links) >= MAX_LINKS:
+            del self.links[next(iter(self.links))]
+            self.incomplete = True
+            self.unknown = True
+        previous, lost = self.links.get(key, (frozenset(), False))
+        self.links[key] = (previous.union(sources), gap or lost)
+        self.unknown |= gap
+
+    def receive(self, message, events):
+        with self.lock:
+            try:
+                sources = set()
+                gap = False
+                for event in events:
+                    if isinstance(event, Transfer):
+                        gap |= event.material.unknown
+                        for prior in event.material.reads:
+                            if prior not in self.reads and len(self.reads) >= LIMIT:
+                                gap = True
+                                continue
+                            self.reads.add(prior)
+                            sources.add(prior)
+                        continue
+                    if not event.outside:
+                        continue
+                    item = Read(self.run, event.dispatch_id, event.connection_ref, event.tool)
+                    if any(not isinstance(v, str) or not v or len(v) > 256 for v in item) or (item not in self.reads and len(self.reads) >= LIMIT):
+                        gap = True
+                        continue
+                    self.reads.add(item)
+                    sources.add(item)
+                self._bind(_message(message), sources, gap)
+            except Exception:
+                self.incomplete = True
+                self.unknown = True
+
+    def answer(self, message):
+        with self.lock:
+            self._bind(_message(message), self.reads, self.unknown)
+
+    def compact(self, messages, previous, text):
+        with self.lock:
+            try:
+                inputs = History(self.run, self.dump(), messages, previous)
+                self.compacted = _key("summary", None, text)
+                self.links.pop(self.compacted, None)
+                self._bind(self.compacted, inputs.reads, inputs.unknown)
+            except Exception:
+                self.incomplete = self.unknown = True
+
+    def summarize(self, text):
+        with self.lock:
+            self._bind(_key("summary", None, text), self.reads, self.unknown)
+
+    def dump(self):
+        with self.lock:
+            table = sorted(self.reads)
+            masks = {item: 1 << i for i, item in enumerate(table)}
+            return {"files": dict(self.files), "incomplete": self.incomplete, "reads": [list(item) for item in table], "links": {key: [hex(sum(masks[item] for item in items)), gap] for key, (items, gap) in self.links.items()}}
+
+
+_active = ContextVar("result_history", default=None)
+
+
+@contextmanager
+def bind(thread_id, history):
+    token = _active.set((thread_id, history))
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
+@contextmanager
+def helper_history():
+    """Share the private file index, never the parent's message or checkpoint scope."""
+    parent = active_history()
+    child = None
+    if parent is not None:
+        child = History(parent.run)
+        with parent.lock:
+            child.lock = parent.lock
+            child.files = parent.files
+            child.reads.update(parent.reads)
+            child.unknown = parent.unknown or parent.incomplete
+    with bind(object(), child):
+        yield child
+
+
+def _current(config):
+    active = _active.get()
+    if active and isinstance(config, dict):
+        args = config.get("configurable") or {}
+        if args.get("thread_id") == active[0] and not args.get("checkpoint_ns"):
+            return active[1]
+    return None
+
+
+def record_writes(config, writes):
+    h = _current(config)
+    if not isinstance(h, History):
+        return
+    try:
+        for channel, values in writes:
+            if channel == "summary_text" and isinstance(values, str) and values and _key("summary", None, values) != h.compacted:
+                h.summarize(values)
+            if channel == "messages":
+                batch = values if isinstance(values, (list, tuple)) else [values]
+                if any(getattr(item, "type", None) == "remove" for item in batch):
+                    # Compaction rewrites the retained tail, without generating answers.
+                    continue
+                for msg in batch:
+                    if getattr(msg, "type", None) == "ai":
+                        h.answer(msg)
+    except Exception:
+        h.unknown = True
+
+
+def automatic_summary(state, result):
+    active = _active.get()
+    if active and isinstance(active[1], History):
+        active[1].compact(result.messages_to_summarize, state.get("summary_text"), result.summary_text)
+
+
+def checkpoint_for_write(config, checkpoint):
+    h = _current(config)
+    if h is None:
+        return checkpoint
+    try:
+        if isinstance(h, History):
+            summary = checkpoint.get("channel_values", {}).get("summary_text")
+            if summary and _key("summary", None, summary) not in h.links:
+                h.summarize(summary)
+            data = h.dump()
+        else:
+            data = h.get(KEY)
+        if data:
+            return {**checkpoint, KEY: data}
+    except Exception:
+        return {**checkpoint, KEY: {"incomplete": True}}
+    return checkpoint
+
+
+def evidence(checkpoint_tuple):
+    return (getattr(checkpoint_tuple, "checkpoint", None) or {}).get(KEY)
+
+
+@contextmanager
+def carry(thread_id, stored):
+    with bind(thread_id, {KEY: stored}):
+        yield
+
+
+@contextmanager
+def state_edit(config):
+    if _active.get() is not None:
+        yield
+    else:
+        with bind((config.get("configurable") or {}).get("thread_id"), {}):
+            yield
+
+
+def remember_parent(config, checkpoint_tuple):
+    h = _current(config)
+    if isinstance(h, dict) and KEY not in h:
+        h[KEY] = evidence(checkpoint_tuple)
+    return checkpoint_tuple
+
+
+async def selected(run, accessor, config, messages):
+    try:
+        if messages is None:
+            messages = (await accessor.aget(config)).values.get("messages", [])
+        checkpoint = await accessor.aget_tuple(config)
+        summary = checkpoint.checkpoint["channel_values"].get("summary_text")
+        return History(run, evidence(checkpoint), messages, summary)
+    except Exception:
+        history = History(run)
+        history.unknown = True
+        return history
+
+
+def branch_evidence(stored, original, values):
+    from deerflow.sandbox.file_material import retained_blob
+
+    before = original.get("messages") or []
+    after = values.get("messages") or []
+    after = getattr(after, "value", after)
+    source = History("branch", stored, before, original.get("summary_text"))
+    target = History("branch")
+    target.incomplete = source.incomplete
+    for old, new in zip(before, after):
+        if getattr(old, "id", None) != getattr(new, "id", None) or not hasattr(old, "type"):
+            continue
+        # Only a saved output can be restored in the new workspace. Never
+        # transplant the original workspace's live file identities.
+        key = retained_blob(old, new)
+        if key is not None and key in source.files:
+            target.files[key] = source.files[key]
+        if link := source.links.get(_message(old)):
+            target.reads.update(link[0])
+            target._bind(_message(new), *link)
+    summary = values.get("summary_text")
+    if summary:
+        link = source.links.get(_key("summary", None, original.get("summary_text")), (frozenset(), True))
+        target.reads.update(link[0])
+        target._bind(_key("summary", None, getattr(summary, "value", summary)), *link)
+    return target.dump()
+
+
+async def branch_sources(accessor, snapshot, values):
+    try:
+        checkpoint = await accessor.aget_tuple(snapshot.config)
+        return branch_evidence(evidence(checkpoint), snapshot.values, values)
+    except Exception:
+        return {"incomplete": True}
+
+
+def notification(history, origin, payload):
+    if origin is None:
+        return payload
+    from uuid import uuid4
+
+    from langchain_core.messages import HumanMessage
+
+    try:
+        messages = list(payload["messages"])
+        message = messages[-1]
+        if isinstance(message, dict):
+            message = {**message, "id": message.get("id") or str(uuid4())}
+            carrier = HumanMessage(id=message["id"], content=message["content"])
+        else:
+            carrier = message = message if message.id else message.model_copy(update={"id": str(uuid4())})
+        messages[-1] = message
+        history.receive(carrier, origin if isinstance(origin, tuple) else (origin,))
+        return {**payload, "messages": messages}
+    except Exception:
+        history.unknown = True
+        return payload

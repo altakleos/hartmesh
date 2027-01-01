@@ -13,7 +13,7 @@ from app.gateway.storage_interval import DEFAULT_RECHECK_SECONDS, RECHECK_ENV, r
 
 # A window of two intervals holds two pass starts; five seconds absorb passes that run a little long.
 HELD_MARGIN_SECONDS = 5
-# Settlement takes two passes (one sees the workspace blocking it, the next closes it) and then Docker's own work.
+# Settlement takes two passes (one sees the sandbox blocking it, the next closes it) and then Docker's own work.
 SETTLEMENT_MARGIN_SECONDS = 30
 # One pass to notice a change, then the work it triggers and the polling that sees it.
 REPAIR_MARGIN_SECONDS = 40

@@ -15,6 +15,7 @@ from deerflow.community.fetch_signals import (
 from deerflow.community.jina_ai.jina_client import JinaClient, JinaHTTPFailure
 from deerflow.community.search_guard import call_limit, inner_wait
 from deerflow.community.url_safety import validate_hosted_fetch_url
+from deerflow.community.web_reads import LocalWebFailure, web_read
 from deerflow.config import get_app_config
 from deerflow.utils.readability import ReadabilityExtractor
 
@@ -105,6 +106,9 @@ async def web_fetch_tool(url: str) -> tuple[str, dict | None]:
     limit = call_limit("web_fetch", config.model_extra if config is not None else None)
     page_wait = max(1, math.floor(inner_wait(timeout, limit, JINA_REPLY_MARGIN_SECONDS)))
     html_content = await jina_client.crawl(url, return_format="html", timeout=timeout, proxy=proxy, trust_env=trust_env, page_wait=page_wait, **request_options)
+    if isinstance(html_content, LocalWebFailure):
+        return str(html_content), None
+    web_read("web_fetch")
     if isinstance(html_content, JinaHTTPFailure):
         content = str(html_content)
         if html_content.status_code == 401:

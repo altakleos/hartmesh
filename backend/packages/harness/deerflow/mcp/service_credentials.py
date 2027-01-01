@@ -16,9 +16,9 @@ from uuid import uuid4
 from sqlalchemy import select, update
 
 from deerflow.agent_instances.contract import AgentConflict
+from deerflow.mcp.call_checkpoint import require_permission
 from deerflow.mcp.headers import illegal_header_value_reason
 from deerflow.mcp.service_connections import (
-    COMPANYS_HELD_BACK,
     ConnectionNeedsReconnect,
     ServiceConnectionUnavailable,
     account_active,
@@ -26,13 +26,10 @@ from deerflow.mcp.service_connections import (
     app_unusable,
     choice_problem,
     credentials_unreadable,
-    given_tools,
     http_status_of,
     key_headers,
-    offered_tools,
     strictest,
     whom_to_ask,
-    why_not_given,
 )
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
@@ -184,10 +181,7 @@ def _read(definition, tool, user_id, *, check=False):
         entry = store.catalog.with_origin(service, row.client_origin)
         if tool is not None:
             # The definition may be from before the choice, so its limit is not trusted here.
-            offered = offered_tools(entry, row.scope, shared_synth=shared_synth)
-            if reason := why_not_given(tool, given_tools(entry, offered, choice), offered):
-                companys = COMPANYS_HELD_BACK.format(service=entry.name) + " An administrator can change it." if reason == "held-back" and row.scope == "company" else None
-                raise ServiceConnectionUnavailable(reason, service=entry.name, guidance=companys)
+            require_permission(entry, tool, row.scope, shared_synth, choice)
         secrets = store.open_connection_secrets(row, session=db)
         if credentials_unreadable(store, db, row, entry, row_open=secrets is not None):
             raise _needs(store, db, definition, row, entry, "secret-unreadable", user_id)

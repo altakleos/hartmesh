@@ -3,6 +3,7 @@
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -147,3 +148,14 @@ def test_malformed_invocation_in_a_fresh_process_cannot_import_config_sql_or_gat
     assert document["command"] == "status" and document["note"] == "refused; nothing was changed"
     assert document["error"] == "unrecognized arguments: --json"
     assert result.stdout == json.dumps(document, sort_keys=True) + "\n"
+
+
+def test_operator_guide_close_example_uses_default_running_work_protection():
+    """A reader copying the introductory example must still opt in to stopping active work."""
+    module = importlib.import_module("app.gateway.agent_instances")
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    examples = re.findall(r"`python -m app\.gateway\.agent_instances (close-[^`]+)`", readme)
+    assert examples
+    for example in examples:
+        options = module._parser().parse_args(example.replace("<instance-id>", INSTANCE).split())
+        assert vars(options) == {"command": "close-sandbox", "instance_id": INSTANCE, "end_running_work": False, "wait_seconds": 120}

@@ -22,6 +22,7 @@ from deerflow.community.direct_fetch.client import DEFAULT_TIMEOUT_SECONDS, Dire
 from deerflow.community.direct_fetch.extraction import InProcessExtractor
 from deerflow.community.search_guard import call_admitted, call_answered, call_limit, call_waiting, inner_wait
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal, refusal_meta, stamped_result, success_meta
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 from deerflow.utils.file_io import await_drained
 
@@ -134,4 +135,5 @@ async def web_fetch_tool(url: str, tool_call_id: Annotated[str, InjectedToolCall
         call_answered()
         if isinstance(outcome, FetchRefusal):
             return stamped_result(describe_refusal(url, outcome), refusal_meta(outcome), tool_call_id)
+        web_read("web_fetch")
         return stamped_result(await _extract(outcome), success_meta(), tool_call_id)
