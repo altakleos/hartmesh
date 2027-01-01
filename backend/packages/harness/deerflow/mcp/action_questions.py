@@ -53,6 +53,7 @@ class Reply:
     expires: float | None = None
     covers_both: bool = False
     before_effect: bool = False
+    exchange: str | None = None
 
 
 def _synchronous(fn) -> bool:
@@ -112,10 +113,11 @@ class Adapter:
     callback may retry or substitute a different operation.
     """
 
-    def __init__(self, route: Route, send, declare):
+    def __init__(self, route: Route, send, declare, *, items=None):
         if type(route) is not Route or not _synchronous(send) or not _synchronous(declare):
             raise ValueError
         self._route, self._send, self._declare = route, send, declare
+        self.items = items
 
     def supports(self, route: Route) -> bool:
         return type(route) is Route and route == self._route
@@ -184,6 +186,8 @@ class Adapter:
             reply = self._send(exchange)
         except Exception:
             return Reply("unknown")
+        if type(reply) is Reply and reply.outcome == "stale" and self.items is not None and reply.before_effect is True and reply.exchange == exchange.digest:
+            return reply
         if type(reply) is not Reply or reply.outcome not in ("success", "unsent", "accepted", "lost", "expired", "question", "unknown"):
             return Reply("unknown")
         if reply.outcome == "question" and refusal:

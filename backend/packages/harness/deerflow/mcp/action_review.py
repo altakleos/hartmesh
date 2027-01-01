@@ -45,7 +45,7 @@ def _settle(db, a, state):
 
 
 def _hide(a):
-    for name in ("inputs", "input_binding", "input_facts", "input_risks", "basis"):
+    for name in ("inputs", "input_binding", "input_facts", "input_risks", "basis", "item"):
         a.pop(name, None)
     for name in ("question", "choice", "decision", "approver", "args", "draft", "lease", "reasons", "stamp", "lost", "wire", "material", "exchange"):
         a.pop(name, None)
@@ -125,6 +125,12 @@ def _compact(db):
 
 
 class Reviews:
+    conditional = False
+
+    def _checked(self, key, **options):
+        """Conditional edits also acquire remote evidence before opening this transaction."""
+        return self._write()
+
     @classmethod
     def from_installation(cls, store, host, adapter):
         """Read only the provider's configuration, never a runtime override."""
@@ -159,9 +165,16 @@ class Reviews:
         check = getattr(self.host, "can_answer", None)
         return check(person) is True if check else person == actor
 
+    def _approved(self, a, actor, call):
+        return self._eligible(a["approver"], actor)
+
+    def _call_reasons(self, a, call):
+        return ()
+
     def _access(self, a, *, delegate=False):
         auth = self.host.authorize()
         person = self.host.person()
+        _require(not a.get("conditional") or self.conditional)
         _require(type(person) is str and person and auth.binding == a["owner"] and self.adapter.supports(auth.route))
         _require(person == auth.actor or (delegate and self._eligible(person, auth.actor)))
         definition, request, _ = self.host.checkpoint()
@@ -203,8 +216,8 @@ class Reviews:
             return cmd
 
     def create(self, identity, args, valid_until, *, draft=None):
-        with self._write() as db:
-            key = self.store.seal(identity)
+        key = self.store.seal(identity)
+        with self._checked(key, initial="issued", proposed=(args, valid_until, draft)) as db:
             a = db["actions"].get(key)
             _require(a)
             auth, _ = self._access(a)
@@ -243,12 +256,16 @@ class Reviews:
         _require(self.store.seal(body.decode()) == a["material"])
         return json.loads(body)[2]
 
+    def _prepared(self, a, original, unclaimed):
+        _require("item" not in a)
+        return self.calls._prepare(a["chain"], self._arguments(a), a["draft"], original, new=unclaimed)
+
     def _call(self, a, *, new=False):
         draft, chain = a["draft"], a["chain"]
         # Group issuance has already taken custody before preparation can be retried.
         unclaimed = new and "group" not in a
         original = self.host.open()._check(draft, attempt=None if unclaimed else chain) if draft else None
-        call = self.calls._prepare(chain, self._arguments(a), draft, original, new=unclaimed)
+        call = self._prepared(a, original, unclaimed)
         _require(call.owner == a["owner"] and self.adapter.supports(call.route) and type(self.host.company) is bool)
         evidence = call.proof.record()
         if "group" in a:
@@ -271,13 +288,17 @@ class Reviews:
     def _options(self, actor):
         return dict(company=self.host.company, admin=self.host.admin(actor), now=time.time())
 
+    def _reasons(self):
+        return self.host.reasons()
+
     def _assess(self, db, a, call, original):
         chain = a["chain"]
         rows = db["attempts"].copy()
         rows[chain] = dict(state="draft", owner=call.owner, call=call.digest, born=a["born"], deadline=_limit(a), cancelled=False)
         d = _compare(rows, chain, call.owner, call.digest, call.proof)
-        source = self.host.reasons()
+        source = self._reasons()
         _require(type(source) in (list, tuple))
+        source = [*source, *self._call_reasons(a, call)]
         reasons = list(source)
         _require(all(type(item) is str and item for item in reasons))
         derived, unmatched = input_reviews.assess(self.store, self.host, a, call, original)
@@ -309,7 +330,7 @@ class Reviews:
         actor = self.host.authorize().actor
         if reasons:
             a["asked"] = True
-        if stamp != a.get("stamp") or (a["approver"] and not self._eligible(a["approver"], actor)):
+        if stamp != a.get("stamp") or (a["approver"] and not self._approved(a, actor, call)):
             a.update(stamp=stamp, approver=None, choice=None, decision=None)
         a.update(risk=risk, reasons=reasons)
         if risk == "wait":
@@ -332,7 +353,7 @@ class Reviews:
         return call
 
     def view(self, key):
-        with self._write() as db:
+        with self._checked(key, delegate=True) as db:
             a = self._get(db, key, delegate=True)
             preview = {}
             self._refresh(db, a, preview=preview)
@@ -347,6 +368,7 @@ class Reviews:
             return dict(
                 state=state,
                 arguments=args,
+                **({"item": a["item"]["preview"]} if args is not None and "item" in a else {}),
                 question=question,
                 decision=a.get("decision") if state in ("review", "service") else None,
                 reasons=a.get("reasons", []),
@@ -363,7 +385,7 @@ class Reviews:
             )
 
     def answer(self, key, decision, choice):
-        with self._write() as db:
+        with self._checked(key, delegate=True) as db:
             a = self._get(db, key, delegate=True)
             self._refresh(db, a)
             auth, person = self._access(a, delegate=a["state"] == "review")
@@ -418,7 +440,7 @@ class Reviews:
             a["owner"] = auth.binding
 
     def replace(self, key, args, valid_until, *, draft=None):
-        with self._write() as db:
+        with self._checked(key, initial="editing", proposed=(args, valid_until, draft)) as db:
             a = self._get(db, key)
             _require(a["state"] == "editing")
             self._prepare(db, a, args, valid_until, draft, True)
@@ -428,7 +450,7 @@ class Reviews:
             _require(a["state"] == "unknown" and a.get("lost") and not a.get("checked") and time.time() < a["protected"])
             call, original = self._call(a)
             _require(call.seconds and self._assess(db, a, call, original)[2] == a["stamp"])
-            _require(not a["approver"] or self._eligible(a["approver"], self.host.authorize().actor))
+            _require(not a["approver"] or self._approved(a, self.host.authorize().actor, call))
         else:
             call = self._refresh(db, a)
             if not call:
@@ -439,7 +461,7 @@ class Reviews:
         return call, Exchange(call.route, a["chain"], call.payload, answer, retry, a["number"])
 
     def _reserve(self, key, retry):
-        with self._write() as db:
+        with self._checked(key, retry=retry) as db:
             a = self._get(db, key)
             result = self._exchange(db, a, retry)
             if not result:
@@ -471,6 +493,8 @@ class Reviews:
             if not exchange.retry and not exchange.continuation:
                 a["protected"] = time.time() + call.seconds
             lease.update(out=True, previous=None)
+            if "item" in a:
+                a["valid"] = _limit(a)
             digest = _digest([a["exchange"], exchange.digest]) if exchange.retry else exchange.digest
             a.update(state="active", lease=lease, question=None, choice=None, lost=False, exchange=digest, can_check=call.status is not None)
             db["attempts"][a["chain"]] = active
@@ -499,6 +523,9 @@ class Reviews:
             del a["lease"]
             if reply.outcome == "success":
                 _close(db, a, "success")
+            elif reply.outcome == "stale" and "item" in a and not exchange.retry:
+                _settle(db, a, "failure")
+                a.update(state="checking", decision=None, question=None, choice=None, approver=None)
             elif reply.outcome == "unsent" and not exchange.retry:
                 _close(db, a, "failed")
             elif reply.outcome == "expired" and exchange.continuation:

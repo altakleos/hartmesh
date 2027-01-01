@@ -344,6 +344,33 @@ class _PackReader:
                 if len(faults) > 10:
                     self.problem(relative, "", f"{len(faults) - 10} further invalid reviews")
 
+    def read_conditions(self, catalogue):
+        folder = "connections/item-versions"
+        before = len(self.problems)
+        services = self.files(folder, companion=True)
+        if len(self.problems) != before:
+            catalogue.description_faults.add("*")
+        if not services:
+            return
+        from deerflow.mcp.item_conditions import parse_conditions
+
+        entries = {entry.id: entry for entry in catalogue.valid_entries()}
+        for service in services:
+            relative = f"{folder}/{service}.json"
+            try:
+                data = self.read_json(relative)
+                items, faults = parse_conditions(data, entries.get(service), catalogue.descriptions.get(service))
+            except ValueError as exc:
+                catalogue.description_faults.add(service)
+                self.problem(relative, "", exc.rule if isinstance(exc, _Problem) else "invalid item conditions", "no conditions loaded")
+                continue
+            if items:
+                catalogue.item_versions[service] = items
+            if faults:
+                catalogue.description_faults.add(service)
+                for index in faults[:10]:
+                    self.problem(relative, f"tools[{index}]", "invalid item condition", "condition ignored")
+
     def read_descriptions(self, catalogue):
         folder = "connections/tool-descriptions"
         before = len(self.problems)
@@ -856,6 +883,7 @@ class _PackReader:
             self.problem("", "", "1 file is not part of the pack" if self.stray == 1 else f"{self.stray} files are not part of the pack")
         catalogue = ServiceCatalog(entries, tuple(Path(file).stem for file, _ in self.left_out), verification=self.verification)
         self.read_descriptions(catalogue)
+        self.read_conditions(catalogue)
         self.read_reviews(catalogue)
         catalogue.categories = tuple(self.categories.values())
         catalogue._clients = self.clients

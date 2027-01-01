@@ -104,6 +104,8 @@ The recipient path lists 1 to 12 object keys in the target's structured result.
 For example, cancelling session 7 calls for evidence from `roster` with
 `{"number":7}`. Classification records the need and issues no request.
 Missing, incompatible and circular targets leave it unresolved.
+An offline caller can resolve a compatible edit with an additional
+[item mapping](item-versions.md) and a qualified adapter.
 
 List only compatible fields together. Separate alternatives with selectors.
 For example, a variant accepting message text and an address must exclude

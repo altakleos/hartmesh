@@ -3990,10 +3990,9 @@ Adapter.question: self._scope(choice)
 Adapter.view: self._scope(choice)
 [packages/harness/deerflow/mcp/action_review.py]
 Reviews._access: ?auth.binding == a['owner'] | ?person == auth.actor | self._eligible(person, auth.actor)
+Reviews._approved: self._eligible(a['approver'], actor)
 Reviews._call: ?call.owner == a['owner']
 Reviews._eligible: ?person == actor
-Reviews._exchange: self._eligible(a['approver'], self.host.authorize().actor)
-Reviews._refresh: self._eligible(a['approver'], actor)
 Reviews.answer: self._eligible(person, auth.actor)
 Reviews.change_sender: ?auth.binding != a['owner']
 Reviews.forget: ?a['owner'] == owner | ?row.get('owner') == owner
@@ -4017,6 +4016,10 @@ Drafts.prepare: self.host.admission(authority, files)
 [packages/harness/deerflow/mcp/input_reviews.py]
 _allowed: ?auth.binding != call.owner
 capture: ?auth.binding != action['owner']
+[packages/harness/deerflow/mcp/item_versions.py]
+ItemReviews._call_reasons: ?auth.binding == call.owner
+ItemReviews._checked: ?(auth, person) == self._access(a, delegate=delegate) | ?person != auth.actor
+ItemReviews._plan: ?intent.owner == auth.binding | ?support.owner == auth.binding
 [packages/harness/deerflow/mcp/oauth_store.py]
 McpOAuthTokenKey.for_server: ?owner_user_id is None
 McpOAuthTokenStore.forget_unconfigured: ?owner_user_id is None
