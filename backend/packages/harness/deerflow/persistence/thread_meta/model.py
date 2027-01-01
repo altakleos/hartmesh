@@ -15,6 +15,7 @@ class ThreadMetaRow(Base):
 
     thread_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     incarnation: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_for_schedule: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
     assistant_id: Mapped[str | None] = mapped_column(String(128), index=True)
     user_id: Mapped[str | None] = mapped_column(String(64), index=True)
     project_id: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)

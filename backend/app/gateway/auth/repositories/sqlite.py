@@ -29,7 +29,7 @@ from app.gateway.auth.models import User
 from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.channel_connections.sql import forget_unused_codes, retire_personal_binding_attempts
-from deerflow.persistence.readers import reader_session
+from deerflow.persistence.readers import lent_or_own, reader_session
 from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, disabled_at, identity_lock_key, issuer_key, limited_role, local_account, turned_off
 from deerflow.persistence.user.directory import normalize_display_name
 from deerflow.persistence.user.model import OAUTH_IDENTITY_INDEX_NAME, UserRow
@@ -992,9 +992,9 @@ class SQLiteUserRepository(UserRepository):
             rows = (await session.execute(select(UserRow).order_by(UserRow.created_at, UserRow.id))).scalars().all()
             return [await self._load(session, row) for row in rows]  # type: ignore[misc]
 
-    async def lookup_users(self, *, query: str | None = None, ids: list[str] | None = None, exact: bool = False, offset: int = 0) -> list[User]:
-        """A bounded candidate page; the directory filters live accounts before its limit."""
-        statement = select(UserRow).order_by(func.lower(UserRow.email), UserRow.id).limit(50).offset(offset)
+    @staticmethod
+    def _directory_query(query, ids, exact):
+        statement = select(UserRow).order_by(func.lower(UserRow.email), UserRow.id)
         if ids is not None:
             statement = statement.where(UserRow.id.in_(ids))
         elif query is not None:
@@ -1010,8 +1010,42 @@ class SQLiteUserRepository(UserRepository):
                 statement = statement.where(match)
         else:
             raise ValueError("Account lookup requires a query or IDs")
-        async with self._sf() as session:
-            rows = (await session.scalars(statement)).all()
+        return statement
+
+    async def directory_candidates(self, query: str, *, batch: int, session: AsyncSession | None = None) -> AsyncIterator[list[User]]:
+        """Stream one lookup in email order. Only eligibility is needed, never the role.
+
+        Several disabled identities can have one subject. Keep one matching
+        refusal while streaming adjacent rows of the same account.
+        """
+        statement = self._with_turned_off(self._directory_query(query, None, False))
+        async with lent_or_own(session, self._sf) as session:
+            rows = await session.stream(statement.execution_options(yield_per=batch, populate_existing=True))
+            try:
+                previous = refusal = None
+                page = []
+                async for fact in rows:
+                    row = fact.UserRow
+                    if previous is not None and previous.id != row.id:
+                        page.append(self._row_to_user(previous, refusal))
+                        if len(page) == batch:
+                            yield page
+                            page = []
+                        refusal = None
+                    previous = row
+                    refusal = refusal or turned_off(row, (fact,))
+                if previous is not None:
+                    page.append(self._row_to_user(previous, refusal))
+                if page:
+                    yield page
+            finally:
+                await rows.close()
+
+    async def lookup_users(self, *, query: str | None = None, ids: list[str] | None = None, exact: bool = False, offset: int = 0, session: AsyncSession | None = None) -> list[User]:
+        """A bounded candidate page; the directory filters live accounts before its limit."""
+        statement = self._directory_query(query, ids, exact).limit(50).offset(offset)
+        async with lent_or_own(session, self._sf) as session:
+            rows = (await session.scalars(statement.execution_options(populate_existing=True))).all()
             return [await self._load(session, row) for row in rows]  # type: ignore[misc]
 
     # ── Identities the deployer turned off ────────────────────────────

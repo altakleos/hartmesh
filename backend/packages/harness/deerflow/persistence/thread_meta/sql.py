@@ -77,7 +77,7 @@ class ThreadMetaRepository(ThreadMetaStore):
 
     @staticmethod
     def _row_to_dict(row: ThreadMetaRow) -> dict[str, Any]:
-        d = row.to_dict(exclude={"began_at", "began_as"})
+        d = row.to_dict(exclude={"began_at", "began_as", "created_for_schedule"})
         d["metadata"] = dict(d.pop("metadata_json", None) or {})
         project_id = d.pop("project_id", None)
         if project_id is not None:
@@ -100,6 +100,7 @@ class ThreadMetaRepository(ThreadMetaStore):
         metadata: dict | None = None,
         project_id: str | None = None,
         beginning: Beginning | None = None,
+        created_for_schedule: str | None = None,
         admission=None,
     ) -> dict:
         # Auto-resolve user_id from contextvar when AUTO; explicit None
@@ -133,6 +134,7 @@ class ThreadMetaRepository(ThreadMetaStore):
             row = ThreadMetaRow(
                 thread_id=thread_id,
                 incarnation=uuid.uuid4().hex,
+                created_for_schedule=created_for_schedule,
                 assistant_id=assistant_id,
                 user_id=resolved_user_id,
                 display_name=display_name,
