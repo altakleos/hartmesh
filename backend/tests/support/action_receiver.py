@@ -20,6 +20,7 @@ from deerflow.mcp.action_review import Reviews
 from deerflow.mcp.action_store import ActionStore
 from deerflow.mcp.service_questions import catalogue_account
 from deerflow.mcp.tool_descriptions import parse_descriptions
+from deerflow.runtime import result_history
 from support.asking_service import form
 
 CHOICES = [("ALLOW", "Proceed"), ("ALLOW_ALWAYS", "Always proceed"), ("DENY", "Stop"), ("DENY_ALWAYS", "Always stop"), ("EXTEND", "Extend access")]
@@ -121,7 +122,10 @@ class Case:
         return self.reviews
 
     def create(self, args=None, valid_until=None, **kwargs):
-        return self.reviews.create(self.reviews.issue(), arguments() if args is None else args, time.time() + 600 if valid_until is None else valid_until, **kwargs)
+        work = self.host.authority.work
+        selected = result_history._current({"configurable": {"thread_id": work}})
+        with result_history.bind(work, selected or result_history.History("local")):
+            return self.reviews.create(self.reviews.issue(), arguments() if args is None else args, time.time() + 600 if valid_until is None else valid_until, **kwargs)
 
     def initial(self):
         return self.receiver.receipts("initial")
@@ -153,7 +157,9 @@ class Case:
 def review_case(action_engine, tmp_path):
     token = catalogue_account.set(("connection", "signed-in"))
     try:
-        yield Case(action_engine, Caller(tmp_path), Receiver(tmp_path / "receiver.sqlite"), fresh=True)
+        host = Caller(tmp_path)
+        with result_history.bind(host.authority.work, result_history.History("local")):
+            yield Case(action_engine, host, Receiver(tmp_path / "receiver.sqlite"), fresh=True)
     finally:
         catalogue_account.reset(token)
 
@@ -230,7 +236,8 @@ def _worker(url, host, receiver, now, method, args, stage, pipe, factory):
 
         host.lookup = at_lookup
     try:
-        result = case.reviews.send(*args, retry=True) if method == "retry" else getattr(case.reviews, method)(*args)
+        with result_history.bind(host.authority.work, result_history.History("local")):
+            result = case.reviews.send(*args, retry=True) if method == "retry" else getattr(case.reviews, method)(*args)
     except ValueError:
         result = "denied"
     else:

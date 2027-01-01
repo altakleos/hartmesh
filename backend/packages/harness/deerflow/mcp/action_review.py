@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager, suppress
 from uuid import uuid4
 
+from deerflow.mcp import input_reviews
 from deerflow.mcp.action_questions import Adapter, Exchange
 from deerflow.mcp.attempts import Evidence, _compare
 from deerflow.mcp.protected_calls import Calls, Receipt
@@ -44,6 +45,8 @@ def _settle(db, a, state):
 
 
 def _hide(a):
+    for name in ("inputs", "input_binding", "input_facts", "input_risks", "basis"):
+        a.pop(name, None)
     for name in ("question", "choice", "decision", "approver", "args", "draft", "lease", "reasons", "stamp", "lost", "wire", "material", "exchange"):
         a.pop(name, None)
 
@@ -255,6 +258,7 @@ class Reviews:
         wire = self.store.seal([call.definition, call.payload.decode(), call.owner, self.host.company, evidence])
         if new:
             a["wire"] = wire
+            input_reviews.capture(self.store, self.host, a, original)
         _require(wire == a["wire"])
         return call, original
 
@@ -276,11 +280,22 @@ class Reviews:
         _require(type(source) in (list, tuple))
         reasons = list(source)
         _require(all(type(item) is str and item for item in reasons))
+        derived, unmatched = input_reviews.assess(self.store, self.host, a, call, original)
+        reasons.extend(derived)
         if d.risk in ("possible", "repeat"):
             reasons.append(d.risk)
         if original and "changed" in original.changes:
             reasons.append("changed")
-        return d.risk, reasons, self.store.seal([d._stamp, reasons])
+        basis = self.store.seal([d._stamp, list(source), a.get("input_binding")])
+        risks = derived + unmatched
+        # Removing a risk cannot answer an open question. A completed
+        # approval still covers a subset of the same exact risks.
+        stamp = self.store.seal([basis, risks])
+        if a["approver"] and basis == a.get("basis") and set(risks).issubset(a.get("input_risks", ())):
+            stamp = a["stamp"]
+        else:
+            a.update(basis=basis, input_risks=risks)
+        return d.risk, reasons, stamp
 
     def _refresh(self, db, a, *, preview=None):
         if a["state"] in _DONE | _UNCERTAIN | {"active", "editing"}:
@@ -335,6 +350,7 @@ class Reviews:
                 question=question,
                 decision=a.get("decision") if state in ("review", "service") else None,
                 reasons=a.get("reasons", []),
+                inputs=a.get("input_facts") if args is not None else None,
                 risk=a.get("risk"),
                 deadline=a["deadline"],
                 expires=_limit(a),

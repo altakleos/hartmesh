@@ -9,7 +9,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
-from deerflow.runtime.result_history import Contribution, Read, active_history, contribution
+from deerflow.runtime.instruction_history import MAX_ITEMS, Instructions, stored_rows
+from deerflow.runtime.result_history import LIMIT, Contribution, Read, active_history, contribution, valid_read
 from deerflow.sandbox.file_records import MAX_RECORDS, MAX_TOTAL, private, publication, publish, records
 
 GAP = Contribution(frozenset(), True, instruction_gap=True)
@@ -140,21 +141,46 @@ def before(location):
             return None
 
 
+# Preserve the four-value record shape for older readers. Their direct
+# append path decodes items as a set, so it cannot reproduce this pair.
+# A single surviving marker cannot attest to the new producer's inputs.
+_COVERAGE = [["producer", "v2"], ["producer", "v2"]]
+
+
 def pack(origin):
-    return [[list(row) for row in sorted(origin.reads)], origin.unknown, [list(item) for item in sorted(origin.instructions)], origin.instruction_gap]
+    rows = [list(row) for row in sorted(origin.reads)[:LIMIT]]
+    items = [list(item) for item in sorted(origin.instructions)[:MAX_ITEMS]]
+    gap = origin.instruction_gap or len(items) < len(origin.instructions)
+    return [rows, origin.unknown or len(rows) < len(origin.reads), items + [marker.copy() for marker in _COVERAGE], gap]
+
+
+def index_record(origin):
+    """Reserve 1 KiB for the key, revision and digest in either file index."""
+    record = pack(origin)
+    excess = len(json.dumps(record)) - (MAX_TOTAL - 1024)
+    # Lose instruction completeness before discarding known outside reads.
+    # Removing a row saves its JSON and, except for the last row, a separator.
+    for index in (2, 0):
+        rows = record[index]
+        while rows and excess > 0:
+            excess -= len(json.dumps(rows.pop())) + (2 if rows else 0)
+            record[index + 1] = True
+    return record
 
 
 def unpack(record):
     rows, unknown, *review = record
-    reads = frozenset(Read(*row) for row in rows)
-    try:
-        items, gap = review
-        if not isinstance(items, list) or type(gap) is not bool:
-            raise ValueError
-        return Contribution(reads, unknown, frozenset((kind, digest) for kind, digest in items), gap)
-    except (TypeError, ValueError):
-        # Old records can still identify operational reads.
-        return Contribution(reads, unknown, instruction_gap=True)
+    if type(rows) is not list:
+        rows, unknown = [], True
+    reads = frozenset(Read(*row) for row in rows[:LIMIT] if valid_read(row))
+    instructions = Instructions()
+    items = review[0] if review and type(review[0]) is list else []
+    covered = items[-len(_COVERAGE) :] == _COVERAGE
+    if covered:
+        items = items[: -len(_COVERAGE)]
+    items, missing = stored_rows(items, MAX_ITEMS)
+    instructions.add(items, missing or not covered or len(review) != 2 or review[1] is not False)
+    return Contribution(reads, unknown is not False or len(rows) != len(reads), frozenset(instructions.items), instructions.unknown)
 
 
 def lookup(location, stamp, content):
@@ -241,7 +267,7 @@ def capture(location, content, origin, history, prior=None, *, expected=None, st
             return
         if prior is not None:
             origin = origin.merge(prior)
-        record = [stamp, hashlib.sha256(data).hexdigest(), *pack(origin)]
+        record = [stamp, hashlib.sha256(data).hexdigest(), *index_record(origin)]
         if location.control is not None:
             publish(location, record)
             return
@@ -283,7 +309,7 @@ def remember_blob(path, digest, origin, *, receipt=None):
             return
         with history.lock:
             key = _blob_key(path, digest, receipt)
-            record = pack(origin)
+            record = index_record(origin)
             if key in history.files and history.files[key] != record:
                 record = [[], True]
             history.files[key] = record

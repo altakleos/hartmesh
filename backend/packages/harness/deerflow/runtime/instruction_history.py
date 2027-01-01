@@ -14,6 +14,40 @@ _KINDS = {"name", "hint", "definition"}
 _FINGERPRINT = re.compile("[0-9a-f]{64}")
 
 
+def stored_rows(table, limit, indices=None):
+    """Writers persist distinct rows. Ambiguous references affect only their users."""
+    if type(table) is not list:
+        return [], True
+    if indices is None:
+        indices = range(min(len(table), limit))
+    selected = {i for i in indices[:limit] if type(i) is int}
+    rows = []
+    seen = set()
+    repeated = set()
+    for i, row in enumerate(table[:limit]):
+        if not isinstance(row, (list, tuple)) or len(row) not in (2, 4) or not all(type(v) is str for v in row):
+            continue
+        identity = tuple(row)
+        if identity in seen:
+            repeated.add(identity)
+        seen.add(identity)
+        if i in selected:
+            rows.append(row)
+    gap = len(table) > limit or len(rows) != len(indices) or any(tuple(row) in repeated for row in rows)
+    return rows, gap
+
+
+def linked_rows(table, link, limit):
+    """An intact mask still identifies evidence when its gap flag is missing."""
+    bits = link[0] if type(link) is list and link else link
+    if type(bits) is not str or not re.fullmatch("0x(?:0|[1-9a-f][0-9a-f]*)", bits):
+        raise ValueError
+    digits = (limit + 3) // 4
+    mask = int(bits[max(2, len(bits) - digits) :], 16)
+    rows, gap = stored_rows(table, limit, [i for i in range(mask.bit_length()) if mask & (1 << i)])
+    return rows, gap or len(bits) > digits + 2 or type(link) is not list or len(link) != 2 or link[1] is not False
+
+
 class Instructions:
     """Each retained message points into a bounded set of exact contributions."""
 
@@ -27,23 +61,29 @@ class Instructions:
 
     def covered(self, catalogue):
         """Re-evaluate the effective versions against the *current* pack."""
+        with self.lock:
+            return not self.unknown and not self.unmatched(catalogue)
+
+    def unmatched(self, catalogue):
         from deerflow.mcp.tool_reviews import approved_ids
 
         with self.lock:
-            if self.unknown:
-                return False
             remaining = self.items.copy()
         if remaining:
             for approved in approved_ids(catalogue):
                 remaining.discard(approved)
                 if not remaining:
                     break
-        return not remaining
+        return remaining
 
     def add(self, values, gap=False, key=None):
         with self.lock:
             seen = set()
-            for kind, digest in values:
+            for pair in values:
+                if type(pair) not in (list, tuple) or len(pair) != 2 or type(pair[0]) is not str:
+                    gap = True
+                    continue
+                kind, digest = pair
                 item = (kind, digest)
                 if kind not in _KINDS or not isinstance(digest, str) or not _FINGERPRINT.fullmatch(digest) or (len(self.items) >= MAX_ITEMS and item not in self.items):
                     gap = True
@@ -66,16 +106,13 @@ class Instructions:
     def transfer(self, source, old, new):
         self.add(*source.links.get(old, ((), True)), key=new)
 
-    def restore(self, stored, key):
+    def restore(self, stored, key, *, source=None):
         try:
-            table = stored["items"]
-            bits, gap = stored["links"][key]
-            if len(table) > MAX_ITEMS or len(bits) > MAX_ITEMS // 4 + 2 or type(gap) is not bool:
-                raise ValueError
-            mask = int(bits, 16)
-            if mask < 0 or mask.bit_length() > len(table):
-                raise ValueError
-            self.add([item for i, item in enumerate(table) if mask & (1 << i)], gap, key)
+            source = source or key
+            rows, gap = linked_rows(stored["items"], stored["links"][source], MAX_ITEMS)
+            # Earlier writers could lose producer instructions even in a
+            # summary with valid fingerprints and a clear gap bit.
+            self.add(rows, gap or source != key or stored.get("producer") is not True, key)
         except Exception:
             self.add((), True, key)
 
@@ -83,7 +120,7 @@ class Instructions:
         with self.lock:
             table = sorted(self.items)
             masks = {item: 1 << i for i, item in enumerate(table)}
-            return {"items": [list(item) for item in table], "links": {key: [hex(sum(masks[item] for item in items)), gap] for key, (items, gap) in self.links.items()}}
+            return {"producer": True, "items": [list(item) for item in table], "links": {key: [hex(sum(masks[item] for item in items)), gap] for key, (items, gap) in self.links.items()}}
 
 
 _active: ContextVar[Instructions | None] = ContextVar("instruction_history", default=None)

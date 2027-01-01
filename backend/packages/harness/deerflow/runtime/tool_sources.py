@@ -59,7 +59,7 @@ def save_output(path, content):
             record.receive(ToolMessage(id="saved", content="", tool_call_id="saved"), observations())
             current = contribution()
             instruction_history.saved(record.instructions, content)
-            value = Contribution(current.reads | frozenset(record.reads), current.unknown or record.unknown, frozenset(record.instructions.items), record.instructions.unknown)
+            value = current.merge(Contribution(frozenset(record.reads), record.unknown, frozenset(record.instructions.items), record.instructions.unknown))
             scope = writing(locate(runtime, path), content, origin=value)
     except Exception:
         pass

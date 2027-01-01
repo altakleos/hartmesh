@@ -5,9 +5,10 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from deerflow.runtime.result_history import LIMIT, Contribution, Read, Transfer
+from deerflow.runtime.instruction_history import MAX_ITEMS, Instructions, stored_rows
+from deerflow.runtime.result_history import LIMIT, Contribution, Read, Transfer, valid_read
 
-_GAP = Contribution(frozenset(), True)
+_GAP = Contribution(frozenset(), True, instruction_gap=True)
 _launch = ContextVar("schedule_instruction_sources", default=None)
 
 
@@ -25,35 +26,37 @@ def _binding(row):
 def encode(row, material):
     if not isinstance(material, Contribution):
         return None
-    return json.dumps(dict(binding=_binding(row), kept=[field for field in _FIELDS if getattr(row, field)], reads=sorted(material.reads)[:LIMIT], unknown=material.unknown or len(material.reads) > LIMIT))
+    return _encode_fields(_binding(row), {field: material for field in _FIELDS if getattr(row, field)})
 
 
-def _reads(data):
-    rows = data["reads"]
-    if not isinstance(rows, list) or len(rows) > LIMIT or any(not isinstance(row, list) or len(row) != 4 or any(not isinstance(value, str) or not 1 <= len(value) <= 256 for value in row) for row in rows):
-        raise ValueError
-    return [Read(*row) for row in rows]
+def _field(rows, evidence):
+    indices = evidence.get("indices")
+    selected, gap = stored_rows(rows, LIMIT, indices) if type(indices) is list else ([], True)
+    reads = frozenset(Read(*row) for row in selected if valid_read(row))
+    unknown = gap or evidence.get("unknown") is not False or len(reads) != len(selected)
+    items, missing = stored_rows(evidence.get("instructions"), MAX_ITEMS)
+    ledger = Instructions()
+    ledger.add(items, missing or evidence.get("instruction_gap") is not False)
+    return Contribution(reads, unknown, frozenset(ledger.items), ledger.unknown)
 
 
 def _previous(row):
+    return _decode(row.instruction_sources, _binding(row))
+
+
+def _decode(raw, binding):
     try:
-        if not row.instruction_sources or len(row.instruction_sources) > 2**21:
+        if not raw or len(raw) > 2**21:
             return {}
-        data = json.loads(row.instruction_sources)
-        if data["binding"] != _binding(row):
+        data = json.loads(raw)
+        if data["binding"] != binding:
             return {}
-        reads = _reads(data)
+        rows = data.get("reads")
         if "fields" not in data:
             # Creation records have one shared contribution for the original words.
-            material = Contribution(frozenset(reads), data["unknown"] is not False)
+            material = _field(rows, dict(indices=list(range(min(LIMIT, len(rows)))) if isinstance(rows, list) else [], unknown=data.get("unknown")))
             return dict.fromkeys(data["kept"], material)
-        previous = {}
-        for field, evidence in data["fields"].items():
-            indices = evidence["indices"]
-            if not isinstance(indices, list) or len(indices) > LIMIT or any(type(i) is not int or not 0 <= i < len(reads) for i in indices):
-                return {}
-            previous[field] = Contribution(frozenset(reads[i] for i in indices), evidence["unknown"] is not False)
-        return previous
+        return {field: _field(rows, evidence) for field, evidence in data["fields"].items() if field in _FIELDS and type(evidence) is dict}
     except (AttributeError, KeyError, ValueError, TypeError, RecursionError):
         return {}
 
@@ -88,7 +91,8 @@ def _encode_fields(binding, kept):
     fields = {}
     for field, item in kept.items():
         indices = [i for i, read in enumerate(reads) if read in item.reads]
-        fields[field] = dict(indices=indices, unknown=item.unknown or len(indices) < len(item.reads))
+        instructions = sorted(item.instructions)[:MAX_ITEMS]
+        fields[field] = dict(indices=indices, unknown=item.unknown or len(indices) < len(item.reads), instructions=instructions, instruction_gap=item.instruction_gap or len(instructions) < len(item.instructions))
     return json.dumps(dict(binding=binding, fields=fields, reads=reads, unknown=any(value["unknown"] for value in fields.values())))
 
 
@@ -116,7 +120,7 @@ async def for_assignment(sessions, owner_id, occurrence_id, start):
             if work.objective.strip() != task.prompt.strip():
                 return _GAP
             material = _previous(task).get("prompt", _GAP)
-            return Contribution(material.reads, material.unknown or bool(work.success_criteria))
+            return material.merge(_GAP) if work.success_criteria else material
     except Exception:
         return _GAP
 
@@ -140,12 +144,12 @@ async def at_launch(repo, task, done_when):
                     Task.stop_condition == task.get("stop_condition"),
                 )
             )
-        if not raw or len(raw) > 2**21:
-            return _GAP
-        data = json.loads(raw)
-        if data["binding"] != _digest(task["id"], task["user_id"], task["origin_thread_id"], task["prompt"], task.get("goal_objective"), task.get("stop_condition")):
-            return _GAP
-        return Contribution(frozenset(_reads(data)), data["unknown"] is not False or bool(done_when or task.get("standing_notes")))
+        fields = _decode(raw, _digest(task["id"], task["user_id"], task["origin_thread_id"], *(task.get(field) for field in _FIELDS)))
+        material = _GAP if done_when or task.get("standing_notes") else Contribution(frozenset(), False)
+        for field in _FIELDS:
+            if task.get(field):
+                material = material.merge(fields.get(field, _GAP))
+        return material
     except Exception:
         # Failed evidence cannot cause a launch retry or an assurance.
         return _GAP
@@ -178,3 +182,4 @@ def receive(history, runtime, record, payload):
         history.receive(message, (Transfer(occurrence, launch[4] if valid else _GAP),))
     except Exception:
         history.incomplete = history.unknown = True
+        history.instructions.unknown = True

@@ -4014,6 +4014,9 @@ _get: ?row['owner'] == owner
 [packages/harness/deerflow/mcp/draft_files.py]
 Drafts._check: self.host.admission(authority, files)
 Drafts.prepare: self.host.admission(authority, files)
+[packages/harness/deerflow/mcp/input_reviews.py]
+_allowed: ?auth.binding != call.owner
+capture: ?auth.binding != action['owner']
 [packages/harness/deerflow/mcp/oauth_store.py]
 McpOAuthTokenKey.for_server: ?owner_user_id is None
 McpOAuthTokenStore.forget_unconfigured: ?owner_user_id is None
@@ -5066,8 +5069,7 @@ _user_identity_prefix: ?user_id is not None
 bash_tool: ?windows_user_id is not None
 ensure_sandbox_initialized: ?owner_id is None x2
 [packages/harness/deerflow/scheduler/instruction_sources.py]
-_previous: _reads(data)
-at_launch: ?Task.user_id == task['user_id'] | _reads(data) | scheduled_tasks x7
+at_launch: ?Task.user_id == task['user_id'] | scheduled_tasks x7
 for_assignment: ?Task.user_id == owner_id | agent_work x5 | scheduled_task_pieces x5 | scheduled_tasks x7
 receive: ?runtime['user_id'] == record.user_id
 [packages/harness/deerflow/skills/container_registry.py]

@@ -9,7 +9,7 @@ import json
 import os
 from base64 import b64decode, b64encode
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from deerflow.mcp.attachment_fields import extract
 from deerflow.mcp.call_checkpoint import Dispatch, authorized_request, rules_for
@@ -71,6 +71,13 @@ class Saved:
     contract: str | None
     content: bytes
     source: Contribution
+    _captured: bool = field(init=False, default=False, compare=False)
+
+    @classmethod
+    def _capture(cls, *parts):
+        saved = cls(*parts)
+        object.__setattr__(saved, "_captured", True)
+        return saved
 
     def encode(self):
         return [self.key, self.version, self.contract, b64encode(self.content).decode("ascii"), material.pack(self.source)]
@@ -183,7 +190,7 @@ class Drafts:
             source = verify(data)
             if len(data) != stamp[-1] or material._stamp(fd) != stamp or material.before(location) != stamp:
                 raise ValueError
-        return Saved(authority.binding, key, _version(location, stamp), None, data, source)
+        return Saved._capture(authority.binding, key, _version(location, stamp), None, data, source)
 
     def remote(self, contract, item, version):
         authority = self.host.authorize()
@@ -194,9 +201,12 @@ class Drafts:
             raise ValueError
         if type(revision.content) is not bytes or len(revision.content) > material.MAX_CHECK:
             raise ValueError
-        return Saved(authority.binding, item, version, contract, revision.content, revision.source)
+        return Saved._capture(authority.binding, item, version, contract, revision.content, revision.source)
 
     def prepare(self, revision, arguments, files, deadline):
+        files = tuple(files)
+        if any(type(saved) is not Saved or not saved._captured for saved in files):
+            raise ValueError("File unavailable")
         authority = self.host.authorize()
         parts, action, _ = _arguments(self.host, authority, arguments)
         _agree(files, parts, authority.binding)
