@@ -10,6 +10,8 @@ as uncertain. Never retry a tool because recording failed.
 of operational results. Use filtered model bindings, delivered searches and
 forwarded helper reports only. Recheck retained fingerprints against current
 [reviews](../../../../docs/TOOL_REVIEWS.md) without changing permission.
+Keep producer coverage explicit across saved files, summaries and task
+fields. Missing proof leaves an instruction gap independent of read gaps.
 
 Lock registry/LRU/stats/lifecycle without awaits, saver I/O or copy callbacks.
 Deep-copy writes/seeds on caller-thread ingest/read (async too): O(payload)

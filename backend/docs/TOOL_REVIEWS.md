@@ -118,8 +118,9 @@ leave gaps. Evidence is bounded to 1,024 fingerprints and 256 links per
 history. Thread access and deletion follow the existing checkpoint store.
 
 A review approves instructions only. The independent [operation file](TOOL_DESCRIPTIONS.md)
-classifies effects and can declare result trust. Neither decision grants
-permission or changes confirmation, service questions, retries or deadlines.
+classifies effects and can declare result trust. The private
+[action review](action-review.md) also checks the delivered instructions
+before handoff. Ordinary calls and service questions are unchanged.
 
 ## Rollout and recovery
 

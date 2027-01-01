@@ -384,7 +384,7 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
 
         messages[last_message_index] = updated_message
         if isinstance(original_content, (str, list)):
-            delayed_material.receive(updated_message, origins)
+            delayed_material.receive(updated_message, origins, original=last_message)
 
         return {
             "uploaded_files": new_files,

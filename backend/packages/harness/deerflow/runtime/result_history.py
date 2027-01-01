@@ -21,6 +21,10 @@ class Read(NamedTuple):
     tool: str
 
 
+def valid_read(row):
+    return isinstance(row, (list, Read)) and len(row) == 4 and all(type(v) is str and 1 <= len(v) <= 256 for v in row)
+
+
 class Contribution(NamedTuple):
     reads: frozenset[Read]
     unknown: bool
@@ -48,6 +52,14 @@ def contribution():
         history = active[1]
         with history.lock, history.instructions.lock:
             return Contribution(frozenset(history.reads), history.unknown or history.incomplete, frozenset(history.instructions.items), history.instructions.unknown)
+    return Contribution(frozenset(), True, instruction_gap=True)
+
+
+def for_work(work):
+    """Only the selected server context may vouch for an action's inputs."""
+    active = _active.get()
+    if active and active[0] == work:
+        return contribution()
     return Contribution(frozenset(), True, instruction_gap=True)
 
 
@@ -86,23 +98,49 @@ class History:
         self.compacted = None
         self.files = {}
         try:
-            self.files = dict(stored.get("files", {})) if stored else {}
-            table = [Read(*item) for item in stored["reads"]] if stored else []
-            links = stored["links"] if stored else {}
-            self.incomplete = bool(stored and stored.get("incomplete"))
-            prior_sources = bool(table) or any(gap for _, gap in links.values())
-            notices = {key.split(".")[0] for key in links if "." in key}
+            # File lookups fail closed on missing records. A damaged index
+            # cannot invalidate unrelated message links.
+            files = stored.get("files") if stored else None
+            if type(files) is dict:
+                self.files = dict(files)
+            table = stored.get("reads") if stored else []
+            links = stored.get("links") if stored else {}
+            self.incomplete = bool(stored and stored.get("incomplete")) or type(table) is not list or type(links) is not dict
+            if type(table) is not list:
+                table = []
+            if type(links) is not dict:
+                links = {}
+            prior_sources = bool(table) or any(link != ["0x0", False] for link in links.values())
             instructions = (stored or {}).get("instructions") or {}
+            instruction_links = instructions.get("links") if type(instructions) is dict else None
+            if type(instruction_links) is not dict:
+                instruction_links = {}
+            # Either private link establishes a delivery. Index the two
+            # independent parts of a human carrier so an edit cannot erase it.
+            notices = {}
+            for index in (links, instruction_links):
+                for key in index:
+                    if type(key) is str and "." in key:
+                        for part in key.split(".", 1):
+                            notices.setdefault(part, set()).add(key)
             for msg in messages:
                 if getattr(msg, "type", None) in ("ai", "tool", "human"):
                     key = _message(msg)
-                    # Upload previews and notifications attach to human messages.
-                    # Ordinary user text has no server delivery to restore.
-                    notice = msg.type == "human" and key.split(".")[0] in notices
-                    if msg.type != "human" or notice or self.incomplete or key in instructions.get("links", {}):
-                        self.instructions.restore(instructions, key)
-                    required = msg.type == "tool" or (msg.type == "ai" and prior_sources) or notice
-                    self._restore(key, links, table, self.incomplete or required)
+                    sources = {key}
+                    if msg.type == "human" and key not in links and key not in instruction_links:
+                        body, ident = key.split(".")
+                        # Identical text can occur in independent turns.
+                        # Only a stable message ID can carry known evidence
+                        # across a partial match. A body alone leaves a gap.
+                        matches = notices.get(ident) if msg.id else None
+                        if not matches and body not in notices and not self.incomplete:
+                            # Ordinary user text has no server delivery.
+                            continue
+                        sources = matches or sources
+                    required = msg.type != "ai" or self.incomplete or prior_sources or key in instruction_links
+                    for source in sources:
+                        self.instructions.restore(instructions, key, source=source)
+                        self._restore(key, links, table, required, source=source)
             if summary:
                 self.instructions.restore(instructions, _key("summary", None, summary))
                 self._restore(_key("summary", None, summary), links, table, True)
@@ -110,13 +148,19 @@ class History:
             self.unknown = True
             self.instructions.unknown = True
 
-    def _restore(self, key, links, table, required):
-        if key not in links:
+    def _restore(self, key, links, table, required, *, source=None):
+        source = source or key
+        if source not in links:
             if required:
                 self._bind(key, (), True)
             return
-        bits, gap = links[key]
-        sources = frozenset(item for i, item in enumerate(table) if int(bits, 16) & (1 << i))
+        try:
+            rows, gap = instruction_history.linked_rows(table, links[source], LIMIT)
+        except (TypeError, ValueError):
+            self._bind(key, (), True)
+            return
+        sources = frozenset(Read(*item) for item in rows if valid_read(item))
+        gap = gap or source != key or len(sources) != len(rows)
         self.reads.update(sources)
         self.unknown |= gap
         self._bind(key, sources, gap)
@@ -131,10 +175,19 @@ class History:
         self.links[key] = (previous.union(sources), gap or lost)
         self.unknown |= gap
 
-    def receive(self, message, events):
+    def receive(self, message, events, *, original=None):
         with self.lock:
             try:
                 key = _message(message)
+                if original is not None:
+                    # Upload expansion retains the original message ID. Bind
+                    # each version separately and carry earlier deliveries
+                    # forward only into the expanded message.
+                    before = _message(original)
+                    self._bind(before, (), self.incomplete)
+                    self.instructions.add((), self.incomplete, before)
+                    self._bind(key, *self.links[before])
+                    self.instructions.transfer(self.instructions, before, key)
                 sources = set()
                 gap = False
                 for event in events:
@@ -226,6 +279,8 @@ def helper_history():
             child.files = parent.files
             child.reads.update(parent.reads)
             child.unknown = parent.unknown or parent.incomplete
+            with parent.instructions.lock:
+                child.instructions.add(parent.instructions.items, parent.instructions.unknown)
     with bind(object(), child):
         yield child
 

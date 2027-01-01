@@ -14,13 +14,17 @@ from deerflow.sandbox import file_material as files
 from deerflow.sandbox.file_records import MAX_RECORDS, MAX_TOTAL
 
 
-def receive(message, origins):
+def receive(message, origins, *, original=None):
     from deerflow.runtime.tool_sources import _sink
 
     history = active_history()
-    sink = history.receive if history is not None else _sink.get()
-    if sink and origins:
-        sink(message, tuple(Transfer(uuid4().hex, origin) for origin in origins))
+    if not origins:
+        return
+    events = tuple(Transfer(uuid4().hex, origin) for origin in origins)
+    if history is not None:
+        history.receive(message, events, original=original)
+    elif sink := _sink.get():
+        sink(message, events)
 
 
 def reading_image(runtime, path):
@@ -42,7 +46,7 @@ def saved_image(runtime, path, metadata, origin):
         if not metadata.get("blob_ref"):
             origin = files.GAP
         key = _key(runtime, path, metadata)
-        record = files.pack(origin)
+        record = files.index_record(origin)
         with history.lock:
             if key in history.files and history.files[key] != record:
                 # Indistinguishable receipts need not share the same origin.

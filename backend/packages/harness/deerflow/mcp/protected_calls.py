@@ -10,7 +10,7 @@ from deerflow.mcp.call_checkpoint import Dispatch, authorized_request, rules_for
 from deerflow.mcp.draft_files import Route, _agree, _arguments, _live
 from deerflow.mcp.one_submission import OneSubmission, Unsupported
 from deerflow.mcp.recovery_fields import values
-from deerflow.mcp.tool_descriptions import _canonical, _digest, _validate_json
+from deerflow.mcp.tool_descriptions import Classification, _canonical, _digest, _validate_json
 from deerflow.mcp.wire import header_arguments, replaying
 
 
@@ -62,7 +62,7 @@ def _match(definition, request, arguments):
         match = check.match
         if not match or match.status != "matched" or match.effect == "lookup":
             raise ValueError
-        return rules.descriptions.coverage, rules.descriptions.trust, match.operation
+        return rules.descriptions.coverage, rules.descriptions.trust, match
 
 
 @dataclass(frozen=True, repr=False)
@@ -75,6 +75,7 @@ class _Call:
     status: object
     route: Route
     definition: str
+    match: Classification
 
 
 class Calls:
@@ -104,7 +105,8 @@ class Calls:
             raise ValueError
         arguments = json.loads(_canonical(arguments))
         args = header_arguments(schema, arguments)
-        coverage, trust, operation = _match(definition, request, args)
+        coverage, trust, match = _match(definition, request, args)
+        operation = match.operation
         meaning = [coverage, trust, schema]
         action = _digest([meaning, arguments, args])
         _live(host, auth, arguments, action)
@@ -139,7 +141,7 @@ class Calls:
             if field in args:
                 raise ValueError
             args = header_arguments(schema, args | {field: key})
-            if _match(definition, request, args) != (coverage, trust, operation):
+            if _match(definition, request, args) != (coverage, trust, match):
                 raise ValueError
             if parts:
                 _agree(view.files, extract(operation, args), auth.binding)
@@ -147,7 +149,7 @@ class Calls:
         if host.authorize() != auth:
             raise ValueError
         _live(host, auth, arguments, action)
-        return _Call(auth.binding, call, proof, _canonical(args).encode(), seconds, rule.status if scope else None, route, action)
+        return _Call(auth.binding, call, proof, _canonical(args).encode(), seconds, rule.status if scope else None, route, action, match)
 
     def propose(self, arguments, deadline, *, draft=None, original=None, approval=False):
         key = uuid4().hex

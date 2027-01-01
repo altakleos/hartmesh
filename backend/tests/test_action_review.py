@@ -14,6 +14,7 @@ from test_action_store import action_engine as action_engine
 
 from deerflow.mcp.action_questions import Reply, Scope
 from deerflow.mcp.service_questions import MAX_ROUNDS
+from deerflow.runtime.result_history import Contribution
 
 
 def test_automatic_change(review_case):
@@ -234,7 +235,7 @@ def test_last_handoff(review_case, stage, loss):
 
 def test_automatic_attachment_at_handoff(review_case):
     case = review_case
-    case.host.save(b"capture")
+    case.host.save(b"capture", Contribution(frozenset(), False))
     args, draft = _draft(case, time.time() + 600)
     key = case.create(args, draft=draft)
     with paused(case, "departed", "send", key) as pipe:

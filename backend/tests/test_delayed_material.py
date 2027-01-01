@@ -112,6 +112,15 @@ def test_upload_evidence_survives_human_message_and_historical_listing(tmp_path,
         resumed = History("resume", checkpoint, [message])
         assert resumed.reads == producer.reads
         assert resumed.instructions.items == producer.instructions.items and not resumed.instructions.unknown
+    # Expansion can also follow a server delivery. The unexpanded message
+    # retains just its own evidence and the expanded one retains both.
+    earlier = History("earlier", producer.dump())
+    earlier.receive(human, (event(2),))
+    with bind("thread", earlier):
+        expanded = middleware.before_agent({"messages": [human]}, runtime)["messages"][-1]
+    for selected, expected in [(human, {"2"}), (expanded, {"1", "2"})]:
+        restored = History("new", earlier.dump(), [selected])
+        assert {read.dispatch for read in restored.reads} == expected and not restored.unknown
     assert not History("new", saved, [human]).instructions.unknown
     assert not History("new", saved, [human]).instructions.items
     saved.pop("instructions")

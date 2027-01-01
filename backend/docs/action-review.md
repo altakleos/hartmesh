@@ -70,7 +70,72 @@ extra time. Keep the clock synchronized across workers.
   its recovery data after that limit. Preserve required outside-read
   evidence in the host. Neither a status result nor a late reply starts work.
 
+## What reached the work
+
+At creation and replacement the trusted worker binds the exact selected
+`result_history.History` under `Authority.work` using `result_history.bind`.
+Bind only the retained context supplied to that proposal. The review takes a
+snapshot and combines it with the sources of the exact prepared files,
+including a retained original. Reopening the action reads the encrypted
+snapshot. Subsequent turns cannot change it. An absent or mismatched binding
+and a preparation from an older worker leave both checks incomplete.
+
+For sends and changes, including invitations, transfers and deletions,
+`outside` indicates known outside material. `origin` means a source could
+not be established. `instructions` indicates missing instruction evidence
+or a delivered fingerprint without a current provider review. A provider
+review covers only the effective parts delivered. A service changing its
+text is one possible explanation for a mismatch. These checks describe
+available context and cannot prove causation. Additions without a send gain
+no reason. Lookups and local drafts stay outside this submission path.
+
+The private view gives eligible respondents only the four input facts
+as flags. Never publish them or the stored references. Use `host.reasons()`
+for separate restrictions such as approval of private work. Pass no source
+argument to `Choices.reasons` here. Independently enforce prohibitions in
+`authorize`. The same local transaction checks the active catalogue and
+permissions before each possible departure. Another unmatched fingerprint
+requires a new decision even if the reason label is unchanged. An existing
+approval covers a subset of the same risks. An unanswered review stays open
+when a risk goes away. No change extends validity or advances a service form.
+If recovery after an uncertain exchange no longer matches the decision,
+the retry cannot proceed.
+
+An optional `host.input_choices` supplies the existing controlled `Choices`.
+Only verified [account continuity](account-continuity.md) permits an outside
+allowance. Grant `outside` at the destination or `task_outside` with the
+approved `Task` and a matched `Classification` for its operation. The host
+must verify the manager's authority for that task and destination. For
+task work return the current `Task` from `host.task_identity()` under
+the original work admission. Return no task for an independent message.
+Use the complete schedule identity including its zone and a fresh revision
+on each instruction or schedule edit or extension of limits, even when
+reverting. Pause and resume alone preserve the revision. The comparison
+also binds owner, team, limits, tool, typed selector and effective operation.
+The two grants are independent. Neither grants tool use or clears gaps.
+Missing grants, including after losing the in-memory choices, authorize
+nothing. Order edits, withdrawals and review changes with the same local
+admissions as handoff.
+
 ## Lifetime
+
+The snapshot keeps at most 96 reads and 1,024 instruction fingerprints.
+Overflow leaves a gap of the corresponding kind. The encrypted store limit
+still applies. Retire the snapshot with the preparation. A checkpoint can
+retain up to 256 message and summary links. Older links may derive from
+incompletely recorded file saves, so restoring such a link keeps known
+fingerprints with an instruction gap. Changing a delivered human message's
+ID or content leaves both checks uncertain when only one part still matches.
+The same ID preserves the linked sources. Repeated wording alone cannot
+attribute another turn's sources to a message or its summary.
+The server records the versions before and after upload expansion separately.
+Repeated observations can share a row. Duplicate rows in a stored table make
+references to those rows uncertain. Unselected links contribute nothing.
+Task fields retain their own evidence in the existing private schedule
+record. A field without evidence leaves a gap until removed or rewritten.
+Checkpoint and schedule deletion remove their respective records. See
+[file evidence](FILE_EVIDENCE.md) for storage limits. Before rollback stop
+controlled workers. Never let older code submit pending preparations.
 
 Keep one installation vault for prepared files. The action claims sole
 custody and pins the saved body. A crash during transfer can strand the

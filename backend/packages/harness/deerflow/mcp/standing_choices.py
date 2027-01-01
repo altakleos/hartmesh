@@ -1,9 +1,9 @@
 """In-memory choices for a controlled review host. No installed service uses these.
 
 Inside the host's credential and work admissions, supply the live Current and
-Authority, exact tool definition and origin evidence. Use Limits.require in
-authorize and append Choices.reasons to the other review reasons. The host
-orders changes to permissions and limits through the same admissions.
+Authority, exact tool definition and Limits. Keep the standalone reasons()
+comparison for older callers. Reviews evaluates the actual bound contribution.
+The host orders changes to permissions and limits through the same admissions.
 """
 
 from collections.abc import Callable
@@ -11,8 +11,39 @@ from dataclasses import dataclass
 
 from deerflow.mcp.account_continuity import Current, _valid
 from deerflow.mcp.draft_files import Authority
+from deerflow.mcp.tool_descriptions import Classification, _digest, _operation_rule
 from deerflow.mcp.tool_reviews import version
 from deerflow.runtime.result_history import Contribution
+
+
+@dataclass(frozen=True, repr=False)
+class Task:
+    """Host-attested identities. Never reuse a revision after an edit, even on reversion."""
+
+    task: str
+    revision: str
+    schedule: str
+    owner: str
+    team: str | None = None
+    end_at: str | None = None
+    max_runs: int | None = None
+
+    def approval_scope(self):
+        if not _valid(self.task, self.revision, self.schedule, self.owner):
+            raise ValueError("Invalid task")
+        if any(value is not None and not _valid(value) for value in (self.team, self.end_at)):
+            raise ValueError("Invalid scope")
+        if self.max_runs is not None and (type(self.max_runs) is not int or self.max_runs < 1):
+            raise ValueError("Invalid limit")
+        return _digest([self.task, self.revision, self.schedule, self.owner, self.team, self.end_at, self.max_runs])
+
+
+def _operation(auth: Authority, match: Classification):
+    if type(match) is not Classification or match.status != "matched" or match.effect not in ("send", "change") or not match.operation:
+        raise ValueError("Invalid operation")
+    op = match.operation
+    # The canonical JSON preserves the difference between false, 0 and 0.0.
+    return _digest([auth.route.tool, match.effect, op.selector, op.selector_value, _operation_rule(op)])
 
 
 @dataclass(frozen=True)
@@ -79,18 +110,36 @@ class Choices:
             raise ValueError("Choice unavailable")
         return target
 
-    def grant(self, current: Current | None, auth: Authority, kind: str, *, actor: str, definition: dict | None = None) -> None:
+    def grant(self, current: Current | None, auth: Authority, kind: str, *, actor: str, definition: dict | None = None, task: Task | None = None, operation: Classification | None = None) -> None:
         target = self._manage(actor, auth, kind)
         period = _period(current, auth)
         if period is None:
             raise ValueError("Account unavailable")
         fingerprint = _definition(auth, definition) if kind == "tool" else None
+        if kind == "task_outside" and (task is not None or operation is not None):
+            self._manage(actor, auth, "outside")
+            self._manage(actor, auth, "task")
+            if type(task) is not Task:
+                raise ValueError("Task unavailable")
+            fingerprint = (task.approval_scope(), _operation(auth, operation))
         self._grants[target] = period, fingerprint
+
+    def allows_outside(self, current: Current, auth: Authority, task: Task | None, match: Classification) -> bool:
+        period = _period(current, auth)
+        if period is None:
+            return False
+        if self._grants.get(_target(auth, "outside")) == (period, None):
+            return True
+        # A legacy choice without an operation never covers a protected call.
+        if type(task) is not Task:
+            return False
+        expected = period, (task.approval_scope(), _operation(auth, match))
+        return self._grants.get(_target(auth, "task_outside")) == expected
 
     def withdraw(self, auth: Authority, kind: str, *, actor: str) -> None:
         self._grants.pop(self._manage(actor, auth, kind), None)
 
-    def reasons(self, current: Current | None, auth: Authority, *, limits: Limits, source: Contribution, definition: dict) -> tuple[str, ...]:
+    def reasons(self, current: Current | None, auth: Authority, *, limits: Limits, definition: dict, source: Contribution | None = None) -> tuple[str, ...]:
         limits.require(auth)
         period = _period(current, auth)
         fingerprint = _definition(auth, definition)
@@ -103,6 +152,8 @@ class Choices:
         reasons = []
         if limits.always_ask is not False or not (ordinary or allows("all") or allows("tool")):
             reasons.append("approval")
+        if source is None:
+            return tuple(reasons)
         if source.reads and not (allows("outside") or allows("task_outside")):
             reasons.append("outside")
         if source.unknown or source.instruction_gap or source.instructions:

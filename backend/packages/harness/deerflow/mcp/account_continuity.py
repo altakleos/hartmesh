@@ -194,3 +194,4 @@ def check_sender(db, host, auth):
         raise ValueError("Sender unavailable")
     if row.scope == "personal" and row.owner_user_id != auth.owner:
         raise ValueError("Sender unavailable")
+    return verified

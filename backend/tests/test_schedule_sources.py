@@ -34,6 +34,7 @@ async def create(stores, monkeypatch, material, **fields):
     origin = history.History("run-1")
     origin.reads.update(material.reads)
     origin.unknown = material.unknown
+    origin.instructions.add(material.instructions, material.instruction_gap)
     with history.bind("origin", origin):
         result = await schedule_task.coroutine(runtime=_runtime(capability=grant), action="create", title="Daily", prompt="Compile results", schedule_type="interval", schedule_spec={"every_seconds": 3600}, timezone="UTC", **fields)
     assert "private-tool" not in str(result)
@@ -80,6 +81,32 @@ async def launch(stores, task):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_scheduled_instruction_evidence_follows_remaining_fields(stores, monkeypatch, legacy):
+    import json
+
+    async with stores.sf.kw["bind"].begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with stores.sf.begin() as session:
+        session.add(ThreadMetaRow(thread_id="origin", user_id="alice"))
+    first = history.Contribution(frozenset([history.Read("first", "call", "connection", "private-tool")]), False, frozenset([("name", "a" * 64)]))
+    second = history.Contribution(frozenset(), False, frozenset([("definition", "b" * 64)]))
+    task = await create(stores, monkeypatch, first, stop_condition="After Friday")
+    assert await launch(stores, task) == first
+    if legacy:
+        async with stores.sf.begin() as session:
+            row = await session.get(ScheduledTaskRow, task["id"])
+            await session.refresh(row, ["instruction_sources"])
+            data = json.loads(row.instruction_sources)
+            row.instruction_sources = json.dumps(dict(binding=data["binding"], reads=data["reads"], kept=["prompt", "stop_condition"], unknown=False))
+        first = first._replace(instructions=frozenset(), instruction_gap=True)
+    next_task = await stores.tasks.update(task["id"], user_id="alice", updates={"prompt": "Other words"}, instruction_material=second)
+    assert await launch(stores, next_task) == first.merge(second)
+    removed = await stores.tasks.update(task["id"], user_id="alice", updates={"stop_condition": None})
+    assert await launch(stores, removed) == second
+
+
+@pytest.mark.asyncio
 async def test_task_inherits_only_its_own_instructions(stores, monkeypatch):
     async with stores.sf.kw["bind"].begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -94,7 +121,7 @@ async def test_task_inherits_only_its_own_instructions(stores, monkeypatch):
     assert await launch(stores, a) == outside
     assert await launch(stores, b) == clear
     still_used = await stores.tasks.update(a["id"], user_id="alice", updates={"stop_condition": "After Friday"})
-    assert await launch(stores, still_used) == outside
+    assert await launch(stores, still_used) == outside._replace(instruction_gap=True)
     edited = await stores.tasks.update(b["id"], user_id="alice", updates={"prompt": "Changed", "instruction_sources": "fake"})
     assert (await launch(stores, edited)).unknown
     async with stores.sf.begin() as session:
@@ -140,7 +167,7 @@ async def test_schedule_tool_edits_carry_current_and_retained_sources(stores, mo
         return await launch(stores, updated)
 
     expected = {first, second} if retain_rule and not page_task else {second}
-    assert await edit(second, prompt="Summarize the outside report") == history.Contribution(frozenset(expected), True)
+    assert await edit(second, prompt="Summarize the outside report") == history.Contribution(frozenset(expected), True, instruction_gap=page_task and retain_rule)
     if retain_rule:
         assert await edit(None, clear_fields=["stop_condition"]) == history.Contribution(frozenset([second]), True)
     assert await edit(None, prompt="Internal instructions") == history.Contribution(frozenset(), False)
@@ -239,4 +266,4 @@ async def test_copy_keeps_only_the_readable_unchanged_prompt(stores, monkeypatch
 
     assert await launch(stores, await copy("same", " Compile results ")) == outside
     for other in (await copy("changed", "different"), await copy("foreign", "Compile results", "bob")):
-        assert await at_launch(stores.tasks, other, None) == history.Contribution(frozenset(), True)
+        assert await at_launch(stores.tasks, other, None) == history.Contribution(frozenset(), True, instruction_gap=True)
