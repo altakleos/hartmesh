@@ -24,6 +24,7 @@ from deerflow.agent_instances.owner_gate import require_owner
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.manager import QUESTION_CHARS, InstanceMemoryName, PersonInstanceMemoryName, PersonMemoryName
+from deerflow.agents.memory.read_lifetime import reading
 from deerflow.agents.memory.removals import takes_names
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.paths import make_safe_user_id
@@ -93,7 +94,8 @@ async def search_memories(agents, query, memories, top_k=5, *, actor, category=N
 
         # From here on a cancelled caller leaves at once. A search still waiting for its
         # thread is dropped then; one that runs only reads, and its answer goes nowhere.
-        backend, answer = await _on_a_search_thread(ask)
+        with reading():
+            backend, answer = await _on_a_search_thread(ask)
         if answer is None:
             answer = await _by_name(agents, backend, query, names, top_k, category, actor, sorted(readers))
         return answer

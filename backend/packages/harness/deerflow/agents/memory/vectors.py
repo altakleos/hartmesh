@@ -109,19 +109,18 @@ def _transaction(connection: Connection):
     return connection.begin()
 
 
-def _store(connection: Connection, due: _Due, model: str, made: dict[_Item, bytes]) -> None:
+def _store(connection: Connection, due: _Due, model: str, made: dict[_Item, bytes]) -> int:
     row, scope = due.scope()
     same = and_(scope, row.vectors_of == due.previous)
     sqlite = connection.dialect.name == "sqlite"
     if sqlite:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
     if connection.scalar(select(row.revision).where(same).with_for_update(skip_locked=True)) is None:
-        return
+        return 0
     if not made:
         # An import may have hidden the memory for a moment. Check again
         # under the lock, and let any save in between win.
-        connection.execute(update(row).where(same, row.revision == due.revision, ~_missing(due, model).exists()).values(vectors_of=model, vectors_at=due.revision))
-        return
+        return connection.execute(update(row).where(same, row.revision == due.revision, ~_missing(due, model).exists()).values(vectors_of=model, vectors_at=due.revision)).rowcount
     if due.previous and due.previous != model:
         # Switching back after an interrupted pass needs a pass too.
         connection.execute(update(row).where(same).values(vectors_of="", vectors_at=0))
@@ -136,6 +135,7 @@ def _store(connection: Connection, due: _Due, model: str, made: dict[_Item, byte
     if rows:
         insert = (sqlite_insert if sqlite else pg_insert)(MemoryItemVectorRow).values(rows)
         connection.execute(insert.on_conflict_do_update(index_elements=["n"], set_={"vector": insert.excluded.vector, "model": insert.excluded.model}))
+    return len(rows)
 
 
 class Worker:
@@ -210,7 +210,9 @@ class Worker:
         elapsed = time.monotonic() - started
         if not self.stop.is_set():
             with _transaction(connection):
-                _store(connection, due, self.model, made)
+                committed = _store(connection, due, self.model, made)
+            if committed:
+                embedding.capacity.count("indexed" if made else "ready", committed)
         return elapsed
 
     def _pause(self) -> None:

@@ -277,6 +277,7 @@ class DeerMem(MemoryManager):
             "still_to_learn",
             "make_storage",
             "embedding_settings",
+            "embedding_lifetime",
             "embedding_submission",
         ):
             if key not in config_dict and key in host_hooks:
@@ -500,28 +501,30 @@ class DeerMem(MemoryManager):
     ) -> tuple[str, dict[str, Any]]:
         if self.mode == "tool" and self._synth:
             return "", Note(()).to_json()
-        old, now = Note.from_json(note), datetime.now(UTC)
+        old = Note.from_json(note)
         with mixed.reading(self._config, _question(query or "")) as (call, model):
+            call = mixed.ready(call)
+            now = datetime.now(UTC)
             if call:
                 storage["model"] = model
             stored = _call_backend(lambda: self._storage.to_choose(agent_name=_resolve_agent_name(agent_name), user_id=user_id, earlier=old is not None, **storage))
-        with stored.turn():
-            if old is not None:
-                old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
-            persons, cleared = stored.persons[0] if stored.persons else None, dict([(stored.memory, stored.cleared), *([stored.persons] if stored.persons else [])])
-            if persons is None:
-                shares = own_first(stored.memory, stored.others, self._config.max_injection_tokens)
-            else:
-                shares = own_and_persons(stored.memory, persons, (writers or {}).get(user_id or ""), self._config.max_injection_tokens)
-            present = readable(stored.items, shares=shares, now=now)
-            fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
-            room = self._room(query)
-        if call and stored.vectors:
-            matches = mixed.order(call, ((item.key, stored.vectors.get(item.key)) for item in present), word_order(present, fitting, room), 30)
-            if matches is not None:
-                room = replace(room, matches=tuple(matches))
-        with stored.turn():
-            choice = choose(stored.by_use or present, fitting, shares=shares, room=room, now=now, writers=writers, old=old)
+            with stored.turn():
+                if old is not None:
+                    old = with_merged(old, {item.key for item in stored.items}, stored.earlier)
+                persons, cleared = stored.persons[0] if stored.persons else None, dict([(stored.memory, stored.cleared), *([stored.persons] if stored.persons else [])])
+                if persons is None:
+                    shares = own_first(stored.memory, stored.others, self._config.max_injection_tokens)
+                else:
+                    shares = own_and_persons(stored.memory, persons, (writers or {}).get(user_id or ""), self._config.max_injection_tokens)
+                present = readable(stored.items, shares=shares, now=now)
+                fitting = rank_by_words(present, query or "", names={**(old.writers if old else {}), **(writers or {})}.values())
+                room = self._room(query)
+            if call and stored.vectors:
+                matches = mixed.order(call, ((item.key, stored.vectors.get(item.key)) for item in present), word_order(present, fitting, room), 30)
+                if matches is not None:
+                    room = replace(room, matches=tuple(matches))
+            with stored.turn():
+                choice = choose(stored.by_use or present, fitting, shares=shares, room=room, now=now, writers=writers, old=old)
         used = [item for item in choice.items if item.key in choice.used]
         self.note_given({item.id: item.used_at for item in used if item.memory != persons}, agent_name=agent_name, user_id=user_id)
         if theirs := {item.id: item.used_at for item in used if item.memory == persons}:
@@ -614,24 +617,25 @@ class DeerMem(MemoryManager):
 
     def _search_rows(self, query: str, *, top_k: int, user_id: str | None, agent_name: str, category: str | None, only_matching: bool) -> list[dict[str, Any]]:
         with mixed.reading(self._config, query) as (call, model):
+            call = mixed.ready(call)
             options = {"model": model} if call else {}
             rows = self._storage.to_rank(agent_name=agent_name, user_id=user_id, **options)
-        if category is not None:
-            if call and any(row.vector is None for row in rows):
-                call = None
-            rows = [row for row in rows if row.category == category]
-        candidates = rows
-        if self._config.retrieval_relevance_enabled:
-            if only_matching:
-                rows = [row for _, row in rank_items([rows], query)]
-            chosen = search_items(rows, query, relevance_weight=self._config.retrieval_relevance_weight, diversity_weight=self._config.retrieval_diversity_weight, limit=top_k)
-        else:
-            chosen = [row for _, row in rank_items([rows], query, limit=top_k)]
-            if not chosen:
-                # Signs that are in no word, such as an accent by itself.
-                literally = query.strip().lower()
-                chosen = sorted((row for row in rows if literally in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:top_k]
-        return self._storage.found(mixed.ranked(call, candidates, chosen, top_k))
+            if category is not None:
+                if call and any(row.vector is None for row in rows):
+                    call = None
+                rows = [row for row in rows if row.category == category]
+            candidates = rows
+            if self._config.retrieval_relevance_enabled:
+                if only_matching:
+                    rows = [row for _, row in rank_items([rows], query)]
+                chosen = search_items(rows, query, relevance_weight=self._config.retrieval_relevance_weight, diversity_weight=self._config.retrieval_diversity_weight, limit=top_k)
+            else:
+                chosen = [row for _, row in rank_items([rows], query, limit=top_k)]
+                if not chosen:
+                    # Signs that are in no word, such as an accent by itself.
+                    literally = query.strip().lower()
+                    chosen = sorted((row for row in rows if literally in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:top_k]
+            return self._storage.found(mixed.ranked(call, candidates, chosen, top_k))
 
     def search_memories(
         self,
@@ -659,6 +663,7 @@ class DeerMem(MemoryManager):
         if not named or config.current_embedding() is None or any(isinstance(name, PersonMemoryName) and not self._storage.keeps_items_of(name.user_id) for name in named.values()):
             config = None
         with mixed.reading(config, query) as (call, model):
+            call = mixed.ready(call)
             options = {"model": model} if call else {}
             parts = (self._facts_to_rank(key, named[key], None if call else category, instance_readers, **options) for key in sorted(named))
             if call:
@@ -674,13 +679,12 @@ class DeerMem(MemoryManager):
                             rows.append(fact)
                     if not seen:
                         ready = False
+                chosen = [fact for _, fact in rank_items([rows], query, limit=top_k)]
+                best = mixed.ranked(call, rows, chosen, top_k) if ready else chosen
             else:
                 best = [fact for _, fact in rank_items(parts, query, limit=top_k)]
                 # A question without a word reads nothing, but a memory that cannot be read must still be told.
                 deque(map(list, parts), maxlen=0)
-        if call:
-            chosen = [fact for _, fact in rank_items([rows], query, limit=top_k)]
-            best = mixed.ranked(call, rows, chosen, top_k) if ready else chosen
         return [{**fact.found([fact.row])[0], "memory": fact.memory} for fact in best]
 
     def _facts_to_rank(self, key: tuple[Any, ...], name: MemoryName, category: str | None, readers: Mapping[str, Any] | None, **options) -> Iterator[_Fact]:

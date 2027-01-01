@@ -5598,9 +5598,11 @@ are being indexed or if the service takes more than a second to answer
 a search, HartMesh uses word matches. On startup the Gateway sends a
 sample question to the configured service and waits up to three seconds.
 After one slow search, the next question checks whether the service
-has recovered. Up to two other searches can use meaning if that check
-succeeds and they have time left in their own second. A failed check
-pauses further attempts for 30 seconds. See the
+has recovered. Other searches can use the time left in their own second
+if that check succeeds. A failed check pauses attempts for 30 seconds.
+The Gateway shares three active searches and seven waiting places across
+conversations and explicit searches by default. See
+[capacity and diagnostics](deploy/compose/README.md#sizing-memory-search) and the
 [Gemma terms](deploy/compose/embeddings/TERMS.txt) before installing
 the optional model files.
 

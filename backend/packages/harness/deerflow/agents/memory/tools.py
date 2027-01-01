@@ -16,6 +16,7 @@ JSON ``error`` instead of crashing). So tool mode works for any backend that
 overrides those ops (DeerMem does; noop inherits the raises -> errors).
 """
 
+import asyncio
 import html
 import json
 import logging
@@ -33,6 +34,7 @@ from pydantic import ValidationError
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.lookups import run_lookups
 from deerflow.agents.memory.manager import OTHERS, QUESTION_CHARS, WITH_PERSON, MemoryFull, MemoryManager, MemoryManagerError, MemoryReadError, backend_can_look_up, memory_read_failures_are_fatal
+from deerflow.agents.memory.read_lifetime import reading
 from deerflow.config.memory_config import MemoryConfig, get_memory_config
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
@@ -147,7 +149,18 @@ def _fitting(answer: str) -> str:
     return json.dumps({"results": kept, "count": len(kept), "left_out": len(results) - len(kept)}, ensure_ascii=False)
 
 
-@tool("memory_search", parse_docstring=True)
+def _search_tool(function):
+    search = tool("memory_search", parse_docstring=True)(function)
+
+    async def offload(*args, **kwargs):
+        with reading():
+            return await asyncio.to_thread(function, *args, **kwargs)
+
+    search.coroutine = offload
+    return search
+
+
+@_search_tool
 def memory_search_tool(
     runtime: Runtime,
     query: str,
@@ -202,7 +215,7 @@ def _search(runtime: Runtime, *, query: str, category: str | None, limit: int) -
         return json.dumps({"error": str(exc)})
 
 
-@tool("memory_search", parse_docstring=True)
+@_search_tool
 def look_up_tool(runtime: Runtime, query: str) -> str:
     """Search what you remember about the person, their work and earlier conversations.
 

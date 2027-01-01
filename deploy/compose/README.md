@@ -38,6 +38,52 @@ The Gateway indexes existing facts in the background. Searches use words
 until every memory in the search is ready. Removing the entire
 `embedding` setting stops submissions to the configured address.
 
+### Sizing memory search
+
+Under `memory.backend_config.embedding`, set `max_active` (1–8, default 3)
+and `max_waiting` (0–31, default 7) to whole numbers. The sum cannot
+exceed 32. This bounds threads occupied by semantic lookups. Use zero
+waiting places for immediate word search when busy. Existing
+configurations inherit both defaults. Delete either override to restore
+its default. Restart the Gateway after editing the file. On live settings
+replacement, outstanding work still counts until it finishes. Queued
+questions for the old settings use words. Neither setting changes stored
+vectors or requires a rebuild.
+
+Each Gateway process admits questions in arrival order and holds a place
+through ranking. Waiting, recovery and encoding share one second. An extra
+transport and worker allow indexing to progress. For a shared endpoint,
+budget up to `max_active + 1` requests per process. The bundled service
+accepts nine requests across all clients and encodes one text at a time
+to bound model memory. It yields between texts in an indexing batch.
+It checks the Gateway's deadline before starting a text. If less time
+remains than its fastest observed encode after warm-up, it skips that
+text and resets the estimate. Keep the
+clocks aligned. External services may continue after the Gateway stops
+waiting.
+
+Size for peak arrivals and check actual recall with indexing running.
+For example, a serial encoder processing 20 texts per second can handle a
+burst of ten within a second. With three active and seven waiting, allow
+about 360 ms for admission at the 95th percentile. At 350 ms per encoding,
+plan for pairs, since three serial encodes exceed the deadline. For a
+shared service processing 100 texts per second, a comparable burst can
+reduce that wait to about 80 ms. These figures are illustrative. If
+`full` rises while `expired` stays low and indexing keeps up, try adding
+waiting places. Raise the active limit only with spare service capacity.
+
+Search Gateway logs for `Memory retrieval totals`. Compare successive
+process totals, logged on activity at most once every 30 seconds.
+`indexed` counts committed item rows and `ready` counts revisions
+finished, including empty memories. Neither proves searches are working.
+`mixed` counts rankings using meaning and words. Word fallbacks include
+`not_ready`, `invalid_vectors`, `full` (no waiting place), `transport_full`,
+`service_full`, `expired`, `paused`, `unavailable` and `changed`.
+Check `waited` and cumulative `wait_ms` against `expired` before adding
+waiting places. Compare `probes` and `recovered` after a failure.
+The current `handoffs`, `active`, `waiting`, `oldest_ms`, `questions` and `transports`
+show outstanding work. A healthy process can still be returning only words.
+
 ## First upgrade to database memory
 
 Stop all Gateway containers and other writers before the upgrade. Back up

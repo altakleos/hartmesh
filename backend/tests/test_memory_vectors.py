@@ -94,6 +94,23 @@ def test_one_round_per_batch_and_nothing_logged(connection, db, service, caplog)
     assert TEXT not in caplog.text and repr(pack([1, len(TEXT)])) not in caplog.text
 
 
+def test_report_distinguishes_stored_rows_from_current_revisions(db, connection, service, monkeypatch):
+    from deerflow.agents.memory.backends.deermem.deermem.core.admission import Capacity
+
+    capacity = Capacity()
+    monkeypatch.setattr(vectors.embedding, "capacity", capacity)
+    worker = vectors.Worker(CONFIG)
+    drain(worker, connection)
+    before = capacity.snapshot().get("ready", 0)
+    put(db, PERSON, fact(1))
+    worker.step(connection)
+    assert capacity.snapshot()["indexed"] == 1
+    assert capacity.snapshot().get("ready", 0) == before
+    drain(worker, connection)
+    assert capacity.snapshot()["ready"] == before + 1
+    assert ready(db, PERSON)
+
+
 def test_a_new_save_precedes_an_import_and_a_restart_keeps_finished_work(db, connection, service):
     worker = vectors.Worker(CONFIG)
     put(db, PERSON, fact(1))

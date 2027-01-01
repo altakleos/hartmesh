@@ -632,12 +632,13 @@ class SqlMemoryStorage(ItemStorage):
             return await _in_parts(session, statement)
 
         with mixed.reading(self._config, query) as (call, model):
+            call = mixed.ready(call)
             rows = self._call(write=False, in_session=read)
-        self._want_words(rows, None, None)
-        chosen = [row for _, row in rank_items([rows], query, limit=limit)]
-        if not chosen and (literal := query.strip().lower()):
-            chosen = sorted((row for row in rows if literal in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:limit]
-        chosen = mixed.ranked(call, rows, chosen, limit)
+            self._want_words(rows, None, None)
+            chosen = [row for _, row in rank_items([rows], query, limit=limit)]
+            if not chosen and (literal := query.strip().lower()):
+                chosen = sorted((row for row in rows if literal in row.text.lower()), key=lambda row: row.confidence, reverse=True)[:limit]
+            chosen = mixed.ranked(call, rows, chosen, limit)
         results, partial_read = {}, False
         for private in (False, True):
             hits = [row for row in chosen if bool(row.user_id) == private]
