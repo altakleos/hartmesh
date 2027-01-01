@@ -1,5 +1,7 @@
 """Read word matches and vector matches under the same memory permissions."""
 
+import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +9,9 @@ import sqlalchemy as sa
 from test_agent_instances import instances as instances
 from test_memory_item_rows import statements
 from test_memory_search_in_rows import MAIN, fact, ids, keep
-from test_people_memory_in_rows import ANN, BEN
+from test_memory_vectors import connection as connection
+from test_memory_vectors import service as service
+from test_people_memory_in_rows import ANN, BEN, MemoryOwnerGone, release
 from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
 from test_people_memory_in_rows import template as template
@@ -36,7 +40,7 @@ OTHER = PersonMemoryName(ANN, "rides")
 def asked(monkeypatch):
     calls = []
 
-    def start(self, texts, within=1, *, source):
+    def start(self, texts, within=1, *, source, deadline=None):
         calls.append((texts, within))
         return SimpleNamespace(result=lambda: [[1, 0]])
 
@@ -113,9 +117,9 @@ async def test_private_hit_requires_the_person_to_still_be_alone(pottery, asked,
     monkeypatch.setattr(manager._memory_manager._config, "embedding_submission", app_config.submitting_memory_question)
     send = embedding.Client.questions
 
-    def submit(self, texts, within, *, source):
+    def submit(self, texts, within=1, *, source, deadline=None):
         assert app_config._publish_lock.locked()
-        return send(self, texts, within, source=source)
+        return send(self, texts, within, source=source, deadline=deadline)
 
     monkeypatch.setattr(embedding.Client, "questions", submit)
     setting = EmbeddingConfig(**SERVICE)
@@ -182,7 +186,84 @@ def test_given_only_a_small_budget_the_nearest_answer_beats_recent_items(process
     assert "Box 2777" in text and note["items"][0][1] == "2777"
 
 
-def test_question_runs_during_word_search_and_a_timeout_uses_only_words(db, process, monkeypatch):
+@pytest.mark.parametrize("path", ["context", "one", "several"])
+@pytest.mark.parametrize("change", ["correct", "clear", "delete", "expire"])
+def test_read_sees_changes_made_while_awaiting_the_question(db, process, monkeypatch, path, change):
+    m = process(embedding=SERVICE, token_counting="char")
+    fill(db, m)
+    replies = []
+
+    def answer():
+        assert m._storage._people.pool.engine.pool.checkedout() == 0
+        replies.append(change)
+        if change == "clear":
+            m.clear_memory(user_id=ANN)
+        elif change == "delete":
+            m.delete_fact("0", user_id=ANN)
+        elif change == "correct":
+            m.update_fact("0", "Ticket corrected", user_id=ANN)
+        else:
+            with db.sf.begin() as s:
+                s.execute(sa.update(Item).where(Item.text == "Ticket 0").values(expires_at=datetime.now(UTC)))
+        return [[1, 0]]
+
+    monkeypatch.setattr(embedding.Client, "questions", lambda *args, **kw: SimpleNamespace(result=answer))
+    if path == "context":
+        text, _ = m.context_with_note(ANN, query="ticket")
+    else:
+        hits = m.look_up("ticket", user_id=ANN) if path == "one" else m.search_memories("ticket", [MAIN], top_k=10)
+        text = " ".join(hit["content"] for hit in hits)
+    assert replies == [change]
+    assert "Ticket 0" not in text and "Orange paint" not in text and "Turbo" not in text
+    assert ("Ticket corrected" in text) == (change == "correct")
+    assert ("Ticket 1" in text) == (change != "clear")
+
+
+@pytest.mark.parametrize("path", ["context", "one", "several"])
+def test_an_account_closed_during_a_timeout_cannot_read_even_word_matches(db, process, monkeypatch, path):
+    m = process(embedding=SERVICE, token_counting="char")
+    fill(db, m)
+
+    def timeout():
+        release(db)
+        return None
+
+    monkeypatch.setattr(embedding.Client, "questions", lambda *args, **kw: SimpleNamespace(result=timeout))
+    with pytest.raises(MemoryOwnerGone):
+        if path == "context":
+            m.context_with_note(ANN, query="ticket")
+        elif path == "one":
+            m.look_up("ticket", user_id=ANN)
+        else:
+            m.search_memories("ticket", [MAIN, OTHER])
+
+
+@pytest.mark.asyncio
+async def test_a_participant_joining_during_encoding_removes_access_to_private_facts(pottery, monkeypatch):
+    await both_know_something(pottery, DEFAULT)
+    setting = EmbeddingConfig(**SERVICE)
+    monkeypatch.setattr(manager._memory_manager._config, "embedding_settings", lambda: setting)
+    async with pottery.sf.begin() as s:
+        for table in (MemoryClearingRow, AgentMemoryRow):
+            await s.execute(sa.update(table).values(vectors_of=MODEL, vectors_at=table.revision))
+        for row in await s.scalars(sa.select(Item)):
+            s.add(Vector(n=row.n, model=MODEL, vector=pack([1, 0] if row.user_id else [0, 1])))
+    runtime = asking(pottery, await pottery.run())
+    loop = asyncio.get_running_loop()
+    joined = []
+
+    def answer():
+        asyncio.run_coroutine_threadsafe(_joined(pottery, runtime.context["thread_id"]), loop).result(timeout=10)
+        joined.append(True)
+        return [[1, 0]]
+
+    monkeypatch.setattr(embedding.Client, "questions", lambda *args, **kw: SimpleNamespace(result=answer))
+    hits = (await search(runtime, "oranges"))["results"]
+    assert joined == [True]
+    assert [hit["text"] for hit in hits] == [CLAY]
+
+
+def test_a_timeout_reads_only_words_and_holds_no_connection_while_waiting(db, process, monkeypatch):
     from deerflow.agents.memory.backends.deermem import deer_mem
 
     m = process(embedding=SERVICE)
@@ -194,7 +275,7 @@ def test_question_runs_during_word_search_and_a_timeout_uses_only_words(db, proc
         events.append("words")
         return original(*args, **kw)
 
-    def ask(self, texts, within, *, source):
+    def ask(self, texts, within=1, *, source, deadline=None):
         assert within == 1
         events.append("sent")
 
@@ -208,11 +289,11 @@ def test_question_runs_during_word_search_and_a_timeout_uses_only_words(db, proc
     monkeypatch.setattr(deer_mem, "rank_items", rank)
     monkeypatch.setattr(embedding.Client, "questions", ask)
     assert ids(m.look_up("wheel", user_id=ANN)) == ["w"]
-    assert events == ["sent", "words", "expired"]
+    assert events == ["sent", "expired", "words"]
 
 
 def test_three_vector_reads_leave_the_next_reader_free_to_search_by_words(process, db, asked, monkeypatch):
-    m = process(embedding=SERVICE)
+    m = process(embedding={**SERVICE, "max_active": 3, "max_waiting": 0})
     fill(db, m)
     depth = 0
     original = m._storage.to_rank
@@ -229,6 +310,35 @@ def test_three_vector_reads_leave_the_next_reader_free_to_search_by_words(proces
     assert ids(m.look_up("wheel", 1, user_id=ANN)) == ["0"]
     assert nested == [["w"], ["0"], ["0"]]
     assert len(asked) == 3
+
+
+@pytest.mark.parametrize("path", ["context", "one", "several"])
+def test_admission_lasts_through_ranking(process, db, asked, monkeypatch, path):
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+
+    m = process(embedding={**SERVICE, "max_active": 1, "max_waiting": 0}, token_counting="char")
+    fill(db, m)
+    original = mixed.order
+    during = []
+
+    def rank(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(mixed, "order", original)
+            during.append(ids(m.look_up("wheel", 1, user_id=ANN)))
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mixed, "order", rank)
+        if path == "context":
+            text, _ = m.context_with_note(ANN, query="wheel")
+            assert "Ticket 0" in text
+        elif path == "one":
+            assert ids(m.look_up("wheel", 1, user_id=ANN)) == ["0"]
+        else:
+            assert ids(m.search_memories("wheel", [MAIN], 1)) == ["0"]
+    assert during == [["w"]]
+    assert ids(m.look_up("wheel", 1, user_id=ANN)) == ["0"]
+    assert asked == [(["wheel"], 1)] * 2
 
 
 def test_start_reads_packed_bytes_in_one_statement_without_converting_to_hex(db, process, asked):
@@ -254,6 +364,49 @@ def test_filtering_categories_does_not_hide_an_unfinished_memory(db, process, as
     assert m.search_memories("agate", [MAIN, OTHER], category="goal") == []
     assert reader.search("agate", user_id=ANN, category="goal") == []
     assert ids(m.search("agate", user_id=ANN, category="goal")) == ["x"]
+
+
+def test_adjusting_capacity_resumes_an_interrupted_pass_and_preserves_finished_vectors(db, process, connection, service, monkeypatch):
+    from test_memory_vectors import PERSON, configuration, drain, ready, saved
+
+    from deerflow.agents.memory import database_storage, vectors
+    from deerflow.config.memory_config import MemoryConfig
+
+    m = process()
+    keep(m, MAIN, [fact(str(i), f"Envelope {i}") for i in range(30)])
+    _, database = configuration(db)
+    config = MemoryConfig()
+    monkeypatch.setattr(m._config, "embedding_settings", lambda: database_storage.embedding_settings(config, database))
+    assert vectors._worker(config, database) is None
+    assert not m.search("postage", user_id=ANN) and not service.calls
+
+    config = MemoryConfig(backend_config={"embedding": SERVICE})
+    worker = vectors._worker(config, database)
+    worker.step(connection)
+    worker.close()
+    partial = saved(db)
+    assert 0 < len(partial) < 30 and not ready(db, PERSON, EmbeddingConfig(**SERVICE))
+    assert not m.search("postage", user_id=ANN)
+
+    config = MemoryConfig(backend_config={"embedding": {**SERVICE, "max_active": 2, "max_waiting": 1}})
+    drain(vectors._worker(config, database), connection)
+    finished = saved(db)
+    assert len(finished) == 30 and partial.items() <= finished.items()
+    assert sum(map(len, service.calls)) == 31
+    assert ready(db, PERSON, EmbeddingConfig(**SERVICE)) and m.search("postage", user_id=ANN)
+
+    count = len(service.calls)
+    config = MemoryConfig(enabled=False, backend_config={"embedding": SERVICE})
+    assert vectors._worker(config, database) is None
+    assert not m.search("postage", user_id=ANN)
+    assert len(service.calls) == count and saved(db) == finished
+    config = MemoryConfig(backend_config={"embedding": SERVICE})
+    drain(vectors._worker(config, database), connection)
+    assert len(service.calls) == count and saved(db) == finished
+    m.update_fact("0", "Letter", user_id=ANN)
+    assert len(saved(db)) == 29 and not ready(db, PERSON, EmbeddingConfig(**SERVICE))
+    drain(vectors._worker(config, database), connection)
+    assert ready(db, PERSON, EmbeddingConfig(**SERVICE)) and service.calls[count:] == [["Letter"]]
 
 
 def test_cached_manager_follows_operator_changes_without_reset(db, process, monkeypatch):
@@ -285,7 +438,7 @@ def test_cached_manager_follows_operator_changes_without_reset(db, process, monk
     calls = []
     locked = []
 
-    def ask(self, texts, within, *, source):
+    def ask(self, texts, within=1, *, source, deadline=None):
         locked.append(app_config._publish_lock.locked())
         calls.append(str(self._config.url))
 

@@ -1,4 +1,4 @@
-"""A question can be sent ahead while the caller searches the words."""
+"""Question transport, admission, cancellation and service recovery."""
 
 import asyncio
 import json
@@ -19,6 +19,50 @@ SECRET = "private-header"
 
 def settings(**values):
     return DeerMemConfig.from_backend_config({"embedding": SETTINGS | values}).embedding
+
+
+@pytest.mark.parametrize("change", [{"max_active": False}, {"max_active": 0}, {"max_active": 9}, {"max_waiting": 1.0}, {"max_waiting": "1"}, {"max_waiting": -1}, {"max_waiting": 32}, {"max_active": 8, "max_waiting": 25}])
+def test_limits_are_strict_and_bound_the_total(change):
+    with pytest.raises(ValidationError):
+        settings(**change)
+
+
+def test_concurrency_does_not_change_the_vector_space():
+    assert settings(max_active=1, max_waiting=0).model_id == settings().model_id
+
+
+@pytest.mark.parametrize("overrides", [{}, {"max_active": 1}, {"max_active": 4}, {"max_waiting": 0}, {"max_waiting": 2}, {"max_active": 4, "max_waiting": 1}])
+def test_capacity_is_shared_through_ranking(service, overrides):
+    from contextlib import ExitStack
+
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+
+    embedding, calls, answers = service
+    active, waiting = overrides.get("max_active", 2), overrides.get("max_waiting", 8)
+    answers.extend(reply((0, [1, 2])) for _ in range(active + waiting + 1))
+    config = DeerMemConfig(embedding=settings(**overrides))
+
+    def lookup(i):
+        with mixed.reading(config, str(i)) as (call, _):
+            return call.result() if call else None
+
+    with ThreadPoolExecutor(max_workers=waiting + 1) as pool:
+        with ExitStack() as stack:
+            for i in range(active):
+                call, _ = stack.enter_context(mixed.reading(config, str(i)))
+                assert call.result() == [[1, 2]]
+            queued = [pool.submit(lookup, i + active) for i in range(waiting)]
+            for _ in range(200):
+                if embedding.capacity.snapshot()["waiting"] == waiting:
+                    break
+                threading.Event().wait(0.002)
+            assert embedding.capacity.snapshot()["waiting"] == waiting
+            assert pool.submit(lookup, 99).result(timeout=0.3) is None
+            assert len(calls) == active
+            assert embedding.client(config.embedding).items(["item"]).result() == [[1, 2]]
+        assert all(f.result() == [[1, 2]] for f in queued)
+    assert len(calls) == active + waiting + 1
+    assert embedding.capacity.snapshot()["active"] == embedding.capacity.snapshot()["waiting"] == 0
 
 
 @pytest.mark.parametrize("change", [{"url": "file:///bad"}, {"url": "https://a:b@x"}, {"url": "https://x?a=b"}, {"url": "https://x#test"}, {"dimensions": 0}, {"dimensions": True}, {"model": " "}, {"max_chars": 0}])
@@ -84,10 +128,71 @@ def service(monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
     embedding.client.cache_clear()
-    with ThreadPoolExecutor(4) as workers:
-        monkeypatch.setattr(embedding, "_workers", workers)
-        yield embedding, calls, answers
+    yield embedding, calls, answers
     embedding.client.cache_clear()
+
+
+@pytest.mark.parametrize("action", ["cancel", "replace", "disable", "resize", "expire"])
+def test_queued_read_rechecks_its_original_destination_and_budget(service, monkeypatch, action):
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+    from deerflow.agents.memory.read_lifetime import current, reading
+
+    embedding, calls, answers = service
+    initial = settings(max_active=1, max_waiting=1)
+    installed = initial
+    config = DeerMemConfig(embedding_settings=lambda: installed, embedding_lifetime=current)
+    answers.append(reply((0, [1, 2])))
+    now = 10
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+
+    def lookup():
+        with reading() as signal:
+            signals.append(signal)
+            with mixed.reading(config, "queued") as (call, _):
+                return mixed.ready(call)
+
+    signals = []
+    with ThreadPoolExecutor(1) as pool:
+        with mixed.reading(config, "first") as (call, _):
+            assert call.result()
+            queued = pool.submit(lookup)
+            for _ in range(200):
+                if embedding.capacity.snapshot()["waiting"]:
+                    break
+                threading.Event().wait(0.002)
+            assert embedding.capacity.snapshot()["waiting"] == 1
+            if action == "cancel":
+                signals[0].cancel()
+                assert queued.result(timeout=0.3) is None
+            elif action == "replace":
+                installed = settings(url="http://another.invalid")
+            elif action == "resize":
+                installed = settings(max_active=2)
+            elif action == "disable":
+                installed = None
+            else:
+                now += 1.1
+        assert queued.result() is None
+    assert len(calls) == 1
+    assert embedding.capacity.snapshot()["waiting"] == 0
+
+
+def test_replacement_during_encoding_discards_the_old_answer(service):
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+
+    embedding, calls, answers = service
+    installed = settings()
+    config = DeerMemConfig(embedding_settings=lambda: installed)
+
+    async def replace():
+        nonlocal installed
+        installed = settings(url="http://new.invalid")
+        return reply((0, [1, 2]))
+
+    answers.append(replace)
+    with mixed.reading(config, "old") as (call, _):
+        assert mixed.ready(call) is None
+    assert len(calls) == 1 and calls[0].url.host == "local.invalid"
 
 
 def test_no_call_without_settings(service):
@@ -258,7 +363,7 @@ def test_readers_during_a_probe_keep_their_own_deadline_and_ranking(service, mon
     embedding, calls, _ = service
     now = 100.0
     monkeypatch.setattr(embedding, "monotonic", lambda: now)
-    current = settings()
+    current = settings(max_active=3, max_waiting=0)
     config = DeerMemConfig(embedding_settings=lambda: current)
     sender = embedding.client(current)
     started, release = threading.Event(), threading.Event()
@@ -294,11 +399,12 @@ def test_readers_during_a_probe_keep_their_own_deadline_and_ranking(service, mon
             if outcome == "expired":
                 first._deadline = now + 0.05
             if outcome == "full":
-                monkeypatch.setattr(embedding._slots, "acquire", lambda blocking: False)
+                monkeypatch.setattr(embedding.capacity, "reserve", lambda *_: False)
             now = 102.2 if outcome == "late" else 101.2
         finally:
             release.set()
-        failed = outcome in ("error", "late")
+        # Discard even the probe's own response after an operator replacement.
+        failed = outcome in ("error", "late", "changed")
         assert probe.result() == (None if failed else [[-1, -1]])
         for name, call, expected in (("lights", first, "stage"), ("seeds", second, "soil")):
             rows = [(name, nearness.pack([-1, -1])), (expected, nearness.pack(directions[name]))]
@@ -321,8 +427,8 @@ def test_resumed_readers_recheck_admission_at_dispatch(service, monkeypatch, rep
     queued, admissions = [], []
     now = 100
     monkeypatch.setattr(embedding, "monotonic", lambda: now)
-    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts: queued.append((send, texts)))
-    current = settings()
+    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts, size: queued.append((send, texts)))
+    current = settings(max_active=3)
     sender = embedding.client(current)
 
     @contextmanager
@@ -375,9 +481,9 @@ def test_resuming_and_new_searches_leave_an_indexing_slot(service, monkeypatch):
 
     embedding, calls, answers = service
     queued = []
-    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts: queued.append((send, texts)))
+    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts, size: queued.append((send, texts)))
     monkeypatch.setattr(embedding, "RETRY_SECONDS", 0)
-    config = DeerMemConfig(embedding=settings())
+    config = DeerMemConfig(embedding=settings(max_active=3, max_waiting=0))
     sender = embedding.client(config.embedding)
     answers.extend([reply(status=503), *(reply((0, [1, 2])) for _ in range(5))])
 
@@ -400,7 +506,7 @@ def test_resuming_and_new_searches_leave_an_indexing_slot(service, monkeypatch):
         dispatch()
     assert item.result() == [[1, 2]]
     assert all(call.result() == [[1, 2]] for call in (probe, first, second, third))
-    assert fourth.result() is None and len(calls) == 6
+    assert fourth is None and len(calls) == 6
 
 
 @pytest.mark.asyncio
@@ -418,11 +524,12 @@ async def test_expired_async_wait_never_blocks_the_event_loop(service, monkeypat
     assert await call.wait() is None
 
 
-def test_persistent_timeouts_allow_one_probe_then_pause_and_retry_after_failed_probe(service, monkeypatch):
+@pytest.mark.parametrize("active", [1, 2, 3, 4, 8])
+def test_persistent_timeouts_allow_one_probe_then_pause_and_retry_after_failed_probe(service, monkeypatch, active):
     embedding, calls, answers = service
     now = 100
     monkeypatch.setattr(embedding, "monotonic", lambda: now)
-    sender = embedding.client(settings())
+    sender = embedding.client(settings(max_active=active))
     started, release = threading.Event(), threading.Event()
 
     async def timeout():
@@ -441,7 +548,7 @@ def test_persistent_timeouts_allow_one_probe_then_pause_and_retry_after_failed_p
     try:
         assert started.wait(2)
         readers = [sender.questions(["busy"]) for _ in range(20)]
-        assert sum(not r._answer.done() for r in readers) == 2
+        assert sum(not r._answer.done() for r in readers) == active - 1
         assert len(calls) == 2
     finally:
         release.set()
@@ -495,7 +602,7 @@ def test_deadline_expiring_in_the_queue_does_not_send_stale_text_or_block_recove
     sender = embedding.client(settings())
     queued = []
     with monkeypatch.context() as patch:
-        patch.setattr(embedding._workers, "submit", lambda send, texts: queued.append((send, texts)))
+        patch.setattr(embedding._workers, "submit", lambda send, texts, size: queued.append((send, texts)))
         first = sender.questions(["queued"])
     now += 1.1
     send, texts = queued.pop()
@@ -574,26 +681,26 @@ def test_budget_begins_before_the_caller_waits(service, on_loop, monkeypatch):
     assert call.result() is None
 
 
-def test_a_full_pool_does_not_queue_more_texts(service, monkeypatch):
+def test_a_full_pool_does_not_queue_more_texts(service):
     embedding, calls, answers = service
-    sender = embedding.client(settings())
-    monkeypatch.setattr(embedding, "_slots", threading.BoundedSemaphore(1))
-    started, release = threading.Event(), threading.Event()
+    config = settings(max_active=1)
+    sender = embedding.client(config)
+    started, release = threading.Barrier(config.transport_slots + 1), threading.Event()
 
     async def busy():
-        started.set()
+        started.wait(5)
         release.wait(5)
         return reply((0, [1, 3]))
 
-    answers.append(busy)
-    first = sender.items(["a"])
+    answers.extend([busy] * config.transport_slots)
+    occupied = [sender.items(["a"]) for _ in range(config.transport_slots)]
     try:
-        assert started.wait(3)
+        started.wait(5)
         assert sender.questions(["b"]).result() is None
     finally:
         release.set()
-    assert first.result() == [[1, 3]]
-    assert len(calls) == 1
+    assert all(call.result() == [[1, 3]] for call in occupied)
+    assert len(calls) == config.transport_slots
 
 
 def test_a_timely_answer_can_be_read_after_the_words_finish(service, monkeypatch):

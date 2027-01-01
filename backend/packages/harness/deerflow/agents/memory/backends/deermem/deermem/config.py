@@ -64,6 +64,12 @@ class EmbeddingConfig(BaseModel):
     before_question: str = ""
     before_item: str = ""
     max_chars: int = Field(default=2048, gt=0, strict=True)
+    max_active: int = Field(default=2, ge=1, le=8, strict=True)
+    max_waiting: int = Field(default=8, ge=0, le=31, strict=True)
+
+    @property
+    def transport_slots(self) -> int:
+        return self.max_active + 1
 
     @field_validator("url")
     @classmethod
@@ -74,6 +80,8 @@ class EmbeddingConfig(BaseModel):
 
     @model_validator(mode="after")
     def _room_for_text(self) -> EmbeddingConfig:
+        if self.max_active + self.max_waiting > 32:
+            raise ValueError("At most 32 memory searches may be active or waiting")
         if max(len(self.before_question), len(self.before_item)) >= self.max_chars:
             raise ValueError("max_chars must leave room for text after either prefix")
         return self
@@ -377,6 +385,7 @@ class DeerMemConfig(BaseModel):
 
     embedding_submission: Any = Field(default=None, exclude=True, repr=False)
     embedding_settings: Any = Field(default=None, exclude=True, repr=False)
+    embedding_lifetime: Any = Field(default=None, exclude=True, repr=False)
     make_storage: Any = Field(default=None, exclude=True, description="Optional host hook ``(config) -> MemoryStorage``: the storage to use in place of what ``storage_class`` names.")
 
     extraction_callback: Any = Field(

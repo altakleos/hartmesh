@@ -1,4 +1,4 @@
-"""Send texts for comparison in parallel with a search by words."""
+"""Bound work sent for comparison and recover after service failures."""
 
 from __future__ import annotations
 
@@ -8,23 +8,21 @@ import logging
 import math
 import threading
 from collections.abc import Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from contextlib import nullcontext
 from functools import lru_cache
-from time import monotonic
+from time import monotonic, time
 
 import httpx
 
 from ..config import DeerMemConfig, EmbeddingConfig
+from .admission import Capacity, Workers
 
 logger = logging.getLogger(__name__)
 MAX_BYTES = 16 * 1024 * 1024
 RETRY_SECONDS = 30
-_workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="memory-embedding")
-_slots = threading.BoundedSemaphore(4)
-# Word reads can finish before their transport. Keep one slot for indexing
-# until the actual question work ends, even across clients and recovery.
-_questions = threading.BoundedSemaphore(3)
+_workers = Workers()
+capacity = Capacity()
 type Vectors = list[list[float]]
 
 
@@ -45,6 +43,12 @@ def _vectors(body: bytearray, count: int, dimensions: int) -> Vectors | None:
     return ordered
 
 
+@lru_cache(maxsize=1)
+def _tls():
+    # Share the trust store only. Connections, headers and responses stay private.
+    return httpx.create_ssl_context(trust_env=False)
+
+
 async def _request(config: EmbeddingConfig, texts: Sequence[str], prefix: str, deadline: float) -> tuple[int, Vectors | None]:
     url = str(config.url).rstrip("/")
     if not url.endswith("/v1/embeddings"):
@@ -57,7 +61,11 @@ async def _request(config: EmbeddingConfig, texts: Sequence[str], prefix: str, d
     request = httpx.Request("POST", url, headers=headers, json=data)
     # Use the transport directly. There are no redirects, cookies, proxy settings
     # or access logs, and compressed answers cannot expand past our limit.
-    async with asyncio.timeout(deadline - monotonic()), httpx.AsyncHTTPTransport(trust_env=False) as transport:
+    async with asyncio.timeout(deadline - monotonic()), httpx.AsyncHTTPTransport(trust_env=False, verify=_tls()) as transport:
+        left = deadline - monotonic()
+        if left <= 0:
+            raise TimeoutError
+        request.headers["X-Embedding-Deadline-Ms"] = str(int((time() + left) * 1000))
         response = await transport.handle_async_request(request)
         try:
             if response.status_code != 200:
@@ -84,6 +92,7 @@ class Call:
         self._source: DeerMemConfig | None = None
         self._answer: Future[Vectors | None] = Future()
         self._sending: asyncio.Task | None = None
+        self.reason = "unavailable"
         self.status_code: int | None = None
 
     def result(self) -> Vectors | None:
@@ -108,6 +117,7 @@ class Call:
 
     def cancel(self) -> None:
         """Abandon the answer and interrupt the transport, even from another thread."""
+        self.reason = "cancelled"
         self._finish(None, None)
         task = self._sending
         if task is not None:
@@ -122,16 +132,24 @@ class Call:
             if self._answer.done() or monotonic() >= self._deadline:
                 return None, None
             config = self._owner._config
-            if self._resuming is not None:
+            if self._source is not None or self._resuming is not None:
                 # Admit the deferred request under the same lock order as
                 # the original search. Neither lock spans network I/O.
                 guard = self._source.submitting_embedding() if self._source is not None else nullcontext(config)
                 with guard as current, self._owner._lock:
-                    if current != config or self._answer.done() or self._resuming != self._owner._generation or monotonic() >= self._deadline:
+                    if current != config:
+                        self.reason = "changed"
                         return None, None
-                    self._generation = self._resuming
+                    if self._answer.done() or (self._resuming is not None and self._resuming != self._owner._generation) or monotonic() >= self._deadline:
+                        return None, None
+                    if self._resuming is not None:
+                        self._generation = self._resuming
             prefix = config.before_question if self._question else config.before_item
-            return await _request(config, texts, prefix, self._deadline)
+            result = await _request(config, texts, prefix, self._deadline)
+            if self._source is not None and self._source.current_embedding() != config:
+                self.reason = "changed"
+                return None, None
+            return result
         finally:
             self._sending = None
 
@@ -140,15 +158,19 @@ class Call:
         with self._owner._lock:
             if self._answer.done():
                 return
-            if expired or monotonic() >= self._deadline:
+            if expired or status == 408 or monotonic() >= self._deadline:
                 expired = True
+                self.reason = "expired"
                 status, answer = None, None
+            if status == 429:
+                self.reason = "service_full"
             self.status_code = status
             self._owner._waiting.pop(self, None)
             if self._generation == self._owner._generation:
                 if self._owner._probe is self:
                     waiting, self._owner._waiting = self._owner._waiting, {}
-                self._owner._record(self, answer is not None, expired)
+                if self._owner._probe is self or self.reason not in ("cancelled", "changed"):
+                    self._owner._record(self, answer is not None, expired)
             generation = self._owner._generation
             self._answer.set_result(answer)
         for reader, texts in waiting.items():
@@ -168,22 +190,14 @@ class Call:
         self._submit(texts)
 
     def _reserve(self) -> bool:
-        if self._question and not _questions.acquire(blocking=False):
-            return False
-        if _slots.acquire(blocking=False):
-            return True
-        if self._question:
-            _questions.release()
-        return False
+        return capacity.reserve(self._owner._config, self._question)
 
     def _release(self) -> None:
-        _slots.release()
-        if self._question:
-            _questions.release()
+        capacity.release(self._question)
 
     def _submit(self, texts: Sequence[str]) -> None:
         try:
-            _workers.submit(self._send, tuple(texts))
+            _workers.submit(self._send, tuple(texts), self._owner._config.transport_slots)
         except RuntimeError:  # The process is shutting down.
             self._release()
             self._finish(None, None)
@@ -210,9 +224,9 @@ class Client:
         self._probe: Call | None = None
         self._waiting: dict[Call, tuple[str, ...]] = {}
 
-    def questions(self, texts: Sequence[str], within: float = 1.0, *, source: DeerMemConfig | None = None) -> Call:
+    def questions(self, texts: Sequence[str], within: float = 1.0, *, source: DeerMemConfig | None = None, deadline: float | None = None) -> Call:
         """Start now. Background learning can allow more time than a reply."""
-        return self._start(texts, within, question=True, source=source)
+        return self._start(texts, within, question=True, source=source, deadline=deadline)
 
     def warm_up(self) -> Call:
         """Exercise the question path without changing the readers' retry state."""
@@ -222,25 +236,28 @@ class Client:
         """Background writes have their own retry policy and need the HTTP status."""
         return self._start(texts, 30, question=False)
 
-    def _start(self, texts: Sequence[str], within: float, *, question: bool, warm_up: bool = False, source: DeerMemConfig | None = None) -> Call:
+    def _start(self, texts: Sequence[str], within: float, *, question: bool, warm_up: bool = False, source: DeerMemConfig | None = None, deadline: float | None = None) -> Call:
         now = monotonic()
         call = Call(self, now + min(30, within), question)
+        call._source = source
+        if deadline is not None:
+            call._deadline = min(call._deadline, deadline)
         with self._lock:
             reader = question and not warm_up
-            # The other two readers can search by words during the probe.
-            # Reserve neither a transport nor a worker while they wait.
-            if reader and self._probe is not None and texts and within > 0 and len(self._waiting) < 2:
-                call._source = source
+            # These readers occupy active positions. The probe uses one.
+            if reader and self._probe is not None and texts and call._deadline > now and len(self._waiting) < self._config.max_active - 1:
                 self._waiting[call] = tuple(texts)
                 return call
             paused = reader and self._retry_at is not None and (now < self._retry_at or self._probe is not None)
-            if paused or not texts or within <= 0 or not call._reserve():
+            if paused or not texts or call._deadline <= now or not call._reserve():
+                call.reason = "paused" if paused else "expired" if call._deadline <= now else "transport_full"
                 call._answer.set_result(None)
                 return call
             if reader:
                 call._generation = self._generation
                 if self._retry_at is not None:
                     self._probe = call
+                    capacity.count("probes")
         call._submit(texts)
         return call
 
@@ -252,6 +269,7 @@ class Client:
         self._generation += 1
         self._probe = None
         if succeeded:
+            capacity.count("recovered")
             if self._retry_at:
                 logger.info("Memory search by meaning is available again")
             self._retry_at = None

@@ -1,8 +1,8 @@
 """Coordinate a question with the existing word search. No database access."""
 
-from collections.abc import Hashable, Iterable, Iterator, Sequence
+from collections.abc import Hashable, Iterable, Sequence
 from contextlib import contextmanager
-from threading import BoundedSemaphore
+from dataclasses import dataclass
 
 from ..config import DeerMemConfig, EmbeddingConfig
 from . import embedding
@@ -14,25 +14,56 @@ def question(config: EmbeddingConfig | None, texts: Sequence[str], within: float
     return embedding.client(config).questions(texts, within=within, source=source)
 
 
-# Leave one of the four transport slots available for background work.
-_reads = BoundedSemaphore(3)
+@dataclass
+class Answer:
+    vectors: embedding.Vectors
+    outcome: str = "not_ready"
+
+    def result(self):
+        return self.vectors
+
+
+def ready(call: embedding.Call | None) -> Answer | None:
+    """Resolve before reading so the store admits the latest visible facts."""
+    if call is None:
+        return None
+    vectors = call.result()
+    if not vectors:
+        return None
+    answer = Answer(vectors)
+    call.ranking = answer
+    return answer
 
 
 @contextmanager
-def reading(config: DeerMemConfig | None, text: str) -> Iterator[tuple[embedding.Call | None, str | None]]:
-    """Limit concurrent vector reads. An occupied reader never delays a word lookup."""
-    if config is None or not _reads.acquire(blocking=False):
+def reading(config: DeerMemConfig | None, text: str):
+    """Wait without holding a database connection or settings lock."""
+    deadline = embedding.monotonic() + 1
+    service = config.current_embedding() if config and text.strip() else None
+    if service is None:
         yield None, None
         return
+    signal = config.embedding_lifetime() if config.embedding_lifetime else None
+    refused = embedding.capacity.enter(service, lambda: deadline - embedding.monotonic(), signal)
+    if refused:
+        embedding.capacity.count(refused)
+        yield None, None
+        return
+    call = None
     try:
-        with config.submitting_embedding() as service:
-            call = question(service, [text], source=config)
+        with config.submitting_embedding() as current:
+            if current == service and not (signal and signal.cancelled()):
+                call = embedding.client(service).questions([text], source=config, deadline=deadline)
+        if call is not None and signal is not None:
+            signal.add_done_callback(lambda _: call.cancel())
         yield call, service.model_id if call else None
     finally:
-        _reads.release()
+        embedding.capacity.leave()
+        ranking = getattr(call, "ranking", None)
+        embedding.capacity.count(ranking.outcome if ranking else getattr(call, "reason", "changed"))
 
 
-def order[K: Hashable](call: embedding.Call | None, vectors: Iterable[tuple[K, bytes | None]], words: Iterable[K], limit: int) -> list[K] | None:
+def order[K: Hashable](call: embedding.Call | Answer | None, vectors: Iterable[tuple[K, bytes | None]], words: Iterable[K], limit: int) -> list[K] | None:
     """Collect the answer outside the storage transaction. None restores the caller's original order."""
     if call is None:
         return None
@@ -48,9 +79,13 @@ def order[K: Hashable](call: embedding.Call | None, vectors: Iterable[tuple[K, b
     try:
         matches = nearest([rows], questions, limit)
     except ValueError:
+        if isinstance(call, Answer):
+            call.outcome = "invalid_vectors"
         return None
     if not matches:
         return None
+    if isinstance(call, Answer):
+        call.outcome = "mixed"
     return four_and_one((key for key, _ in matches), words, limit)
 
 

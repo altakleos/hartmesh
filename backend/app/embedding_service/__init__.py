@@ -6,6 +6,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from time import time_ns
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -86,7 +87,7 @@ def vectors(encode):
     lock = asyncio.Lock()
     active = 0
 
-    async def run(texts):
+    async def run(texts, deadline_ms=None):
         nonlocal active
         if active >= 9:
             return None
@@ -96,6 +97,8 @@ def vectors(encode):
             for text in texts:
                 # Yield between items so a question can pass a long batch.
                 async with lock:
+                    if deadline_ms is not None and time_ns() // 1_000_000 >= deadline_ms:
+                        raise TimeoutError
                     task = asyncio.create_task(asyncio.to_thread(encode, text))
                     try:
                         result.append(await asyncio.shield(task))
@@ -135,11 +138,16 @@ def app_for(settings: Settings, state: str, encode) -> Starlette:
         if not isinstance(texts, list) or not 1 <= len(texts) <= 64 or not all(isinstance(text, str) and len(text) <= 16384 for text in texts):
             return Response(status_code=400)
         try:
-            values = await run(texts)
+            deadline = request.headers.get("X-Embedding-Deadline-Ms")
+            if deadline is not None and (len(deadline) > 16 or not deadline.isdecimal()):
+                return Response(status_code=400)
+            values = await run(texts, int(deadline) if deadline else None)
             if values is None:
                 return Response(status_code=429)
             data = [{"object": "embedding", "index": index, "embedding": value} for index, value in enumerate(values)]
             return JSONResponse({"object": "list", "model": settings.model, "data": data})
+        except TimeoutError:
+            return Response(status_code=408)
         except Exception:
             # Third-party exception messages can contain the original input.
             return Response(status_code=503)

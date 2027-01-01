@@ -418,8 +418,11 @@ question and item prefixes and input limit. External services receive facts,
 questions and learning messages. Rename models for new vector spaces.
 Match only identical `model_id`. Never log inputs or replies.
 For `questions` and `items`, use `await call.wait()` on the loop or
-`call.result()` on threads. Deadlines start at submission. Allow three readers.
-Two may await one probe without workers. Recheck destination on resumption.
+`call.result()` on threads. Interactive deadlines start before FIFO admission.
+Keep defaults in EmbeddingConfig. Derive transport and worker capacity
+from max_active plus one indexing slot. Readers behind the single probe
+occupy active positions without workers. Check destination again at dispatch.
+Report fixed aggregate counters only. Carry cancellation through read_lifetime.
 After schema setup Gateway starts `vectors.background` for enabled database
 DeerMem. Warm up with a synthetic question outside backoff before indexing.
 Signal after commit. Keep calls outside transactions. PostgreSQL writers
@@ -685,7 +688,8 @@ item vectors. Select the service and submit the question inside
 `config.submitting_embedding()`. Leave it before any database work or wait
 so the operator can change the service while a question is pending.
 Read vectors in the same statement as the allowed items and
-wait for the question only after the read has finished. A memory still
+resolve the question before reading so changes to permissions, expiry
+or facts during a wait are visible. Keep admission through ranking. A memory still
 being indexed sends the whole search back to words. Keep vectors out of
 conversation copies. Only the first ten mixed matches count as used when
 given, in addition to guaranteed items and previous use.

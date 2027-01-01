@@ -63,6 +63,13 @@ def test_embeddings(settings, caplog):
         assert client.post("/v1/embeddings", content=b"bad").status_code == 400
 
 
+def test_stale_requests_never_start_encoding(settings):
+    sent = []
+    with TestClient(app_for(settings, "ready", sent.append)) as client:
+        assert client.post("/v1/embeddings", json={"input": "old"}, headers={"X-Embedding-Deadline-Ms": "1"}).status_code == 408
+    assert not sent
+
+
 def test_no_text_on_error(settings, caplog):
     def fail(text):
         raise RuntimeError(text)

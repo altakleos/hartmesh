@@ -59,6 +59,7 @@ from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, Syst
 from langgraph.runtime import Runtime
 
 from deerflow.agents.language import UI_LANGUAGES, ui_locale
+from deerflow.agents.memory.read_lifetime import reading
 from deerflow.agents.middlewares.message_utils import insert_after_leading_system_messages
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_text
 from deerflow.projects.context import build_project_context_message, is_project_context_message, pinned_project_snapshot, project_context_insertion_index, render_documents_block, render_project_block
@@ -810,10 +811,11 @@ class DynamicContextMiddleware(AgentMiddleware):
         # rather than hanging. Frozen context already in state remains active,
         # but for a copy of the memory that should have been compared.
         try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(inject_with_policy),
-                timeout=_INJECT_TIMEOUT_SECONDS,
-            )
+            with reading():
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(inject_with_policy),
+                    timeout=_INJECT_TIMEOUT_SECONDS,
+                )
         except TimeoutError as exc:
             from deerflow.agents.memory import MemoryReadError
 
