@@ -1,5 +1,8 @@
 # Service connections
 
+Keep [account proof](../../docs/account-continuity.md) local to the successful
+credential exchange. Labels and sign-in claims alone convey no authority.
+
 Keep the offline comparison aligned with saved credentials. The backend
 image includes the Compose renderer for offline model validation. Keep
 that file in the backend build fingerprint.

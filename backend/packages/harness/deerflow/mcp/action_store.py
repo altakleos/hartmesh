@@ -5,12 +5,14 @@ import json
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import sqlalchemy as sa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 MAX_BYTES = 8 * 1024 * 1024
+_local_transaction = ContextVar("controlled_action_transaction", default=None)
 _OVERHEAD = 12 + 16  # nonce and GCM tag
 _SCHEMA = sa.MetaData()  # Opt-in only, independent of Gateway bootstrap and migrations.
 _ACTION_HEAD = sa.Table(
@@ -156,7 +158,11 @@ class ActionStore:
                 self._revision = revision
                 serial, floor = rows["serial"], rows["floor"]
                 caller = True
-                yield rows
+                token = _local_transaction.set((self, db))
+                try:
+                    yield rows
+                finally:
+                    _local_transaction.reset(token)
                 caller = False
                 _validate(rows, serial, floor)
                 updated = _encode(rows)
@@ -173,3 +179,8 @@ class ActionStore:
             if caller:
                 raise
             raise StoreUnavailable() from None
+
+    def transaction(self):
+        active = _local_transaction.get()
+        _require(active and active[0] is self)
+        return active[1]

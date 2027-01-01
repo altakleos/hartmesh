@@ -16,6 +16,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 
 from deerflow.agent_instances.contract import AgentConflict
+from deerflow.mcp.account_continuity import bind_exchange
 from deerflow.mcp.call_checkpoint import require_permission
 from deerflow.mcp.headers import illegal_header_value_reason
 from deerflow.mcp.service_connections import (
@@ -65,6 +66,8 @@ class Access:
     issued_hosts: tuple[str, ...]
     connected_at: datetime
     client_origin: str
+    owner_user_id: str | None
+    credential_sign_in: str | None = None
 
     def headers(self):
         if self.method == "key":
@@ -193,7 +196,24 @@ def _read(definition, tool, user_id, *, check=False):
             raise _needs(store, db, definition, row, entry, user_id=user_id)
         db.refresh(row)
         live_lease = bool(row.refresh_lease_owner and row.refresh_lease_until and row.refresh_lease_until >= db.scalar(select(db_now(db.get_bind().dialect.name))))
-        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease, tuple(row.issued_hosts), row.connected_at, row.client_origin)
+        return Access(
+            row.id,
+            row.version,
+            row.method,
+            secrets[0],
+            secrets[1],
+            row.access_expires_at,
+            entry,
+            row.client_id,
+            row.state,
+            row.scope,
+            live_lease,
+            tuple(row.issued_hosts),
+            row.connected_at,
+            row.client_origin,
+            row.owner_user_id,
+            row.credential_sign_in if row.credential_version == row.version else None,
+        )
 
 
 def _repository(store, operation, *args, **kwargs):
@@ -293,7 +313,7 @@ def _refresh_form(store, access):
     return form
 
 
-def _finish(store, access, owner, body):
+def _finish(store, access, lease_owner, body):
     value = body.get("access_token")
     if not isinstance(value, str) or not value or illegal_header_value_reason(value) or str(body.get("token_type", "")).lower() != "bearer":
         raise _not_renewed(access)
@@ -305,7 +325,8 @@ def _finish(store, access, owner, body):
         store,
         ServiceConnectionRepository.finish_refresh,
         access.id,
-        owner,
+        lease_owner,
+        binding=bind_exchange(store, access.entry, scope=access.scope, owner=access.owner_user_id, origin=access.client_origin, method=access.method, material=body, exchange=lease_owner, renewing=True),
         access_token_enc=store.cipher.wrap(f"service-connection:{access.id}:access", value),
         refresh_token_enc=store.cipher.wrap(f"service-connection:{access.id}:refresh", refresh),
         access_expires_at=expires,
