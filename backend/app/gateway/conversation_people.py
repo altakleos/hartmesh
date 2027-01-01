@@ -102,7 +102,7 @@ async def admit_write(request: Request, authority, thread_id: str, suffix: list[
     conversation and a reader's own marks need no active synth; their routes ask
     what else they need.
     """
-    if request.method in {"GET", "HEAD", "OPTIONS"} or suffix in (["history"], ["read"]) or "feedback" in suffix:
+    if request.method in {"GET", "HEAD", "OPTIONS"} or suffix in (["history"], ["read"], ["messages", "acknowledge"]) or "feedback" in suffix:
         return
     if suffix[-1:] == ["cancel"] or (len(suffix) == 3 and suffix[0] == "runs" and suffix[2] == "stream") or (request.method == "DELETE" and not suffix):
         return
@@ -134,7 +134,10 @@ async def admit_cancel(request: Request, authority, thread_id: str, record, acto
 
 async def add(request: Request, authority, *, actor, instance_id: str, thread_id: str, person_id: str):
     try:
-        return await conversation_people.add(authority, actor=actor, instance_id=instance_id, thread_id=thread_id, person_id=person_id)
+        from deerflow.runtime.events.store.db import DbRunEventStore
+
+        sql_history = isinstance(getattr(request.app.state, "run_event_store", None), DbRunEventStore)
+        return await conversation_people.add(authority, actor=actor, instance_id=instance_id, thread_id=thread_id, person_id=person_id, sql_history=sql_history)
     except PeopleRefusal as error:
         raise await people_refusal(error, await authority.described(thread_id), actor.subject_id) from None
 

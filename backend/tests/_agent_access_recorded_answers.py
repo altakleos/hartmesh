@@ -8,6 +8,7 @@ RECORDED = {
     "read": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "read-deleted": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "conversations": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
+    "conversation-page": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "definition": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "connections": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "my-connections": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",

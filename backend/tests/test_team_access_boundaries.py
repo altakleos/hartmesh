@@ -42,7 +42,7 @@ async def test_team_changes_keep_resource_answers(surface, monkeypatch, target, 
         await conn.run_sync(Base.metadata.create_all, tables=[m.__table__ for m in (RoleLimitRow, TeamPolicyRow, TeamRow, TeamStayRow, ProjectRow)])
     async with sf.begin() as session:
         for person, system_role in (("alice", "admin"), ("bob", role)):
-            session.add(UserRow(id=person, display_name=person, email=f"{person}@example.test", system_role=system_role, password_hash="stand-in"))
+            await session.merge(UserRow(id=person, display_name=person, email=f"{person}@example.test", system_role=system_role, password_hash="stand-in"))
         session.add(ProjectRow(id="private", user_id="alice", name="Estimates"))
 
     # Set up grants and conversation participation once. Repeating setup between

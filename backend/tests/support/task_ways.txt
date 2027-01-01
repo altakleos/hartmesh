@@ -3,6 +3,8 @@
 # A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
 
 [asks]
+app/gateway/colleague_reads.py: _reader _scope acknowledge position confirm_view
+app/gateway/conversation_pages.py: page _transcripts
 h/access/conversations.py: read_bound
 # A person reads or acts through these: they ask the task's rule, or the conversation's, which asks it.
 app/gateway/agent_discovery.py: conversations detail
@@ -78,7 +80,7 @@ app/gateway/conversation_access.py: prepare_conversation_reader prepare_schedule
 app/gateway/conversation_file_import.py: receipt_paths require_presented_file
 app/gateway/conversation_file_tools.py: _file_page
 app/gateway/conversation_file_upload.py: record_source
-app/gateway/conversation_reader.py: default_history_hidden_run_ids read_visible_message_page scan_visible_thread_messages
+app/gateway/conversation_reader.py: default_history_hidden_run_ids history_visibility read_visible_message_page scan_visible_thread_messages
 app/gateway/conversation_shared_files.py: _presented_paths
 app/gateway/history_seed.py: reserve_history_seed write_history_seed
 app/gateway/message_senders.py: message_sender require_sent_by
@@ -225,6 +227,11 @@ h/persistence/user/im_notifications.py: ImNotificationPreferencesRepository.patc
 h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 
 [other]
+# Only after participant admission, inside the list or view operation.
+app/gateway/colleague_reads.py: _latest unread
+app/gateway/conversation_pages.py: start _preview _snapshot
+h/persistence/thread_reads/colleagues.py: replay_versions
+app/gateway/routers/thread_runs.py: _message_page_response
 # About the synth itself, or about conversations that belong to no task.
 app/connections/personal_grants.py: _accessible
 app/gateway/agent_discovery.py: _conversations _earlier _view

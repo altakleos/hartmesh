@@ -43,6 +43,7 @@ from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeCon
 from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow
 from deerflow.persistence.channel_thread_bindings.model import ChannelThreadBindingRow
 from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelEvent, CompanyModelKey
+from deerflow.persistence.conversation_pages import Place, Walk
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.feedback.model import FeedbackRow
 from deerflow.persistence.first_page.model import FirstPageRow
@@ -226,6 +227,8 @@ __all__ = [
     "PasswordLinkRow",
     "RoleLimitRow",
     "ImNotificationPreferenceRow",
+    "Place",
+    "Walk",
     "TeamPolicyRow",
     "TeamRow",
     "TeamStayRow",

@@ -2416,6 +2416,10 @@ async def list_thread_messages_page(
         request=request,
         user_id=user_id,
     )
+    return await _message_page_response(request, thread_id, rows, has_more, user_id)
+
+
+async def _message_page_response(request, thread_id, rows, has_more, user_id):
     data = hide_context(request, thread_id, await _enrich_thread_message_page(thread_id, rows, request=request, user_id=user_id))
     # Access can be revoked during checkpoint or relay inspection.
     if getattr(request.state, "agent_conversation_thread_id", None) == thread_id and not await require_conversation(request, thread_id):
@@ -2814,3 +2818,43 @@ async def thread_token_usage(
     agg = await _add_batch_item_usage(request, agg, thread_id, scope_user_id)
     context_usage = await build_context_usage(request, thread_id, run_store, user_id=scope_user_id)
     return ThreadTokenUsageResponse(thread_id=thread_id, context_usage=context_usage, **agg)
+
+
+class ConversationAcknowledgement(BaseModel):
+    position: str = Field(min_length=1, max_length=2048)
+
+
+@router.get("/{thread_id}/messages/view")
+@require_permission("threads", "read", owner_check=True, require_existing=True)
+@require_permission("runs", "read", owner_check=True, require_existing=True)
+async def newest_conversation_view(thread_id: ThreadId, request: Request, limit: int = Query(default=50, ge=1, le=200)):
+    """The newest page with an acknowledgement valid only for this participation."""
+    from app.gateway.colleague_reads import confirm_view, position
+    from deerflow.agent_instances.hidden_context import is_hidden_context
+
+    if set(request.query_params) - {"limit"}:
+        raise HTTPException(422, "A position requires the newest page")
+    scope, token = await position(request, thread_id)
+    user_id = await _run_scope_user_id(request, thread_id)
+    rows, more = await read_visible_message_page(
+        event_store=get_run_event_store(request),
+        run_manager=get_run_manager(request),
+        thread_id=thread_id,
+        user_id=user_id,
+        limit=limit,
+        batch_size=THREAD_MESSAGE_PAGE_SCAN_BATCH,
+        bounded_replays=True,
+        message_filter=lambda row: not is_hidden_context(row),
+    )
+    page = await _message_page_response(request, thread_id, rows, more, user_id)
+    await confirm_view(request, thread_id, scope, rows)
+    return {**page.model_dump(), "position": token}
+
+
+@router.post("/{thread_id}/messages/acknowledge")
+@require_permission("threads", "read", owner_check=True, require_existing=True)
+@require_permission("runs", "read", owner_check=True, require_existing=True)
+async def acknowledge_conversation(thread_id: ThreadId, request: Request, body: ConversationAcknowledgement):
+    from app.gateway.colleague_reads import acknowledge
+
+    return await acknowledge(request, thread_id, body.position)

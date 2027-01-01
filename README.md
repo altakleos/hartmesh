@@ -6659,3 +6659,7 @@ an error status and does not create a successful read receipt.
 
 The workspace menu opens over the page below 1024 px and uses a 288 px column
 on wider screens. Its account row opens Settings, data export, About and sign out.
+
+The [conversation API](docs/CONVERSATION_PAGES.md) can page through a synth’s
+chats in their original order and track replies from other people separately
+from updates to your work.
