@@ -131,7 +131,7 @@ def _arguments(host, authority, arguments):
 def _live(host, authority, arguments, action):
     """Re-read the same grant and pack after adapter waits, without renewing credentials."""
     from deerflow.mcp.service_connections import StoredConnectionDefinition
-    from deerflow.mcp.service_credentials import _read
+    from deerflow.mcp.service_credentials import _read, _selected_sign_in
 
     definition, request, schema = host.checkpoint()
     if isinstance(definition, StoredConnectionDefinition):
@@ -143,7 +143,7 @@ def _live(host, authority, arguments, action):
         access = _read(definition, authority.route.tool, authority.actor, connection=active[1] if active else None)
         if (access.id, access.connected_at.isoformat()) != (authority.route.connection, authority.sign_in):
             raise ValueError
-        if authority.credential_sign_in is not None and authority.credential_sign_in != access.credential_sign_in:
+        if authority.credential_sign_in is not None and not authority.credential_sign_in == access.credential_sign_in == _selected_sign_in.get():
             raise ValueError
     with authorized_request(definition, request):
         rules = rules_for(request)

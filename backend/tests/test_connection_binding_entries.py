@@ -84,7 +84,10 @@ def _read_access(here, owner):
 
 
 @BOTH_DATABASES
-async def test_stored_definition_and_review_share_final_admission(company, database, tmp_path, monkeypatch):
+@pytest.mark.parametrize("reconnect", [False, True])
+async def test_stored_definition_and_review_share_final_admission(company, database, tmp_path, monkeypatch, reconnect):
+    instant = sign_in._now()
+    monkeypatch.setattr(sign_in, "_now", lambda: instant)
     here = company("moss-crm")
     LocalAdapter(here, monkeypatch, "provider")
     here.vendor.tools = ("send", "inspect", "status")
@@ -100,7 +103,7 @@ async def test_stored_definition_and_review_share_final_admission(company, datab
     assert found.definition.store_for_use() is here.service.store
     [tool] = [item for item in found.tools if item.remote_name == "send"]
 
-    def exercise():
+    def prepare():
         host = Caller(tmp_path)
         host.company, host.user, host.respondents = False, MEMBER, {MEMBER}
         host.route = replace(host.route, service=entry.id, destination=entry.mcp_url, connection=row.id, account=binding.account)
@@ -116,7 +119,9 @@ async def test_stored_definition_and_review_share_final_admission(company, datab
         with pytest.raises(ValueError):
             case.reviews.issue()
         host.account_context = lambda: (here.service.store, entry)
+        return case
 
+    def exercise(case):
         def approved(work):
             key = case.create(arguments() | {"work": [work]})
             view = case.reviews.view(key)
@@ -149,14 +154,37 @@ async def test_stored_definition_and_review_share_final_admission(company, datab
 
     async def operation(headers):
         assert headers == {"Authorization": "Bearer " + here.tokens(MEMBER)[0]}
-        await asyncio.to_thread(exercise)
+        await asyncio.to_thread(exercise, case)
+
+    async def original(headers):
+        nonlocal binding, case
+        assert headers == {"Authorization": "Bearer " + here.tokens(MEMBER)[0]}
+        if reconnect:
+            assert await here.connect(MEMBER) == "reconnected"
+            saved = here.row(MEMBER)
+            assert (saved.id, saved.connected_at) == (row.id, row.connected_at)
+            assert saved.credential_sign_in != binding.sign_in
+            binding = _binding(here, saved)
+            assert headers != {"Authorization": "Bearer " + here.tokens(MEMBER)[0]}
+        case = await asyncio.to_thread(prepare)
+        if reconnect:
+            with pytest.raises(ValueError):
+                await asyncio.to_thread(case.reviews.issue)
+            assert case.counts() == (0, 0, 0)
+        else:
+            await operation(headers)
 
     # Keep a nested transaction waiting on its own connection row from blocking the suite.
     @event.listens_for(database, "begin")
     def bound_wait(connection):
         connection.exec_driver_sql("PRAGMA busy_timeout=500" if connection.dialect.name == "sqlite" else "SET LOCAL lock_timeout='500ms'")
 
-    await service_credentials.authorized_operation(found.definition, operation, tool="send", user_id=MEMBER)
+    case = None
+    await service_credentials.authorized_operation(found.definition, original, tool="send", user_id=MEMBER)
+    assert service_credentials._selected_sign_in.get() is None
+    if reconnect:
+        await service_credentials.authorized_operation(found.definition, operation, tool="send", user_id=MEMBER)
+        assert service_credentials._selected_sign_in.get() is None
 
 
 def _private(here, row, caplog, *outputs):

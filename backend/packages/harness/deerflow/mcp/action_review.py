@@ -162,6 +162,9 @@ class Reviews:
 
             _require(auth.credential_sign_in and callable(getattr(self.host, "account_context", None)))
             if stored:
+                from deerflow.mcp.service_credentials import _selected_sign_in
+
+                _require(_selected_sign_in.get() == auth.credential_sign_in)
                 _require(definition.store_for_use() is self.host.account_context()[0])
             check_sender(self.store.transaction(), self.host, auth)
         return auth, person

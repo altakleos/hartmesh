@@ -84,6 +84,8 @@ class Access:
 synth_reader: ContextVar[str | None] = ContextVar("connection_synth_reader", default=None)
 # The synth that uses the connection now. It never gets into a definition: synths with the same limit share one.
 calling_synth: ContextVar[str | None] = ContextVar("connection_calling_synth", default=None)
+# Internal proof of the installation selected for this operation's headers.
+_selected_sign_in: ContextVar[str | None] = ContextVar("selected_sign_in", default=None)
 
 
 def _administrator(db, row, user_id):
@@ -442,9 +444,11 @@ async def authorized_operation(definition, operation, *, tool=None, user_id=None
             # Use the very credential that supplies the headers, including
             # when authorization is retried after a refresh.
             account = catalogue_account.set((access.id, access.connected_at.isoformat()))
+            selected = _selected_sign_in.set(getattr(access, "credential_sign_in", None))
             try:
                 result = await operation(access.headers())
             finally:
+                _selected_sign_in.reset(selected)
                 catalogue_account.reset(account)
         except Exception as exc:
             if http_status_of(exc) != 401:
