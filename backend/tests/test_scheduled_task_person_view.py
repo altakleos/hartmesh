@@ -217,7 +217,7 @@ def test_every_error_the_run_host_writes_passes():
     written = fenced + re.findall(r'fence\("([^"]+)"\)', source) + re.findall(r'error="([^"]+)"', source)
     refusals = [
         contract.ExecutionUnavailable(None).detail,
-        contract.ExecutionUnavailable(contract.WORKSPACE_OUTCOME_UNVERIFIED).detail,
+        contract.ExecutionUnavailable(contract.SANDBOX_OUTCOME_UNVERIFIED).detail,
         contract.LeftConversation().detail,
         *(kind("Ana").detail for kind in _subclasses(contract.ResidentUnavailable)),
     ]

@@ -421,7 +421,7 @@ def lines(caplog):
     return [record.getMessage() for record in caplog.records if record.name == maintenance.logger.name]
 
 
-async def open_workspace(surface, phase="active"):
+async def open_sandbox(surface, phase="active"):
     attachment = operation()
     async with surface.sf() as session, session.begin():
         home = await session.get(SpaceRow, surface.agent.home_id)
@@ -438,13 +438,13 @@ async def set_phase(surface, attachment, phase):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["pending", "active", "fence_pending"])
-async def test_a_home_with_an_open_workspace_waits_and_moves_once_it_closes(surface, caplog, phase):
+async def test_a_home_with_an_open_sandbox_waits_and_moves_once_it_closes(surface, caplog, phase):
     caplog.set_level(logging.INFO)
     root = await earlier(surface)
-    attachment = await open_workspace(surface, phase)
+    attachment = await open_sandbox(surface, phase)
     status = await passes(surface, 3)
     assert files_of(tree(root)) == LAYOUT and not (await record_path(surface)).exists()
-    assert lines(caplog) == [f"agents: file move of synth {surface.agent.id} waits (its workspace is still open)"]
+    assert lines(caplog) == [f"agents: file move of synth {surface.agent.id} waits (its sandbox is still open)"]
     await set_phase(surface, attachment, "fenced")
     await passes(surface, 2, status=status)
     assert lines(caplog)[1:] == [f"agents: files of synth {surface.agent.id} moved into its before-upgrade folder (6 entries)"]
@@ -452,10 +452,10 @@ async def test_a_home_with_an_open_workspace_waits_and_moves_once_it_closes(surf
 
 
 @pytest.mark.asyncio
-async def test_a_workspace_nobody_uses_is_closed_so_that_the_move_never_waits_for_one_kept_open(surface, caplog):
+async def test_a_sandbox_nobody_uses_is_closed_so_that_the_move_never_waits_for_one_kept_open(surface, caplog):
     caplog.set_level(logging.INFO)
     root = await earlier(surface)
-    attachment, asked = await open_workspace(surface), []
+    attachment, asked = await open_sandbox(surface), []
 
     async def request_recycle(instance_id, home_id, attachment_id, reason):
         asked.append((instance_id, home_id, attachment_id, reason))
@@ -470,12 +470,12 @@ async def test_a_workspace_nobody_uses_is_closed_so_that_the_move_never_waits_fo
 
 
 @pytest.mark.asyncio
-async def test_a_workspace_opened_between_two_steps_stops_the_move_until_it_is_fenced(surface):
+async def test_a_sandbox_opened_between_two_steps_stops_the_move_until_it_is_fenced(surface):
     root = await earlier(surface)
     opened = []
 
     async def attach():
-        opened.append(await open_workspace(surface))
+        opened.append(await open_sandbox(surface))
 
     class Opening(HomeMove):
         async def _change(self, action, **names):

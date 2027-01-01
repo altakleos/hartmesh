@@ -23,9 +23,9 @@ class AgentDenied(PermissionError):
 class AgentLifecycleChanged(AgentDenied):
     """A still-authorized reply observed a change to its instance."""
 
-    def __init__(self, workspace_identity: object):
+    def __init__(self, sandbox_identity: object):
         super().__init__("Agent execution authority changed")
-        self.workspace_identity = workspace_identity
+        self.sandbox_identity = sandbox_identity
 
 
 class HumanIdentityUnavailable(AgentDenied):
@@ -56,7 +56,7 @@ class Refusal(Exception):
         self.extra = extra
 
 
-WORKSPACE_OUTCOME_UNVERIFIED = "workspace-outcome-unverified"
+SANDBOX_OUTCOME_UNVERIFIED = "workspace-outcome-unverified"
 
 
 # Why a saved choice gives nothing: the service sorts no tools any more, or nobody can read it.
@@ -70,13 +70,13 @@ class ExecutionUnavailable(Refusal):
 
     def __init__(self, execution_reason: str | None):
         detail = "Synths cannot run on this deployment right now."
-        if execution_reason == WORKSPACE_OUTCOME_UNVERIFIED:
+        if execution_reason == SANDBOX_OUTCOME_UNVERIFIED:
             detail = "Work in this workspace was interrupted and the command outcome is unknown. Check the saved files or the affected service before running it again."
         super().__init__(detail, execution_reason=execution_reason)
 
 
 class ResidentUnavailable(Refusal):
-    """The AI agent's workspace cannot admit this run now."""
+    """The AI agent's sandbox cannot admit this run now."""
 
     template = ""
 

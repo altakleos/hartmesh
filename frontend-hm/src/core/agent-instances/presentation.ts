@@ -49,7 +49,7 @@ export interface AgentBlock {
   busy: boolean;
 }
 
-/** Execution readiness is independent of whether a workspace is starting. */
+/** Execution readiness is independent of whether a sandbox is starting. */
 export function agentBlock(
   instance: Pick<SynthDetail, "execution" | "home">,
   feature: Pick<

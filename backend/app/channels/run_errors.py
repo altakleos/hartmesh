@@ -25,19 +25,19 @@ def error_facts(value):
 
 def host_error_facts(frame):
     """Encode one execution subreason in the existing v1 cause slot."""
-    from deerflow.agent_instances.contract import WORKSPACE_OUTCOME_UNVERIFIED
+    from deerflow.agent_instances.contract import SANDBOX_OUTCOME_UNVERIFIED
 
     facts = error_facts(frame)
     if facts is None or (facts["name"], facts["reason"]) != ("ExecutionUnavailable", "execution-unavailable"):
         return facts
     # Only execution_reason can attest this on the wire. A cause supplied
     # instead is not proof, and must not become proof on a later read.
-    if facts["cause"] == WORKSPACE_OUTCOME_UNVERIFIED:
+    if facts["cause"] == SANDBOX_OUTCOME_UNVERIFIED:
         return None
-    if frame.get("execution_reason") == WORKSPACE_OUTCOME_UNVERIFIED:
+    if frame.get("execution_reason") == SANDBOX_OUTCOME_UNVERIFIED:
         if facts["cause"] is not None:
             raise ChannelExecutionProtocolError()
-        facts["cause"] = WORKSPACE_OUTCOME_UNVERIFIED
+        facts["cause"] = SANDBOX_OUTCOME_UNVERIFIED
     return facts
 
 

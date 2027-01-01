@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 from app.gateway.hidden_context import administrator_session
-from deerflow.agent_instances.contract import WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable, LeftConversation, ResidentUnavailable
+from deerflow.agent_instances.contract import SANDBOX_OUTCOME_UNVERIFIED, ExecutionUnavailable, LeftConversation, ResidentUnavailable
 from deerflow.agents.middlewares.model_length_finish_reason_middleware import interrupted_reply_notice
 from deerflow.models.call_failures import CLASSES, is_sentence, scrub, sentence
 from deerflow.persistence.scheduled_task_runs.finalization import AGENT_STOP_LAST_ERROR_PREFIX, AUTO_PAUSE_LAST_ERROR, CHECK_FAILURE_CODES, STOPPED_EARLY_ERROR, STOPPED_EARLY_ERRORS
@@ -89,7 +89,7 @@ _NOTES = frozenset(
         "The worker exited without an attributable terminal acknowledgment.",
         # An agent's refusals that end its run (``agent_instances.runtime.run_error``).
         ExecutionUnavailable(None).detail,
-        ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED).detail,
+        ExecutionUnavailable(SANDBOX_OUTCOME_UNVERIFIED).detail,
         LeftConversation().detail,
     }
 )
@@ -99,7 +99,7 @@ def _resident_refusals(kind: type) -> list[str]:
     return [refusal for sub in kind.__subclasses__() for refusal in (sub.template, *_resident_refusals(sub))]
 
 
-# A workspace that cannot admit a run names its agent: ``ResidentUnavailable`` templates, ``{name}`` any one line.
+# A sandbox that cannot admit a run names its agent: ``ResidentUnavailable`` templates, ``{name}`` any one line.
 _RESIDENT_REFUSAL = re.compile("|".join("[^\n]{1,200}".join(re.escape(part) for part in template.split("{name}")) for template in sorted(set(_resident_refusals(ResidentUnavailable))) if template))
 # The run-time bound writes "the task did not finish within {duration}; ..." (``app/scheduler/run_time_bound.py``).
 # A step-limit stop lists the outputs the run made and never presented; chat apps relay it.

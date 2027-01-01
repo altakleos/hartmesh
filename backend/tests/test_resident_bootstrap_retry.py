@@ -24,7 +24,7 @@ from deerflow.runtime.runs.manager import RunManager
 
 
 def app_for(coordinator, provider, *, retry):
-    return SimpleNamespace(state=SimpleNamespace(agent_execution=ss.ExecutionStatus(), resident_runtime=SimpleNamespace(coordinator=coordinator, provider=provider, accounting_retry=retry, workspace_qualified=False)))
+    return SimpleNamespace(state=SimpleNamespace(agent_execution=ss.ExecutionStatus(), resident_runtime=SimpleNamespace(coordinator=coordinator, provider=provider, accounting_retry=retry, sandbox_qualified=False)))
 
 
 @pytest.mark.asyncio
@@ -219,7 +219,7 @@ async def test_real_sql_lease_takeover_wakes_maintenance_and_settles_only_after_
     record = run_record(admitted, scope, status="running")
     record.metadata["agent_instance_id"] = admitted.instance.id
     await scope.bind(admitted, record, admitted.thread_incarnation)
-    await scope.workspace_ready(admitted, claim.id)
+    await scope.sandbox_ready(admitted, claim.id)
     await repository.put(
         record.run_id,
         thread_id=record.thread_id,
@@ -267,7 +267,7 @@ async def test_real_sql_lease_takeover_wakes_maintenance_and_settles_only_after_
 
 
 @pytest.mark.asyncio
-async def test_a_pending_workspace_is_looked_at_again_soon_and_the_wait_grows(monkeypatch):
+async def test_a_pending_sandbox_is_looked_at_again_soon_and_the_wait_grows(monkeypatch):
     status = ss.ExecutionStatus(pending_reconcile=["attachment"], pending_recheck_seconds=0.01)
     app = SimpleNamespace(state=SimpleNamespace(agent_execution=status, storage_recheck_wake=asyncio.Event(), storage_spaces=SimpleNamespace(settle_interrupted=AsyncMock(return_value=0)), resident_runtime=None))
     for name, value in (("_resident_step", None), ("abandon_unfinished", None), ("finish_releases", 0), ("assign_spaces", None)):
@@ -276,13 +276,13 @@ async def test_a_pending_workspace_is_looked_at_again_soon_and_the_wait_grows(mo
     monkeypatch.setattr(ss, "execution_state", AsyncMock(return_value=SimpleNamespace(execution="unavailable")))
     assert await ss._maintenance_step(app, timeout=5)
     await asyncio.wait_for(app.state.storage_recheck_wake.wait(), 2)
-    assert status.pending_recheck_seconds == 0.02, "One pending workspace refuses every instance until a pass clears it"
+    assert status.pending_recheck_seconds == 0.02, "One pending sandbox refuses every instance until a pass clears it"
 
     armed = []
     monkeypatch.setattr(asyncio.get_running_loop(), "call_later", lambda *args: armed.append(args))
     status.pending_recheck_seconds = ss.RECHECK_SECONDS
     ss._recheck_pending_soon(app)
-    assert not armed, "One that stays pending costs the pass every workspace gets"
+    assert not armed, "One that stays pending costs the pass every sandbox gets"
     status.pending_reconcile = []
     ss._recheck_pending_soon(app)
     assert status.pending_recheck_seconds == ss.PENDING_RECHECK_SECONDS

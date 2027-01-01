@@ -61,7 +61,7 @@ async def environment(execution, registry, monkeypatch):
     app = SimpleNamespace(state=SimpleNamespace(storage_spaces=service.agents.files, agent_instances=service.agents, startup_recovered_runs=[], agent_execution=SimpleNamespace(attachments_fenced=0)))
     runtime = ResidentRuntime(app, registry=residents, admission=admission, entered=time.monotonic())
     app.state.resident_runtime = runtime
-    runtime.workspace_qualified = True
+    runtime.sandbox_qualified = True
     runtime.inventory_runs = AsyncMock(return_value=[])
     monkeypatch.setattr("app.gateway.storage_spaces.get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     entry = residents.entry(admitted.instance)
@@ -118,7 +118,7 @@ async def environment(execution, registry, monkeypatch):
     maintenance = asyncio.create_task(runtime._reconcile_rows(deadline=time.monotonic() + 30))
     try:
         await asyncio.wait_for(entered.wait(), 10)
-        assert entry.reconciling and entry.lock.locked() and runtime.workspace_qualified
+        assert entry.reconciling and entry.lock.locked() and runtime.sandbox_qualified
     except BaseException:
         release.set()
         await asyncio.gather(maintenance, return_exceptions=True)

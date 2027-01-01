@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { TurnProgress } from "./types";
 
-export function useWorkspaceStartingLong(progress: TurnProgress | null) {
+export function useSandboxStartingLong(progress: TurnProgress | null) {
   const run = progress?.runId;
   const stage = progress?.stage;
   const received = progress?.receivedAt;

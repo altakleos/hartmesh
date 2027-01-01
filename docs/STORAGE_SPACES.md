@@ -13,7 +13,7 @@ python -m app.gateway.agent_instances list
 python -m app.gateway.agent_instances status
 python -m app.gateway.agent_instances pending [--after <cursor>]
 python -m app.gateway.agent_instances verify
-python -m app.gateway.agent_instances close-workspace <instance-id>
+python -m app.gateway.agent_instances close-sandbox <instance-id>
 python -m app.gateway.agent_instances export <instance-id>
 python -m app.gateway.agent_instances assign-owner <instance-id> --email <address>
 python -m app.gateway.agent_instances delete <instance-id>
@@ -35,13 +35,13 @@ status response. Only `status` and `verify` use a temporary qualification probe.
 
 `status` includes the first 200 pending operations, the total count and a
 truncation flag. `pending` returns stable (Space, operation) pages with every
-durable workspace association. The offline `check-rollback` command owns the
+durable sandbox association. The offline `check-rollback` command owns the
 managed pool lock, excludes current writer and operator admissions and verifies
 the entire scan against the native journal and live Docker inventory. Keep
 external writers and automatic restarts disabled through the older build's
 startup. See the [downgrade procedure](../deploy/compose/README.md#rolling-back).
 
-Workspace closure, export and deletion accept
+Sandbox closure, export and deletion accept
 `--end-running-work` and `--wait-seconds` (default 120). Without the first flag,
 an active reply with a live lease prevents all three operations. With the
 flag, the command records a stop for each such reply before removing the
@@ -51,7 +51,7 @@ after the order are outside its scope. Lease expiry alone does not confirm an en
 run. The command waits only for captured run and attempt IDs and reports anything
 still unconfirmed. A normally completed attempt can have a null containment reason.
 
-`export` verifies the Space and disk headroom before closing its workspace, then
+`export` verifies the Space and disk headroom before closing its sandbox, then
 creates a private, exclusive tar archive under
 `/srv/hartmesh/home/agent-exports/`. It preserves symbolic links without following
 them and rejects special nodes or source replacements. Completed archives remain
@@ -60,7 +60,7 @@ these archives automatically; the operator owns their retention.
 
 `supervise` is refused with a sentence that names `assign-owner`. `assign-owner`
 gives a synth without an owner the person named, by the host's authority, in one
-transaction; it checks no limit, closes no workspace and records this VM's Docker
+transaction; it checks no limit, closes no sandbox and records this VM's Docker
 engine ID with the change.
 
 `delete` applies only to a synth without an owner, or to a private one whose
@@ -305,7 +305,7 @@ storage and execution status, including individual unverified slot identities.
 Docker admission checks the local root-owned Unix socket and daemon identity,
 then asks a UID-1000, read-only, network-isolated container to read a fresh nonce
 file from the pool. Each bound native view gets the same check through its private
-control directory before workspace creation. These probes establish path coherence;
+control directory before sandbox creation. These probes establish path coherence;
 the ext4 backing verifier separately establishes capacity and filesystem identity.
 Probes bind one file, use the daemon's default runtime and clean their own markers.
 Native writer tests optionally use `HARTMESH_NATIVE_WRITER_RUNTIME`, including
@@ -321,7 +321,7 @@ service construction, bound-resource metadata checks, then Docker admission
 within one budget. `execution_state` and `allowance(kind)` use current inventory
 and durable rows rather than a cached free count. Feature dispatch remains
 lookup-only and returns bounded structured 503 reasons.
-Pool qualification and workspace readiness remain separate checks. The qualified
+Pool qualification and sandbox readiness remain separate checks. The qualified
 AIO resident builder supports the bundle’s restricted network, read-only configured
 mounts and Shared bind. Unsupported transports remain unavailable; a pool probe
 alone cannot qualify an execution topology.
@@ -409,7 +409,7 @@ metadata without probing its unavailable workflow lock or resolving pending file
 operations. Current principal, grant, generation and attachment checks still
 apply. Any request that also includes file permissions still requires physical
 verification, and recovery verifies the volume before filesystem mutation.
-Accepting uncertain state may quiesce a workspace before verification refuses.
+Accepting uncertain state may quiesce a sandbox before verification refuses.
 Unverified geometry is never published by a metadata edit.
 Feature and quota projections
 use the `shared` editor label; native attachments remain separately advertised.
@@ -470,7 +470,7 @@ journal stays owned through retry and worker drainage, alongside the pool lock.
 A proxy or network with no sandbox and no record beside it needs no operator, whether
 a crash, a hard reboot or a late Docker effect left it. A native census before a
 Gateway first admits anyone removes it by immutable ID and logs the count found and
-up to six names. A set beside a pending record or a retained workspace claim stays.
+up to six names. A set beside a pending record or a retained sandbox claim stays.
 While a durable run lacks its drained owner, every set waits and the census runs
 again before admission opens. A census after that opening leaves every set, because
 a resident that took its slot before admission closed can still be building one.
@@ -725,7 +725,7 @@ stay uncertain for recovery.
 `put_unique` reuses identical bytes or publishes under the next free numbered
 name; it never replaces an occupied name. A host write requires its size plus
 1 MiB free and at least two free inodes. Agent Files and composer transfers write
-directly at any time, including beside a running workspace; current membership
+directly at any time, including beside a running sandbox; current membership
 and confined publication still apply.
 
 All browser requests use the authenticated human. Attributed internal requests

@@ -178,7 +178,7 @@ async def test_detail_says_that_the_synth_is_working_and_names_only_its_assignme
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "phase,state,workspace",
+    "phase,state,sandbox",
     [
         (None, "available", "absent"),
         ("active", "available", "running"),
@@ -191,7 +191,7 @@ async def test_detail_says_that_the_synth_is_working_and_names_only_its_assignme
         ("denied", None, None),
     ],
 )
-async def test_detail_home_exposes_state_without_quota_sizes(instances, monkeypatch, phase, state, workspace):
+async def test_detail_home_exposes_state_without_quota_sizes(instances, monkeypatch, phase, state, sandbox):
     from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
     from deerflow.spaces.attachments import AttachmentPending
     from deerflow.spaces.backings import BackingUnavailable
@@ -216,7 +216,7 @@ async def test_detail_home_exposes_state_without_quota_sizes(instances, monkeypa
         response = await client.get(f"/api/agent-instances/{agent.id}")
         assert response.status_code == 200, response.text
         body = response.json()
-        assert body["home"] == (None if state is None else {"state": state, "workspace": workspace})
+        assert body["home"] == (None if state is None else {"state": state, "workspace": sandbox})
         assert body["activity"] == {"assignments": [], "last_active_at": None, "open_conversations": 0}
 
 

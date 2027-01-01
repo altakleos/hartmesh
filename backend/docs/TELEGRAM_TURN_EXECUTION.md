@@ -339,7 +339,7 @@ precedence. A lifecycle change after inbox admission closes the entire original
 input without publishing its caption. Execution-readiness refusals plan the
 fixed unavailable reply and close the original group under current Use, target,
 policy and custody checks in the final writer. These refusals invent no file
-journal and need no Home or workspace.
+journal and need no Home or sandbox.
 
 `file_recovery.py` runs inside the existing bounded startup/link-start phases,
 before polling is released. Its internal ticket binds the original phase, loop,

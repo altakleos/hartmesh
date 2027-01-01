@@ -234,14 +234,25 @@ export function HumanInputCard({
 }) {
   const { t } = useI18n();
   const conversation = useConversationFiles();
-  const synth =
-    request.source === "sandbox_network" ? conversation.agent : null;
+  const website =
+    request.source === "sandbox_network" &&
+    request.input_mode === "single_choice";
+  const synth = website ? conversation.agent : null;
+  const options = (request.options ?? []).filter(
+    (option) => !synth || option.id !== "allow_sandbox",
+  );
+  const lifetime =
+    website &&
+    !synth &&
+    options.length === 3 &&
+    ["deny", "allow_temporary", "allow_sandbox"].every((id) =>
+      options.some((option) => option.id === id),
+    );
   const network =
-    request.details && synth
+    request.details && (synth || lifetime)
       ? {
-          ...request.details,
-          name: synth.name,
-          minutes: request.details.ttl_seconds / 60,
+          host: `${request.details.host}:${request.details.port}`,
+          duration: t.sandboxNetwork.duration(request.details.ttl_seconds),
         }
       : null;
   const outcome =
@@ -250,19 +261,21 @@ export function HumanInputCard({
     !!synth &&
     conversation.refusedNetworkRequests?.has(request.request_id) === true;
   const networkChoice =
-    synth && answeredResponse?.response_kind === "option"
+    (synth || network) && answeredResponse?.response_kind === "option"
       ? answeredResponse.option_id
       : null;
   const networkAnswer =
     networkChoice === "allow_temporary"
       ? network
-        ? t.sandboxNetwork.choseAllow(network.host, network.minutes)
+        ? t.sandboxNetwork.choseAllow(network.host, network.duration)
         : t.sandboxNetwork.selectedAllow
       : networkChoice === "deny"
         ? network
           ? t.sandboxNetwork.choseDeny(network.host)
           : t.sandboxNetwork.selectedDeny
-        : null;
+        : networkChoice === "allow_sandbox" && lifetime && network
+          ? t.sandboxNetwork.choseLifetime(network.host)
+          : null;
   const answerText = networkRefused
     ? null
     : (networkAnswer ??
@@ -288,7 +301,6 @@ export function HumanInputCard({
   const allowText =
     request.input_mode === "free_text" ||
     request.input_mode === "choice_with_other";
-  const options = request.options ?? [];
   const fields = request.fields ?? [];
   const readOnly = !onSubmit;
   const isDisabled =
@@ -511,12 +523,14 @@ export function HumanInputCard({
                   <p className="wrap-anywhere">
                     {outcome || networkAnswer
                       ? network.host
-                      : t.sandboxNetwork.blocked(
-                          network.name,
-                          network.host,
-                          network.minutes,
-                          conversation.providerLabel ?? null,
-                        )}
+                      : synth
+                        ? t.sandboxNetwork.blocked(
+                            synth.name,
+                            network.host,
+                            network.duration,
+                            conversation.providerLabel ?? null,
+                          )
+                        : t.sandboxNetwork.chat(network.host, network.duration)}
                   </p>
                 ) : (
                   <MarkdownContent
@@ -645,6 +659,7 @@ export function HumanInputCard({
                   key={option.id}
                   className={cn(
                     "min-h-11 w-full justify-start rounded-md px-3 py-2 text-left leading-5 whitespace-normal",
+                    lifetime && "h-auto",
                     unsentOption === option.value && "border-primary bg-accent",
                   )}
                   aria-pressed={
@@ -660,11 +675,13 @@ export function HumanInputCard({
                   }
                 >
                   <span className="min-w-0 wrap-break-word whitespace-pre-wrap">
-                    {synth && option.id === "deny"
+                    {(network || synth) && option.id === "deny"
                       ? t.sandboxNetwork.denyRequest
                       : network && option.id === "allow_temporary"
-                        ? t.sandboxNetwork.allow(network.minutes)
-                        : option.label}
+                        ? t.sandboxNetwork.allow(network.duration)
+                        : network && lifetime && option.id === "allow_sandbox"
+                          ? t.sandboxNetwork.untilClosed
+                          : option.label}
                   </span>
                 </Button>
               ))}

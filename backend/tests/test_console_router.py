@@ -278,6 +278,37 @@ def test_cost_follows_each_recorded_choice_without_relabeling_old_usage(client, 
         assert runs["r2"]["model_name"] is None
 
 
+def test_member_can_read_earlier_run_errors_without_exposing_other_diagnostics(session_factory, monkeypatch):
+    from deerflow.agent_instances.contract import ExecutionUnavailable, ResidentStartFailed
+
+    member = User(email="reader@example.com", password_hash="x", system_role="user", id=uuid4())
+    user_id = str(member.id)
+    messages = {
+        "named": "Workspace Research's workspace did not start. Try again.",
+        "uncertain": "Work in this workspace was interrupted and the command outcome is unknown. Check the saved files or the affected service before running it again.",
+    }
+    # These strings are also matched by earlier readers after rollback.
+    assert str(ResidentStartFailed("Workspace Research")) == messages["named"]
+    assert str(ExecutionUnavailable("workspace-outcome-unverified")) == messages["uncertain"]
+
+    async def save():
+        async with session_factory.begin() as session:
+            session.add(ThreadMetaRow(thread_id="mine", user_id=user_id, display_name="My notes"))
+            for run_id, error in {**messages, "diagnostic": "Workspace Research's workspace failed in an unknown way."}.items():
+                session.add(RunRow(run_id=run_id, thread_id="mine", user_id=user_id, status="error", error=error))
+            session.add(RunRow(run_id="someone-else", thread_id="mine", user_id="someone-else", status="error", error=messages["named"]))
+
+    asyncio.run(save())
+    monkeypatch.setattr(console, "get_session_factory", lambda: session_factory)
+    monkeypatch.setattr(console, "get_app_config", lambda: SimpleNamespace(models=[]))
+    app = make_authed_test_app(user_factory=lambda: member, signed_in=True, bind_current_user=True)
+    app.include_router(console.router)
+    with TestClient(app) as client:
+        response = client.get("/api/console/runs")
+        assert response.status_code == 200
+        assert {row["run_id"]: row["error"] for row in response.json()["runs"]} == {**messages, "diagnostic": None}
+
+
 @pytest.mark.parametrize("client", ["user", "admin"], indirect=True)
 def test_batch_cost_and_totals_include_items_with_unknown_attribution(client, monkeypatch):
     items = [{"at": NOW, "item_id": model, "model_name": model, "input_tokens": 10, "output_tokens": 2, "total_tokens": 12, "cache_read_tokens": 0} for model in ("entry", "spare", "ambiguous", "absent")]

@@ -237,7 +237,7 @@ def _execution_refusal(app, source):
         source,
         getattr(coordinator, "task", None) is not None,
         getattr(coordinator, "result", None) is not None,
-        bool(getattr(runtime, "workspace_qualified", False)),
+        bool(getattr(runtime, "sandbox_qualified", False)),
         bool(getattr(runtime, "accounting_retry", False)),
         getattr(runtime, "_qualification_revision", 0),
         len(getattr(getattr(app.state, "agent_execution", None), "pending_reconcile", ())),
@@ -256,7 +256,7 @@ async def execution_state(app, instance_id: str | None = None) -> ExecutionState
     elif await run_file_io(hold_present):
         reason = "operator-hold"
     elif getattr(getattr(app.state, "chat_storage_host", None), "admission", None) is not None and (
-        getattr(app.state, "resident_runtime", None) is None or app.state.resident_runtime.coordinator.result is None or not app.state.resident_runtime.workspace_qualified
+        getattr(app.state, "resident_runtime", None) is None or app.state.resident_runtime.coordinator.result is None or not app.state.resident_runtime.sandbox_qualified
     ):
         reason = "storage-unavailable"
         runtime = getattr(app.state, "resident_runtime", None)
@@ -994,7 +994,7 @@ async def _resident_step(app, *, timeout):
             _bootstrap_error_locations(runtime.coordinator.last_error),
             runtime.coordinator.task is not None,
             runtime.coordinator.result is not None,
-            runtime.workspace_qualified,
+            runtime.sandbox_qualified,
             len(app.state.agent_execution.pending_reconcile),
         )
     if failed or runtime.accounting_retry:
@@ -1045,7 +1045,7 @@ def recheck_after_maintenance(app) -> None:
 
 
 def _recheck_pending_soon(app) -> None:
-    """One workspace a pass left pending refuses every instance until a pass clears it, so the next is not a whole interval away."""
+    """One sandbox a pass left pending refuses every instance until a pass clears it, so the next is not a whole interval away."""
     status = app.state.agent_execution
     wake = getattr(app.state, "storage_recheck_wake", None)
     if not status.pending_reconcile:
@@ -1092,12 +1092,12 @@ async def _maintenance_step(app, *, timeout: float) -> bool:
             try:
                 await runtime.reconcile()
             except Exception:
-                logger.exception("agents: workspace qualification remains pending")
+                logger.exception("agents: sandbox qualification remains pending")
             if not runtime.foreign_run_blocks and not runtime.accounting_retry:
                 try:
                     await runtime.registry.reap()
                 except Exception:
-                    logger.exception("agents: workspace maintenance remains pending")
+                    logger.exception("agents: sandbox maintenance remains pending")
                 try:
                     await runtime.settle_pending()
                 except Exception:

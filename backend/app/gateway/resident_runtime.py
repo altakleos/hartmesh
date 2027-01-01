@@ -36,7 +36,7 @@ class _ResidentSnapshotChanged(Exception):
 
 
 class _FileClosureDeferred(Exception):
-    """The confirmed workspace no longer needs, or is not idle for, this close."""
+    """The confirmed sandbox no longer needs, or is not idle for, this close."""
 
 
 class _ResidentAccountingChanged(Exception):
@@ -67,7 +67,7 @@ class ResidentRuntime:
         self.files = app.state.storage_spaces
         self.foreign_run_blocks = frozenset()
         self.blocked_file_operations = {}
-        self.workspace_qualified = False
+        self.sandbox_qualified = False
         self._qualification_revision = 0
         self._closing_tasks = None
         self._closing = False
@@ -115,14 +115,14 @@ class ResidentRuntime:
     def _pending_facts(bridge):
         return tuple(sorted((key, id(value), value.attempt, value.verified, value.acknowledged, value.submitted) for key, value in bridge.handoffs._items.items()))
 
-    def _invalidate_workspace(self, source="accounting-invalidated"):
+    def _invalidate_sandbox(self, source="accounting-invalidated"):
         self._qualification_revision += 1
-        self.workspace_qualified = False
-        logger.warning("agents: workspace unqualified (%s; revision=%s)", source, self._qualification_revision)
+        self.sandbox_qualified = False
+        logger.warning("agents: sandbox unqualified (%s; revision=%s)", source, self._qualification_revision)
 
     def invalidate_accounting(self, source="accounting-invalidated"):
         """Close immediately; retain any initializer until its outcome is read."""
-        self._invalidate_workspace(source)
+        self._invalidate_sandbox(source)
         self.provider.external_changed(self.admission.close)
         self.accounting_retry = True
 
@@ -132,16 +132,16 @@ class ResidentRuntime:
         return tuple(sorted((slot, id(spec), tuple(str(getattr(spec, name, None)) for name in names)) for slot, spec in catalog.volumes.items()))
 
     async def account_native(self, permit):
-        """Retain a complete strict census, independently of workspace readiness."""
+        """Retain a complete strict census, independently of sandbox readiness."""
         deadline = min(self.coordinator.recovery_deadline, time.monotonic() + 60)
         await self.inventory_runs()
         if await self.recover_originals(deadline=deadline):
-            raise StorageRuntimeUnavailable("Original workspace recovery remains pending before the complete census")
+            raise StorageRuntimeUnavailable("Original sandbox recovery remains pending before the complete census")
         try:
             return await self._prove_native_accounting(permit)
         except _IncompleteOriginalResidents as incomplete:
             if await self.recover_originals(deadline=deadline, incomplete=incomplete.records):
-                raise StorageRuntimeUnavailable("Incomplete original workspace recovery remains pending") from incomplete
+                raise StorageRuntimeUnavailable("Incomplete original sandbox recovery remains pending") from incomplete
         return await self._prove_native_accounting(permit)
 
     async def _prove_native_accounting(self, permit):
@@ -716,7 +716,7 @@ class ResidentRuntime:
                 return [changed.args[0]]
             except _ResidentSnapshotChanged as changed:
                 if refresh or attachment_ids is not None or time.monotonic() >= deadline:
-                    self._invalidate_workspace("reconcile-snapshot")
+                    self._invalidate_sandbox("reconcile-snapshot")
                     return [changed.args[0]]
             except BaseException:
                 self.invalidate_accounting("reconcile-scan-error")
@@ -780,7 +780,7 @@ class ResidentRuntime:
             async with self.files.registry.host_locked([entry.home_id]) as (session, parents):
                 if not await observation.matches_locked(session, parents.get(entry.home_id)):
                     raise _ResidentSnapshotChanged(claim.id)
-        logger.warning("agents: workspace %s closure %s for file operation %s in space %s", claim.id, "confirmed" if confirmed else "pending", observation.operation_id, observation.space_id)
+        logger.warning("agents: sandbox %s closure %s for file operation %s in space %s", claim.id, "confirmed" if confirmed else "pending", observation.operation_id, observation.space_id)
         if confirmed:
             self.app.state.agent_execution.attachments_fenced += 1
         return confirmed
@@ -846,7 +846,7 @@ class ResidentRuntime:
         if not await self.attachments.contain_host(claim.id, "container-absent", admission=admit, deadline=deadline):
             return False
         self.app.state.agent_execution.attachments_fenced += 1
-        logger.warning("agents: closed idle workspace %s after an original resource disappeared", claim.id)
+        logger.warning("agents: closed idle sandbox %s after an original resource disappeared", claim.id)
         return True
 
     async def _reconcile_rows(self, *, attachment_ids=None, deadline, gone=frozenset()):
@@ -867,7 +867,7 @@ class ResidentRuntime:
             self.registry.retain(claim)
 
         def pass_over(claim):
-            # A person's save, pause or deletion closes this workspace in this process now.
+            # A person's save, pause or deletion closes this sandbox in this process now.
             # That closing holds the reservation a second one needs, and answers for the
             # container itself: its place stays counted, and only its proof lets this check grant readiness.
             closing = self.attachments.closing.get(claim.id)
@@ -924,17 +924,17 @@ class ResidentRuntime:
             claim_orphaned = orphaned | startup_orphaned if claim.id in self._startup_claims else orphaned
             if time.monotonic() >= deadline:
                 keep(claim)
-                self._invalidate_workspace("reconcile-deadline")
+                self._invalidate_sandbox("reconcile-deadline")
                 pending.append(claim.id)
                 continue
             if len(owners) > 1:
-                self._invalidate_workspace("reconcile-owners")
+                self._invalidate_sandbox("reconcile-owners")
                 pending.append(claim.id)
                 continue
             identity, generation = owners[0] if owners else (None, None)
             if identity is not None and identity.id in foreign_instances:
                 keep(claim)
-                self._invalidate_workspace("reconcile-foreign")
+                self._invalidate_sandbox("reconcile-foreign")
                 pending.append(claim.id)
                 continue
             entry = self.registry.entry(identity) if identity is not None else None
@@ -951,7 +951,7 @@ class ResidentRuntime:
                 # nothing and may record its closing at any await below. What it
                 # recorded cannot be undone, so this pass finishes that containment,
                 # with its own proof, as the next one would: left pending, one closing
-                # workspace refuses every synth until then.
+                # sandbox refuses every synth until then.
                 closed, outdated = False, ()
                 if entry is None and claim.container_id is None:
                     return unconfirmed("preparing")
@@ -1032,11 +1032,11 @@ class ResidentRuntime:
                                     break
                             if changed is None and await self.attachments.fence_reason(claim.id) is None:
                                 raise
-                            # This host's own workspace, admitted under settings it no
+                            # This host's own sandbox, admitted under settings it no
                             # longer uses; every upgrade changes the network policy.
                             # Left pending it holds every AI agent unavailable for as
                             # long as it runs. Closed, the next turn starts a fresh one.
-                            # Recorded as the run path records a running workspace it
+                            # Recorded as the run path records a running sandbox it
                             # cannot resume, so a release that predates this still
                             # reads the row after a rollback.
                             outdated = () if changed is None else changed.changed
@@ -1045,7 +1045,7 @@ class ResidentRuntime:
                             fresh = await self.attachments.retained_attachment(claim.id)
                             closed = (fresh is None or fresh.phase != "active") and await self.attachments.fence_reason(claim.id) is not None
                             if resumed is None or resumed.id != claim.id or resumed.container_id != claim.container_id or (fresh is None and not closed):
-                                raise StorageRuntimeUnavailable("Workspace resume lost its exact retained identity")
+                                raise StorageRuntimeUnavailable("Sandbox resume lost its exact retained identity")
                         if closed:
                             reason = "container-absent"
                         else:
@@ -1080,7 +1080,7 @@ class ResidentRuntime:
                         finally:
                             entry.reconciling = False
                 if not confirmed and not pass_over(claim):
-                    self._invalidate_workspace("reconcile-" + refusal)
+                    self._invalidate_sandbox("reconcile-" + refusal)
                     logger.warning(
                         "agents: attachment unqualified (active=%s; cid_present=%s; retained_equal=%s; preparation=%s)",
                         claim.phase == "active",
@@ -1095,9 +1095,9 @@ class ResidentRuntime:
                 if pass_over(claim):
                     continue
                 keep(claim)
-                self._invalidate_workspace("reconcile-error")
+                self._invalidate_sandbox("reconcile-error")
                 # Every pass repeats this, at least once a minute, so a stalled start names its cause.
-                logger.exception("agents: workspace %s remains pending, so AI agents stay unavailable (%s)", claim.id, _innermost_cause(exc))
+                logger.exception("agents: sandbox %s remains pending, so AI agents stay unavailable (%s)", claim.id, _innermost_cause(exc))
                 pending.append(claim.id)
         return pending
 
@@ -1112,7 +1112,7 @@ class ResidentRuntime:
                 logger.info("agents: hold lifted")
             return
         if status.hold_since is not None:
-            await self._contain_held_workspaces(status)
+            await self._contain_held_sandboxes(status)
             return
 
         status.hold_since = datetime.now(UTC)
@@ -1120,13 +1120,13 @@ class ResidentRuntime:
         outcome = "containment incomplete"
         try:
             reason = await run_sync_lifecycle_operation(hold_reason)
-            closed = await self._contain_held_workspaces(status)
-            outcome = f"{closed} workspaces closed"
+            closed = await self._contain_held_sandboxes(status)
+            outcome = f"{closed} sandboxes closed"
         finally:
             suffix = ": " + "".join(c if c.isprintable() else ascii(c)[1:-1] for c in reason) if reason else ""
             logger.warning("agents: held (operator hold present since %s%s; %s)", status.hold_since.isoformat(), suffix, outcome)
 
-    async def _contain_held_workspaces(self, status):
+    async def _contain_held_sandboxes(self, status):
         rows = await self.inventory_runs()
         targets = {}
         for row in rows:
@@ -1172,37 +1172,37 @@ class ResidentRuntime:
             pending = await reconcile_residents(self.app, deadline=time.monotonic() + 60)
             self.app.state.agent_execution.pending_reconcile = pending
             if pending:
-                self._invalidate_workspace("reconcile-pending")
+                self._invalidate_sandbox("reconcile-pending")
             if not self._startup_settled:
                 await self.settle_pending(startup=True)
                 self._startup_settled = not self.foreign_run_blocks
             qualified = not pending and (await storage_state(self.app)).state not in {"off", "unavailable"}
         except BaseException:
-            self._invalidate_workspace("refresh-error")
+            self._invalidate_sandbox("refresh-error")
             raise
         if revision != self._qualification_revision:
             return False
         current = self.registry, self.provider, self.attachments, self.files, self.admission, self.coordinator
         if any(original is not fresh for original, fresh in zip(bound, current)) or self.accounting_retry or self._closing or self.app.state.resident_runtime is not self:
-            self._invalidate_workspace("refresh-binding")
+            self._invalidate_sandbox("refresh-binding")
             return False
         if not qualified:
-            self._invalidate_workspace("refresh-storage")
+            self._invalidate_sandbox("refresh-storage")
             return False
         if not all(closing.done() and closing.result() for closing in self._passed_over.values()):
             # Not proved gone: this check may keep readiness, never grant it. _closing_ended withdraws it after a failure.
-            return self.workspace_qualified
+            return self.sandbox_qualified
         # One owning-loop publication after all awaited checks. Reconciliation
         # cannot reopen the provider lifecycle or certify fresh accounting.
         try:
 
             def publish():
                 self.coordinator._require_bound_locked()
-                self.workspace_qualified = True
+                self.sandbox_qualified = True
 
             self.provider.external_changed(publish)
         except BaseException:
-            self._invalidate_workspace("refresh-publication")
+            self._invalidate_sandbox("refresh-publication")
             raise
         return True
 
@@ -1213,7 +1213,7 @@ class ResidentRuntime:
         if self._closing or self.app.state.resident_runtime is not self:
             return
         if not closing.result():
-            self._invalidate_workspace("closing-unproved")
+            self._invalidate_sandbox("closing-unproved")
         recheck_after_maintenance(self.app)
 
     async def settle_pending(self, *, startup=False):
@@ -1225,7 +1225,7 @@ class ResidentRuntime:
 
     def seal(self):
         """Seal before run drainage and keep the actual owned worker tasks."""
-        self._invalidate_workspace("shutdown")
+        self._invalidate_sandbox("shutdown")
         self._closing = True
         self.provider.external_changed(self.admission.seal)
         if self._closing_tasks is None:

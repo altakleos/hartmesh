@@ -72,11 +72,11 @@ async def prepare_file_home(e, tmp_path, monkeypatch):
 
     monkeypatch.setattr(files, "quota", quota)
 
-    class NoWorkspace:
+    class NoSandbox:
         def __getattr__(self, name):
-            raise AssertionError("Saving a file must never inspect or start a workspace")
+            raise AssertionError("Saving a file must never inspect or start a sandbox")
 
-    agents.residents = NoWorkspace()
+    agents.residents = NoSandbox()
     e.file_service, e.files, e.home, e.actor = agents, files, home, actor
     return e
 
@@ -126,7 +126,7 @@ async def test_the_first_file_of_a_chat_starts_the_conversation_its_first_messag
         assert (await reader.get(AgentConversationRow, again)).begun_alone is True
 
 
-async def test_use_only_put_is_direct_attributed_and_replayable_without_workspace(file_admission):
+async def test_use_only_put_is_direct_attributed_and_replayable_without_sandbox(file_admission):
     from app.telegram_bots.instance_file_authority import prepare_file_write
 
     e = file_admission

@@ -270,7 +270,7 @@ async def test_pending_empty_scope_never_retires_a_new_human_attachment(instance
     key = operation()
     with pytest.raises(AgentConflict):
         await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="suspend")
-    # The principal of a paused synth cannot open a workspace; the host can.
+    # The principal of a paused synth cannot open a sandbox; the host can.
     home = await agents.files.registry.get(actor=host(agent), space_id=agent.home_id)
     replacement = await attachments.attach(actor=host(agent), incarnation=operation(), resources=[ResourceMount(home.id, home.generation, "human", writable=True)])
     pending = await InstanceLifecycle(agents).change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="suspend")

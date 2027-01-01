@@ -24,7 +24,7 @@ _SLOT_PREFIX = "hartmesh.storage.space."
 def _configured_mounts(backend):
     mounts = tuple((str(m.host_path), str(m.container_path), m.read_only) for m in backend._config_mounts)
     if any(mode is not True for _source, _destination, mode in mounts):
-        raise StorageHostUnqualified("Workspaces refuse a writable configured sandbox mount")
+        raise StorageHostUnqualified("Synth sandboxes refuse a writable configured sandbox mount")
     return mounts
 
 

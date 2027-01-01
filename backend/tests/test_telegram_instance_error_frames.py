@@ -237,8 +237,8 @@ async def test_public_provider_identity_is_used_without_private_configuration(pu
         source = await fixed_source(host, e.link, "refused.interrupted_recovery")
         assert source["values"]["provider"] == "Example Provider"
         assert "Example Provider" not in render_plain(source["key"], "en", **source["values"])
-        assert render_plain("interrupted.reason.operator", "en", **(source["values"] | {"reader_is_administrator": True})).endswith("by Example Provider.")
-        assert render_plain("interrupted.reason.operator", "en", **(source["values"] | {"reader_is_administrator": False})).endswith("was closed for maintenance.")
+        assert render_plain("interrupted.reason.operator", "en", **(source["values"] | {"reader_is_administrator": True})).startswith("Example Provider stopped")
+        assert render_plain("interrupted.reason.operator", "en", **(source["values"] | {"reader_is_administrator": False})).endswith("work stopped for maintenance.")
         source = await fixed_source(host, e.link, "net.blocked_ask")
         text = render_plain(source["key"], "en", **source["values"])
         assert "a site" in text and "None" not in text

@@ -7,9 +7,9 @@ import math
 import re
 import sys
 
-from app.gateway.agent_operator_contract import CommandFailed, CommandRefused
+from app.gateway.agent_operator_contract import CLOSE_COMMANDS, CONTAINMENT_COMMANDS, CommandFailed, CommandRefused
 
-COMMANDS = ("list", "status", "pending", "check-rollback", "verify", "close-workspace", "export", "assign-owner", "delete", "adopt-host", "settle")
+COMMANDS = ("list", "status", "pending", "check-rollback", "verify", *CLOSE_COMMANDS, "export", "assign-owner", "delete", "adopt-host", "settle")
 #: Ends the note of every document check-rollback prints: releases before synths cannot read this data.
 ROLLBACK_LIMIT = "the data carries revision 0059_synths: a bundle without it cannot start on this data; restore the data-disk snapshot taken before the upgrade to synths instead"
 REMOVED = {"supervise": "supervise is no longer a command; a synth with no owner gets one with assign-owner"}
@@ -46,7 +46,7 @@ def _parser():
             verb.add_argument("--all", action="store_true")
         elif command == "pending":
             verb.add_argument("--after")
-        elif command in ("close-workspace", "export", "delete"):
+        elif command in CONTAINMENT_COMMANDS:
             verb.add_argument("instance_id", type=_identifier)
             verb.add_argument("--end-running-work", action="store_true")
             verb.add_argument("--wait-seconds", type=float, default=120.0)

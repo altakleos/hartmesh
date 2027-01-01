@@ -78,7 +78,7 @@ their separate source owners.
 as the human recipient. Outcome, evidence and assignment revisions, source
 identity, referenced Space generation and READ+EXPORT grants are checked in
 the provider-final snapshot. It uses the referenced Space, which need not be
-the agent's Home, without workspace or execution readiness. Callers can compose
+the agent's Home, without sandbox or execution readiness. Callers can compose
 their exact delivery projection into that same statement; `check_delivery`
 may acquire the claimed link/outbox locks in the borrowed writer. An earlier
 unlocked claim read is insufficient. Byte limits remain caller-bounded, and
@@ -540,7 +540,7 @@ The runtime installs these entry points and outcome delivery.
 
 `same_displayed_basis` is the common preview/confirmation comparison: complete
 rendered source fields, all responses and people, typed seen/CAS data and protection.
-Do not compare whole Work projections across reads: attempt workspace readiness
+Do not compare whole Work projections across reads: attempt sandbox readiness
 and execution availability can change without changing anything displayed or its
 revision. Current permission and source admission still run independently; this
 comparison never substitutes for their final joined SQL checks.
@@ -1492,7 +1492,7 @@ scope and content digests and are joined again on private source/effect reads.
 
 `assignment_drafts.py` prepares the complete immutable private draft under current
 adopted Work policy, Use+Inspect and owner ceilings. It creates no Work, thread,
-run or workspace. Its 24-hour age is checked across provider waits and inside
+run or sandbox. Its 24-hour age is checked across provider waits and inside
 the writer. `Acts.stage_delegate` binds a distinct operation to those stored
 words and reserves the private root atomically; it does not launch work. The
 service journal checks exact receipts before mutable effect guards. Losing Manage
@@ -2056,7 +2056,7 @@ worker with recorded network transports, one SQL engine, directory-backed
 prepared storage, an explicit ready host/health route, memory checkpoints and
 stream transport. Strict I/O exercises the same journey on both SQL dialects.
 This proves worker provenance and default-owner composition; shipped Compose
-CI separately qualifies native workspace preparation and containment.
+CI separately qualifies native sandbox preparation and containment.
 
 Live account policy, run context and run configuration are prepared off the
 Gateway loop. Request configuration overrides cross that boundary, and cancelled

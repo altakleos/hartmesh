@@ -88,7 +88,7 @@ async def no_person_holds_a_right_on_the_homes(world, *agents):  # noqa: F811 (s
 @pytest.mark.asyncio
 async def test_no_action_turns_a_private_synth_shared_or_a_shared_one_private(world, admin, monkeypatch):  # noqa: F811 (shared fixture)
     owner, peer = world.owner, world.peer
-    # Pausing stops the synth's workspace through these, as a qualified host does.
+    # Pausing stops the synth's sandbox through these, as a qualified host does.
     monkeypatch.setattr(world.files, "attachments", SpaceAttachments(world.files, ContainedProvider()), raising=False)
     private, shared = await world.synth("private"), await world.synth("shared")
     created = {private.id: "private", shared.id: "shared"}

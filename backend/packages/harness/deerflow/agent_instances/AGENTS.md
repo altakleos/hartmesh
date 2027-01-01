@@ -25,7 +25,7 @@ the host acting on it for one person with the rights their access gives
 An action that is the owner's alone decides in its own transaction with
 `AgentInstances.owned`: the synth's row locked, then `AgentDenied` without access,
 `Ownerless`, `NotOwner`. `ownership.py` hands over and `sharing.py` adds and removes
-people: rows only, no generation, no workspace. Both read `sharing` under that lock
+people: rows only, no generation, no sandbox. Both read `sharing` under that lock
 after the owner check. They take `hold_people` (the PostgreSQL `agent-personal:` keys
 of each person who gains a synth, in id order; the giver's too) before any row, then
 re-read that the person's account is on. `brief.py` builds a revision from the
@@ -72,7 +72,7 @@ Company connection authority belongs to the host-admitted employee execution.
 Use a current human web session, a qualified Telegram turn, an authenticated
 queued human input, an admitted Work attempt, or an installed, listed package.
 Keep unattended batch continuation gated by its own admission. A helper receives
-a restricted execution sharing its parent’s workspace, with no connection origin.
+a restricted execution sharing its parent’s sandbox, with no connection origin.
 Before graph assembly, check the final helper tools and middleware declarations.
 
 On package turns the Gateway stamps fresh visible human IDs and records them with
@@ -131,7 +131,7 @@ keep. Creation's last transaction takes the creator's key before the Home, and s
 does the host's deletion of a synth that has an owner (`host_operations.host_delete`),
 which then re-reads the owner under the row lock. The operator's `assign-owner`
 composes `hold_people`, `lock_synth`, `set_owner` and `keep_access` with no limit. An
-operation is abandoned without a fence test; run preparation keeps one workspace.
+operation is abandoned without a fence test; run preparation keeps one sandbox.
 Release deletes only a provisioning row with no Home; unexpected referenced history
 rolls back, and bound synths and their Spaces become deleted together.
 `test_synth_ownership_races.py` proves both orders on PostgreSQL.
@@ -214,10 +214,10 @@ authority middleware the final host tool names for sync and async dispatch.
 Read-only assembly retains configured node names, hooks and state schemas through
 a host-owned copy. Keep personal graphs and shared extension instances independent.
 
-Workspace refusal types in `contract.py` use the existing `Refusal` HTTP envelope.
-All eight `ResidentUnavailable` subclasses default to 409, including workspace
+Sandbox refusal types in `contract.py` use the existing `Refusal` HTTP envelope.
+All eight `ResidentUnavailable` subclasses default to 409, including sandbox
 `files-full`, distinct from the personal-chat 507. `require_free_room` raises it at
-the admission of every new reply and assignment, warm workspace or not, and again
+the admission of every new reply and assignment, warm sandbox or not, and again
 before creating or reusing a container after waiting. Recorded retries skip it. Preserve cause metadata and
 stable fallback sentences. `RESIDENT_INTERRUPTED` names a frame, never an exception.
 
@@ -269,7 +269,7 @@ mount, current Home ownership, unchanged missing/fenced SQL facts, and no local
 holders or borrowed complete durable inflight matches. One absolute deadline
 belongs to the owned initializer; only a new explicit retry gets a new budget.
 Completion drops only the exact attachment claim after durable original removal.
-A running workspace whose resume refuses with `ResidentSettingsChanged` is contained
+A running sandbox whose resume refuses with `ResidentSettingsChanged` is contained
 unless busy (every release's proxy pin changes its policy digest), recorded as
 `container-absent` like the run path so earlier releases read it after a rollback.
 So is one whose closing was recorded during the pass, keeping its recorded reason.
@@ -308,7 +308,7 @@ successful qualification; reuse still proves current host/owner/evidence. Reside
 use restricted topology without host ports, with exact RO configured mounts and
 per-plan Shared projections. Fresh Company role/binding/root qualification precedes
 prepare and resume; opaque revisions refuse reuse after directory replacement.
-A workspace holds no `/mnt/user-data/{workspace,uploads,outputs}` link: two runs
+A sandbox holds no `/mnt/user-data/{workspace,uploads,outputs}` link: two runs
 may use one container, and a link leads both to one place. `run_paths.py`
 translates those names on every call from the run's `AgentExecution.thread_paths`,
 never from `thread_data` in state. Any code that sends a path or a command to an
@@ -364,7 +364,7 @@ Read file outcomes only for the current Home generation and original requester.
 Unknown outcomes retain uncertainty through the web and Telegram refusals.
 Borrow current human/conversation admission before receipts and inside each mutation;
 `context_admission_in_session` shares the admitted Home transaction, never a checkout.
-No workspace acquisition or containment is needed. Upload context stats regular,
+No sandbox acquisition or containment is needed. Upload context stats regular,
 no-follow Home uploads only under the exact prepared execution. Drain file/metadata
 workers before scope cleanup; never inspect requester paths or upload contents.
 

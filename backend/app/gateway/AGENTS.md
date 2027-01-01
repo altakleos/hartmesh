@@ -1,5 +1,9 @@
 ### Gateway API (`app/gateway/`)
 
+Use `close-sandbox` in operator examples. Both close verbs must use the same
+containment and operator lock. Keep the verb supplied by the caller in the
+JSON response, including a refusal before the service opens.
+
 Keep conversation order in SQL and recheck each reader before showing a row.
 See [paging and read positions](../../../docs/CONVERSATION_PAGES.md).
 

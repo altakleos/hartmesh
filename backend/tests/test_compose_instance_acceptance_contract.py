@@ -59,9 +59,9 @@ LEFT_BY = {
     "test_file_given_while_the_workspace_runs_is_read_by_the_running_agent": ("test_ordinary_chat_works_with_storage_spaces_on",),
     "test_deleted_agents_slot_is_reused_by_the_same_kind_at_once": ("test_creation_past_the_count_is_refused_for_each_kind",),
 }
-# The cases that run the synth themselves and so start its workspace. Making the
-# synth starts nothing, and the runtime case reads the workspace an earlier run left.
-STARTS_WORKSPACE = (
+# The cases that run the synth themselves and so start its sandbox. Making the
+# synth starts nothing, and the runtime case reads the sandbox an earlier run left.
+STARTS_SANDBOX = (
     "test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspace_loss",
     "test_work_activation_on_a_real_workspace_settles_succeeded_and_submits_the_outcome",
 )
@@ -355,13 +355,13 @@ def test_the_source_lanes_together_run_every_case_once_in_the_release_order(tmp_
         for case, needed in LEFT_BY.items():
             if case in chosen[lane]:
                 assert set(needed) <= set(chosen[lane]), f"{lane} runs {case} without {needed}"
-    # In every lane the first case given the synth starts its workspace.
+    # In every lane the first case given the synth starts its sandbox.
     tree = ast.parse((ROOT / "backend/tests/test_compose_instance_acceptance.py").read_text(encoding="utf-8"))
     given = {node.name for node in tree.body if isinstance(node, ast.FunctionDef) and "employee" in [argument.arg for argument in node.args.args]}
-    assert set(STARTS_WORKSPACE) <= given
+    assert set(STARTS_SANDBOX) <= given
     for lane, names in chosen.items():
         first = next((name for name in names if name in given), None)
-        assert first is None or first in STARTS_WORKSPACE, f"{lane} gives the synth first to {first}"
+        assert first is None or first in STARTS_SANDBOX, f"{lane} gives the synth first to {first}"
     # The cases that are not the two starters or the settled assignment run once.
     repeated = {STORAGE_TESTS[0], STORAGE_TESTS[1], STORAGE_TESTS[12]}
     rest = [name for lane in SOURCE_LANES for name in chosen[lane] if name not in repeated]
@@ -675,7 +675,7 @@ def test_native_storage_gate_requires_resident_and_trim_cases():
     assert 'tree.findall(".//skipped")' in source
 
 
-def test_workspace_loss_journey_waits_for_public_execution_qualification():
+def test_sandbox_loss_journey_waits_for_public_execution_qualification():
     tree = ast.parse((ROOT / "backend/tests/test_compose_instance_acceptance.py").read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = functions["await_execution_ready"]
@@ -691,7 +691,7 @@ def test_workspace_loss_journey_waits_for_public_execution_qualification():
     assert "remaining > 0" in source and "time.monotonic() < deadline" in source
     assert "['agent_instances']" in source
     assert "['enabled'] is True" in source and "['execution'] == 'ready'" in source and "['reason'] is None" in source
-    # The barrier belongs after the workspace-kill loop and its runtime proof,
+    # The barrier belongs after the sandbox-kill loop and its runtime proof,
     # not before the fault or around effectful activation retries.
     journey = functions[STORAGE_TESTS[11]]
     last = journey.body[-1]

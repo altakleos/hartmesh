@@ -60,7 +60,7 @@ allocation and fail qualification; the protected image must retain allocation,
 files and qualification. A second native case restores a really trimmed image and
 reads its file through a fresh mount. Never run these locally or trim the host's
 global table. Compose failure evidence includes bounded fstrim service/timer facts.
-After deliberate workspace destruction/replacement, the bundle journey waits for
+After deliberate sandbox destruction/replacement, the bundle journey waits for
 public `agent_instances.execution` readiness before the next independent journey.
 The shared wait retains a hard 90-second deadline and bounded GETs; it never
 retries an activation or substitutes Gateway liveness for resident qualification.
@@ -94,7 +94,7 @@ order into nine lanes, each on a fresh stack: `storage-agent`, `storage-seats`,
 out the recovery cases. Every case lane starts with the first two cases, and
 every agents lane then settles one assignment. A case that uses what an earlier
 one leaves in `compose.state` runs after it in the same lane, and so does the
-first case of a lane that uses the synth's workspace after the case that starts
+first case of a lane that uses the synth's sandbox after the case that starts
 it: making the synth starts none. The workflow lists the cases; the contract
 test reads those hand-overs from the cases and checks that each lane keeps them
 and that the lanes together run every case. What builds up
@@ -128,7 +128,7 @@ diagnosable without relaxing admission or repairing an image during the test.
 Full-files HTTP 507 uses the central root-level `reason` and fallback `detail`
 sentence; feature unavailable/busy responses have separate nested envelopes.
 Stage-three cases share one synth and use authenticated Space WRITE before
-execution. They require idle-restart CID reuse, workspace loss recovery, actual
+execution. They require idle-restart CID reuse, sandbox loss recovery, actual
 runtime/probe facts, Work outcomes/capacity and graceful/forced restart settlement.
 The Docker event observer starts before preparation and drains on every exit.
 Native resident cases use a real provider, registry and run manager on a separate

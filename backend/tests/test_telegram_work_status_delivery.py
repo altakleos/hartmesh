@@ -49,7 +49,7 @@ async def test_status_first_delivery_is_silent_and_offers_stop_after_its_full_ac
         assert calls[0].parameters["text"] == "Work has started on a task."
         assert [button["text"] for row in calls[0].parameters["reply_markup"]["inline_keyboard"] for button in row] == ["Show"]
     else:
-        assert "Report findings" in calls[0].parameters["text"] and "Starting" in calls[0].parameters["text"]
+        assert "Report findings" in calls[0].parameters["text"] and "Getting Fixture employee ready…" in calls[0].parameters["text"]
         assert [button["text"] for row in calls[0].parameters["reply_markup"]["inline_keyboard"] for button in row] == ["Stop"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, item.id)

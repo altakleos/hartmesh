@@ -56,11 +56,11 @@ def build(fixture):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("qualified", [True, False])
-async def test_complete_accounting_publishes_atomically_independent_of_workspace_qualification(build, qualified):
+async def test_complete_accounting_publishes_atomically_independent_of_sandbox_qualification(build, qualified):
     coordinator, residents, provider, admission, _clock, validate = build(qualified=qualified)
     validate.side_effect = lambda: None if provider._lock.locked() else (_ for _ in ()).throw(AssertionError("publication lock missing"))
     result = await coordinator.poll(timeout=2)
-    assert result.workspace_qualified is qualified
+    assert result.sandbox_qualified is qualified
     assert provider.external_slots == residents.external_slots and provider.evict_external == residents.evict_external
     admission.require(provider)
     with provider._lock:

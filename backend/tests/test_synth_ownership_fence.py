@@ -1,4 +1,4 @@
-"""An operation given up while its workspace is still being closed starts no second one beside it.
+"""An operation given up while its sandbox is still being closed starts no second one beside it.
 
 Real SQL and the real preparation of a run; injected containers, so no native proof.
 """
@@ -34,7 +34,7 @@ async def make_ownerless(sf, how):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("how", ["turned off", "released"])
-async def test_a_run_after_an_abandoned_operation_waits_for_the_workspace_still_being_closed(instances, tmp_path, monkeypatch, how):
+async def test_a_run_after_an_abandoned_operation_waits_for_the_sandbox_still_being_closed(instances, tmp_path, monkeypatch, how):
     agents, authority, sf, lifecycle, mounts, provider, _memory = await lifecycle_fixture(instances)
     monkeypatch.setattr(resident_preparation, "RESUME_RETRY_SECONDS", 0)
     agent = await create(agents, custody="company", shared_with=BOB)
@@ -60,7 +60,7 @@ async def test_a_run_after_an_abandoned_operation_waits_for_the_workspace_still_
     from deerflow.agent_instances.runtime import ExecutionEnvironment
 
     environment = ExecutionEnvironment(execution)
-    # The host does not confirm that the old workspace can no longer write: nothing starts.
+    # The host does not confirm that the old sandbox can no longer write: nothing starts.
     with pytest.raises(ResidentStartFailed):
         await resident_preparation._attachment(execution, environment, residents, mounts, "run")
     assert list(provider.containers) == [closing.container_id]

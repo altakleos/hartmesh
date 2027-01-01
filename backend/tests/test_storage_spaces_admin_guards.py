@@ -209,7 +209,7 @@ async def test_unverified_restore_keeps_verified_backup_and_writes_no_new_intent
 
 
 @pytest.mark.asyncio
-async def test_unverified_accept_closes_workspace_then_preserves_pending_outcome(space_file_storage, monkeypatch):
+async def test_unverified_accept_closes_sandbox_then_preserves_pending_outcome(space_file_storage, monkeypatch):
     files, sf, catalog = space_file_storage
     space = await home(files)
     invalidate(catalog, await backing(sf, space))
