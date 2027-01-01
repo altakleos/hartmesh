@@ -67,6 +67,19 @@ Keep decisions, identifiers, exact dates and service data off shared surfaces.
 
 ## Recovery
 
+When another scheduler takes over an expired run, the original producer
+loses the ability to prepare or send. A call that already left can still
+record its receipt. Use `latest` and `pending` to continue the existing
+decision with the original requester. If takeover committed before the
+occurrence could settle, the next recovery pass preserves the previous
+processing result for a linked call with no independent verdict.
+
+Use a fresh task ID for every new task. The controlled host refuses an ID
+with retained occurrences because their conversations could gain access
+to the new task. If all occurrences were removed with the task, cleanup
+still distinguishes its actions from a later task using the same ID.
+The old action's uncertain effects remain available for repeat checks.
+
 Stop the affected writers on a missing or inconsistent association. Check
 the task incarnation, original launch, account and action store against the
 same backup and the receiver's independent records. Restore a consistent set

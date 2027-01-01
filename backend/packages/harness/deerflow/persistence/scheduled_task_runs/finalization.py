@@ -168,8 +168,8 @@ async def finalize_occurrence(
     if verdict is not None and not isinstance(verdict, dict):
         verdict = None
     previous = None
-    if task is not None and (steps := session.info.get("final_steps")) and verdict is None and stop_reason is None and status in ("interrupted", "success"):
-        previous = await steps.before_delivery(session, task, occurrence)
+    if task is not None and (steps := session.info.get("final_steps")) and verdict is None:
+        previous = await steps.before_delivery(session, task, occurrence, status=status, stop_reason=stop_reason)
         if previous is not None:
             status, error = "interrupted", None
     if status in {"success", "unmet"} and occurrence.goal_objective is not None and stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:

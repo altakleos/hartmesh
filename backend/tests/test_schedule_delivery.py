@@ -295,6 +295,71 @@ async def test_recovery_does_not_answer_old_questions(plan, cause):
 
 
 @pytest.mark.asyncio
+async def test_a_new_schedule_cannot_inherit_an_ordinary_conversation(plan):
+    p = plan
+    await p.task()
+    await p.poll()
+    await p.prepare()
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
+    assert await p.tasks.delete_with_queue_cancellation("first", user_id="actor", error="removed", now=p.clock.now) == "deleted"
+    with pytest.raises(ValueError):
+        await p.task("fresh_thread_per_run")
+    assert not await p.tasks.list_manageable_from_thread("actor", "topic")
+    assert p.steps.retire(p.origin, p.case.host, p.case.adapter)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("settle", ["retire", "reap", "lost"])
+async def test_reused_id_does_not_intercept_an_old_action(plan, settle):
+    from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+
+    p = plan
+    await p.task()
+    await p.poll()
+    r = await p.prepare(wait=60)
+    decision = r.view(p.key)["decision"]
+    old, key = p.origin, p.key
+    await p.steps.drained(p.runs, old, now=p.clock.now)
+    if settle == "lost":
+        r.answer(key, decision, "approve")
+        exchange, token = r._reserve(key, False)
+        r._depart(key, exchange, token)
+        p.case.receiver.send(exchange)
+    assert await p.tasks.delete_with_queue_cancellation("first", user_id="actor", error="removed", now=p.clock.now) == "deleted"
+    # Start with the same absence of ordinary history as a removed assignment.
+    async with p.sf.begin() as session:
+        await session.delete(await session.get(ScheduledTaskRunRow, old.occurrence))
+    await p.task()
+    await p.poll()
+    assert len(p.starts) == 2
+    next_review = await p.prepare(wait=120)
+    assert old.work != p.origin.work
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
+    p.restart()
+    with pytest.raises(ValueError):
+        r.answer(key, decision, "approve")
+    if settle != "reap":
+        assert p.steps.retire(old, p.case.host, p.case.adapter)
+    p.clock.now += timedelta(seconds=61)
+    p.steps.reap()
+    assert p.steps.latest("first", p.case.host) == p.origin
+    assert next_review.pending() == p.key
+    reopened = next_review.view(p.key)
+    assert reopened["state"] == "review" and reopened["risk"] == ("possible" if settle == "lost" else "clear")
+    p.clock.now += timedelta(seconds=121)
+    p.steps.reap()
+    assert p.steps.outcome(p.origin, p.case.host) == "expired"
+    with p.case.store.write() as rows:
+        assert p.key not in rows["actions"]
+        if settle == "lost":
+            prior = rows["actions"][key]
+            assert prior["state"] == rows["attempts"][prior["chain"]]["state"] == "unknown"
+        else:
+            assert key not in rows["actions"]
+    assert p.case.counts() == ((1, 0, 1) if settle == "lost" else (0, 0, 0))
+
+
+@pytest.mark.asyncio
 async def test_polling_skips_are_private_and_paged(plan):
     p = plan
     await p.task()
@@ -694,6 +759,127 @@ async def test_review_history_is_local_to_the_installation(plan):
     p.clock.now += DAY
     await p.poll()
     assert len(p.starts) == 2 and p.case.counts() == (0, 0, 0)
+
+
+async def _launch_with_run(p):
+    from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+
+    await p.task()
+    async with p.sf.begin() as session:
+        task = await session.get(ScheduledTaskRow, "first")
+        task.last_run_id, task.last_thread_id, task.last_error = "earlier", "earlier-topic", "prior-problem"
+    await p.poll()
+    [start] = p.starts
+    active = await p.runs.get_active_run("first")
+    await p.runs._run_repository.put(
+        active["run_id"],
+        thread_id=start["thread_id"],
+        user_id=start["owner_user_id"],
+        status="running",
+        metadata=start["metadata"],
+        owner_worker_id="original",
+        lease_expires_at=datetime(2020, 1, 1, tzinfo=UTC).isoformat(),
+    )
+    return active
+
+
+async def _takeover(p, crash):
+    async def interrupted(*args, **kwargs):
+        raise RuntimeError("lost occurrence transaction")
+
+    if crash:
+        p.runs._finalize_recovered = interrupted
+    assert await p.runs.reconcile_active_runs(error="lease expired", now=p.clock.now) == (0 if crash else 1)
+    durable = await p.runs._run_repository.get("run-1", user_id=None)
+    assert (durable["status"], durable["stop_reason"]) == ("error", "scheduled_task_orphan_recovered")
+    assert await p.runs.count_active_runs() == int(crash)
+    p.restart()
+
+
+@pytest.mark.asyncio
+async def test_real_failure_still_wins_over_a_linked_question(plan):
+    p = plan
+    active = await _launch_with_run(p)
+    await p.prepare()
+    await p.runs._run_repository.put(active["run_id"], thread_id="topic", user_id="actor", status="error", error="failed work", metadata=p.starts[0]["metadata"], stop_reason="scheduled_task_orphan_recovered")
+    await p.poll()
+    [run] = await p.runs.list_by_task("first")
+    assert (run["status"], run["error"]) == ("failed", "failed work")
+    assert p.steps.retire(p.origin, p.case.host, p.case.adapter)
+    assert p.case.counts() == (0, 0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recovery", ["same_pass", "restart", "poll"])
+async def test_takeover_preserves_one_linked_question(plan, recovery):
+    p = plan
+    await _launch_with_run(p)
+    worker = await p.prepare()
+    decision = worker.view(p.key)["decision"]
+    await _takeover(p, recovery != "same_pass")
+    if recovery == "poll":
+        await p.poll()
+    else:
+        assert await p.runs.reconcile_active_runs(error="restarted", now=p.clock.now) == int(recovery == "restart")
+    assert await p.runs.reconcile_active_runs(error="again", now=p.clock.now) == 0
+    [run] = await p.runs.list_by_task("first")
+    assert (run["status"], run["error"]) == ("interrupted", None)
+    task = await p.tasks.get("first", user_id="actor")
+    assert (task["last_run_id"], task["last_thread_id"], task["last_error"], task["run_count"]) == ("earlier", "earlier-topic", "prior-problem", 1)
+    assert await p.runs.count_active_runs() == 0
+    p.clock.now += DAY
+    await p.poll()
+    recovered = p.steps.latest("first", p.case.host)
+    review = p.steps.review(recovered, p.case.host, p.case.adapter)
+    assert review.pending() == p.key and review.view(p.key)["decision"] == decision
+    assert p.steps.skips(recovered, p.case.host) == [p.clock.now]
+    review.answer(p.key, decision, "approve")
+    with pytest.raises(ValueError):
+        worker.send(p.key)
+    assert len(p.starts) == 1 and p.case.counts() == (0, 0, 0)
+    assert review.send(p.key) == "success"
+    assert p.case.counts() == (1, 0, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["issued", "ready", "reserved", "departed"])
+async def test_no_worker_handoff_between_takeover_and_recovery(plan, stage):
+    p = plan
+    active = await _launch_with_run(p)
+    if stage == "issued":
+        p.origin = p.steps.origin("first", active["id"], active["run_id"], "actor")
+        p.case.host.authority = replace(p.case.host.authority, work=p.origin.work)
+        worker = p.review()
+        issued = worker.issue()
+    else:
+        grant(p)
+        worker = await p.prepare()
+        if stage in ("reserved", "departed"):
+            exchange, token = worker._reserve(p.key, False)
+            if stage == "departed":
+                worker._depart(p.key, exchange, token)
+                reply = p.case.receiver.send(exchange)
+    await _takeover(p, True)
+    if stage == "issued":
+        with pytest.raises(ValueError):
+            p.steps.origin("first", active["id"], active["run_id"], "actor")
+    if stage == "departed":
+        assert worker._finish(p.key, token, exchange, reply) == "success"
+        assert p.case.counts() == (1, 0, 1)
+    else:
+        with pytest.raises(ValueError):
+            if stage == "issued":
+                with result_history.bind(p.origin.work, result_history.History("local")):
+                    worker.create(issued, arguments(), time.time() + 300)
+            elif stage == "reserved":
+                worker._depart(p.key, exchange, token)
+            else:
+                worker.send(p.key)
+        assert p.case.counts() == (0, 0, 0)
+    assert await p.runs.reconcile_active_runs(error="restarted", now=p.clock.now) == 1
+    [run] = await p.runs.list_by_task("first")
+    assert run["status"] == ("failed" if stage == "issued" else "interrupted")
+    assert len(p.starts) == 1
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ import json
 import time
 from base64 import urlsafe_b64encode
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 
 from deerflow.mcp.action_review import _DONE, _UNCERTAIN, Reviews, _age, _close, _compact, _hide, _release, _require, _settle
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs.finalization import finalize_occurrence, utc
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow as Run
 from deerflow.persistence.scheduled_task_runs.projection import pause_unschedulable
@@ -55,6 +56,18 @@ class Origin:
     run: str
     actor: str
     work: str
+    producer: str | None = None
+
+
+def _producer(db, run, *, continuation=False):
+    # Some controlled launchers have no durable producer. When there is one,
+    # serialize the last check with its independent takeover transaction.
+    row = db.execute(sa.select(RunRow.producer_state, RunRow.producer_epoch, RunRow.status, RunRow.stop_reason).where(RunRow.run_id == run).with_for_update()).one_or_none()
+    if row is None:
+        return None
+    if row.producer_state == "revoked":
+        _require(continuation and row.status == "error" and row.stop_reason == "scheduled_task_orphan_recovered" and row.producer_epoch)
+    return row.producer_epoch
 
 
 def _prior(store, task):
@@ -112,6 +125,9 @@ def _revisions(session, context):
     store = session.info["final_steps"].store
     for task in session.new:
         if isinstance(task, Task):
+            # Retained occurrences would confer access through old threads
+            # and collide with the new task's first sequence number.
+            _require(not session.connection().scalar(sa.select(sa.exists().where(Run.task_id == task.id))))
             _register(session.connection(), store, task.id)
         elif isinstance(task, Run) and task.status == "queued":
             db = session.connection()
@@ -180,7 +196,7 @@ class FinalSteps:
             run = db.scalar(sa.select(Run.run_id).where(Run.id == row["last"], Run.task_id == task))
             origin = Origin(task, row["last"], run, actor, step["work"])
             self._check(db, parent, row, origin)
-            return origin
+            return replace(origin, producer=_producer(db, run, continuation=True))
 
     def origin(self, task, occurrence, run, actor):
         with self.store.write():
@@ -192,10 +208,10 @@ class FinalSteps:
             active = self._check(db, parent, row, origin)
             if row["last"] == occurrence or active.status != "running":
                 _require(_step(db, self.store, task, occurrence)["work"] == work)
-            else:
-                _require(active.status == "running" and row["prior"])
-                _require(json.loads(_prior(self.store, task).decrypt(row["prior"].encode()))[0] == occurrence)
-            return origin
+                return origin
+            _require(row["prior"])
+            _require(json.loads(_prior(self.store, task).decrypt(row["prior"].encode()))[0] == occurrence)
+            return replace(origin, producer=_producer(db, run))
 
     def _check(self, db, parent, row, origin):
         _require(parent.user_id == origin.actor and parent.status != "cancelled")
@@ -273,8 +289,17 @@ class FinalSteps:
             _require(data["work"] == origin.work)
             await finalize_occurrence(session, task, row, status="interrupted", error=None, finished_at=now, run_id=origin.run, observer=runs._finalization_observer, web_notice_observer=runs._web_notice_observer)
 
-    async def before_delivery(self, session, task, occurrence):
+    async def before_delivery(self, session, task, occurrence, *, status="interrupted", stop_reason=None):
         """Take the pre-launch projection once, only for a linked launch."""
+
+        if status == "failed" and stop_reason == "scheduled_task_orphan_recovered":
+            # A crash after the takeover commit leaves the durable run in
+            # error. Only confirmed producer revocation is neutral here.
+            revoked = await session.scalar(sa.select(RunRow.producer_state).where(RunRow.run_id == occurrence.run_id, RunRow.status == "error", RunRow.stop_reason == stop_reason))
+            if revoked != "revoked":
+                return None
+        elif status not in ("interrupted", "success") or stop_reason is not None:
+            return None
 
         def take(s):
             db = s.connection()
@@ -300,13 +325,14 @@ class FinalSteps:
                 return False
             [a] = candidates
             data = None
-            if task:
-                state = _registered(db, self.store, origin.task)
+            state = _registered(db, self.store, origin.task) if task else None
+            if state:
+                _require(host.person() == origin.actor)
+            if state and state["epoch"] == a["schedule_epoch"]:
                 data = _step(db, self.store, origin.task, origin.occurrence)
                 _require(data["work"] == origin.work and data["key"] == a["key"])
                 if data["end"] is not None:
                     return False
-                _require(host.person() == origin.actor)
                 try:
                     self._check(db, task, state, origin)
                     self.review(origin, host, adapter)._access(a)
@@ -336,7 +362,8 @@ class FinalSteps:
         if a["state"] not in _DONE | _UNCERTAIN:
             return
         task, occurrence = a["schedule_ref"]
-        if not db.scalar(sa.select(Task.id).where(Task.id == task).with_for_update()):
+        if not db.scalar(sa.select(Task.id).where(Task.id == task).with_for_update()) or _registered(db, self.store, task)["epoch"] != a["schedule_epoch"]:
+            a["schedule_closed"] = True
             return
         data = _step(db, self.store, task, occurrence)
         _require(data["work"] == a["scheduled"] and data["key"] == a["key"])
@@ -447,9 +474,16 @@ class _Review(Reviews):
         return reasons
 
     def _prepare(self, db, a, args, valid, draft, revised):
+        _require(_producer(self.store.transaction(), self.origin.run) == self.origin.producer)
         a["scheduled"] = self.origin.work
         a["schedule_ref"] = [self.origin.task, self.origin.occurrence]
         return super()._prepare(db, a, args, valid, draft, revised)
+
+    def _exchange(self, db, a, retry):
+        # Both reservation and departure recheck this fence. A receipt for
+        # an earlier departure can still be recorded after the owner is lost.
+        _require(_producer(self.store.transaction(), self.origin.run, continuation=True) == self.origin.producer)
+        return super()._exchange(db, a, retry)
 
     def status_saved(self):
         """Recover the qualified status operation without exposing a handle."""
@@ -493,6 +527,7 @@ class _Review(Reviews):
             _require(len(found) == 1)
             a = found[0]
             if not existing:
+                a["schedule_epoch"] = state["epoch"]
                 state["last"] = o.occurrence
                 _save(db, self.store, state)
                 data = dict(work=o.work, key=a["key"], start=time.time(), end=None, outcome=None)
