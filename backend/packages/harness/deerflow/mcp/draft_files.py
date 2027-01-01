@@ -211,9 +211,10 @@ class Drafts:
             raise ValueError
         return current
 
-    def _check(self, handle, proposed=None, original=None):
+    def _check(self, handle, proposed=None, original=None, *, attempt=None):
         authority = self.host.authorize()
-        body = self.vault.read(authority.binding, handle)
+        custody = _digest([authority.binding, attempt]) if attempt else authority.binding
+        body = self.vault.read(custody, handle)
         revision, action, arguments, rows = json.loads(body)
         files = tuple(Saved.decode(authority.binding, row) for row in rows)
         parts, fingerprint, outgoing = _arguments(self.host, authority, arguments if proposed is None else proposed)
@@ -227,7 +228,7 @@ class Drafts:
             comparison = _digest([handle, revision, action, current, hashlib.sha256(body).hexdigest()])
             view = Review(files, tuple(part.name for part in parts), changes, comparison)
             if proposed is None:
-                if self.vault.read(authority.binding, handle) != body:
+                if self.vault.read(custody, handle) != body:
                     raise ValueError
                 return view
             if "unavailable" in view.changes or (original is not None and original != view) or ("changed" in view.changes and original is None):

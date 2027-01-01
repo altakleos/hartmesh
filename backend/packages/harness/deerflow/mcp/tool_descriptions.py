@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
+from deerflow.mcp.recovery_fields import Recovery, Retry, Status
 from deerflow.mcp.tool_answer import answer_part
 
 _NAME = re.compile(r"[a-zA-Z0-9_-]{1,128}")
@@ -77,6 +78,7 @@ class Operation:
     receipts: frozenset[str] = field(repr=False)
     selector: str | None = None
     selector_value: Any = field(default=None, repr=False)
+    recovery: Recovery | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -263,8 +265,71 @@ def _reference(data: dict, fields: Mapping[str, Field], path: str) -> Reference:
     return Reference(data["tool"], data["from"], data["to"], tuple(_name(part, path + ".recipients") for part in parts), data.get("value", _MISSING))
 
 
+def _leaves(fields: Mapping[str, Field], prefix: str = ""):
+    for key, spec in fields.items():
+        path = _path(prefix, key)
+        while spec.items:
+            spec = spec.items
+        if spec.type == "object":
+            yield from _leaves(spec.fields, path)
+        else:
+            yield path, spec
+
+
+def _paths(data: dict, key: str, role: str, leaves: dict[str, Field], path: str) -> tuple[str, ...]:
+    if key not in data:
+        return ()
+    location = path + "." + key
+    paths = data[key]
+    _check(type(paths) is list and 1 <= len(paths) <= 32, location)
+    for name in paths:
+        _check(type(name) is str and name in leaves, location)
+        spec = leaves[name]
+        _check(spec.role == role and spec.type == "string" and not spec.nullable and spec.default is _MISSING, location)
+    _check(len(set(paths)) == len(paths), location)
+    if role == "recipient":
+        _check(set(paths) == {name for name, spec in leaves.items() if spec.role == role}, location, "incomplete-targets")
+    return tuple(paths)
+
+
+def _status(data: dict, path: str) -> Status:
+    _keys(data, path, "tool field echo success failure")
+    for key in ("tool", "field", "echo"):
+        _name(data[key], path + "." + key)
+    for key in ("success", "failure"):
+        body = data[key]
+        location = path + "." + key
+        _check(type(body) is dict and 1 <= len(body) <= 16 and data["echo"] not in body, location)
+        for name, value in body.items():
+            _name(name, location)
+            _scalar(value, location)
+    success, failure = _canonical(data["success"]), _canonical(data["failure"])
+    _check(success != failure, path, "conflicting-results")
+    return Status(data["tool"], data["field"], data["echo"], success, failure)
+
+
+def _recovery(data: dict, fields: Mapping[str, Field], path: str) -> Recovery:
+    _keys(data, path, "effect", "work targets retry status")
+    effect = _name(data["effect"], path + ".effect")
+    leaves = dict(_leaves(fields))
+    work = _paths(data, "work", "reference", leaves, path)
+    targets = _paths(data, "targets", "recipient", leaves, path)
+    retry = None
+    if "retry" in data:
+        entry = data["retry"]
+        _keys(entry, path + ".retry", "field seconds")
+        name = _name(entry["field"], path + ".retry.field")
+        spec = fields.get(name)
+        _check(spec is not None and spec.type == "string" and spec.role == "data" and not spec.required and not spec.nullable and spec.default is _MISSING, path + ".retry.field")
+        seconds = entry["seconds"]
+        _check(type(seconds) is int and 1 <= seconds <= 31_536_000, path + ".retry.seconds")
+        retry = Retry(name, seconds)
+    status = _status(data["status"], path + ".status") if "status" in data else None
+    return Recovery(effect, work, targets, retry, status)
+
+
 def _operation(data: dict, path: str, selector: str | None) -> Operation:
-    _keys(data, path, "effect fields" + (" value" if selector else ""), "trust receipts lookup")
+    _keys(data, path, "effect fields" + (" value" if selector else ""), "trust receipts lookup recovery")
     effect, trust = data["effect"], data.get("trust", "outside")
     _check(effect in ("lookup", "add", "change", "send"), _path(path, "effect"))
     _check(trust in ("outside", "internal", "fixed"), _path(path, "trust"))
@@ -273,7 +338,11 @@ def _operation(data: dict, path: str, selector: str | None) -> Operation:
     lookup = _reference(data["lookup"], fields, _path(path, "lookup")) if "lookup" in data else None
     if any(f.can_send for f in fields.values()):
         _check(effect != "lookup" and (effect != "change" or lookup is not None), _path(path, "effect"), "recipient-conflict")
-    return Operation(effect, fields, lookup, trust, _receipts(data, _path(path, "receipts")), selector, data.get("value"))
+    recovery = None
+    if "recovery" in data:
+        _check(effect != "lookup", _path(path, "recovery"))
+        recovery = _recovery(data["recovery"], fields, _path(path, "recovery"))
+    return Operation(effect, fields, lookup, trust, _receipts(data, _path(path, "receipts")), selector, data.get("value"), recovery)
 
 
 def _tool(data: dict) -> Tool:
@@ -308,7 +377,24 @@ def _field_rule(spec: Field):
 def _operation_rule(op: Operation):
     ref = op.lookup
     lookup = [ref.tool, ref.source, ref.target, ref.recipients, None if ref.value is _MISSING else ref.value] if ref else None
-    return [op.effect, {name: _field_rule(spec) for name, spec in op.fields.items()}, lookup]
+    rule = [op.effect, {name: _field_rule(spec) for name, spec in op.fields.items()}, lookup]
+    if op.recovery:
+        rule.append(op.recovery)
+    return rule
+
+
+def _validate_status_tools(tool: Tool, tools: dict[str, Tool]) -> None:
+    for index, operation in enumerate(tool.variants.values()):
+        if not operation.recovery or not operation.recovery.status:
+            continue
+        status = operation.recovery.status
+        target = tools.get(status.tool)
+        path = _path(f"variants[{index}]" if tool.selector else "", "recovery.status")
+        _check(target is not None and target.selector is None, path, "missing-lookup")
+        lookup = target.variants[type(None), None]
+        _check(lookup.effect == "lookup" and lookup.lookup is None and lookup.fields.keys() == {status.field}, path, "incompatible-lookup")
+        spec = lookup.fields[status.field]
+        _check(spec.type == "string" and spec.role == "reference" and spec.required and not spec.nullable, path, "incompatible-lookup")
 
 
 def parse_descriptions(value: Any, service_id: str) -> ServiceDescriptions:
@@ -329,6 +415,15 @@ def parse_descriptions(value: Any, service_id: str) -> ServiceDescriptions:
             invalid.add(name)
             continue
         tools[name] = tool
+    # Only independent lookup operations can be status targets. They cannot have recovery rules.
+    for name, tool in list(tools.items()):
+        try:
+            _validate_status_tools(tool, tools)
+        except DescriptionError as exc:
+            faults.append(DescriptionFault(name, exc.field, exc.reason))
+            invalid.add(name)
+            del tools[name]
+            continue
         rules, trusted = {}, {}
         for (_, value), operation in tool.variants.items():
             key = _canonical(value)
