@@ -179,7 +179,7 @@ async def test_healthy_reconciliation_finishes_before_one_owned_activation(execu
             await task
         saved = await e.service.work.get(actor=e.admitted.requester, instance_id=e.admitted.instance.id, work_id=e.row["id"])
         assert e.launches == [saved["attempt"]["id"]]
-        # Binding a run does not certify native workspace readiness.
+        # Binding a run does not certify native sandbox readiness.
         assert saved["attempt"]["status"] == "starting" and saved["attempt"]["run_id"] in e.records
         assert len(e.capacity) == len(e.events) == 1 and not e.entry.lock.locked()
         assert not e.residents.reservations
@@ -207,7 +207,7 @@ async def test_waiting_activation_rechecks_changed_facts_without_an_attempt(exec
         e.release.set()
         pending = await e.maintenance
         if changed == "recycle":
-            # Recycling affects new work after this existing workspace has been
+            # Recycling affects new work after this existing sandbox has been
             # confirmed. A failed confirmation exercises a different refusal.
             assert pending == [] and e.entry.attachment_id == e.claim.id
             e.attachments.confirm_resident.assert_awaited_once_with(actor=e.admitted.instance.principal, home=e.claim.resources[0], incarnation=e.claim.incarnation)

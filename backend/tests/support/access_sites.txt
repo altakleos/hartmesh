@@ -48,6 +48,8 @@ SlackChannel._take_in: ?event.get('user', '') not in self._allowed_users
 _strip_leading_slack_bot_mention: ?mentioned_user_id != bot_user_id
 [app/channels/slack_app_changes.py]
 _Change.held: ?ChannelAppTokenRow.user_id == actor
+[app/channels/slack_app_state.py]
+operator_facts: teams.discard(app.team_id)
 [app/channels/store.py]
 SqlChannelStore.import_legacy_json: into:channel_thread_bindings
 [app/channels/telegram.py]
@@ -178,7 +180,7 @@ HereEnds._stop_synths: ?func.coalesce(synth.owner_id, synth.previous_owner_id).i
 HereEnds.look: ?owner in off | threads_meta x3
 account_work_of: mcp_task_repo | run_store x2 | scheduled_task_repo | subagent_batch_repo
 [app/gateway/account_export.py]
-AccountExportService._build: AgentConversations | agent_conversations | files.pop | files.reverse
+AccountExportService._build: AgentConversations | agent_conversations | files.pop | files.reverse | team_stays_export_document(user_id)
 AccountExportService._conversation: read_conversation
 AccountExportService._conversations: search(user_id=user_id) | thread_store | thread_store.search
 AccountExportService._expire: ?self._jobs.get(job.user_id) is job
@@ -200,6 +202,7 @@ owned_agent_documents: get(user_id=user_id) | list(user_id=user_id)
 password_links_export_document: ?PasswordLinkRow.account_id == user_id
 synth_jobs_export_document: access.synths.owned_by <- agent_access.owned_by(AgentInstanceRow, user_id) | agent_instance_jobs x3 | agent_instances x6
 synth_memory_export_document: access.synths.access <- agent_access.access(session, synth_id, user_id) | agent_instances x2 | get_memory | reach.with_synth(user_id, synth_id)
+team_stays_export_document: stays(session, user_id)
 telegram_export_document: ?TelegramActRow.owner_user_id == user_id | ?TelegramBotLinkRow.owner_user_id == user_id
 [app/gateway/agent_conversations.py]
 _actor: actor(request)
@@ -1403,6 +1406,25 @@ SynthWorker.preflight: agent_instances x3
 SynthWorker.recover: agent_instances | scheduled_task_run_repo
 SynthWorker.stop: run_manager | run_manager.cancel
 with_rights: ?task['synth']['owner_id'] == owner_id
+[app/gateway/teams.py]
+Deployment.apply: access.team_policy.PolicyError <- team_policy.PolicyError('Review the policy again') | access.team_policy.parse <- team_policy.parse(raw) | access.team_policy.preview <- team_policy.preview(active, row.revision, candidate)
+Deployment.preview: access.team_policy.parse <- team_policy.parse(raw) | access.team_policy.preview <- team_policy.preview(active, row.revision, team_policy.parse(raw))
+Teams._change: ?actor in view.company.able | access.teams.require <- require(actor in view.company.able)
+Teams.add: ?person in view.company.on | ?person not in roster.people | access.teams.require <- require(person in view.company.on and person not in roster.people) | access.teams.require <- require(team is not None) | team_stays | view.authorize(actor, team, 'add')
+Teams.create: team_stays | teams | view.authorize(actor, parent, 'create')
+Teams.demote: ?roster.people.get(person) == 'manager' | access.teams.require <- require(roster.people.get(person) == 'manager' and roster.may_lose_manager(person)) | roster.authorize(policy, actor, 'demote') | roster.may_lose_manager(person)
+Teams.history: stays(session, person)
+Teams.move: access.teams.require <- require(cursor not in seen and cursor in parents) | teams x2 | view.authorize(actor, destination, 'receive') | view.authorize(actor, team, 'move')
+Teams.promote: ?actor == person | ?person != actor | ?person in roster.on | ?roster.people[person] == 'member' | access.teams.distinct <- distinct(view.accounts[actor], view.accounts[person]) | access.teams.require <- require(distinct(view.accounts[actor], view.accounts[person])) | access.teams.require <- require(person in roster.on and roster.people[person] == 'member') | roster.authorize(policy, actor, 'promote_self' if actor == person else 'promote')
+Teams.remove: ?actor == person | ?person in current | access.teams.require <- require(person in current) | access.teams.require <- require(successor is None and roster.may_lose_manager(person)) | roster.authorize(policy, actor, 'remove') | roster.check_departure(actor, successor, view.accounts) | roster.may_lose_manager(person)
+Teams.rename: view.authorize(actor, team, 'rename')
+Teams.roster: _View(session, *await _accounts(session)).roster(team)
+_View.authorize: roster.authorize(policy, actor, action) | self.roster(key)
+_View.current: ?stay.user_id in self.accounts | access.teams.Roster <- Roster(team.name, team.parent_id, roles, self.company.on.intersection(roles), self.company.able.intersection(roles)) | team_stays x4
+_View.team: access.teams.require <- require(isinstance(key, str) and key) | access.teams.require <- require(row is not None) | teams
+_accounts: access.teams.Roster <- Roster(None, None, roles, frozenset(active), frozenset(eligible)) | ways.open_to(r) x2
+_active: access.team_policy.PolicyError <- team_policy.PolicyError('Team policy does not match its recorded version') | access.team_policy.PolicyError <- team_policy.PolicyError('Team policy unavailable') | access.team_policy.parse <- team_policy.parse(row.rules) | team_policy
+_name: access.teams.require <- require(isinstance(value, str) and value.strip() and ('\x00' not in value))
 [app/gateway/technical_screens.py]
 switch_off: _owner(home)
 [app/gateway/thread_feed.py]
@@ -2885,6 +2907,14 @@ may_launch: ?owner_id == synth_owner | ?pressed_by == owner_id | owned_by(schedu
 may_replay: ?(act.actor_id, act.action, act.request) == (actor_id, action, request)
 owned_by: ?schedule.user_id == user_id
 record_of: ?schedule.get('user_id') == user_id
+[packages/harness/deerflow/access/team_policy.py]
+_consequences: policy.allows('promote_self', 'member') | policy.allows(a, 'manager')
+_consequences.roles: policy.allows(action, role)
+default_policy: files.joinpath
+[packages/harness/deerflow/access/teams.py]
+Roster.authorize: ?person in self.able | policy.allows(action, self.people.get(person))
+Roster.check_departure: ?person in self.able | self.may_lose_manager(person)
+Roster.may_lose_manager: ?self.acting_managers != (person,)
 [packages/harness/deerflow/agent_instances/admitted_memory.py]
 AdmittedMemory._names_to_read: self._service.admit(self._scope, write=False, operation=names)
 AdmittedMemory._names_to_read.names: person_memory.state_in(session, execution)
@@ -4486,6 +4516,11 @@ grace_after: subagent_batch_items
 stop_times: subagent_batch_items x4
 stop_unconfirmed: subagent_batch_items x6
 superseded_due: subagent_batch_items x3
+[packages/harness/deerflow/persistence/team_history.py]
+stays: ?TeamStayRow.user_id == user_id | team_stays x4
+[packages/harness/deerflow/persistence/teams.py]
+initial_policy: team_policy
+installation_policy: access.team_policy.default_policy <- default_policy()
 [packages/harness/deerflow/persistence/thread_meta/__init__.py]
 make_thread_store: ThreadMetaRepository
 [packages/harness/deerflow/persistence/thread_meta/beginning.py]
@@ -4643,7 +4678,7 @@ make_run_event_store: DbRunEventStore
 RunEventStore.find_latest_ai_message_run_ids: list_messages(user_id=user_id)
 [packages/harness/deerflow/runtime/events/store/db.py]
 DbRunEventStore._admit_events: ?(row.thread_id, row.user_id, row.run_incarnation, row.evidence_retention_revision, row.operation_kind) != (authority.thread_id, authority.user_id, authority.run_incarnation, authority.retention_revision, 'run') | access.run_scope.producer_stamp <- run_scope.producer_stamp(event, authority.user_id) | runs x2
-DbRunEventStore._admit_history_seed: ?(reservation.thread_id, reservation.user_id, reservation.run_incarnation, reservation.producer_epoch, reservation.owner_worker_id, reservation.evidence_retention_revision) != (authority.thread_id, authority.user_id, authority.reservation_incarnation, authority.producer_epoch, authority.owner_worker_id, authority.retention_revision) | ?(thread.incarnation, thread.user_id) != (authority.thread_incarnation, authority.thread_user_id) | RunRepository | RunRepository._live_lease_predicate | access.run_scope.may_seed <- run_scope.may_seed(thread.user_id, authority.user_id) | runs x3 | threads_meta x2
+DbRunEventStore._admit_history_seed: ?(reservation.thread_id, reservation.user_id, reservation.run_incarnation, reservation.producer_epoch, reservation.owner_worker_id, reservation.evidence_retention_revision) != (authority.thread_id, authority.user_id, authority.reservation_incarnation, authority.producer_epoch, authority.owner_worker_id, authority.retention_revision) | ?(thread.incarnation, thread.user_id) != (authority.thread_incarnation, authority.thread_user_id) | RunRepository | RunRepository._live_lease_predicate | access.run_scope.may_seed <- run_scope.may_seed(thread.user_id, authority.user_id) | authority.allows(event) | runs x3 | threads_meta x2
 DbRunEventStore._invalidate_evidence: ?user_id is not None | access.conversations.requested_by <- conversations_access.requested_by(RunRow, user_id) | completed_run_snapshots x2 | runs x8
 DbRunEventStore._max_seq_for_thread: DbRunEventStore | DbRunEventStore._acquire_thread_mutation_fence | run_events x2
 DbRunEventStore._row_to_dict: run_events
@@ -4920,7 +4955,7 @@ supersede_views: ?SkillOperationRow.owner_id == owner_id
 [packages/harness/deerflow/skills/mutations/scan_budget.py]
 reserve_scan: ?SkillScanAttemptRow.owner_id == owner_id
 [packages/harness/deerflow/skills/mutations/service.py]
-HostSkillMutationService._authorize: ?owner_id in grant.owners | ?owner_id not in self.runtime.owners
+HostSkillMutationService._authorize: ?owner_id in grant.owners | ?owner_id not in self.runtime.owners | self.binding.allows(operation, owner_id, name)
 HostSkillMutationService._owner_exists: ?owner is not None
 HostSkillMutationService._source: ?snap.owner_id not in grant.owners
 HostSkillMutationService._sources_locked: ?run.user_id != owner_id | ?source['owner_id'] != owner_id | completed_run_snapshots | runs x2

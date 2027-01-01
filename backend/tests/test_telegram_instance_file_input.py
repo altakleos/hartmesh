@@ -53,7 +53,7 @@ async def test_captionless_input_saves_directly_asks_once_and_starts_nothing(fil
     assert len(reads) == 1 and not started and not turns._turns and e.bus.inbound_queue.empty()
 
 
-async def test_captioned_file_is_saved_before_the_turn_can_prepare_a_workspace(file_admission, monkeypatch):
+async def test_captioned_file_is_saved_before_the_turn_can_prepare_a_sandbox(file_admission, monkeypatch):
     e = file_admission
     turns, origin, file, request, reads, started = await input_environment(e, monkeypatch, text="Read the file")
     await turns._admit_origins(e.channel, e.link, (origin,))

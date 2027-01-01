@@ -26,14 +26,14 @@ Synth sandbox starts have a separate paired custom event, ``synth_start``.
 Its sequence advances per run. A subscriber can join an ongoing creation
 without learning about the other users of that sandbox.
 
-Three stages, closed: ``preparing`` (from admission -- the workspace and the
-accepted skills are being made ready), ``workspace_starting`` (a sandbox is
+Three stages, closed: ``preparing`` (the host prepares the working
+folder and accepted skills at admission), ``workspace_starting`` (a sandbox is
 being created; a cold start, tens of seconds on the tenant class) and
 ``thinking`` (the first model request has been sent). The stages are ordered
 and each is published at most once per run, in that order: a stage behind
 one already published is dropped, so a sandbox created after the first model
-request (a lazy or re-acquired one, mid-turn) does not put "starting a
-workspace" under a turn whose tool cards already cover that stretch, and
+request (a lazy or re-acquired one, mid-turn) does not publish a late
+startup stage under a turn whose tool cards already cover that stretch, and
 later model calls do not re-announce ``thinking``. The stream's first frame
 is ``metadata`` (the client learns the run and thread ids from it, and only
 then can it place a label), so the publisher holds frames until the worker
