@@ -405,7 +405,8 @@ TABLES: tuple[Table, ...] = (
         GOES,
         "The person's own; nobody else can see or run it. One that a shared synth does has left them before: `timed_tasks.pass_on` gives it to nobody when the account is deleted.",
         found={"user_id": PERSON},
-        people="user_id thread_id origin_thread_id goal_objective stop_condition notification_group_connection_id standing_notes title prompt schedule_spec timezone last_thread_id last_error web_notice unrecorded_scheduled_failure",
+        people="user_id thread_id origin_thread_id goal_objective stop_condition notification_group_connection_id standing_notes title prompt instruction_sources "
+        "schedule_spec timezone last_thread_id last_error web_notice unrecorded_scheduled_failure",
         plain="""id context_mode assistant_id schedule_type status overlap_policy last_run_id lease_owner max_runs end_at next_run_at last_run_at lease_expires_at run_count last_occurrence_seq
         unmet_streak_after_seq created_at updated_at instructions_edited_at prompt_changed_at goal_changed_at stop_condition_changed_at done_when_changed_at standing_notes_since""",
         after=("service_connections",),

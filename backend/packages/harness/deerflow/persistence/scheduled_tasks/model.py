@@ -80,10 +80,20 @@ class ScheduledTaskRow(Base):
     # Notes are added one by one: since the oldest of them.
     standing_notes_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # Private and deferred so ordinary lists never fetch evidence.
+    instruction_sources: Mapped[str | None] = mapped_column(Text, nullable=True, deferred=True)
+
+    def to_dict(self, *, exclude=None):
+        return super().to_dict(exclude={"instruction_sources"} | (exclude or set()))
+
+    def __repr__(self):
+        return "ScheduledTaskRow()"
+
     @validates("prompt", "goal_objective", "stop_condition")
     def _keep_when_the_text_changed(self, key: str, text: str | None) -> str | None:
         # Read past the attribute: an expired one would load from the database here.
         if self.__dict__.get(key) != text:
+            self.instruction_sources = None
             setattr(self, _CHANGED_AT[key], datetime.now(UTC))
         return text
 

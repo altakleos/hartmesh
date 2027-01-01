@@ -179,6 +179,15 @@ into a conversation records it in the same transaction, or before the text is gi
   Empty or the task's `created_at`: it came with the task, so it is no newer than the
   task or the conversation in `origin_thread_id`. A new conversation is a `launch`
   there; an existing chat moves back to it;
+- the schedule tool passes private instruction evidence separately on create
+  and update. Under the task lock, keep sources and uncertainty with each
+  unchanged instruction field and replace them for rewritten words. A task
+  created on the page can receive these edits from its run chat. Its origin
+  stays null. An authorized task copy keeps the matching prompt's evidence.
+  Return sources privately through the tool delivery observer when a chat sees
+  the instructions. A scheduled synth activation uses the internal delivery
+  attached to the freshly admitted attempt. Keep evidence out of task views,
+  model inputs and public launch parameters.
 - words that reach somewhere else keep their age: a chat that is shown a task's texts
   takes it; a new task or assignment naming its source (`words_from`: a copy, a
   synth's suggestion) keeps it for texts that are the source's, compared by the

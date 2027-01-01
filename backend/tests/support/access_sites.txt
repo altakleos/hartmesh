@@ -1300,6 +1300,7 @@ RunOutputProjection.joined_authority: ?(channel.owner_user_id, channel.thread_id
 [app/gateway/scheduled_task_access.py]
 _SchedulerCapability._create: _task_repo | _task_repo.create | _thread_store | create(user_id=self._owner_id)
 _SchedulerCapability._ensure_mutable: _task_repo | _task_repo.get_active_run_status
+_SchedulerCapability._forward_sources: _task_repo
 _SchedulerCapability._list: _task_repo x3 | _task_repo.active_run_status_for | _task_repo.automatic_runs_used_for | _task_repo.list_manageable_from_thread | _task_run_repo | _task_run_repo.list_by_task | access.schedules.record_of <- schedules_access.record_of(task, self._owner_id) | list_manageable_from_thread
 _SchedulerCapability._note: _task_repo | _task_repo.append_standing_note
 _SchedulerCapability._pause_or_delete: _task_repo x3 | _task_repo.delete_with_queue_cancellation | _task_repo.get | _task_repo.pause_with_queue_cancellation | get(user_id=self._owner_id)
@@ -1564,7 +1565,7 @@ _origin_thread_share_lock: threads_meta x2
 [app/scheduler/workers.py]
 RunWorker.__init__: _task_repo | _task_run_repo | task_repo | task_run_repo
 RunWorker._done_when: _task_repo | _task_repo.words_beside
-RunWorker._launch: _task_repo | _task_run_repo
+RunWorker._launch: _task_repo x2 | _task_run_repo
 RunWorker._reconcile_leases: _task_repo | _task_repo.reconcile_stuck_once_tasks | _task_run_repo | _task_run_repo.reconcile_active_runs
 RunWorker._reconcile_this_process: _task_repo x2 | _task_repo.reconcile_terminal_runs | _task_repo.retry_pending_startup_once_tasks | _task_run_repo x2 | _task_run_repo.recover_expired_launch_claims | _task_run_repo.retry_pending_startup_recovery
 RunWorker._sweep_after_restart: _task_repo | _task_repo.cancel_stuck_once_tasks | _task_run_repo | _task_run_repo.mark_stale_active_runs
@@ -3461,6 +3462,7 @@ homes: agent_instances x5
 _assignment: AgentConversations | AgentConversations._words_of | access.tasks.may_read <- task_access.may_read(session, given.work_id, user_id) | agent_work | agent_work_attempts | agent_work_events x5
 _conversation: AgentConversations x2 | AgentConversations._bound | AgentConversations.readable_threads(user_id) | access.conversations.owned_by <- conversations_access.owned_by(ThreadMetaRow, user_id) | threads_meta x3
 _task: access.schedules.owned_by <- schedules_access.owned_by(row, user_id) | access.tasks.may_read_task <- task_access.may_read_task(session, task_id, user_id) | scheduled_task_details | scheduled_tasks
+words_since: scheduled_tasks
 [packages/harness/deerflow/agent_instances/work.py]
 AgentWork._admit_sources: access.synths.everyone <- agent_access.everyone(session, parent.id) | self.agents._human(principal, session=session)
 AgentWork._apply: agent_lifecycle_operations | agent_work_attempts | storage_spaces
@@ -5010,6 +5012,11 @@ _sandbox_for_owner: ?owner_id is None
 _user_identity_prefix: ?user_id is not None
 bash_tool: ?windows_user_id is not None
 ensure_sandbox_initialized: ?owner_id is None x2
+[packages/harness/deerflow/scheduler/instruction_sources.py]
+_previous: _reads(data)
+at_launch: ?Task.user_id == task['user_id'] | _reads(data) | scheduled_tasks x7
+for_assignment: ?Task.user_id == owner_id | agent_work x5 | scheduled_task_pieces x5 | scheduled_tasks x7
+receive: ?runtime['user_id'] == record.user_id
 [packages/harness/deerflow/skills/container_registry.py]
 canonical_skill_name: registry.get
 [packages/harness/deerflow/skills/mutations/enrollment.py]

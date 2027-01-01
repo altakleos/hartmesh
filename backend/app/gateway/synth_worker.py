@@ -132,7 +132,7 @@ class SynthWorker:
             resumes = await pieces.goes_on(claim, owner_id=owner_id)
             if resumes is not None:
                 try:
-                    await activate_work(self._request(owner_id), instance_id=resumes.instance_id, work_id=resumes.work_id, body=resumes.request, admission=pieces.goes_on_admission(claim, owner_id=owner_id))
+                    await activate_work(await self._request(owner_id, claim, resumes), instance_id=resumes.instance_id, work_id=resumes.work_id, body=resumes.request, admission=pieces.goes_on_admission(claim, owner_id=owner_id))
                 except (AgentConflict, Refusal) as exc:
                     # "piece-working": the work does not wait for "Resume" any more, so this very time is to run anew.
                     if exc.reason in {"work-changed", "work-closed", "piece-working"}:
@@ -158,17 +158,22 @@ class SynthWorker:
                 raise Wait(reason) from exc
             raise CannotStart(reason or str(exc), {"code": reason} if reason else None) from exc
 
-    def _request(self, owner_id: str):
+    async def _request(self, owner_id: str, claim, start):
+        from deerflow.runtime.result_history import Transfer
+        from deerflow.scheduler.instruction_sources import for_assignment
+
+        material = await for_assignment(self._agents()._sf, owner_id, claim.occurrence_id, start)
         request = internal_request(self._app, owner_id)
         request.state.run_origin = make_origin("schedule")
+        request.state._notification_source = (Transfer(claim.occurrence_id, material),)
         return request
 
     async def _activate(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any]:
-        request = self._request(owner_id)
         for _ in range(MAX_STARTS + 1):
             start = await pieces.next_start(claim, owner_id=owner_id)
             if start.run_id is not None:
                 return {"run_id": start.run_id, "thread_id": start.thread_id}
+            request = await self._request(owner_id, claim, start)
             await activate_work(request, instance_id=start.instance_id, work_id=start.work_id, body=start.request, admission=pieces.start_admission(claim, owner_id=owner_id))
         raise CannotStart("run-never-started", {"code": "run-never-started"})
 

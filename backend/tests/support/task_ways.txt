@@ -68,7 +68,7 @@ app/gateway/routers/scheduled_tasks.py: _ensure_task_mutable _task_response _wit
 app/gateway/routers/subagent_batches.py: _owned_batch
 app/gateway/routers/synth_tasks.py: list_scheduled_tasks_of_a_person
 app/gateway/run_inputs.py: _own_run _store list_thread_inputs
-app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._takes_their_age _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
+app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._forward_sources _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._takes_their_age _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
 app/gateway/scheduled_task_validation.py: validate_scheduled_task_create validate_scheduled_task_update
 h/subagents/batch_service.py: SubagentBatchService.read_batch_item SubagentBatchService.read_browser_batch_item
 # Ids alone. For each conversation that isn't the person's own row the route asks ``unowned_chats.may_use``.
@@ -116,6 +116,7 @@ h/workspace_changes/api.py: get_workspace_changes_response
 h/persistence/thread_model_choices.py: ThreadModelChoices.get ThreadModelChoices.hand_over ThreadModelChoices.holding ThreadModelChoices.keep ThreadModelChoices.settle
 
 [due]
+h/scheduler/instruction_sources.py: for_assignment
 # These ask only who may use the synth. Beside the first Telegram asks the rule itself; only tests call the second.
 h/agent_instances/earlier_files.py: for_everyone
 h/agent_instances/human_input.py: HumanInput._eligible

@@ -543,7 +543,12 @@ async def test_the_real_admission_takes_the_start_as_a_schedules(company, monkey
     monkeypatch.setattr(services, "run_agent", runner)
     monkeypatch.setattr(services, "resolve_agent_factory", lambda *_args: lambda **_kwargs: None)
     monkeypatch.setattr(services, "resolve_trusted_internal_owner_for_attribution", AsyncMock(return_value=USER))
-    await company.give()
+    from deerflow.agent_instances.work_contract import WordsFrom
+    from deerflow.runtime import result_history as history
+
+    source = history.Contribution(frozenset([history.Read("first", "dispatch", "connection", "private-tool")]), True)
+    await company.give("original", context_mode=RUN, next_run_at=None, instruction_material=source)
+    await company.give(words_from=WordsFrom(task_id="original"))
     async with gateway(company.execution) as request:
         for name, value in vars(request.app.state).items():
             setattr(company.app.state, name, value)
@@ -556,6 +561,12 @@ async def test_the_real_admission_takes_the_start_as_a_schedules(company, monkey
         assert attempt.work_id == piece.work_id
         await asyncio.gather(*(record.task for record in company.app.state.run_manager._runs.values() if record.task is not None))
         runner.assert_awaited_once()
+        record = runner.await_args.args[2]
+        payload = runner.await_args.kwargs["graph_input"]
+        assert "private-tool" not in str(payload) + str(record.metadata)
+        received = history.History("activation")
+        history.notification(received, getattr(record, "_notification_source", None), payload)
+        assert received.reads == source.reads and received.unknown
 
 
 # ── No room ───────────────────────────────────────────────────────────────

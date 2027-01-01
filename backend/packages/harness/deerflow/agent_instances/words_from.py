@@ -22,7 +22,7 @@ from deerflow.persistence.thread_meta.beginning import OLD, conversation_began
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 
-async def words_since(session: AsyncSession, given: WordsFrom, user_id: str, words: str, done: str | None) -> tuple[datetime | None, datetime | None]:
+async def words_since(session: AsyncSession, given: WordsFrom, user_id: str, words: str, done: str | None, *, copy_to: ScheduledTaskRow | None = None) -> tuple[datetime | None, datetime | None]:
     """From when the words and "done when" count; None is from the time of writing.
 
     A text that is the source's keeps its age; the form trims what it sends, so
@@ -35,7 +35,7 @@ async def words_since(session: AsyncSession, given: WordsFrom, user_id: str, wor
         began = await _conversation(session, given.thread_id, user_id) if given.unaltered else None
         return tuple(began if text and name in given.unaltered else None for name, text in (("words", words), ("done", done)))
     if given.task_id is not None:
-        source = await _task(session, given.task_id, user_id)
+        source = await _task(session, given.task_id, user_id, copy_to)
     else:
         source = await _assignment(session, given, user_id)
 
@@ -59,7 +59,7 @@ async def _conversation(session, thread_id, user_id) -> datetime:
     return await conversation_began(session, thread_id, or_(own, ThreadMetaRow.thread_id.in_(AgentConversations.readable_threads(user_id))))
 
 
-async def _task(session, task_id, user_id):
+async def _task(session, task_id, user_id, copy_to):
     row = await session.get(ScheduledTaskRow, task_id)
     if row is None:
         return None
@@ -68,6 +68,10 @@ async def _task(session, task_id, user_id):
             return None
     elif not schedules_access.owned_by(row, user_id):
         return None
+    if copy_to is not None and row.prompt.strip() == copy_to.prompt.strip():
+        from deerflow.scheduler.instruction_sources import copy_prompt
+
+        await copy_prompt(session, row, copy_to)
     details = await session.get(ScheduledTaskDetailsRow, task_id)
 
     async def since(moment):

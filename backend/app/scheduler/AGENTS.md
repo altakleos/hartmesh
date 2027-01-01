@@ -61,3 +61,13 @@ Stage the scheduled due time as UTC and format it at delivery using the
 recipient's time zone and language. Older queued notices can omit the time.
 The Telegram sender rechecks the task owner and ordinary-chat binding alongside
 preferences and transport checks.
+
+## Instructions from a conversation
+
+Only the authenticated schedule tool's creation path supplies a private
+contribution. Store it atomically beside the instructions, omit it from task
+views and keep it out of launch arguments. The launch context binds one
+owner, task, occurrence and composed prompt. The run worker attaches it to
+the scheduled human message before model work, even when a reference follows.
+Missing or edited evidence leaves a gap. Preserve known reads while any
+original instruction remains. Deleting the schedule deletes its private field.
