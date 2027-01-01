@@ -64,7 +64,9 @@ extra time. Keep the clock synchronized across workers.
   includes the exact round and answer. For a retry use the canonical digest
   of the ordered initial and retry digests together. The adapter must
   independently attest that the reference covers both submissions. With
-  no recognized receipt the read is skipped. Preserve required outside-read
+  no recognized receipt the read is skipped. A status reservation lasts at
+  most 60 seconds. An interrupted read consumes the check. Cleanup drops
+  its recovery data after that limit. Preserve required outside-read
   evidence in the host. Neither a status result nor a late reply starts work.
 
 ## Lifetime
@@ -81,7 +83,8 @@ attempts subject to the store byte limit. Stop new work at capacity.
 
 On deletion, disconnection or revoked custody, fence writers, call
 `forget(binding)` for every affected context and purge corresponding files.
-Only conservative anonymous evidence can survive. Apply the installation's
+Discard proven non-dispatch. Only conservative anonymous evidence of
+completed or possibly departed work can survive. Apply the installation's
 deletion policy to backups, transaction logs and journals. See the
 [storage guide](action-store.md) for provisioning, rollback and recovery.
 Keep restored workers disabled until freshness is established.

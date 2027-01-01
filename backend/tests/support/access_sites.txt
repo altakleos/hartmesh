@@ -3994,6 +3994,11 @@ Reviews._refresh: self._eligible(a['approver'], actor)
 Reviews.answer: self._eligible(person, auth.actor)
 Reviews.forget: ?a['owner'] == owner | ?row.get('owner') == owner
 Reviews.view: self._eligible(person, auth.actor)
+[packages/harness/deerflow/mcp/action_store.py]
+ActionStore.__init__: mcp_action_head | mcp_action_history
+ActionStore.write: mcp_action_head | mcp_action_history
+_head: mcp_action_head x4
+_payload: mcp_action_history x3
 [packages/harness/deerflow/mcp/agent_auth.py]
 _current_binding: ?user_id not in binding.owners
 capture_agent_authority: ?user_id in binding.owners

@@ -82,6 +82,8 @@ def _age(db, a):
             _release(db, a)
     if a.get("lost") and now >= a["protected"]:
         a["lost"] = False
+    if a.get("checked") and now >= a["check_until"]:
+        a["can_check"] = False
     if a["state"] in _UNCERTAIN and not a.get("lost") and not a.get("can_check"):
         _hide(a)
     if now >= _limit(a):
@@ -466,6 +468,7 @@ class Reviews:
             if not reference:
                 return
             a["checked"] = True
+            a["check_until"] = min(_limit(a), time.time() + 60)
             a["lost"] = False
             digest = a["exchange"]
 
@@ -473,7 +476,7 @@ class Reviews:
             with self._write() as db:
                 current = self._get(db, key)
                 _require(current.get("exchange") == digest and current["state"] in _UNCERTAIN and "args" in current)
-                _require(self._call(current)[0] == call and self._reference(current, call) == reference and time.time() < _limit(current))
+                _require(self._call(current)[0] == call and self._reference(current, call) == reference and time.time() < current["check_until"])
 
         rule = call.status
         try:
@@ -484,7 +487,7 @@ class Reviews:
         with self._write() as db:
             a = self._get(db, key)
             if a["state"] in _UNCERTAIN and a.get("exchange") == digest and "args" in a:
-                if outcome in ("success", "failure") and time.time() < _limit(a):
+                if outcome in ("success", "failure") and time.time() < a["check_until"]:
                     _close(db, a, "success" if outcome == "success" else "failed")
                 else:
                     _hide(a)
@@ -497,10 +500,14 @@ class Reviews:
         with self._write() as db:
             for key, a in list(db["actions"].items()):
                 if a["owner"] == owner:
+                    if a["state"] == "active" and not a["lease"]["out"]:
+                        _release(db, a)
                     del db["actions"][key]
             for chain, row in list(db["attempts"].items()):
                 if row.get("owner") == owner:
                     del db["attempts"][chain]
+                    if row["state"] in {"failure", "question"}:
+                        continue
                     # Keep the comparison age but invalidate old warning stamps.
-                    state = row["state"] if row["state"] in {"success", "failure"} else "unknown"
+                    state = "success" if row["state"] == "success" else "unknown"
                     db["attempts"][_id()] = dict(evidence=Evidence(None, None, None).record(), state=state, seq=row["seq"])

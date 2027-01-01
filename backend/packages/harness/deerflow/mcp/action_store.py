@@ -13,14 +13,14 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 MAX_BYTES = 8 * 1024 * 1024
 _OVERHEAD = 12 + 16  # nonce and GCM tag
 _SCHEMA = sa.MetaData()  # Opt-in only, independent of Gateway bootstrap and migrations.
-_HEAD = sa.Table(
+_ACTION_HEAD = sa.Table(
     "mcp_action_head",
     _SCHEMA,
     sa.Column("id", sa.Integer, sa.CheckConstraint("id=1"), primary_key=True, autoincrement=False),
     sa.Column("store_id", sa.LargeBinary, nullable=False),
     sa.Column("revision", sa.BigInteger, nullable=False),
 )
-_HISTORY = sa.Table(
+_ACTION_HISTORY = sa.Table(
     "mcp_action_history",
     _SCHEMA,
     sa.Column("id", sa.Integer, sa.CheckConstraint("id=1"), primary_key=True, autoincrement=False),
@@ -73,14 +73,14 @@ def _lock(db: sa.Connection) -> None:
 
 def _head(db: sa.Connection) -> tuple[bytes, int]:
     # The second statement reads the body only after acquiring the writer lock.
-    query = sa.select(_HEAD.c.store_id, _HEAD.c.revision).where(_HEAD.c.id == 1, sa.func.length(_HEAD.c.store_id) == 32)
+    query = sa.select(_ACTION_HEAD.c.store_id, _ACTION_HEAD.c.revision).where(_ACTION_HEAD.c.id == 1, sa.func.length(_ACTION_HEAD.c.store_id) == 32)
     identity, revision = db.execute(query.with_for_update()).one()
     _require(type(identity) is bytes and type(revision) is int and revision >= 0)
     return identity, revision
 
 
 def _payload(db: sa.Connection) -> bytes:
-    query = sa.select(_HISTORY.c.payload).where(_HISTORY.c.id == 1, sa.func.length(_HISTORY.c.payload) <= MAX_BYTES + _OVERHEAD)
+    query = sa.select(_ACTION_HISTORY.c.payload).where(_ACTION_HISTORY.c.id == 1, sa.func.length(_ACTION_HISTORY.c.payload) <= MAX_BYTES + _OVERHEAD)
     payload = db.execute(query).scalar_one()
     _require(type(payload) is bytes and _OVERHEAD < len(payload) <= MAX_BYTES + _OVERHEAD)
     return payload
@@ -107,14 +107,14 @@ class ActionStore:
                     self._file = _sqlite_file(db)
                 if _create:
                     _SCHEMA.create_all(db, checkfirst=False)
-                    db.execute(_HEAD.insert().values(id=1, store_id=os.urandom(32), revision=0))
+                    db.execute(_ACTION_HEAD.insert().values(id=1, store_id=os.urandom(32), revision=0))
                 self._identity, self._revision = _head(db)
                 root = hmac.digest(secret, b"action-store/v1/" + self._identity + installation.encode(), "sha256")
                 self._cipher = AESGCM(hmac.digest(root, b"storage", "sha256"))
                 self._key = hmac.digest(root, b"seal", "sha256")
                 if _create:
                     empty = _encode({"serial": 0, "floor": 0, "actions": {}, "attempts": {}})
-                    db.execute(_HISTORY.insert().values(id=1, payload=self._encrypt(empty, 0)))
+                    db.execute(_ACTION_HISTORY.insert().values(id=1, payload=self._encrypt(empty, 0)))
                 self._load(db, self._revision)
         except Exception:
             raise StoreUnavailable() from None
@@ -163,8 +163,8 @@ class ActionStore:
                 if updated != body:
                     revision += 1
                     payload = self._encrypt(updated, revision)
-                    _require(db.execute(_HEAD.update().values(revision=revision)).rowcount == 1)
-                    _require(db.execute(_HISTORY.update().values(payload=payload)).rowcount == 1)
+                    _require(db.execute(_ACTION_HEAD.update().values(revision=revision)).rowcount == 1)
+                    _require(db.execute(_ACTION_HISTORY.update().values(payload=payload)).rowcount == 1)
                     _require(_head(db) == (identity, revision) and _payload(db) == payload)
                 if self._file:
                     _require(_sqlite_file(db) == self._file)

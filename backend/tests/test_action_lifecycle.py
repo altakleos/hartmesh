@@ -334,7 +334,7 @@ def test_forget_fences_workers(review_case, phase):
     with c.store.write() as db:
         assert "private-marker" not in repr(db)
     assert c.counts() == (int(phase != "reserved"), 0, int(phase != "reserved"))
-    assert c.reviews.view(c.create())["risk"] == "possible"
+    assert c.reviews.view(c.create())["risk"] == ("clear" if phase == "reserved" else "possible")
 
 
 def test_remove_decision_and_form(review_case, caplog):
@@ -358,6 +358,7 @@ def test_remove_decision_and_form(review_case, caplog):
     with c.store.write() as db:
         for value in ("private-marker", v["decision"], "ticket-1", "ALLOW", key):
             assert value not in repr(db) + caplog.text
+        assert not db["attempts"]
     assert c.counts() == (1, 0, 0)
 
 
@@ -590,3 +591,43 @@ def test_one_recovery_winner(review_case, operation):
         resume(pipe)
     assert r.view(key)["state"] == "success"
     assert c.counts() == (2 if operation == "retry" else 1, 0, int(operation == "retry"))
+
+
+def test_killed_status_read_releases_material(review_case, monkeypatch):
+    from support.action_receiver import paused
+
+    c = review_case
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    key = c.create(arguments() | {"text": "drop-after-lookup"}, valid_until=now + 3000)
+    c.receiver.responses = [Reply("lost")]
+    assert c.reviews.send(key) == "unknown"
+    c.host.reference = _verified
+    with paused(c, "checking", "status", key):
+        pass
+    now += 61
+    r = c.reopen()
+    r.cleanup()
+    with c.store.write() as db:
+        assert "drop-after-lookup" not in repr(db)
+    assert r.view(key)["state"] == "unknown"
+    assert r.view(c.create())["risk"] == "possible"
+    r.status(key)
+    assert c.host.checks == []
+    with pytest.raises(ValueError):
+        r.send(key, retry=True)
+    assert c.counts() == (1, 0, 0)
+
+
+def test_forget_reserved_retry_keeps_initial_uncertainty(review_case):
+    from support.action_receiver import paused, resume
+
+    c = review_case
+    key = c.create()
+    c.receiver.responses = [Reply("lost")]
+    assert c.reviews.send(key) == "unknown"
+    with paused(c, "reserved", "retry", key) as pipe:
+        c.reviews.forget(c.host.authority.binding)
+        assert resume(pipe) == "denied"
+    assert c.counts() == (1, 0, 0)
+    assert c.reviews.view(c.create())["risk"] == "possible"
