@@ -140,5 +140,6 @@ conflicts keep their uncertainty.
 A refused retry cannot establish what happened to its predecessor.
 Use the normal exact exchange receipt for status, including the combined
 digest after retry. Status uses the saved edit with current authority
-and performs no item read. Duplicate comparisons cover the underlying
-item across changes of version and audience.
+and performs no item read. Distinct references can point to the same
+allocation. Concurrent edits can therefore wait on one another even
+when their lookup keys differ. Uncertain submissions still need review.

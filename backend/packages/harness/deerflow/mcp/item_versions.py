@@ -19,7 +19,7 @@ from deerflow.mcp.protected_calls import _Call
 from deerflow.mcp.service_connections import StoredConnectionDefinition
 from deerflow.mcp.tool_descriptions import Classification, _canonical, _digest, _validate_json, classify, trusts_result
 from deerflow.mcp.wire import header_arguments, replaying
-from deerflow.runtime.result_history import active_history
+from deerflow.runtime.result_history import history_for_work
 
 _PENDING = {"ready", "service", "review", "wait", "checking"}
 
@@ -81,6 +81,12 @@ class _Plan:
     status: object
 
 
+def _bounded(value):
+    encoded = _canonical(value).encode()
+    _require(len(encoded) <= 65536)
+    return encoded
+
+
 def _text(value):
     return type(value) is str and 0 < len(value) <= 1024 and value.strip() == value and value.isprintable()
 
@@ -114,8 +120,8 @@ def _snapshot(plan, response, args):
     _require(type(response) is ReadReply and response.request == plan.request)
     result = response.result
     _validate_json(result)
-    _require(type(result) is dict and len(_canonical(result)) <= 65536)
-    result = json.loads(_canonical(result))
+    _require(type(result) is dict)
+    result = json.loads(_bounded(result))
     _require(plan.support.verify(plan.request, _digest(result)) is True)
     _require(result.keys() == {"content", "structuredContent"} and result["content"] == [])
     row = result["structuredContent"]
@@ -152,7 +158,7 @@ class ItemReviews(Reviews):
         _require(_synchronous(support.read) and _synchronous(support.verify) and self.adapter._send is support.send)
         _require(replaying.get() is None and type(args) is dict)
         _validate_json(args)
-        _require(len(_canonical(args)) <= 65536)
+        encoded = _bounded(args)
         definition, request, schema = self.host.checkpoint()
         _validate_json(schema)
         with authorized_request(definition, request):
@@ -164,7 +170,7 @@ class ItemReviews(Reviews):
         _require(type(mapping) is Mapping and mapping.destination == route.destination and support.contract == mapping.contract)
         _require((mapping.tool, mapping.coverage, mapping.trust) == (route.tool, desc.coverage, desc.trust))
         _require(support.conditions == mapping.slots and not args.keys() & mapping.slots and mapping.write_schema == _digest(schema))
-        _require(_canonical(header_arguments(schema, args)) == _canonical(args))
+        _require(_canonical(header_arguments(schema, args)).encode() == encoded)
         match = classify(desc, route.tool, args)
         _require(match.status == "lookup" and match.reason == "lookup-required" and match.operation.effect == "change")
         op, lookup = match.operation, match.lookup
@@ -206,7 +212,7 @@ class ItemReviews(Reviews):
                 _require(rule.retry.field not in args)
                 seconds = rule.retry.seconds
         binding = self.store.seal([auth.binding, action, scope, mapping.contract, mapping.condition, final, self.host.company])
-        request = ReadRequest(auth, mapping.contract, lookup.tool, _canonical(final).encode(), identity)
+        request = ReadRequest(auth, mapping.contract, lookup.tool, _bounded(final), identity)
         return _Plan(support, request, mapping, match, read, intent, schema, binding, seconds, rule.status if rule else None)
 
     def _allow(self, plan, preview):
@@ -238,12 +244,11 @@ class ItemReviews(Reviews):
         _require(_canonical(header_arguments(plan.schema, payload)) == _canonical(payload))
         match = replace(plan.match, status="matched", reason="resolved", effect=preview["effect"])
         digest = self.store.seal([plan.binding, preview, item["intent"], item["outside"], payload])
-        # Compare the edited object independently of recipients, revision,
-        # allocation or wording. Unqualified comparisons remain conservative.
+        # Even two different lookup keys can refer to the same allocation.
+        # This contract does not attest globally unique item identifiers.
         namespace = _digest(["item", auth.route.service, auth.route.destination])
-        work = _digest([namespace, auth.route.account, item["intent"]["reference"]])
-        proof = Evidence("edit", auth.route.account, namespace, (work,))
-        return _Call(auth.binding, digest, proof, _canonical(payload).encode(), plan.seconds, plan.status, auth.route, digest, match)
+        proof = Evidence("edit", auth.route.account, namespace)
+        return _Call(auth.binding, digest, proof, _bounded(payload), plan.seconds, plan.status, auth.route, digest, match)
 
     def _approved(self, a, actor, call):
         person = a["approver"]
@@ -284,7 +289,7 @@ class ItemReviews(Reviews):
                 a.pop(key, None)
         item["read"] = plan.request.identity
         if outside and plan.intent.deliver:
-            h = active_history()
+            h = history_for_work(plan.request.authority.work)
             run = h.run if h and _text(h.run) and len(h.run) <= 256 else plan.request.authority.binding
             item["source"] = [run, plan.request.identity, _digest([plan.request.authority.route.connection]), plan.request.tool]
         a["item"] = item

@@ -26,7 +26,7 @@ from deerflow.mcp.action_review import Reviews
 from deerflow.mcp.action_store import ActionStore, _local_transaction
 from deerflow.mcp.item_versions import Intent, ItemReviews, ReadReply, Support
 from deerflow.mcp.service_catalog import load_service_pack
-from deerflow.mcp.tool_descriptions import _digest, classify, parse_descriptions
+from deerflow.mcp.tool_descriptions import _canonical, _digest, classify, parse_descriptions
 from deerflow.runtime import result_history
 
 SERVICE = "fern-calendar"
@@ -155,6 +155,7 @@ class Receiver:
         self.row = {"id": "unit", "instance": "one", "lease": "initial", "people": [], "serial": "v1", **({"reserved": True} if rental else {"start": 5})}
         self.reads, self.submissions, self.answers, self.effects = [], [], [], []
         self.issued = {}
+        self.lookup_code = "unit"
         self.steps = []
         self.change_result = lambda result: result
         self.before = lambda: None
@@ -165,7 +166,7 @@ class Receiver:
     def read(self, request):
         assert _local_transaction.get() is None
         self.reads.append(request)
-        assert request.tool == "fetch" and json.loads(request.payload) == {"mode": "inspect", "code": "unit"}
+        assert request.tool == "fetch" and json.loads(request.payload) == {"mode": "inspect", "code": self.lookup_code}
         with self.lock:
             result = {"content": [], "structuredContent": {"item": deepcopy(self.row)}}
             self.issued[request.identity] = _digest(result)
@@ -206,6 +207,8 @@ class Receiver:
             assert exchange.attempt == args["attempt"]
             if exchange.continuation:
                 assert self.pending.pop(exchange.continuation["requestState"]) == exchange.payload
+                if exchange.continuation["refusal"]:
+                    return Reply("unsent", before_effect=True)
             mode = self.steps.pop(0) if self.steps else "apply"
             if mode == "question":
                 q = question(exchange.round_number + 1, expires=time.time() + 100)
@@ -736,6 +739,48 @@ def test_read_contribution_and_review(trial, mode):
     assert t.r.send(key) == "success" and len(t.s.effects) == 1
 
 
+@pytest.mark.parametrize("extra", [0, 1])
+def test_size_of_mapped_read(review_case, tmp_path, extra):
+    selector = "s" * 80
+    t = Trial(review_case, tmp_path, selected=selector)
+    code = "c" * (65536 + extra - len(_canonical(dict(mode=selector, code=""))))
+    t.intent = replace(t.intent, reference=code)
+    with pytest.raises(ValueError):
+        t.create(key=code)
+    # The stand-in rejects this selector, but records every arrival.
+    assert len(t.s.reads) == (0 if extra else 1)
+    assert not t.s.submissions
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_size_includes_condition_and_retry_fields(trial, extra):
+    t = trial
+    people = [str(i).ljust(1024, "x") for i in range(63)] + ["tail"]
+    args = dict(t.args, notifyList=people, guard="v1", attempt="a" * 32)
+    people[-1] += "x" * (65536 + extra - len(_canonical(args)))
+    assert len(_canonical(args)) == 65536 + extra
+    if extra:
+        with pytest.raises(ValueError):
+            t.create(notifyList=people)
+        assert not t.s.submissions
+    else:
+        key = t.create(notifyList=people)
+        assert t.r.send(key) == "success"
+        assert len(t.s.submissions[0].payload) == 65536
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_read_run_belongs_to_originating_work(trial, same):
+    t = trial
+    t.intent = replace(t.intent, deliver=True)
+    with result_history.bind(t.h.authority.work if same else "unrelated", result_history.History("active-run")):
+        key = t.r.create(t.r.issue(), t.args, time.time() + 600)
+    with t.case.store.write() as rows:
+        action = rows["actions"][key]
+        assert action["item"]["source"][0] == ("active-run" if same else t.h.authority.binding)
+        assert ("active-run" in str(action["inputs"])) == same
+
+
 @pytest.mark.parametrize("mode", ["new", "risk", "unchanged-revision"])
 def test_changed_basis(trial, mode):
     t = trial
@@ -752,6 +797,19 @@ def test_changed_basis(trial, mode):
         t.r.send(key)
     assert t.r.view(key)["state"] in ("failed", "review")
     assert not t.s.effects
+
+
+def test_unchanged_refusal_never_edits_or_notifies(trial):
+    t = trial
+    t.s.advance(people=["guest"])
+    t.s.steps = ["question"]
+    key = t.create()
+    assert t.r.send(key) == "service"
+    t.reopen()
+    t.answer(key, "DENY")
+    state = t.reopen().send(key)
+    assert len(t.s.answers) == 1 and not t.s.effects
+    assert state == "failed"
 
 
 @pytest.mark.parametrize("choice", ["ALLOW", "DENY"])
@@ -833,6 +891,31 @@ def test_unknowns(trial, mode):
         assert t.r.view(key)["state"] == ("success" if mode == "lost" else "unknown")
         assert len(t.s.reads) == reads and len(t.h.checks) == int(mode == "lost")
         assert len(t.s.submissions) == 1
+
+
+@pytest.mark.parametrize("during", [True, False])
+def test_two_codes_can_refer_to_one_allocation(review_case, tmp_path, during):
+    t = Trial(review_case, tmp_path, rental=True)
+    t.s.steps = ["lost"]
+    original = t.create()
+    states = []
+
+    def other_reference():
+        # The same allocation can be selected by its number or a short code.
+        t.s.lookup_code = t.s.row["id"] = "311"
+        t.intent = replace(t.intent, reference="311")
+        alternate = t.create(key="311")
+        states.append(t.reopen().view(alternate)["state"])
+        t.s.lookup_code = t.s.row["id"] = "unit"
+        t.intent = replace(t.intent, reference="unit")
+
+    if during:
+        t.s.before = other_reference
+    assert t.r.send(original) == "unknown"
+    if not during:
+        other_reference()
+    assert states == ["wait" if during else "review"]
+    assert len(t.s.effects) == len(t.s.submissions) == 1
 
 
 @pytest.mark.parametrize("initial", [[], ["old"]])

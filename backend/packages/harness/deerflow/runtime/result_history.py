@@ -55,10 +55,14 @@ def contribution():
     return Contribution(frozenset(), True, instruction_gap=True)
 
 
+def history_for_work(work):
+    active = _active.get()
+    return active_history() if active and active[0] == work else None
+
+
 def for_work(work):
     """Only the selected server context may vouch for an action's inputs."""
-    active = _active.get()
-    if active and active[0] == work:
+    if history_for_work(work) is not None:
         return contribution()
     return Contribution(frozenset(), True, instruction_gap=True)
 
