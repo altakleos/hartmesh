@@ -35,6 +35,9 @@ Keep decisions, identifiers, exact dates and service data off shared surfaces.
    together. Keep the key within that host. A fresh process opens the same
    store, calls `latest(task, host)` to recover the launch, binds that work
    to the caller and calls the review's `pending()` for the key.
+   Recover earlier dated history with `origin` from the retained occurrence
+   and run. The task incarnation and requester must still match. A historical
+   link cannot grant another execution.
    The review supplies the current question and deadline. Only its original
    requester can view or decide. A response continues the stored call.
 3. Let the existing completion path record any actual processing verdict.
@@ -52,7 +55,8 @@ Keep decisions, identifiers, exact dates and service data off shared surfaces.
    result. With `detail=True` it also returns which answer was missing on
    expiry and the time the hold ended. An unknown or acknowledged submission
    has no confirmed completion. Only a qualified status check can resolve
-   that uncertainty without reopening the hold.
+   that uncertainty without reopening the hold. After restart use the
+   review's `status_saved()` for this check. It needs no saved key.
    Never replay it. Fresh preparations compare prior effects. Call `retire`
    with the original trusted association on loss of authority, deletion,
    cancellation or a new sign-in, before forgetting the actor's history.

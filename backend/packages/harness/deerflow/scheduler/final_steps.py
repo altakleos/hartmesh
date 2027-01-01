@@ -190,7 +190,7 @@ class FinalSteps:
             work = self.store.seal(["scheduled", task, row["epoch"], occurrence, run, actor])
             origin = Origin(task, occurrence, run, actor, work)
             active = self._check(db, parent, row, origin)
-            if row["last"] == occurrence:
+            if row["last"] == occurrence or active.status != "running":
                 _require(_step(db, self.store, task, occurrence)["work"] == work)
             else:
                 _require(active.status == "running" and row["prior"])
@@ -450,6 +450,14 @@ class _Review(Reviews):
         a["scheduled"] = self.origin.work
         a["schedule_ref"] = [self.origin.task, self.origin.occurrence]
         return super()._prepare(db, a, args, valid, draft, revised)
+
+    def status_saved(self):
+        """Recover the qualified status operation without exposing a handle."""
+        from copy import copy
+
+        reader = copy(self)
+        reader._checking = True
+        return reader.status(reader.pending())
 
     def status(self, key):
         from copy import copy

@@ -793,7 +793,12 @@ async def test_older_wait_keeps_its_retained_date_before_another_trial(plan):
     await p.poll()
     assert len(p.starts) == 2
     p.case.host.authority = prior
-    assert p.steps.skips(older, p.case.host) == [p.clock.now - timedelta(minutes=5)]
+    p.restart()
+    historical = p.steps.origin("first", older.occurrence, older.run, "actor")
+    assert p.steps.skips(historical, p.case.host) == [p.clock.now - timedelta(minutes=5)]
+    assert p.steps.outcome(historical, p.case.host) == "cancelled"
+    with pytest.raises(ValueError):
+        p.steps.review(historical, p.case.host, p.case.adapter).issue()
 
 
 @pytest.mark.asyncio
@@ -874,7 +879,9 @@ async def test_qualified_status_does_not_reserve_the_task_again(plan):
     p.restart()
     p.case.host.reference = _verified
     p.case.host.reply = "done"
-    p.review().status(p.key)
+    recovered = p.steps.latest("first", p.case.host)
+    reader = p.steps.review(recovered, p.case.host, p.case.adapter)
+    reader.status_saved()
     assert p.steps.outcome(p.origin, p.case.host) == "success"
     with pytest.raises(ValueError):
         r.send(p.key, retry=True)
