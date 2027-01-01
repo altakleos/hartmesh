@@ -8,7 +8,7 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from test_result_history import event, result
 
-from deerflow.runtime.result_history import History, bind
+from deerflow.runtime.result_history import History, bind, branch_evidence
 from deerflow.runtime.tool_sources import collect_sources, delivery
 from deerflow.sandbox import file_material as files
 
@@ -29,6 +29,7 @@ def test_image_delivery_distinguishes_quoted_errors_from_local_notice(tmp_path, 
         message = finish(view_image_tool.func(runtime=runtime, image_path=next(iter(payloads)), tool_call_id="same")).update["messages"][0]
     assert ("provider detail" in message.content) is not missing
     assert h.unknown is not missing and not h.reads
+    assert h.instructions.unknown is not missing
 
 
 @pytest.mark.parametrize("converted", [False, True])
@@ -74,7 +75,8 @@ def test_attachment_and_historical_companion_read(tmp_path, monkeypatch, convert
                     message = finish(ToolMessage(content=json.dumps(listing), tool_call_id="call"))
             assert "from command" in message.content
             assert h.unknown and not h.reads
-            assert History("later", h.dump(), [message]).unknown
+            resumed = History("later", h.dump(), [message])
+            assert resumed.unknown and resumed.instructions.unknown
             assert "from command" not in json.dumps(h.dump())
         monkeypatch.setattr(file_outline, "resolve_companion", resolve)
 
@@ -93,6 +95,7 @@ def test_upload_evidence_survives_human_message_and_historical_listing(tmp_path,
     monkeypatch.setattr(files, "locate", lambda rt, path: key if path == "/mnt/user-data/uploads/paper.md" else None)
     producer = History("source")
     producer.receive(result(1), (event(1),))
+    producer.instructions.add([("definition", "a" * 64)])
     with bind("thread", producer), files.writing(key, text):
         (directory / key.name).write_text(text, encoding="utf-8")
     human = _human("question", [{"filename": key.name}])
@@ -102,7 +105,17 @@ def test_upload_evidence_survives_human_message_and_historical_listing(tmp_path,
         message = middleware.before_agent({"messages": [human]}, runtime)["messages"][-1]
         assert "verified" in message.content
         assert h.reads == producer.reads and not h.unknown
-    assert History("resume", h.dump(), [message]).reads == producer.reads
+    # Pause immediately after upload expansion, before any assistant reply.
+    saved = json.loads(json.dumps(h.dump()))
+    state = {"messages": [message]}
+    for checkpoint in (saved, branch_evidence(saved, state, state)):
+        resumed = History("resume", checkpoint, [message])
+        assert resumed.reads == producer.reads
+        assert resumed.instructions.items == producer.instructions.items and not resumed.instructions.unknown
+    assert not History("new", saved, [human]).instructions.unknown
+    assert not History("new", saved, [human]).instructions.items
+    saved.pop("instructions")
+    assert History("legacy", saved, [message]).instructions.unknown
     later = History("listing", producer.dump())
     with bind("thread", later), collect_sources(later.receive), delivery(SimpleNamespace(runtime=runtime, tool_call={"id": "call"})) as finish:
         listing = _list_uploaded_files_impl(True, runtime=runtime, _paths=middleware._paths)

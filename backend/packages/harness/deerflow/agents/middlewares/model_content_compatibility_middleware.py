@@ -442,6 +442,9 @@ class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
         return await handler(self._sanitize_request(request))
 
     def _sanitize_request(self, request: ModelRequest) -> ModelRequest:
+        from deerflow.runtime.instruction_history import model_request
+
+        model_request(request)
         declared = self._supports_vision_for(request.model)
         vision = declared is not False
         patched = _sanitize_messages(request.messages, request.model, vision)

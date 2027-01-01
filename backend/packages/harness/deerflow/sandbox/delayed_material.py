@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from uuid import uuid4
 
-from deerflow.runtime.result_history import Contribution, Read, Transfer, active_history
+from deerflow.runtime.result_history import Contribution, Transfer, active_history
 from deerflow.sandbox import file_material as files
 from deerflow.sandbox.file_records import MAX_RECORDS, MAX_TOTAL
 
@@ -42,7 +42,7 @@ def saved_image(runtime, path, metadata, origin):
         if not metadata.get("blob_ref"):
             origin = files.GAP
         key = _key(runtime, path, metadata)
-        record = [[list(row) for row in sorted(origin.reads)], origin.unknown]
+        record = files.pack(origin)
         with history.lock:
             if key in history.files and history.files[key] != record:
                 # Indistinguishable receipts need not share the same origin.
@@ -85,8 +85,7 @@ def image(runtime, path, metadata):
     if history is not None:
         try:
             with history.lock:
-                rows, unknown = history.files[_key(runtime, path, metadata)]
-                current.origin = Contribution(frozenset(Read(*row) for row in rows), unknown)
+                current.origin = files.unpack(history.files[_key(runtime, path, metadata)])
         except Exception:
             current.origin = files.GAP
     token = _current.set(current)

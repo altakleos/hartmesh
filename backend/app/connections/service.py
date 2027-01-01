@@ -852,6 +852,7 @@ class ConnectionService:
         orphans = self._pack_orphans(catalogue, snap)
         moved = self._pack_moved(catalogue, snap)
         descriptions = catalogue.description_changes(self.catalog)
+        reviews = catalogue.review_changes(self.catalog)
         names = self.read_extensions().get("mcpServers", {})
         choices = [{"id": entry.id, "sorted": entry.actions.sorted} for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id) if entry.actions]
         return {
@@ -869,6 +870,7 @@ class ConnectionService:
             "orphans": orphans,
             "moved": moved,
             **({"description_changes": descriptions} if descriptions else {}),
+            **({"review_changes": reviews} if reviews else {}),
             "name_taken": [{"service_id": entry.id, "by": name} for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id) for name in (entry.id, "my_" + entry.id) if name in names],
             "themes": themes,
             "channels": channels,
@@ -879,6 +881,7 @@ class ConnectionService:
             "verdict": "attention"
             if report.state == "unreadable"
             or catalogue.description_faults
+            or catalogue.review_faults
             or attention
             or providers.problems
             or searches.problems

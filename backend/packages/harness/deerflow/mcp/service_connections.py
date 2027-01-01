@@ -158,6 +158,8 @@ class StoredConnectionDefinition(McpServerConfig):
     """Provenance remains in memory; deserializing a config yields an ordinary MCP server."""
 
     _generation: int = PrivateAttr(default=-1)
+    # Reconnecting keeps the row ID. A routine token renewal keeps this timestamp.
+    _connected_at: str | None = PrivateAttr(default=None)
     _shared_synth: bool = PrivateAttr(default=False)
     _synth_id: str | None = PrivateAttr(default=None)
     # The choice it was built with. For the company's, only this limit gets in and never whose it is, so that synths share a list of tools.
@@ -391,6 +393,7 @@ def _build(store, db, row, *, shared_synth=False, choice=WITH):
         service_connection=data,
     )
     definition.bind(store)
+    definition._connected_at = row.connected_at.isoformat()
     definition._shared_synth = shared_synth
     definition._choice = choice
     return definition
@@ -531,9 +534,24 @@ class _Discovery:
     headers: dict = field(repr=False)
     names: list = field(default_factory=list)
     marks: dict = field(default_factory=dict)  # What the service itself says of each tool.
+    presentations: dict = field(default_factory=dict)
 
 
 _discovery: ContextVar[_Discovery | None] = ContextVar("service_discovery", default=None)
+
+
+def review_listing(listing, complete):
+    admission = _discovery.get()
+    if admission is None:
+        return
+    from deerflow.mcp.tool_reviews import presentations
+
+    definition = admission.definition
+    catalogue = definition.store_for_use().catalog
+    data = definition.service_connection
+    entry = catalogue.entry(data["service_id"], "own")
+    if entry and entry.mcp_url == definition.url:
+        admission.presentations = presentations(catalogue, entry, listing, complete, data["allowed_tools"])
 
 
 def prepare_service_client(definition, connection):
@@ -548,7 +566,10 @@ def prepare_service_client(definition, connection):
         active = _discovery.get()
         if active and active.definition is definition:
             headers = apply_header_overrides(headers, active.headers)
-        return public_factory(headers=headers, timeout=timeout, auth=auth)
+        client = public_factory(headers=headers, timeout=timeout, auth=auth)
+        if active and active.definition is definition:
+            client.review_listing = review_listing
+        return client
 
     connection["httpx_client_factory"] = restricted
 
@@ -597,6 +618,8 @@ def include_service_tool(definition, original_name, tool):
         admission.marks[original_name] = {mark for mark in _MARKS if (tool.metadata or {}).get(mark) is True}
     if data["allowed_tools"] is not None and original_name not in data["allowed_tools"]:
         return False
+    if admission and admission.definition is definition and (presentation := admission.presentations.get(original_name)):
+        presentation.apply(tool)
     name = data["label"].rsplit(" (", 1)[0]
     prefix = "Your" if data["scope"] == "personal" else "Company"
     tool.description = f"{prefix} {name}: {tool.description or ''}"
@@ -684,7 +707,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
 
                     await asyncio.to_thread(_read, definition, None, None)
                 raise ServiceConnectionUnavailable(data["unusable"] or "account-off", service=data["label"].rsplit(" (", 1)[0])
-            cache_key = (definition._generation, definition.model_dump_json(), definition._shared_synth, definition._synth_id)
+            cache_key = (definition._generation, definition._connected_at, definition.model_dump_json(), definition._shared_synth, definition._synth_id)
             with _cache_lock:
                 cached = _cache.get(cache_key)
                 if not fresh and cached and time.monotonic() < cached[0]:
@@ -692,6 +715,10 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
                     return cached[1]
 
             async def discover(headers):
+                from deerflow.mcp.service_questions import catalogue_account
+
+                if catalogue_account.get() != (data["connection_id"], definition._connected_at):
+                    raise ServiceConnectionUnavailable("changed")
                 return await _list_tools(definition, headers)
 
             tools, names, _ = await authorized_operation(definition, discover, deadline=time.monotonic() + DISCOVERY_SECONDS)
@@ -700,6 +727,8 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
                 return CompanyServerTools(reason="changed")
             result = CompanyServerTools(tools=tools, definition=definition, names=tuple(names))
             with _cache_lock:
+                if definition._generation != _generation:
+                    return CompanyServerTools(reason="changed")
                 _cache[cache_key] = (time.monotonic() + _CACHE_SECONDS, result)
                 _cache.move_to_end(cache_key)
                 if len(_cache) > 256:

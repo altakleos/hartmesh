@@ -7,8 +7,10 @@ from contextvars import ContextVar
 from threading import RLock
 from typing import NamedTuple
 
+from deerflow.runtime import instruction_history
+
 LIMIT = 96
-MAX_LINKS = 256
+MAX_LINKS = instruction_history.MAX_LINKS
 KEY = "_result_history_v1"
 
 
@@ -22,6 +24,11 @@ class Read(NamedTuple):
 class Contribution(NamedTuple):
     reads: frozenset[Read]
     unknown: bool
+    instructions: frozenset[tuple[str, str]] = frozenset()
+    instruction_gap: bool = False
+
+    def merge(self, other):
+        return Contribution(self.reads | other.reads, self.unknown or other.unknown, self.instructions | other.instructions, self.instruction_gap or other.instruction_gap)
 
 
 class Transfer(NamedTuple):
@@ -39,9 +46,9 @@ def contribution():
     active = _active.get()
     if active and isinstance(active[1], History):
         history = active[1]
-        with history.lock:
-            return Contribution(frozenset(history.reads), history.unknown or history.incomplete)
-    return Contribution(frozenset(), True)
+        with history.lock, history.instructions.lock:
+            return Contribution(frozenset(history.reads), history.unknown or history.incomplete, frozenset(history.instructions.items), history.instructions.unknown)
+    return Contribution(frozenset(), True, instruction_gap=True)
 
 
 def inherit(material=None):
@@ -50,7 +57,8 @@ def inherit(material=None):
 
     from deerflow.mcp.call_checkpoint import _emit
 
-    _emit(Transfer(uuid4().hex, material or Contribution(frozenset(), True)))
+    # Unverified excerpts and provider errors may quote saved instructions.
+    _emit(Transfer(uuid4().hex, material or Contribution(frozenset(), True, instruction_gap=True)))
 
 
 def _key(kind, ident, body):
@@ -71,6 +79,7 @@ class History:
         self.run = run
         self.lock = RLock()
         self.reads = set()
+        self.instructions = instruction_history.Instructions()
         self.unknown = False
         self.incomplete = False
         self.links = {}
@@ -83,15 +92,23 @@ class History:
             self.incomplete = bool(stored and stored.get("incomplete"))
             prior_sources = bool(table) or any(gap for _, gap in links.values())
             notices = {key.split(".")[0] for key in links if "." in key}
+            instructions = (stored or {}).get("instructions") or {}
             for msg in messages:
                 if getattr(msg, "type", None) in ("ai", "tool", "human"):
                     key = _message(msg)
-                    required = msg.type == "tool" or (msg.type == "ai" and prior_sources) or (msg.type == "human" and key.split(".")[0] in notices)
+                    # Upload previews and notifications attach to human messages.
+                    # Ordinary user text has no server delivery to restore.
+                    notice = msg.type == "human" and key.split(".")[0] in notices
+                    if msg.type != "human" or notice or self.incomplete or key in instructions.get("links", {}):
+                        self.instructions.restore(instructions, key)
+                    required = msg.type == "tool" or (msg.type == "ai" and prior_sources) or notice
                     self._restore(key, links, table, self.incomplete or required)
             if summary:
+                self.instructions.restore(instructions, _key("summary", None, summary))
                 self._restore(_key("summary", None, summary), links, table, True)
         except Exception:
             self.unknown = True
+            self.instructions.unknown = True
 
     def _restore(self, key, links, table, required):
         if key not in links:
@@ -106,7 +123,8 @@ class History:
 
     def _bind(self, key, sources, gap):
         if key not in self.links and len(self.links) >= MAX_LINKS:
-            del self.links[next(iter(self.links))]
+            oldest = next(iter(self.links))
+            del self.links[oldest]
             self.incomplete = True
             self.unknown = True
         previous, lost = self.links.get(key, (frozenset(), False))
@@ -116,11 +134,13 @@ class History:
     def receive(self, message, events):
         with self.lock:
             try:
+                key = _message(message)
                 sources = set()
                 gap = False
                 for event in events:
                     if isinstance(event, Transfer):
                         gap |= event.material.unknown
+                        self.instructions.add(event.material.instructions, event.material.instruction_gap, key)
                         for prior in event.material.reads:
                             if prior not in self.reads and len(self.reads) >= LIMIT:
                                 gap = True
@@ -136,14 +156,19 @@ class History:
                         continue
                     self.reads.add(item)
                     sources.add(item)
-                self._bind(_message(message), sources, gap)
+                self._bind(key, sources, gap)
+                self.instructions.add((), key=key)
             except Exception:
                 self.incomplete = True
                 self.unknown = True
+                self.instructions.unknown = True
 
     def answer(self, message):
         with self.lock:
             self._bind(_message(message), self.reads, self.unknown)
+            if not self.instructions.observed and _message(message) not in self.instructions.links:
+                self.instructions.unknown = True
+            self.instructions.derive(_message(message))
 
     def compact(self, messages, previous, text):
         with self.lock:
@@ -152,18 +177,28 @@ class History:
                 self.compacted = _key("summary", None, text)
                 self.links.pop(self.compacted, None)
                 self._bind(self.compacted, inputs.reads, inputs.unknown)
+                self.instructions.links.pop(self.compacted, None)
+                self.instructions.derive(self.compacted, inputs.instructions)
             except Exception:
                 self.incomplete = self.unknown = True
+                self.instructions.unknown = True
 
     def summarize(self, text):
         with self.lock:
             self._bind(_key("summary", None, text), self.reads, self.unknown)
+            self.instructions.derive(_key("summary", None, text))
 
     def dump(self):
         with self.lock:
             table = sorted(self.reads)
             masks = {item: 1 << i for i, item in enumerate(table)}
-            return {"files": dict(self.files), "incomplete": self.incomplete, "reads": [list(item) for item in table], "links": {key: [hex(sum(masks[item] for item in items)), gap] for key, (items, gap) in self.links.items()}}
+            return {
+                "files": dict(self.files),
+                "incomplete": self.incomplete,
+                "reads": [list(item) for item in table],
+                "links": {key: [hex(sum(masks[item] for item in items)), gap] for key, (items, gap) in self.links.items()},
+                "instructions": self.instructions.dump(),
+            }
 
 
 _active = ContextVar("result_history", default=None)
@@ -173,7 +208,8 @@ _active = ContextVar("result_history", default=None)
 def bind(thread_id, history):
     token = _active.set((thread_id, history))
     try:
-        yield
+        with instruction_history.tracking(getattr(history, "instructions", None)):
+            yield
     finally:
         _active.reset(token)
 
@@ -284,6 +320,7 @@ async def selected(run, accessor, config, messages):
     except Exception:
         history = History(run)
         history.unknown = True
+        history.instructions.unknown = True
         return history
 
 
@@ -307,11 +344,13 @@ def branch_evidence(stored, original, values):
         if link := source.links.get(_message(old)):
             target.reads.update(link[0])
             target._bind(_message(new), *link)
+            target.instructions.transfer(source.instructions, _message(old), _message(new))
     summary = values.get("summary_text")
     if summary:
         link = source.links.get(_key("summary", None, original.get("summary_text")), (frozenset(), True))
         target.reads.update(link[0])
         target._bind(_key("summary", None, getattr(summary, "value", summary)), *link)
+        target.instructions.transfer(source.instructions, _key("summary", None, original.get("summary_text")), _key("summary", None, getattr(summary, "value", summary)))
     return target.dump()
 
 

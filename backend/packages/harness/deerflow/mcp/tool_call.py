@@ -24,6 +24,7 @@ from typing import Any
 
 from langchain_core.tools import StructuredTool
 from mcp import MCPError
+from pydantic import PrivateAttr
 
 from deerflow.mcp.tool_answer import ToolAnswer as ToolAnswer
 from deerflow.mcp.traces import KeptRefusal
@@ -130,6 +131,7 @@ class McpTool(StructuredTool):
 
     server_name: str
     remote_name: str
+    _instruction_ids: dict[str, str] | None = PrivateAttr(default=None)
 
     def _run(self, /, *args: Any, **kwargs: Any) -> Any:
         if self.func is None:

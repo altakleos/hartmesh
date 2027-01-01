@@ -17,6 +17,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import BaseTool
 from langgraph.runtime import get_runtime
+from pydantic import PrivateAttr
 
 from deerflow.agent_instances.connections import current_grant, granted_connections
 from deerflow.agent_instances.contract import KEPT_REASONS, AgentConflict, AgentDenied, HumanIdentityUnavailable, Refusal
@@ -227,6 +228,7 @@ def _execution_context():
 
 
 class InstanceConnectionTool(BaseTool):
+    _instruction_ids: dict[str, str] | None = PrivateAttr(default=None)
     instance_id: str
     connection_id: str
     connection_name: str
@@ -566,6 +568,7 @@ async def issue_connection_tools(execution):
             )
             if target := (remote.metadata or {}).get("service_question_target"):
                 wrapper.metadata = {"service_question_target": dict(target)}
+            wrapper._instruction_ids = getattr(remote, "_instruction_ids", None)
             tools.append(tag_mcp_tool(wrapper, server_name=item.name, transport=item.server.type))
     return tools, names
 

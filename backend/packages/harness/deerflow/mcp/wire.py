@@ -314,6 +314,12 @@ class Sender:
         self._exchange = exchange
         self._client = client
         self._connection = connection
+        self.review_listing = getattr(client, "review_listing", None)
+        if self.review_listing:
+            from deerflow.mcp.tool_reviews import Listing
+
+            self.listing = Listing()
+        self.complete = True
         self.dispatch: Dispatch | None = None
 
     @property
@@ -329,7 +335,13 @@ class Sender:
     async def list(self, cursor: str | None) -> tuple[list[types.Tool], str | None]:
         page = await self._result(self._session.list_tools(params=types.PaginatedRequestParams(cursor=cursor)))
         following = page.get("nextCursor")
-        return _readable_tools(page, stateless=self.stateless), following if isinstance(following, str) else None
+        kept = _readable_tools(page, stateless=self.stateless)
+        if self.review_listing:
+            if not await asyncio.to_thread(self.listing.extend, page["tools"]):
+                self.complete = False
+            if self._client.ambiguous_listing or len(kept) != len(page["tools"]) or (following is not None and not (isinstance(following, str) and following)) or page.get("resultType", "complete") != "complete":
+                self.complete = False
+        return kept, following if isinstance(following, str) else None
 
     async def call(self, name: str, arguments: dict[str, Any] | None, extra: dict[str, Any], input_schema: Any) -> dict[str, Any]:
         """The result as the server sent it: an answer or a question."""
@@ -596,6 +608,8 @@ async def _list_tools(connection: dict[str, Any], identity: types.Implementation
             opened.append(True)  # ``initialize`` has worked.
         try:
             tools = await _all_pages(sender)
+            if sender.review_listing:
+                await asyncio.to_thread(sender.review_listing, sender.listing.tools, sender.complete)
         except Exception as exc:  # Raised once the connection is closed: inside, the library would wrap it.
             failure = _plain(exc)
     answer_shape(server=server, tool="tools/list", protocol=sender.protocol, failure=failure, tools=None if failure else len(tools))

@@ -304,6 +304,13 @@ class ServiceCatalog:
         self._pictures: dict[str, ServicePicture] = {}
         self.descriptions = {}
         self.description_faults: set[str] = set()
+        self.reviews = {}
+        self.review_faults: set[str] = set()
+
+    def review_changes(self, previous) -> list[str]:
+        from deerflow.mcp.tool_reviews import review_changes
+
+        return review_changes(self.reviews, previous.reviews)
 
     def picture(self, service_id: str) -> ServicePicture | None:
         return self._pictures.get(service_id)

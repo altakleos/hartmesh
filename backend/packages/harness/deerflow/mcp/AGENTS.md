@@ -1,18 +1,18 @@
 ### MCP System (`packages/harness/deerflow/mcp/`)
 
-Gateway snapshots `connections/` at startup, including [operation files](../../../../docs/TOOL_DESCRIPTIONS.md)
-and pictures by service ID. Renderer and `cn` read separately. Missing or unreadable packs give an empty
-catalogue. Keep connection fields strict and display or operation faults local.
-Only verification compares tool names with operation files. Matching grants no access.
-Use [observe_calls](../../../../docs/MCP_CALL_CHECKPOINT.md) for private remote result observations.
+Gateway snapshots `connections/`, pictures, [operations](../../../../docs/TOOL_DESCRIPTIONS.md)
+and [reviews](../../../../docs/TOOL_REVIEWS.md) by service at startup. Renderer and `cn`
+read separately. Unreadable packs give an empty catalogue. Keep connection fields strict,
+display and companion faults local. Only verification compares operation names.
+Reviews affect presentation only. Use [observe_calls](../../../../docs/MCP_CALL_CHECKPOINT.md)
+for private result origins.
 
-Catalogue credential writes persist the issued host and port set with each
-token or key and each provided client secret. Startup binds legacy rows to the
-first known catalogue. Discovery, tool calls, renewal, cancellation and
-authorization-code exchange check the relevant binding before sending. A
-computed `service-moved` leaves the stored credentials intact.
+Persist issued hosts and ports with tokens, keys and provided client secrets.
+Bind legacy rows at first known catalogue. Check before discovery, calls,
+renewal, cancellation and code exchange. Keep credentials on `service-moved`.
 
-Inline `AudioContent` raises `NotImplementedError`. Never stringify its base64 payload into text; `ToolErrorHandlingMiddleware` reports a recoverable tool error. Coverage: `tests/test_mcp_audio_content.py`.
+Inline `AudioContent` raises recoverable `NotImplementedError` through
+`ToolErrorHandlingMiddleware`. Never stringify base64 (`tests/test_mcp_audio_content.py`).
 
 Preserve retry diagnostic sources separately from the latest task result in
 the fenced write. Cancellation retains the last poll diagnostic. Preserve both
@@ -165,12 +165,10 @@ answer ends normally (`test_ended_service_questions.py`). Coverage includes
 
 ## Catalogue service connections
 
-The installed service pack pins addresses, scopes, connection kinds and tool limits.
-Load it through `load_service_pack()`. With no configured pack the catalogue is empty.
-Normal lookups return entries with a verification date. The operator's verification
-installation can include undated entries. Invalid definitions are omitted with
-a diagnostic naming just the service and field. The capability catalogue and
-file-based MCP configuration have separate loaders.
+`load_service_pack()` pins addresses, scopes, kinds and tool limits.
+Absent pack means empty catalogue. Only verification offers undated entries.
+Omit invalid services, diagnosing just service and field.
+Capabilities and file MCP have separate loaders.
 
 The Gateway installs a connection store for its runtime lifetime. Build catalogue
 servers with `stored_definitions` in a worker thread. Keep the issued
