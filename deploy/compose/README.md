@@ -4421,8 +4421,10 @@ Restore the whole data disk from one snapshot with the stack stopped, every
 holder removed, Spaces quiesced and the data-disk filesystem unmounted. Remove
 only inspected tenant-owned orphan probes and sandbox networks when restoring;
 never prune the daemon. A busy unmount means containment is incomplete. Restore
-the matching pinned bundle, mount the disk with shared propagation, complete
-preflight and read storage-init/Gateway readiness after start.
+the matching pinned bundle, mount the disk with shared propagation and complete
+preflight. Before starting the application, [check the restored team rules](#recover-team-permissions)
+with only PostgreSQL running. A valid snapshot can predate a revocation.
+After recovery, read storage-init/Gateway readiness.
 
 A tar of `data/`, a sparse image copy, or images from one moment beside a database
 from another cannot restore the binding identities. Do not copy directories over
@@ -5559,6 +5561,7 @@ fictional services on `example.com`.
 | File | Contents |
 | --- | --- |
 | `pack.json` | Format 2, optional revision label and optional `sign_in_service` |
+| `access/teams.json` | Optional [team permissions](#team-permissions) awaiting a separate operator decision |
 | `connections/connections.json` | Ordered categories in the format 1 index |
 | `connections/services/<id>.json` | One service's connection settings, optional display information and optional `omitted` rule |
 | `connections/clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule, `approvals_address` and `shared` for a client registration |
@@ -5870,6 +5873,171 @@ connection settings, or omit an invalid text or picture while keeping the
 service. Other services continue to work. Saved connections to a missing
 service stay in the database and work again when the entry returns. To roll
 back the files, move the new directory aside, restore the saved revision as `product` and restart the Gateway.
+
+### Team permissions
+
+The database holds the rules for team records across this installation.
+Initial setup or the first upgrade through `0107_teams` loads the release
+defaults at revision 1, even with a proposal installed. Finish that setup
+first. Updating, removing or restoring the pack and restarting the Gateway
+leave the active rules alone. This workflow gives nobody access to a chat,
+file or tool. No administrator role or team appointment authorizes it.
+
+**Prepare the proposal.** Start with the [complete table](../../backend/packages/harness/deerflow/access/team_policy.json)
+and see [action meanings](../../backend/docs/TEAM_POLICY.md). For example,
+a workshop that wants either role to rename a crew can propose this file
+at `operator/product.next/access/teams.json`.
+
+```json
+{
+  "version": 1,
+  "actions": {
+    "create": {"member": false, "manager": true},
+    "rename": {"member": true, "manager": true},
+    "add": {"member": false, "manager": true},
+    "remove": {"member": false, "manager": true},
+    "promote": {"member": false, "manager": true},
+    "promote_self": {"member": false},
+    "demote": {"member": false, "manager": true},
+    "move": {"member": false, "manager": true},
+    "receive": {"member": false, "manager": true}
+  }
+}
+```
+
+Use UTF-8 JSON with no links in the path or hard links to the file. The
+16 KiB limit leaves room to indent the 17 true/false settings. Include
+each field exactly once and no other data. The offline `pack_report` command
+above checks the file even when another area has a problem. Omitting
+`access/` needs no action. An empty directory or invalid file gives a
+diagnostic and exit 1. Unexpected entries are reported and ignored. Record
+the accepted format and SHA-256 separately from the database backup. This
+digest covers the complete table with sorted keys and no optional spaces.
+Keep the intended rules and approval history in trusted operator storage.
+
+**Check the installation.** Install the pack under `operator/product` as
+above. Use a private terminal on the deployment host. The operator needs
+access to the backend configuration, the pack and the existing database.
+On PostgreSQL this includes connection, schema usage and read access to
+`team_policy`. Applying also requires update permission and the account
+transaction's advisory lock. On SQLite allow access to the database and
+its journal files, including directory write access for updates. Keep
+credentials in the deployment environment. Never pass them as arguments.
+
+```sh
+hm() { docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env "$@"; }
+team_rules() {
+  hm exec --user 1000:1000 --workdir /app/backend gateway \
+    /app/backend/.venv/bin/python -B -m app.team_policy "$@"
+}
+team_rules
+```
+
+For a backend installed directly, use the Gateway's environment, including
+`DEER_FLOW_CONFIG_PATH`, and its working directory. For example, in
+`backend/` run `.venv/bin/python -B -m app.team_policy`. Both commands
+show the rules without making changes. Neither creates a database, migrates it or
+reinstalls the initial rules.
+
+Compare `target` with the intended host, volume and database. The command
+uses its own environment and the current configuration file. The running
+Gateway can still have earlier settings. Check what it started with,
+including `config.effective.yaml` if it uses provider keys from the product.
+Resolve any discrepancy before approving. For file coordinates, compute
+SHA-256 over each absolute path inside the container without a newline,
+for example `printf %s /srv/hartmesh/operator/product | sha256sum` and
+`printf %s /srv/hartmesh/home/config.yaml | sha256sum`. On SQLite also
+check the resolved file and its device and inode with
+`stat -Lc '%d %i' /path/to/deerflow.db`. On PostgreSQL compare the database,
+server address and port, table schema and object number in an independent
+session with the same search path. Compare `host_sha256` and `configured_port`
+with the endpoint the driver selected, including any query or environment
+settings. In this profile use `printf %s postgres | sha256sum` and port 5432.
+For a local socket such as `/run/postgresql/.s.PGSQL.5433`, check
+`printf %s /run/postgresql | sha256sum` and 5433 even when the server
+reports no network address or port. Unusual database or schema names
+appear as SHA-256 values.
+
+```sql
+SELECT current_database(), inet_server_addr(), inet_server_port(), n.nspname, c.oid
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.oid = to_regclass('team_policy');
+```
+
+**Decide.** Check the active revision and both tables and digests.
+`differs` compares the rules, independently of any revision label in
+`pack.json`. A missing or invalid proposal leaves the active table visible
+and gives no comparison. Check the location and readability if invalid.
+Review gains and losses as pairs of action and role. In the example the
+only gain over the defaults is `["rename", "member"]`. Compare the possible
+effects under `before` and `after`, including role changes, transfers,
+readmission and the last manager's duties. Warnings describe what people
+could do. They leave the decision to you.
+
+```sh
+team_rules --apply
+team_rules
+```
+
+Read the full review again. **Press Enter with no code to cancel** or
+type the newly displayed code and press Enter to approve. A private
+terminal is required for both input and output. It cannot establish who
+controls it. In a direct install use the same Python command with
+`--apply`, then without it. Cancellation, an invalid proposal or a stale
+review gives exit 1. A successful check or an already active proposal
+gives exit 0. Matching rules use no new revision.
+
+The command reopens the installed path after confirmation and checks the
+reviewed rules against the active row under the same lock as team edits.
+If either changed, start over. The last validated file supplies this
+update. The pack may already differ by the time the result appears. Check
+the reported revision and digest and inspect again, especially after an
+interruption or lost response. To reverse a change, install an earlier
+valid table and approve it the same way. The revision increases again and
+completed team edits stand. Downgrade past `0107_teams` is blocked by team
+records or a changed policy, even after returning to the initial grants.
+
+#### Recover team permissions
+
+A backup can contain valid rules that still
+allow a revoked action. A crash can also lose a recent acknowledgement
+with [asynchronous commits](#durability). Neither a valid proposal nor a
+successful inspection can detect that loss on its own. Stop or isolate
+every writer first.
+
+For Compose, use the `hm` function above with the matching bundle and
+restored configuration. Choose the starting point that applies.
+
+- After `hm down`, complete the [disk restore and preflight](#backup-and-restore).
+  Verify the existing PostgreSQL data directory and rendered
+  `home/config.yaml` on the mounted disk. Start only the restored database
+  with `hm up -d --no-deps --wait postgres`. Leave the Gateway and all
+  other application services down.
+- If the stack still exists with PostgreSQL running, stop the Gateway
+  with `hm stop -t 120 gateway` and keep it stopped.
+
+In either case, run only the operator command in a separate container.
+
+```sh
+recovery_rules() {
+  hm run --rm --no-deps --user 1000:1000 --workdir /app/backend \
+    --entrypoint /app/backend/.venv/bin/python gateway -B -m app.team_policy "$@"
+}
+recovery_rules
+```
+
+Check the grants, revision and digest against the independent
+record. Missing, damaged or unsupported active data blocks policy changes
+and dependent team edits. Restore trusted compatible database data and
+inspect again. Never fill a missing row from the pack. When valid older
+rules need a correction, install the intended proposal, then run
+`recovery_rules --apply` and `recovery_rules`. For SQLite use the direct
+commands above with the isolated database and its matching journal.
+Verify the resulting rules and record the new revision before resuming
+writes. After `hm down`, recreate the stack with `hm up -d --wait`, with
+`HARTMESH_PROVIDER_KEYS_SECRET` in the environment where required. If only
+the Gateway was stopped, use `hm start gateway`. For a direct installation
+use its normal service manager.
 
 ### Setting a customer up
 
@@ -6194,8 +6362,8 @@ address you mean to keep into that tenant's `HARTMESH_PRIVATE_ENDPOINTS`.
 Deliberately relaxed, because the guest's disks sit on a replicated tier that
 acknowledges every write it has journaled and the recovery point the product
 quotes is one hour: PostgreSQL runs `synchronous_commit=off` with
-`wal_writer_delay=200ms` (it still fsyncs on its own cadence; a guest crash
-loses at most the last 200 ms of commits) and Redis uses `appendfsync
+`wal_writer_delay=200ms` (a crash can lose recent acknowledged writes,
+including [team permission changes](#team-permissions)) and Redis uses `appendfsync
 everysec`. This keeps the tenant's fsync rate near one per second, and the
 storage tier's write budget is the density ceiling, so do not "fix" it upward.
 

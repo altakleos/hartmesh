@@ -1393,6 +1393,7 @@
   },
   "pack report": [
    "identity: absent",
+   "access/teams.json: absent (offline check, permissions unchanged)",
    "product pack at <pack>: connections.json format 1, revision as-before, sha256 <digest>; 8 services: 6 offered, 1 awaiting test, 1 left out; 5 guides; 0 pictures; 2 problems",
    "product pack: connections/services/fern-calendar.json: a field this release does not know; service left out (the pack may be written for a newer release)",
    "product pack: connections/services/reed-docs.json: display: 1 field this release does not know was ignored",

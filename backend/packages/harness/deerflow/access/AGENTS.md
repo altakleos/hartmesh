@@ -3,6 +3,8 @@
 Team actions use `teams.Roster` and the current policy in the same account
 transaction. A team role authorizes directory changes only. Never consult
 it for existing resources. See [policy details](../../../../docs/TEAM_POLICY.md).
+Keep `team_pack.read_proposal` uncached and shared with the offline report.
+Only the host command `app.team_policy` may submit a review to `Deployment.apply`.
 
 Import modules from `deerflow.access`. The synth and task modules are
 the existing SQL policies. Keep the following services in the call path.
