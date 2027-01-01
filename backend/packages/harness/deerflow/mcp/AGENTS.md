@@ -4,13 +4,14 @@ Gateway snapshots `connections/`, pictures, [operations](../../../../docs/TOOL_D
 and [reviews](../../../../docs/TOOL_REVIEWS.md) by service at startup. Renderer and `cn`
 read separately. Unreadable packs give an empty catalogue. Keep connection fields strict,
 display and companion faults local. Only verification compares operation names.
-Reviews affect presentation only. Use [observe_calls](../../../../docs/MCP_CALL_CHECKPOINT.md)
-for private result origins. The internal [file preparation](../../../../docs/draft-files.md)
-uses [attachment fields](../../../../docs/attachment-fields.md) and a private
-[vault](../../../../docs/draft-vault.md). Keep it outside ordinary calls.
+Reviews only affect presentation. [observe_calls](../../../../docs/MCP_CALL_CHECKPOINT.md)
+tracks origins. Offline [drafts](../../../../docs/draft-files.md) use
+[attachment fields](../../../../docs/attachment-fields.md) and a private
+[vault](../../../../docs/draft-vault.md).
 Use qualified [attempts](../../../../docs/attempts.md) and a single-submission
 adapter. Never send a protected call through ordinary retries.
-Offline [reviews](../../../../docs/action-review.md) require
+Offline [reviews](../../../../docs/action-review.md) and
+[groups](../../../../docs/send-groups.md) require
 [account checks](../../../../docs/account-continuity.md).
 
 Persist issued hosts and ports with tokens, keys and provided client secrets.
