@@ -20,8 +20,7 @@ export const synthStartEn = {
   orJobs: "Or start from one of these",
   own: {
     question: "What should it do?",
-    placeholder:
-      "For example: write quotes from my notes, in the form we always use",
+    placeholder: "For example: turn my notes into a short summary",
     help: "Two or three sentences are enough. Its instructions are written from them, and you can read them before it is created.",
     goOn: "Go on",
     empty: "Say in a few words what it should do.",
@@ -51,7 +50,7 @@ export const synthStartEn = {
   fromJob: "Read them, and change what doesn't fit, now or later.",
   inOwnWords:
     "What it does and how, in a few sentences. You can leave this empty.",
-  namePlaceholder: "For example: Quote writer",
+  namePlaceholder: "For example: Notes helper",
   jobChanged:
     "This job has changed. Read it again before you create the synth.",
   who: {

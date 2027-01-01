@@ -19,7 +19,7 @@ export const synthStartZh: SynthStartCopy = {
   orJobs: "或从以下工作开始",
   own: {
     question: "它应该做什么？",
-    placeholder: "例如：根据我的笔记写报价单，按我们一直用的格式",
+    placeholder: "例如：把我的笔记整理成简短的摘要",
     help: "两三句话就够了。我们会据此写出它的职责说明，创建之前你可以先阅读。",
     goOn: "继续",
     empty: "请用几句话说明它应该做什么。",
@@ -48,7 +48,7 @@ export const synthStartZh: SynthStartCopy = {
   ownInstructions: "你自己写它的职责说明。",
   fromJob: "请阅读，并修改不合适的地方。现在或以后都可以改。",
   inOwnWords: "用几句话说明它做什么、怎么做。可以留空。",
-  namePlaceholder: "例如：报价助手",
+  namePlaceholder: "例如：笔记助手",
   jobChanged: "此工作已更改。请重新阅读后再创建。",
   who: {
     help: "不确定？请保留“只有我”。以后可以为同事创建一个副本。",

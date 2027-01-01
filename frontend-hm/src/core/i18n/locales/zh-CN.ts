@@ -1010,8 +1010,7 @@ export function createZhCN(product: string): Translations {
         folderHint: (name) =>
           `所有获分享 ${name} 的人都能打开资料库中的内容。只有你可以修改。`,
         empty: "资料库为空。",
-        addHint: (name) =>
-          `添加 ${name} 工作时需要参考的文件，例如价目表、条款或常见问题的答复方式。`,
+        addHint: (name) => `添加供 ${name} 使用的文件，例如说明或示例。`,
         readerEmpty: (person) => `${person} 还没有添加文件。`,
         by: (person) => `由${person}保存`,
         made: (name) => `由 ${name} 制作`,
