@@ -6663,3 +6663,5 @@ on wider screens. Its account row opens Settings, data export, About and sign ou
 The [conversation API](docs/CONVERSATION_PAGES.md) can page through a synth’s
 chats in their original order and track replies from other people separately
 from updates to your work.
+The same API offers a grouped search across chats, tasks, file names,
+people and synths. Clients can request another page for just one group.

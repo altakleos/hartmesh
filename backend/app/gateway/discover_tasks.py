@@ -144,6 +144,20 @@ async def _schedules(session, rows, sf, batch, kind):
         yield Task("schedule:" + row.id, row.title, tuple(w for w in words if w), at, done, kind, details.instance_id if synth else None, sf, batch)
 
 
+async def unchanged(session, sf, kind, query, expected):
+    """Rebuild the same task fields under the final access snapshot."""
+    assignment = kind == "assignment"
+    column = Work.id if assignment else Schedule.id
+    rows = (await session.execute(query.where(column.in_(expected.keys())))).all()
+    if len(rows) != len(expected):
+        return False
+    source = _assignments(session, rows, sf, 1) if assignment else _schedules(session, rows, sf, 1, kind)
+    async for task in source:
+        if task != expected[task.key.split(":", 1)[1]]:
+            return False
+    return True
+
+
 async def _read(request, batch, key=None, after=None):
     async for sf, kind, query in _sources(request):
         if after:

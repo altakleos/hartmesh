@@ -415,6 +415,7 @@ ACTS = {
 }
 # These find something, or fetch what the question names. Who reads the task finds it with each.
 FINDS = {
+    ("POST", "/api/search/groups"): lambda values: {"group": "tasks", "query": values["word"], "locale": "en-US", "time_zone": "UTC"},
     ("POST", "/api/search"): lambda values: {"query": values["word"], "types": ["thread", "message"]},
     ("POST", "/api/threads/search"): lambda values: {"query": values["word"]},
     ("POST", COPY): lambda values: {"source": {"kind": "synth_assignment", "instance_id": values["instance_id"], "work_id": values["work_id"], "path": values["file"]}},

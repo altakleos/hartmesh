@@ -91,7 +91,7 @@ async def _read(request, query, after, limit, *, session=None, synths=True):
     return directory, complete, ranked, count
 
 
-async def matches(request, query: str, *, after, limit: int):
+async def matches(request, query: str, *, after, limit: int, defer=False):
     if request.state.auth_source != AUTH_SOURCE_SESSION:
         return dict(items=[], more=False, after=None, total=0, coverage="complete")
     cursor = after or {}
@@ -113,14 +113,23 @@ async def matches(request, query: str, *, after, limit: int):
     repo = people.get_user_repo()
     if repo is None:
         raise HTTPException(503, "Account checks are unavailable.")
-    signed_in = request.state.auth.require_user()
+    if defer:
+        return None
     async with one_moment(repo.sessions) as session:
-        user = await repo.get_user_by_id(str(signed_in.id), session=session)
-        if user is None or user.token_version != signed_in.token_version or user.system_role != signed_in.system_role:
-            raise HTTPException(401, "Please sign in again")
-        await run_file_io(require_live_account, user)
-        permissions = await resolve_route_permissions_for_request(request, user)
-        directory, complete, ranked, count = await _read(request, query, cursor.get("synth"), limit, session=session, synths="agents:read" in permissions)
+        return await confirm(request, query, cursor, limit, session)
+
+
+async def confirm(request, query, cursor, limit, session):
+    repo = people.get_user_repo()
+    if repo is None:
+        raise HTTPException(503, "Account checks are unavailable.")
+    signed_in = request.state.auth.require_user()
+    user = await repo.get_user_by_id(str(signed_in.id), session=session)
+    if user is None or user.token_version != signed_in.token_version or user.system_role != signed_in.system_role:
+        raise HTTPException(401, "Please sign in again")
+    await run_file_io(require_live_account, user)
+    permissions = await resolve_route_permissions_for_request(request, user)
+    directory, complete, ranked, count = await _read(request, query, cursor.get("synth"), limit, session=session, synths="agents:read" in permissions)
     cohort = cursor.get("people", [row["id"] for row in directory])
     directory = [row for row in directory if row["id"] in cohort]
     done = cursor.get("done", 0)

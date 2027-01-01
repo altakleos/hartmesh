@@ -89,7 +89,7 @@ async def test_data_changes_page_preview_retention_and_capacity(instances, monke
     await page(case, status=503)
 
     def configure(**changes):
-        data = dict(preview=4, page=1, seconds=60, orders=1, positions=10, batch=4)
+        data = dict(preview=4, page=1, seconds=60, orders=1, positions=10, batch=4, group_page=4)
         path.write_text(json.dumps(data | changes), encoding="utf-8")
 
     configure()

@@ -3,6 +3,9 @@
 # A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
 
 [asks]
+app/gateway/discovery_groups.py: search confirm
+app/gateway/discover_chats.py: admission candidates readable heads positions replay_check
+app/gateway/discover_files.py: _sources _presented confirm matches unchanged
 app/gateway/discover_tasks.py: _read _sources parent
 app/gateway/colleague_reads.py: _reader _scope acknowledge position confirm_view
 app/gateway/conversation_pages.py: page _transcripts
@@ -228,8 +231,12 @@ h/persistence/user/im_notifications.py: ImNotificationPreferencesRepository.patc
 h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 
 [other]
+# Rank already admitted rows. The route uses the ordinary corpus.
+app/gateway/discover_files.py: _item _key
+app/gateway/discovery_groups.py: ranked
+app/gateway/routers/search.py: grouped
 # Task rows are admitted by _sources before grouping or loading occurrences.
-app/gateway/discover_tasks.py: Task.discussions _attempts _assignments _schedules
+app/gateway/discover_tasks.py: Task.discussions _attempts _assignments _schedules unchanged
 # Only after participant admission, inside the list or view operation.
 app/gateway/colleague_reads.py: _latest unread
 app/gateway/conversation_pages.py: start _preview _snapshot
@@ -400,6 +407,7 @@ app/telegram_bots/work_views.py: work_buttons
 app/telegram_bots/source_state.py: source_state
 
 [uses a step]
+app/gateway/discover_chats.py: participant_names
 app/gateway/services.py: _verify_or_reuse_network_reply
 # These use a step, or what reads a conversation, after the person was asked about, for the host, or to refuse. They hand out nothing of a task that the reader may not read.
 app/gateway/account_export.py: AccountExportService._build
