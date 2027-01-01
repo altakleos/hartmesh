@@ -2,6 +2,7 @@ import type { Message } from "@langchain/langgraph-sdk";
 import { describe, expect, test } from "@rstest/core";
 
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 import {
   UPLOAD_PLACEHOLDER_ELEMENT,
   UPLOAD_PLACEHOLDER_ID_PREFIX,
@@ -63,7 +64,22 @@ const call = (id: string, description?: string) =>
   }) as never;
 
 describe("runActivityLabel", () => {
-  test("names the agent's preparation and workspace start, with a longer-start explanation", () => {
+  test("preparation and the next step differ in an ordinary chat", () => {
+    const props = { messages: [human], isLoading: true, t: zhCN };
+    const progress = stage("workspace_starting");
+    expect(runActivityLabel({ ...props, progress: stage("preparing") })).toBe(
+      "准备中…",
+    );
+    expect(runActivityLabel({ ...props, progress })).toBe(
+      "正在为下一步做准备…",
+    );
+    const named = { ...props, progress, agentName: "Workspace" };
+    expect(runActivityLabel(named)).toBe("Workspace 正在为下一步做准备…");
+    expect(runActivityLabel({ ...named, sandboxStartingLong: true })).toBe(
+      "Workspace 仍在准备中。一段时间未使用后，准备工作可能会久一些。",
+    );
+  });
+  test("names the agent's preparation and sandbox start, with a longer-start explanation", () => {
     expect(
       runActivityLabel({
         isLoading: true,
@@ -89,7 +105,7 @@ describe("runActivityLabel", () => {
         progress: stage("workspace_starting"),
         t: enUS,
         agentName: "Researcher",
-        workspaceStartingLong: true,
+        sandboxStartingLong: true,
       }),
     ).toBe(
       "Researcher is still getting ready. This can take longer after a quiet period.",
@@ -103,7 +119,7 @@ describe("runActivityLabel", () => {
         progress: stage("preparing"),
         t: enUS,
       }),
-    ).toBe("Preparing your workspace…");
+    ).toBe("Preparing…");
     expect(
       runActivityLabel({
         isLoading: true,
@@ -111,7 +127,7 @@ describe("runActivityLabel", () => {
         progress: stage("workspace_starting"),
         t: enUS,
       }),
-    ).toBe("Starting a fresh workspace…");
+    ).toBe("Getting ready for the next step…");
     expect(
       runActivityLabel({
         isLoading: true,
@@ -220,7 +236,7 @@ describe("runActivityLabel", () => {
         progress: stage("preparing"),
         t: enUS,
       }),
-    ).toBe("Preparing your workspace…");
+    ).toBe("Preparing…");
   });
 
   test("is not masked by the client's own upload placeholder", () => {
@@ -247,6 +263,6 @@ describe("runActivityLabel", () => {
         progress: stage("workspace_starting"),
         t: enUS,
       }),
-    ).toBe("Starting a fresh workspace…");
+    ).toBe("Getting ready for the next step…");
   });
 });

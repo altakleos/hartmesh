@@ -41,32 +41,83 @@ async def suppress_interrupted_retry(session, parent):
     return is_temporary_allow(stage.human_message_kwargs)
 
 
-def legacy_network_receipt(request, step_id, html):
-    """Correct only a previous release's queued synth receipt after source verification."""
-    from app.telegram_bots.render import render
+async def _website_choice(callbacks, saved, callback_id, details):
+    """Read the answer staged by the original tap, never the receipt's wording."""
+    from app.telegram_bots.inbox import _callback_owner
+    from app.telegram_bots.producer import SourceGone, _canonical_primary
 
-    if not step_id or request.get("source") != "sandbox_network":
-        return None
-    details = request["details"]
-    host = details["host"] + (f":{details['port']}" if details["port"] not in (80, 443) else "")
-    minutes = details["ttl_seconds"] // 60
-    for locale in ("en-US", "zh-CN"):
-        if step_id.startswith("closed:") and html == render("net.cancelled", locale, host=host):
-            return render("net.cancelled_request", locale, host=host)
-        if step_id.startswith("answer:"):
-            # The original host-rendered receipt follows the question. Never
-            # infer a choice from the question or from a newer relay state.
-            _, separator, receipt = html.rpartition("\n\n")
-            if not separator:
-                continue
-            if receipt == render("net.allowed", locale, host=host, minutes=minutes):
-                choice = render("net.chose_allow", locale, host=host, minutes=minutes)
-            elif receipt == render("net.kept", locale, host=host):
-                choice = render("net.chose_deny", locale, host=host)
-            else:
-                continue
-            return render("net.ask_instance", locale, host=host, minutes=minutes) + separator + choice
-    return None
+    row = await callbacks.get(callback_id)
+    basis = saved.item.payload["reply_basis"]
+    if (
+        row is None
+        or row.kind != "network"
+        or (row.link_id, row.chat_id, row.binding_generation) != (saved.link.id, saved.item.chat_id, saved.link.binding_generation)
+        or row.payload.get("thread_id") != basis["publication"]["scope"]["thread_id"]
+        or row.payload.get("host") != details["host"]
+        or row.payload.get("port") != details["port"]
+    ):
+        raise SourceGone
+    try:
+        owner, stage = _callback_owner(row.payload, callback_id)
+    except ValueError:
+        raise SourceGone from None
+    submitted = stage.submission
+    if (
+        not submitted
+        or submitted["version"] != 1
+        or submitted["gesture"].get("callback_id") != callback_id
+        or submitted["gesture"]["callback_kind"] != "network"
+        or submitted["source_outbox_id"] != row.payload.get("anchor_outbox_id")
+        or submitted["source_outbox_id"] != owner["source_outbox_id"]
+        or _canonical_primary(submitted["parent_publication"]) != _canonical_primary(basis["publication"])
+        or _canonical_primary(submitted["request_basis"]) != _canonical_primary(basis["outcome"]["request_basis"])
+    ):
+        raise SourceGone
+    answer = stage.human_message_kwargs["human_input_response"]
+    if answer["option_id"] != row.payload.get("option_id") or answer["request_id"] != row.payload.get("request_id"):
+        raise SourceGone
+    return answer["option_id"]
+
+
+async def website_presentation(callbacks, saved, request, locale):
+    """Translate only verified network cards. Keep saved parts and callback authority intact."""
+    from app.telegram_bots.callbacks import canonical_keyboard
+    from app.telegram_bots.card_shape import same_buttons
+    from app.telegram_bots.human_input import present_request, site_choice, site_host
+    from app.telegram_bots.inbox import PublicationScope
+    from app.telegram_bots.producer import SourceGone
+    from app.telegram_bots.render import render, render_plain
+    from app.telegram_bots.split import split_html, visible_text
+
+    basis = saved.item.payload["reply_basis"]
+    step = basis.get("step_id") or ""
+    scope = PublicationScope(**basis["publication"]["scope"])
+    view = present_request(request, scope=scope, reply_to_message_id=saved.part["reply_to_message_id"], locale=locale)
+    html = "".join(part["html"] for part in view.parts)
+    labels = ()
+    if step.startswith(("answer:", "closed:")):
+        if basis["keyboard"] or not view.keyboard:
+            raise SourceGone
+        details = request["details"]
+        if step.startswith("answer:"):
+            option = await _website_choice(callbacks, saved, step.removeprefix("answer:"), details)
+            key, values = site_choice(details, option)
+            html += "\n\n" + render(key, locale, **values)
+        else:
+            html = render("net.cancelled_request" if scope.agent_kind == "instance" else "net.cancelled", locale, host=site_host(details))
+    elif not step or step.startswith("reopen:"):
+        if not same_buttons(basis["keyboard"], canonical_keyboard(view.keyboard)):
+            raise SourceGone
+        labels = tuple(tuple(render_plain(b["label"], locale, **b.get("label_values", {})) for b in line) for line in view.keyboard)
+    else:
+        # A keyboard-clear edit sends no text and has no controls.
+        if not saved.part.get("remove_keyboard"):
+            raise SourceGone
+    parts = split_html(html)
+    if len(parts) != len(basis.get("human_input_parts", basis["parts"])):
+        raise SourceGone
+    body = parts[saved.part["source_ref"]["values"]["part"]]
+    return (visible_text(body) if saved.part.get("plain_fallback") else body), labels
 
 
 async def expired_choice(authority, link, thread_id, kwargs):

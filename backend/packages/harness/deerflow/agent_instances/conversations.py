@@ -60,7 +60,7 @@ class AgentExecution:
     work: object | None = field(default=None, compare=False, repr=False)
     connection_origin: ConnectionOrigin | None = None
     batch_mode: Literal["submit", "results"] | None = None
-    _workspace_identity: object = field(default_factory=object, repr=False, compare=False)
+    _sandbox_identity: object = field(default_factory=object, repr=False, compare=False)
 
     item_step_allowed: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
 
@@ -76,9 +76,9 @@ class AgentExecution:
             raise AgentDenied("The job item is no longer running")
         await self.authority.validate(self)
         if environment is not None:
-            from deerflow.agent_instances.runtime import require_live_workspace
+            from deerflow.agent_instances.runtime import require_live_sandbox
 
-            await require_live_workspace(self, environment)
+            await require_live_sandbox(self, environment)
         if self.work is not None:
             from deerflow.agent_instances.work_execution import WorkAttempt
 
@@ -90,7 +90,7 @@ class AgentExecution:
     def thread_paths(self):
         """The run's own folder: its conversation's, or in an attempt its assignment's; and the library.
 
-        A function of this execution alone, so two runs of one workspace never
+        A function of this execution alone, so two runs of one sandbox never
         share a folder that is not the library.
         """
         work_id = getattr(self.work, "work_id", None)
@@ -571,7 +571,7 @@ class AgentConversations:
     def _require_current_instance(current, execution):
         """Only after the conversation and the person's access have been verified."""
         if current.status != "active" or current.generation != execution.instance.generation or current.definition_revision != execution.definition.revision:
-            raise AgentLifecycleChanged(execution._workspace_identity)
+            raise AgentLifecycleChanged(execution._sandbox_identity)
 
     async def validate(self, execution):
         current = await self._validate_authority(execution)

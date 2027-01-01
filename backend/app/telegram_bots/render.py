@@ -86,6 +86,13 @@ def _render(
     if key in {"refused.files_full", "file.files_full"} and values.get("reader_is_manager") is not True:
         template, variants = texts[key + "_ask"], forms(locale)[key + "_ask"]
     vocabulary = words(locale)
+    if key in {"net.ask_instance", "net.ask_plain", "net.chose_allow", "label.allow_site"}:
+        # Minute arguments are also used by earlier saved button labels.
+        if "seconds" in values:
+            values["duration"] = vocabulary["site_seconds"].format(n=values["seconds"])
+        else:
+            minutes = values["minutes"]
+            values["duration"] = vocabulary["site_minute" if minutes == 1 else "site_minutes"].format(n=minutes)
     if reader_is_administrator:
         template = variants.get("administrator", template)
     # A message queued before the owner had this name carries it as the supervisor.

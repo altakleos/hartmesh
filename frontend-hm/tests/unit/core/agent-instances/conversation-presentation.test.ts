@@ -104,7 +104,7 @@ test("a forbidden detail response with the feature off is not mislabeled as with
   ).toBe("model-off");
   expect(conversationSendBlock(forbidden)).toBe("unavailable");
 });
-test("a starting workspace can admit messages, for the owner and for a person it is shared with", () => {
+test("a starting sandbox can admit messages, for the owner and for a person it is shared with", () => {
   for (const access of ["owner", "shared"] as const)
     expect(
       conversationSendBlock({

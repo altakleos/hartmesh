@@ -65,6 +65,7 @@ disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
+Providers can add [operation descriptions](backend/docs/TOOL_DESCRIPTIONS.md) and compare them with the tools a service offers during verification.
 If a service administrator blocks an action, a card appears beside that step. A note below the reply lists anything the service withheld. See [what a service leaves out and blocks](deploy/compose/README.md#what-a-service-leaves-out-and-blocks).
 If a connected service needs your approval to do something you asked for, answer its question in your chat. Other readers cannot see the question or your choices. Telegram directs you to the web chat and includes a link when the server has a public URL.
 
@@ -172,6 +173,10 @@ English sentences capitalize unnamed providers and colleagues while preserving t
 The pause notice in Settings clears when the synth resumes.
 Chat and Telegram show when a synth is starting its sandbox, even partway
 through a reply. After 30 seconds the message explains the longer wait.
+When a synth needs its public skills, the Gateway copies them in batches
+and checks the installed bytes before use. The bundled slim sandbox loads
+the interactive terminal and notebook client when first used. A first
+terminal or notebook request can therefore take longer.
 
 An operator can [stop active replies](docs/STORAGE_SPACES.md) even when a synth has no open sandbox.
 In synth Settings, heavier labels distinguish rows from their values.
@@ -219,10 +224,10 @@ the conversation before sharing it.
 The synth's Files tab and direct Home file APIs accept uploads up to 64 MiB
 before or during a run, reuse identical files and preserve different files under
 numbered names. Authorized people can edit a loaded revision, create folders,
-rename and remove files without starting a workspace. Writes retain human
+rename and remove files without starting a sandbox. Writes retain human
 attribution and recheck current access.
-After an operator closes a workspace, the next message confirms its original
-containment before preparing a replacement; uncertain cleanup keeps it unavailable.
+After an operator closes a sandbox, the Gateway verifies cleanup before
+starting a replacement when needed. If cleanup is uncertain, the sandbox stays unavailable.
 See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). Open **Synths**
 for Conversations, Files and Tasks. The owner also has Settings for its instructions,
 people, connections, memory and Telegram. In a synth's **Files** tab, choose **Library** or **My conversations**.
@@ -251,24 +256,23 @@ Synth conversations can offer a web-page link when
 a task belongs in the web app; the receiving client resolves it with current access.
 Work shows starting, running, stopped and interrupted attempts, with explicit
 Resume. Attention routes questions to eligible people by name; a reply starts no run.
-If an idle synth workspace loses its network proxy, the Gateway can close its
+If a synth’s idle sandbox loses its network proxy, the Gateway can close its
 remaining resources after verifying their identities, including during startup.
-The next turn can start a fresh workspace using the synth's existing files.
+A later step can start a new sandbox with the synth’s existing files.
 
-Qualified workspaces support the provider's restricted network and read-only
+Qualified sandboxes support the provider's restricted network and read-only
 Shared binding alongside Home, without publishing a sandbox or relay port.
 The Compose bundle enables managed storage and agent creation by default: ten
 account seats and ten places for agents, at most five of them owned by one person.
 It prepares 21 GiB plus disk headroom; these are allowances, not created agents.
 Read the [upgrade preflight](deploy/compose/README.md#upgrading-to-synths) before upgrading.
 Required CI now checks 27 shipped-bundle storage and agent journeys,
-including Work outcomes, concurrent ordinary chat, idle workspace reuse and
+including Work outcomes, concurrent ordinary chat, idle sandbox reuse and
 interrupted-attempt containment. Native CI uses real resident admission and
 proves original-container removal before replacement. See the
 [qualification limits](docs/AI_EMPLOYEE_QUALIFICATION.md).
-Shared chat/workspace capacity accounting and worker lifecycle hooks are installed
-in the Gateway. They retain uncertain starts and complete cleanup before releasing
-capacity; see the
+The Gateway tracks capacity across ordinary chat and synth sandboxes.
+It counts uncertain starts and completes cleanup before releasing capacity. See the
 [registry foundation](backend/docs/RESIDENT_REGISTRY.md).
 Its restart foundation counts each uncertain durable attachment separately and
 requires a complete validated snapshot before opening admission.
@@ -311,7 +315,7 @@ colleague who has access, who then reads all of it, and can take it off their ow
 the last person's removal deletes it. Each message records who sent it, and only that
 person edits it or has it answered again. It is not read into another conversation.
 `/workspace/synths` lists synths and offers creation. Pausing keeps files, sharing
-and readable conversations while the host stops the workspace. Uncertain outcomes
+and readable conversations while the host stops the sandbox. Uncertain outcomes
 remain pending. Resuming rechecks current rights. New synths start with their own
 empty files and memory. A conversation disables Send when the synth's storage is
 full and checks for room again. Files from before the upgrade include dotfiles.
@@ -385,12 +389,14 @@ task. It requires the run cancellation capability, and the owner or
 that attempt's requester with current access. Delayed cancellation stays tied
 to the original attempt; its acknowledgment keeps Stop pending until that attempt
 settles. Work attempts run autonomously:
-questions go through `report_work` to the owner, and blocked workspace
+questions go through `report_work` to the owner, and blocked sandbox
 connections are denied and marked on the tool result while the attempt continues.
 Bounded details added by tool middleware remain in saved conversation results;
 the terminal output inventory confirms the enriched artifact when it is retained.
-Interactive agent conversations offer the owner temporary site approval;
-ordinary chats retain their existing network approval options.
+Interactive synth conversations offer the owner temporary site approval.
+In ordinary web chats, you can deny the request, allow the site for the time
+shown or choose **Allow until this sandbox closes**. This chat runs code in
+a sandbox. It can stay open across replies or close while the chat continues.
 Each synth website request belongs to its original sandbox. Denying a request
 leaves other permissions in place. Regenerating a reply never renews access.
 In the web conversation, an expired website request closes without recording
@@ -399,8 +405,8 @@ later. A saved choice records what someone selected. Access may have changed.
 If an interrupted approval did not take effect, ask the synth to try the step
 again and choose Allow on the new request.
 Synths read blocked-site events through their prepared
-workspace provider, so manager prompts and denied-result details reach the same
-conversation path without reading another workspace's events.
+sandbox provider, so manager prompts and denied-result details reach the same
+conversation path without reading another sandbox's events.
 [Attention](docs/HUMAN_INPUT_REQUESTS.md) gives a synth's owner its
 questions, decisions and results to review. Open a row to answer on the task
 without losing your place. **Answered** shows replies awaiting pickup. **All**
@@ -441,7 +447,7 @@ the generic recovery controls. Storage preparation and quiescence tolerate
 processes exiting during inspection. The operator still refuses when a visible
 process has unreadable mount facts. A trusted consumer can attach native roots
 on the qualified local Linux Docker host; lifecycle changes require confirmed containment.
-Closures record who began them and why. Trusted host code can contain a workspace
+Closures record who began them and why. Trusted host code can contain a sandbox
 without advancing its Space generation; confirmed closures notify consumers after
 commit. Uncertain creation or Docker replies keep the attachment pending.
 Multiple native attachments and Gateway file writes can share a Space. File
@@ -1433,15 +1439,21 @@ files. While an image fails verification, `/health` reads `incomplete` rather th
 With managed storage enabled, the backend also provides
 `python -m app.gateway.agent_instances` for operator inspection and recovery.
 Its commands list synths, report storage and execution status, verify slots,
-close a workspace, export files, assign an owner, delete an eligible synth,
+close a sandbox, export files, assign an owner, delete an eligible synth,
 acknowledge a replaced Docker host, and settle an interrupted file operation. Every response is one JSON line;
 exit 2 means recovery or Gateway settlement remains unfinished. See
 [the command guide](docs/STORAGE_SPACES.md#ai-agent-operator-commands) before recovery.
 
+To close a synth’s sandbox, use the [Compose shell helper](deploy/compose/README.md#storage-and-agents)
+`ai close-sandbox <instance-id>` or run
+`python -m app.gateway.agent_instances close-sandbox <instance-id>` inside the configured backend image.
+By default the command refuses to close a sandbox with running work. For an
+older bundle, use `close-workspace`. Existing scripts can keep that spelling.
+
 When a Home file change is interrupted, other synths can keep working while
-the service checks the affected workspace. Once active work ends, maintenance
-can close that workspace and check whether the file change took effect. The
-next turn starts a fresh workspace. Closing stops background programs, which
+the service checks the affected sandbox. Once active work ends, maintenance
+can close that sandbox and check whether the file change took effect.
+A new sandbox starts when needed. Closing stops background programs, which
 can leave a file unfinished. The service restores access to a Home root
 only after verifying its current synth, mounted volume, and private binding.
 If an upload, edit, rename, or delete loses its response, **Check again** reads
@@ -1450,7 +1462,7 @@ current files before submitting a new change.
 
 If a file change has been pending for five minutes, the owner can open the
 synth’s **Files** tab, inspect the affected path
-and choose **Accept the files as they are**. This closes the workspace and
+and choose **Accept the files as they are**. This closes the sandbox and
 keeps the files in their current state. A running program can leave a file
 unfinished. A reply already in progress may still arrive. For a task,
 check its status before continuing. Check the destination folder before
@@ -1458,8 +1470,8 @@ repeating the file change. The tab confirms when the synth can work again
 after checking both the Home and execution availability. An interrupted
 backup or restore needs support.
 
-If a workspace repeatedly loses access to its storage, the synth can remain unavailable. Ask the provider to stop the affected
-workspace and repair its Home.
+If a sandbox repeatedly loses access to its storage, the synth can remain unavailable. Ask the provider to stop the affected
+sandbox and repair its Home.
 
 Preparation also publishes a private `.native-creates` directory outside storage
 views and temporary probes. Managed native chats now record each container request
@@ -1520,14 +1532,14 @@ User or workspace storage is unavailable. Stop the existing Gateway before
 starting another against its pool.
 This ownership requirement applies to deployments with a managed storage plan.
 
-Managed startup restores workspace claims and inventories stopped and running
+Managed startup restores sandbox claims and inventories stopped and running
 sandboxes, resident containers, relays and networks before opening execution
 capacity. Untracked resources, uncertain preparations and live foreign leases
 keep admission closed and preserve existing files and accounting. Work activation
 reserves capacity before committing a new attempt; exact retries reuse its receipt.
-A new activation waits for routine workspace checks to finish.
+A new activation waits for routine sandbox checks to finish.
 Shutdown drains pending launches before stopping their workers. The existing
-minute-long maintenance cycle retries qualification, closes eligible workspaces
+minute-long maintenance cycle retries qualification, closes eligible sandboxes
 and completes authorized releases for every Space kind. Compose controls the
 number of synths and their storage capacity.
 Startup logs distinguish prepared storage from agent execution readiness. Failed
@@ -1536,16 +1548,16 @@ exception values or tenant contents, while agent execution remains unavailable.
 Resident startup comparison tolerates Docker health and exec observations while
 retaining checks for changes to identity, process state, configuration and mounts.
 Mount records compare independently of list order, keeping every field and duplicate.
-Confirmed workspace loss uses exact Docker absence replies, including Docker 29,
+Confirmed sandbox loss uses exact Docker absence replies, including Docker 29,
 then contains the original resources before admitting a replacement.
 Healthy background reconciliation preserves confirmed execution readiness;
 uncertainty or shutdown invalidates it and fences stale refresh results.
 Readiness refusals log fixed causes and counts without tenant identifiers or payloads.
-Reconciliation checks captured attachments under the workspace lock. A confirmed
+Reconciliation checks captured attachments under the sandbox lock. A confirmed
 completed replacement permits one fresh scan; uncertain claims keep their charge.
 An in-progress preparation is re-read under that lock and its deadline, so a
 successful startup does not leave files or subsequent work temporarily refused.
-Only an exact completed attachment with fresh workspace proof qualifies.
+Only an exact completed attachment with fresh sandbox proof qualifies.
 Expired-run recovery wakes the existing maintenance loop. Consuming a failed
 initializer schedules its next owned pass immediately; live peer leases stay
 protected. Delayed startup readiness reports confirmed containment counts once.
@@ -1572,7 +1584,7 @@ are checked first; exact Work retries retain their recorded admission. Deleting
 an agent or abandoning its lifecycle operation remains possible when only its
 files Space is unverified. Generic Space actions cannot archive or delete the
 files of an agent that still exists. Work records expose execution availability,
-workspace readiness and containment receipts; capacity counts include hidden
+sandbox readiness and containment receipts; capacity counts include hidden
 tasks while their details require access.
 
 Deleting a synth marks its files deleted atomically, then tries to reclaim its
@@ -1588,19 +1600,19 @@ outcomes keep capacity charged until containment and release are confirmed.
 Managed synth preparation records its original container, networks and
 qualified mounts before activation. Reuse checks that same prepared environment.
 If unrelated chat cleanup changes native accounting during that check, maintenance
-requalifies and retries once without replacing the workspace or interrupting its
+requalifies and retries once without replacing the sandbox or interrupting its
 running task. Unconfirmed ownership, resources or accounting keep execution closed.
 Cleanup retains the original evidence and capacity charge until resource absence,
 SQL closure and journal completion are confirmed. Interrupted cleanup retries
 the original resources; a completed cleanup retry checks current absence without
 issuing removal commands. Unfinished cleanup keeps backing administration and
-release unavailable. Managed startup also finishes eligible original workspace
+release unavailable. Managed startup also finishes eligible original sandbox
 cleanup when its attachment row is missing or already fenced. Recovery preserves
 live runs and unfinished create requests, retries within a bounded pass, and
 requires a fresh complete census before opening capacity. Ambiguous or changed
 resources remain reserved for investigation.
-An explicitly recorded host replacement can also finish an absent original
-workspace before startup opens capacity. A remounted filesystem may have a new
+After a recorded host replacement, startup can also finish cleanup of an absent
+original sandbox before opening capacity. A remounted filesystem may have a new
 device number, but its UUID, backing identity, paths and inodes must still match.
 This completion checks the original resources by both ID and name, issues no
 container removal commands, and keeps uncertain outcomes charged for retry.
@@ -1685,7 +1697,7 @@ startup uses the same image for a bounded mount-only call. Timed-out calls remai
 owned through cleanup, and an unconfirmed removal keeps storage unavailable.
 Docker storage admission now proves that the daemon sees the same pool and bound
 files as the Gateway through a temporary read-only file probe. This proof is
-separate from quota verification and workspace network support.
+separate from quota verification and sandbox network support.
 
 Gateway runs use the top-level `recursion_limit` in `config.yaml` when an API
 request does not provide one. The default is `100`; valid per-request values
@@ -2213,7 +2225,7 @@ A command may already have written a file or changed an external service.
 Check that file or service before repeating the command. A later authorized
 operation can use files saved in the conversation workspace after its container
 is replaced. For a synth, an interrupted run reports when HartMesh cannot
-verify its resident workspace. Resume through a new authorized run after the
+verify its resident sandbox. Resume through a new authorized run after the
 Home becomes available.
 
 Python library availability depends on the sandbox environment. The optional
@@ -2776,7 +2788,7 @@ the saved answer or decision keeps its own receipt and delivery, while Resume
 retains one original activation request. Ordinary answers keep saving without starting.
 Managed agent bots offer these combined confirmations where current access permits.
 If saving succeeds but Start cannot be admitted, the save remains confirmed and
-the bot explains current access, task settings or workspace availability.
+the bot explains the access, task settings or availability issue.
 Restoring access does not restart that old request; starting later requires a
 fresh current preview and press. Saved decision and spoken-answer requests that
 expire show the current task separately, explaining that the original
@@ -2830,7 +2842,7 @@ path checks the
 connecting person's current access and original instance conversation binding,
 and carries their stored time zone into the request. Its direct file-write
 boundary checks current chat access and attributes writes to the connecting
-person without starting a workspace. The file journal preserves operation IDs
+person without starting a sandbox. The file journal preserves operation IDs
 across bounded transient retries and records explicit Send again presses separately.
 Completed receipts provide the pending-attachment and model-composer handoff,
 checking their original Home before reuse.
@@ -2840,7 +2852,7 @@ or starting a conversation; withdrawn chat access takes precedence.
 After a restart, saved files keep their completion receipts and interrupted file
 writes offer an explicit retry. Recovery does not download or write them again.
 The instance file-export boundary requires the recipient's current access. It reads the original Home directly, without
-requiring a running workspace. Saved output plans reserve each unknown-size
+requiring a running sandbox. Saved output plans reserve each unknown-size
 file's maximum before reading; albums split to fit the configured memory budget.
 The sender holds that reservation through export and Telegram delivery, rechecking
 file access and content protection after limiter waits. A person without access
@@ -2865,8 +2877,9 @@ limit waits for up to two minutes and can be cancelled. Messages still waiting
 when access is withdrawn or the synth is paused are closed
 without starting a run; restoring access does not resend them. A busy response from
 the run service rechecks that same conversation and instance before selecting
-a wait or a manual-retry reply. While an instance workspace starts, the chat
-shows its starting status and updates the line after 30 seconds. A second
+a wait or a manual-retry reply. When the Gateway confirms that a synth’s sandbox
+is starting, the chat shows a preparation notice. If preparation continues
+for 30 seconds, the notice changes. A second
 consecutive startup failure adds guidance on whom to ask for help. Interrupted
 answers explain an owner’s restart or a provider’s file repair from the original
 run's structured error. Repair replies offer Files to readers with access,
@@ -2897,9 +2910,9 @@ public address. A due time uses your Telegram chat's time zone.
 `telegram_bots.streaming` is `edit`. In edit mode, a background recovery check leaves
 the visible preview for the live turn to finish. While an answer runs, further messages wait without
 occupying a model worker and are answered together in order. `/stop` and the current
-answer's Stop control stop that turn and discard its waiting messages. When the
-workspace has no room a message waits for up to two minutes; Cancel takes it out of
-line, and Try again makes a new attempt. A table too wide for a phone arrives as
+answer's Stop control stop that turn and discard its waiting messages. When all slots
+are busy, a message waits for up to two minutes. Cancel takes it out of line
+and Try again makes a new attempt. A table too wide for a phone arrives as
 labelled lines. An answer a chat cannot carry, such as one holding text shaped like a
 bot token, says so after two minutes and links to the conversation on the web, so that
 one answer never stops the chat. When the AI service refuses the account, for example
@@ -2917,7 +2930,9 @@ gets a plain answer instead.
 **Questions.** Bots present clarification choices, typed alternatives and forms with a
 review step before Send. Free-text questions accept an ordinary chat reply. A
 blocked-site request offers temporary permission or refusal. For a synth, the prompt explains that allowing the site covers all of its conversations
-and tasks for the time shown. `/new` and `/stop` close
+and tasks for the time shown. Telegram accepts requests for at least one minute
+and shows the exact duration from the original request. A receipt records your choice. It cannot
+confirm whether the choice took effect. `/new` and `/stop` close
 the current input, while other commands leave forms and cards open. A reply to an old
 prompt asks first before it becomes new input, and a button press that cannot act says
 why.
@@ -5581,8 +5596,10 @@ meaning, or enter a name or number exactly as it appears. While facts
 are being indexed or if the service takes more than a second to answer
 a search, HartMesh uses word matches. On startup the Gateway sends a
 sample question to the configured service and waits up to three seconds.
-After one slow search, the next question can still use meaning. Repeated
-timeouts pause those attempts for 30 seconds. See the
+After one slow search, the next question checks whether the service
+has recovered. Up to two other searches can use meaning if that check
+succeeds and they have time left in their own second. A failed check
+pauses further attempts for 30 seconds. See the
 [Gemma terms](deploy/compose/embeddings/TERMS.txt) before installing
 the optional model files.
 

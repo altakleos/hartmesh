@@ -174,8 +174,11 @@ class InstanceAuthorityMiddleware(AgentMiddleware):
     @staticmethod
     def _refused_step(request, exc):
         from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
+        from deerflow.runtime.tool_sources import delivery
 
-        return ToolErrorHandlingMiddleware.build_error_message(request, exc)
+        # This local refusal short-circuits the shared tool middleware.
+        with delivery(request) as deliver:
+            return deliver(ToolErrorHandlingMiddleware.build_error_message(request, exc))
 
     def _denied_personal_tool(self, request):
         from deerflow.agent_instances.connection_tools import InstanceConnectionTool

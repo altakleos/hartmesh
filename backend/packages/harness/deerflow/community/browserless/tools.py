@@ -15,6 +15,7 @@ from langgraph.types import Command
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.url_safety import resolve_host_addresses as _resolve_host_addresses
 from deerflow.community.url_safety import validate_delegated_backend_url, validate_public_http_url
+from deerflow.community.web_reads import LocalWebFailure, web_read
 from deerflow.config import get_app_config
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.tools.types import Runtime
@@ -352,6 +353,9 @@ async def web_fetch_tool(url: str) -> tuple[str, dict | None]:
             reject_request_pattern=reject_request_pattern,
         )
 
+        if isinstance(result, LocalWebFailure):
+            return str(result), None
+        web_read("web_fetch")
         if isinstance(result, str):
             return result, None
 
@@ -436,10 +440,14 @@ async def web_capture_tool(
             wait_for_timeout_ms=wait_for_timeout_ms,
             best_attempt=best_attempt,
         )
+        if isinstance(result, LocalWebFailure):
+            return _tool_message(str(result), tool_call_id)
         if isinstance(result, str):
+            web_read("web_capture")
             return _tool_message(result, tool_call_id)
 
         final_name = await asyncio.to_thread(_write_capture_output, outputs_path, output_name, result.content)
+        web_read("web_capture")
         virtual_path = f"{_OUTPUTS_VIRTUAL_PREFIX}/{final_name}"
         message = f"Captured screenshot: {virtual_path}{_target_status_warning(result)}"
         return Command(

@@ -40,7 +40,7 @@ async def busy(admission):
         writer.add(SpaceGrantRow(space_id=instance.home_id, principal_kind="nonhuman", subject_id=instance.principal_id, permissions=3))
     agents.files.registry = SpaceRegistry(e.db.sessions, HostPrincipalResolver(human=agents.directory.human, nonhuman=agents.directory.lookup, nonhuman_in_session=agents.directory.lookup_in_session))
     # This exercises actual SQL execution binding and storage audience admission;
-    # there is no workspace acquisition or model dispatch in the recheck.
+    # there is no sandbox acquisition or model dispatch in the recheck.
     execution = await e.http_app.state.agent_conversations.execution(actor=PrincipalRef("human", e.link.owner_user_id), thread_id=e.thread_id, require_ready=True)
     assert execution.instance.id == e.link.agent_ref
     assert await e.turns._prepare(e.turn)

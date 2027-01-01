@@ -113,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     attention |= prompts.invalid
     catalogue = load_service_pack(args.directory)
+    attention |= bool(catalogue.description_faults)
     print(pack_summary(catalogue))
     for problem in catalogue.report.problems:
         print(problem)
@@ -136,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
         for name in sorted(channel_catalog.load_channels(args.previous).shared.keys() - channels.shared.keys()):
             print(f"removed: chat app {name}: the provider's app")
         before = load_service_pack(args.previous)
+        for change in catalogue.description_changes(before):
+            print(change)
         if before.sign_in_address != catalogue.sign_in_address:
             print(f"changed: sign-in service address: {before.sign_in_address or 'none'} to {catalogue.sign_in_address or 'none'}")
         for key in sorted(before.shared_apps().keys() - apps.keys()):

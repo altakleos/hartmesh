@@ -151,8 +151,8 @@ async def test_http_retired_exact_activation_replay_is_admitted_under_hold(execu
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status,ready,workspace", [("starting", False, "starting"), ("running", False, "starting"), ("running", True, "ready"), ("stopping", False, None), ("uncertain", True, "ready"), ("failed", True, None)])
-async def test_work_attempt_projects_workspace_and_containment_receipts(execution, status, ready, workspace):
+@pytest.mark.parametrize("status,ready,sandbox", [("starting", False, "starting"), ("running", False, "starting"), ("running", True, "ready"), ("stopping", False, None), ("uncertain", True, "ready"), ("failed", True, None)])
+async def test_work_attempt_projects_sandbox_and_containment_receipts(execution, status, ready, sandbox):
     service, admitted, row, sf = execution
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     now = datetime.now(UTC)
@@ -164,7 +164,7 @@ async def test_work_attempt_projects_workspace_and_containment_receipts(executio
             attempt.settled_at = now
             attempt.contained_reason = "run-orphaned"
     current = await service.work.get(actor=admitted.requester, instance_id=admitted.instance.id, work_id=row["id"])
-    assert current["attempt"]["workspace"] == workspace
+    assert current["attempt"]["workspace"] == sandbox
     contained = current["attempt"]["contained"]
     if status == "failed":
         assert contained["reason"] == "run-orphaned" and contained["at"] == current["attempt"]["settled_at"]

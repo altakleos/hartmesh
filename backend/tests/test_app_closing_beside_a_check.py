@@ -1,4 +1,4 @@
-"""Saving, pausing or deleting a synth closes its workspace while the Gateway's periodic check runs.
+"""Saving, pausing or deleting a synth closes its sandbox while the Gateway's periodic check runs.
 
 Real SQL, journal and reservation gate; only Docker's replies are offline.
 """
@@ -94,7 +94,7 @@ async def test_a_closing_from_the_app_leaves_other_synths_available(instances, f
         assert await host.reconcile() is True and await case.ready()
         assert await case.ss.reconcile_residents(case.app, deadline=started) == [], "A closing under way needs none of the check's time"
         await host.registry.reap()
-        assert not saving.done() and "workspace unqualified" not in caplog.text
+        assert not saving.done() and "sandbox unqualified" not in caplog.text
         # The container may still run: its place stays counted, and its own synth cannot start.
         assert case.objects and host.registry.external_slots() == 1
         with pytest.raises(ResidentUnavailable):
@@ -120,7 +120,7 @@ async def test_a_closing_that_fails_blocks_every_start_at_once(instances, fixtur
         case.faults.append("Daemon unavailable")
         case.stop.set()
         assert (await asyncio.wait_for(saving, 20))["complete"] is False
-        assert not await case.ready() and "workspace unqualified (closing-unproved;" in caplog.text
+        assert not await case.ready() and "sandbox unqualified (closing-unproved;" in caplog.text
         assert case.objects and case.host.registry.external_slots() == 1 and not case.attachments.closing
         assert case.wake.is_set()
         # The next check finishes it with its own proof.
@@ -150,7 +150,7 @@ async def test_a_closing_that_fails_before_the_check_ends_is_not_published_ready
 async def test_a_closing_under_way_never_makes_an_unready_gateway_ready(instances, fixture, tmp_path, monkeypatch):
     async with gateway(instances, fixture, tmp_path, monkeypatch) as case:
         saving = await case.change("suspend")
-        case.host._invalidate_workspace()
+        case.host._invalidate_sandbox()
         assert await case.host.reconcile() is False and not await case.ready()
         case.stop.set()
         await asyncio.wait_for(saving, 20)
@@ -171,7 +171,7 @@ async def test_a_gateway_that_no_longer_answers_ignores_the_closing(instances, f
             case.faults.append("Daemon unavailable")
             case.stop.set()
             assert (await asyncio.wait_for(saving, 20))["complete"] is False
-        assert "workspace unqualified" not in caplog.text and not case.wake.is_set()
+        assert "sandbox unqualified" not in caplog.text and not case.wake.is_set()
 
 
 @pytest.mark.asyncio
@@ -179,7 +179,7 @@ async def test_a_closing_that_fails_as_the_check_publishes_grants_nothing(instan
     """The check can go on before the loop reports the failed closing to the Gateway."""
     async with gateway(instances, fixture, tmp_path, monkeypatch) as case:
         closing = case.attachments.closing[case.record.attachment_id] = asyncio.get_running_loop().create_future()
-        case.host._invalidate_workspace()
+        case.host._invalidate_sandbox()
 
         async def last_read(_app):
             # Nothing is awaited from here to the publication.
@@ -189,14 +189,14 @@ async def test_a_closing_that_fails_as_the_check_publishes_grants_nothing(instan
 
         with monkeypatch.context() as context:
             context.setattr(case.ss, "storage_state", last_read)
-            assert await case.host.reconcile() is False and not case.host.workspace_qualified
+            assert await case.host.reconcile() is False and not case.host.sandbox_qualified
         await asyncio.wait_for(case.wake.wait(), 5)
         assert not await case.ready() and case.host.registry.external_slots() == 1
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gap", ["container_state", "confirm_resident", "unreadable"])
-async def test_a_closing_that_begins_while_the_check_looks_at_the_workspace(instances, fixture, tmp_path, monkeypatch, caplog, gap):
+async def test_a_closing_that_begins_while_the_check_looks_at_the_sandbox(instances, fixture, tmp_path, monkeypatch, caplog, gap):
     async with gateway(instances, fixture, tmp_path, monkeypatch) as case:
         call = "container_state" if gap == "unreadable" else gap
         original, saving = getattr(case.attachments, call), []
@@ -213,7 +213,7 @@ async def test_a_closing_that_begins_while_the_check_looks_at_the_workspace(inst
 
         monkeypatch.setattr(case.attachments, call, looking)
         assert await case.host.reconcile() is True and await case.ready()
-        assert saving and "workspace unqualified" not in caplog.text
+        assert saving and "sandbox unqualified" not in caplog.text
         case.stop.set()
         assert (await asyncio.wait_for(saving[0], 20))["complete"] is True
         assert case.host.registry.external_slots() == 0 and not case.attachments.closing and not case.attachments.uncontained
@@ -248,8 +248,8 @@ async def test_a_person_who_leaves_does_not_lose_the_closing(instances, fixture,
 
 
 @pytest.mark.asyncio
-async def test_the_check_qualifies_the_workspaces_after_a_slow_closing(instances, fixture, tmp_path, monkeypatch):
-    """SQLite has one writer, so there the stop's transaction itself holds the next workspace up."""
+async def test_the_check_qualifies_the_sandboxes_after_a_slow_closing(instances, fixture, tmp_path, monkeypatch):
+    """SQLite has one writer, so there the stop's transaction itself holds the next sandbox up."""
     from deerflow.spaces.attachments import ResourceMount
 
     if instances[2].kw["bind"].dialect.name == "sqlite":

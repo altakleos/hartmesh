@@ -32,6 +32,7 @@ from langchain_core.tools import BaseTool, ToolException
 from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command
 
+from deerflow.community.web_reads import observe_web_reads, web_read
 from deerflow.config.tool_config import GUARDED_TOOLS, timeout_problem
 from deerflow.logging_config import redact_header_values
 
@@ -264,12 +265,13 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None, *,
                 token = _CALL.set((deadline, limit))
                 queue_token = waiting_for_slot.set(False)
                 try:
-                    if inner_async is not None:
-                        reply = await inner_async(*args, **kwargs)
-                    else:
-                        # A blocking search added later: the deadline answers the
-                        # AI, but its thread runs on until its own client stops.
-                        reply = await asyncio.to_thread(inner_sync, *args, **kwargs)
+                    with observe_web_reads() as reads:
+                        if inner_async is not None:
+                            reply = await inner_async(*args, **kwargs)
+                        else:
+                            # A blocking search added later: the deadline answers the
+                            # AI, but its thread runs on until its own client stops.
+                            reply = await asyncio.to_thread(inner_sync, *args, **kwargs)
                 finally:
                     queued = waiting_for_slot.get()
                     waiting_for_slot.reset(queue_token)
@@ -284,6 +286,10 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None, *,
             raise failed("error", type(e).__name__) from None
         if not recognised(reply):
             raise failed("unreadable")
-        return _without_header_values(reply)
+        # A failed attempt hidden by a fallback supplied no material.
+        answer = _without_header_values(reply)
+        for source in reads:
+            web_read(source)
+        return answer
 
     return tool.model_copy(update={"handle_tool_error": unavailable, "coroutine": guarded, "func": make_sync_tool_wrapper(guarded, name, logged_errors=(ToolException,))})

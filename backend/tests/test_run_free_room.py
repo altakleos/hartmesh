@@ -1,4 +1,4 @@
-"""A run into a full Home is refused when it is admitted, warm workspace or not."""
+"""A run into a full Home is refused when it is admitted, warm sandbox or not."""
 
 import asyncio
 from dataclasses import replace
@@ -34,7 +34,7 @@ def _reply(residents, quota):
 
 
 def _warm(registry):
-    """A workspace that is already running, which no creation check looks at."""
+    """A sandbox that is already running, which no creation check looks at."""
     residents, _provider, records, _clock = registry()
     entered = make_execution().instance
     entry = residents.entry(entered)

@@ -59,6 +59,45 @@ beforeEach(() => {
   state.supportURL = "https://support.example/help";
 });
 afterEach(cleanup);
+test.each(["en-US", "zh-CN"] as const)(
+  "uses preparation and waiting text for ambiguous failures in %s",
+  async (locale) => {
+    const copy = locale === "zh-CN" ? zhCN : enUS;
+    const reasons = subagentBatchesTranslations(locale).jobReasons;
+    for (const reason of ["restarting", "starting-elsewhere", "start-failed"]) {
+      await act(async () => {
+        show({ reason }, {}, locale);
+      });
+      const message = screen.getByRole("alert").textContent;
+      expect(message).toContain("Researcher");
+      expect(message).not.toMatch(
+        /workspace|sandbox|工作区|工作环境|沙箱|启动|restart|is starting|PRIVATE/i,
+      );
+      if (reason === "start-failed") {
+        expect(message).toContain(
+          locale === "zh-CN" ? "未能准备就绪" : "could not get ready",
+        );
+        expect(reasons[reason]).toBe(
+          locale === "zh-CN" ? "准备失败。" : "Preparation failed.",
+        );
+      } else {
+        expect(reasons[reason]).toBe(
+          locale === "zh-CN" ? "正在等待继续。" : "Waiting to continue.",
+        );
+      }
+      cleanup();
+    }
+    expect(copy.agentWork.contained.candidate("Workspace")).toContain(
+      "Workspace",
+    );
+    expect(copy.agentWork.contained.operator("Researcher", null)).not.toContain(
+      "Support",
+    );
+    expect(
+      copy.agentWork.contained.operator("Researcher", "Support"),
+    ).toContain("Support");
+  },
+);
 test.each([
   [
     { name: "ResidentRunLimit" },

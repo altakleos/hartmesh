@@ -61,7 +61,7 @@ async def environment(execution, registry, monkeypatch):
     app = SimpleNamespace(state=SimpleNamespace(storage_spaces=service.agents.files, agent_instances=service.agents, startup_recovered_runs=[], agent_execution=SimpleNamespace(attachments_fenced=0)))
     runtime = ResidentRuntime(app, registry=residents, admission=admission, entered=time.monotonic())
     app.state.resident_runtime = runtime
-    runtime.workspace_qualified = True
+    runtime.sandbox_qualified = True
     runtime.inventory_runs = AsyncMock(return_value=[])
     monkeypatch.setattr("app.gateway.storage_spaces.get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     entry = residents.entry(admitted.instance)
@@ -118,7 +118,7 @@ async def environment(execution, registry, monkeypatch):
     maintenance = asyncio.create_task(runtime._reconcile_rows(deadline=time.monotonic() + 30))
     try:
         await asyncio.wait_for(entered.wait(), 10)
-        assert entry.reconciling and entry.lock.locked() and runtime.workspace_qualified
+        assert entry.reconciling and entry.lock.locked() and runtime.sandbox_qualified
     except BaseException:
         release.set()
         await asyncio.gather(maintenance, return_exceptions=True)
@@ -179,7 +179,7 @@ async def test_healthy_reconciliation_finishes_before_one_owned_activation(execu
             await task
         saved = await e.service.work.get(actor=e.admitted.requester, instance_id=e.admitted.instance.id, work_id=e.row["id"])
         assert e.launches == [saved["attempt"]["id"]]
-        # Binding a run does not certify native workspace readiness.
+        # Binding a run does not certify native sandbox readiness.
         assert saved["attempt"]["status"] == "starting" and saved["attempt"]["run_id"] in e.records
         assert len(e.capacity) == len(e.events) == 1 and not e.entry.lock.locked()
         assert not e.residents.reservations
@@ -207,7 +207,7 @@ async def test_waiting_activation_rechecks_changed_facts_without_an_attempt(exec
         e.release.set()
         pending = await e.maintenance
         if changed == "recycle":
-            # Recycling affects new work after this existing workspace has been
+            # Recycling affects new work after this existing sandbox has been
             # confirmed. A failed confirmation exercises a different refusal.
             assert pending == [] and e.entry.attachment_id == e.claim.id
             e.attachments.confirm_resident.assert_awaited_once_with(actor=e.admitted.instance.principal, home=e.claim.resources[0], incarnation=e.claim.incarnation)

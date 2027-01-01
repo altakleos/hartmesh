@@ -1,4 +1,4 @@
-"""Workspace provider calls remain off-loop through real SQL closure."""
+"""Sandbox provider calls remain off-loop through real SQL closure."""
 
 import asyncio
 import time
@@ -12,7 +12,7 @@ from deerflow.spaces.attachments import ResourceMount, SpaceAttachments
 
 
 @pytest.mark.asyncio
-async def test_workspace_containment_offloads_inspection_removal_and_cleanup(tmp_path):
+async def test_sandbox_containment_offloads_inspection_removal_and_cleanup(tmp_path):
     async for files, _sf, catalog in make_storage_fixture(tmp_path, SimpleNamespace(param="sqlite")):
 
         def qualify():

@@ -196,6 +196,21 @@ def test_permission_and_busy_file_texts(key, en, zh):
     assert (render_plain(key, "en", **values), render_plain(key, "zh-CN", **values)) == (en, zh)
 
 
+@pytest.mark.parametrize(
+    ("key", "en", "zh"),
+    [
+        ("status.starting", '"Totals"\nGetting Workspace ready…', "“Totals”\n正在准备 Workspace…"),
+        ("start.ws_1", "Workspace is getting ready for the next step…", "Workspace 正在为下一步做准备…"),
+        ("start.ws_30", "Workspace is still getting ready. This can take longer after a quiet period.", "Workspace 仍在准备中。一段时间未使用后，准备工作可能会久一些。"),
+        ("start.ws_failed", "Workspace could not get ready. Your message is kept. Try again.", "Workspace 未能准备就绪。你的消息已保留。请重试。"),
+    ],
+)
+def test_preparation_and_startup_keep_the_name(key, en, zh):
+    values = {"name": "Workspace", "objective": "Totals"}
+    assert render_plain(key, "en", **values) == render_plain(key, "unrecognised", **values) == en
+    assert render_plain(key, "zh-CN", **values) == zh
+
+
 def test_chat_texts_never_say_i():
     forbidden = re.compile(r"\b(?:I|I'm|I'll|I've|me|my)\b", re.I)
     assert not [(key, text) for key, text in catalog("en").items() if not key.startswith("label.") and forbidden.search(text)]
@@ -249,6 +264,8 @@ def test_telegram_refusal_text_tables_drop_removed_reasons():
 
 
 def test_chat_texts_use_no_internal_term():
+    for locale in ("en", "zh-CN"):
+        assert not [key for key, text in catalog(locale).items() if re.search(r"\b(?:workspaces?|sandboxes|sandbox)\b|沙箱|工作区|工作环境", text, re.I)]
     assert not [key for key, text in catalog("en").items() if re.search(r"\b(?:attempt|attachment|inspect|sandbox|thread|container)\b", text, re.I)]
     for key, text in catalog("en").items():
         verbs_removed = re.sub(r"\b(?:is running|can run|chat runs without files)\b", "", text)
@@ -264,7 +281,7 @@ def test_chat_texts_use_no_internal_term():
 @pytest.mark.parametrize(
     ("key", "en", "zh"),
     [
-        ("interrupted.reason.storage-recovery", "{name}'s workspace closed during this task. Check the files before continuing.", "{name}的工作区在这项任务期间关闭了。继续前请检查文件。"),
+        ("interrupted.reason.storage-recovery", "{name} stopped during this task. Check the files before continuing.", "{name} 在处理这项任务时停止了工作。继续前请检查文件。"),
         ("refused.interrupted_recovery", "{name}'s reply stopped. Your message is kept. Check the files before continuing.", "{name} 的回复已停止。你的消息已保留。继续前请检查文件。"),
     ],
 )

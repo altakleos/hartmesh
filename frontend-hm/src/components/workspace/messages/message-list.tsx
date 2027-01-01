@@ -134,7 +134,7 @@ import { stringArg } from "@/core/tools/utils";
 import {
   runActivityLabel,
   useTurnProgress,
-  useWorkspaceStartingLong,
+  useSandboxStartingLong,
 } from "@/core/turn-progress";
 import { formatUploadSize } from "@/core/uploads/file-validation";
 import { askedAboutByGroupIndex } from "@/core/who-can-see/answers";
@@ -539,13 +539,13 @@ function MessageListContent({
   }, [messages, showPackageOrigins, synthReader]);
   const groupedMessages = useStableMessageGroups(display, thread.isLoading);
   // What the activity row says while the turn runs: the stage this thread's
-  // run reported (preparing, starting a workspace, thinking) until the model
+  // run reported (preparing, starting a sandbox, thinking) until the model
   // has shown a tool card or answer text, then "Working…" beside the clock.
   // The stages arrive before any model token, so the first honest word
   // appears within the run's first moments rather than at its first tool call.
   const turnProgress = useTurnProgress(threadId);
   const conversation = useConversationFiles();
-  const workspaceStartingLong = useWorkspaceStartingLong(
+  const sandboxStartingLong = useSandboxStartingLong(
     conversation.agent ? turnProgress : null,
   );
   const startingSynth =
@@ -560,7 +560,7 @@ function MessageListContent({
         progress: turnProgress,
         t,
         agentName: conversation.agent?.name,
-        workspaceStartingLong,
+        sandboxStartingLong,
       }),
     [
       thread.isLoading,
@@ -568,7 +568,7 @@ function MessageListContent({
       turnProgress,
       t,
       conversation.agent?.name,
-      workspaceStartingLong,
+      sandboxStartingLong,
     ],
   );
   const [releasedTurn, setReleasedTurn] = useState<string>();

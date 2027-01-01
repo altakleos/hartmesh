@@ -9,18 +9,22 @@ import math
 import threading
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from functools import lru_cache
 from time import monotonic
 
 import httpx
 
-from ..config import EmbeddingConfig
+from ..config import DeerMemConfig, EmbeddingConfig
 
 logger = logging.getLogger(__name__)
 MAX_BYTES = 16 * 1024 * 1024
 RETRY_SECONDS = 30
 _workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="memory-embedding")
 _slots = threading.BoundedSemaphore(4)
+# Word reads can finish before their transport. Keep one slot for indexing
+# until the actual question work ends, even across clients and recovery.
+_questions = threading.BoundedSemaphore(3)
 type Vectors = list[list[float]]
 
 
@@ -76,6 +80,8 @@ class Call:
         self._deadline = deadline
         self._question = question
         self._generation: int | None = None
+        self._resuming: int | None = None
+        self._source: DeerMemConfig | None = None
         self._answer: Future[Vectors | None] = Future()
         self._sending: asyncio.Task | None = None
         self.status_code: int | None = None
@@ -91,7 +97,13 @@ class Call:
     async def wait(self) -> Vectors | None:
         """Wait on the caller's loop without tying up a thread."""
         if not self._answer.done():
-            await asyncio.wait([asyncio.wrap_future(self._answer)], timeout=max(0, self._deadline - monotonic()))
+            try:
+                _, pending = await asyncio.wait([asyncio.wrap_future(self._answer)], timeout=max(0, self._deadline - monotonic()))
+                if pending:
+                    self._finish(None, None, expired=True)
+            except asyncio.CancelledError:
+                self.cancel()
+                raise
         return self.result()
 
     def cancel(self) -> None:
@@ -110,12 +122,21 @@ class Call:
             if self._answer.done() or monotonic() >= self._deadline:
                 return None, None
             config = self._owner._config
+            if self._resuming is not None:
+                # Admit the deferred request under the same lock order as
+                # the original search. Neither lock spans network I/O.
+                guard = self._source.submitting_embedding() if self._source is not None else nullcontext(config)
+                with guard as current, self._owner._lock:
+                    if current != config or self._answer.done() or self._resuming != self._owner._generation or monotonic() >= self._deadline:
+                        return None, None
+                    self._generation = self._resuming
             prefix = config.before_question if self._question else config.before_item
             return await _request(config, texts, prefix, self._deadline)
         finally:
             self._sending = None
 
     def _finish(self, status: int | None, answer: Vectors | None, *, expired: bool = False) -> None:
+        waiting = {}
         with self._owner._lock:
             if self._answer.done():
                 return
@@ -123,9 +144,49 @@ class Call:
                 expired = True
                 status, answer = None, None
             self.status_code = status
+            self._owner._waiting.pop(self, None)
             if self._generation == self._owner._generation:
+                if self._owner._probe is self:
+                    waiting, self._owner._waiting = self._owner._waiting, {}
                 self._owner._record(self, answer is not None, expired)
+            generation = self._owner._generation
             self._answer.set_result(answer)
+        for reader, texts in waiting.items():
+            if answer is None:
+                reader._finish(None, None)
+            else:
+                reader._resume(texts, generation)
+
+    def _resume(self, texts: Sequence[str], generation: int) -> None:
+        with self._owner._lock:
+            if self._answer.done():
+                return
+            if generation != self._owner._generation or monotonic() >= self._deadline or not self._reserve():
+                self._answer.set_result(None)
+                return
+            self._resuming = generation
+        self._submit(texts)
+
+    def _reserve(self) -> bool:
+        if self._question and not _questions.acquire(blocking=False):
+            return False
+        if _slots.acquire(blocking=False):
+            return True
+        if self._question:
+            _questions.release()
+        return False
+
+    def _release(self) -> None:
+        _slots.release()
+        if self._question:
+            _questions.release()
+
+    def _submit(self, texts: Sequence[str]) -> None:
+        try:
+            _workers.submit(self._send, tuple(texts))
+        except RuntimeError:  # The process is shutting down.
+            self._release()
+            self._finish(None, None)
 
     def _send(self, texts: Sequence[str]) -> None:
         status, answer = None, None
@@ -134,7 +195,7 @@ class Call:
         except (Exception, asyncio.CancelledError):  # noqa: BLE001 -- transport and decoding errors may include private content
             pass
         finally:
-            _slots.release()
+            self._release()
             self._finish(status, answer)
 
 
@@ -147,10 +208,11 @@ class Client:
         self._generation = 0
         self._retry_at: float | None = None
         self._probe: Call | None = None
+        self._waiting: dict[Call, tuple[str, ...]] = {}
 
-    def questions(self, texts: Sequence[str], within: float = 1.0) -> Call:
+    def questions(self, texts: Sequence[str], within: float = 1.0, *, source: DeerMemConfig | None = None) -> Call:
         """Start now. Background learning can allow more time than a reply."""
-        return self._start(texts, within, question=True)
+        return self._start(texts, within, question=True, source=source)
 
     def warm_up(self) -> Call:
         """Exercise the question path without changing the readers' retry state."""
@@ -160,24 +222,26 @@ class Client:
         """Background writes have their own retry policy and need the HTTP status."""
         return self._start(texts, 30, question=False)
 
-    def _start(self, texts: Sequence[str], within: float, *, question: bool, warm_up: bool = False) -> Call:
+    def _start(self, texts: Sequence[str], within: float, *, question: bool, warm_up: bool = False, source: DeerMemConfig | None = None) -> Call:
         now = monotonic()
         call = Call(self, now + min(30, within), question)
         with self._lock:
             reader = question and not warm_up
+            # The other two readers can search by words during the probe.
+            # Reserve neither a transport nor a worker while they wait.
+            if reader and self._probe is not None and texts and within > 0 and len(self._waiting) < 2:
+                call._source = source
+                self._waiting[call] = tuple(texts)
+                return call
             paused = reader and self._retry_at is not None and (now < self._retry_at or self._probe is not None)
-            if paused or not texts or within <= 0 or not _slots.acquire(blocking=False):
+            if paused or not texts or within <= 0 or not call._reserve():
                 call._answer.set_result(None)
                 return call
             if reader:
                 call._generation = self._generation
                 if self._retry_at is not None:
                     self._probe = call
-        try:
-            _workers.submit(call._send, tuple(texts))
-        except RuntimeError:  # The process is shutting down.
-            _slots.release()
-            call._finish(None, None)
+        call._submit(texts)
         return call
 
     def _record(self, call: Call, succeeded: bool, expired: bool) -> None:

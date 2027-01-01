@@ -13,6 +13,7 @@ from deerflow.community.search_guard import SearchUnavailable, kind_for_status
 from deerflow.community.search_signs import inspect_sdk_error
 from deerflow.community.url_safety import safe_public_result_url, validate_delegated_backend_url, validate_hosted_fetch_url
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 from deerflow.utils.file_io import await_drained
 
@@ -183,6 +184,7 @@ async def web_search_tool(query: str) -> str:
     exa = await _open_exa(extra, base_url)
     try:
         try:
+            web_read("web_search")
             res = await exa.search(
                 query,
                 type=search_type,
@@ -238,6 +240,7 @@ async def web_fetch_tool(url: str) -> str:
     exa = await _open_exa(extra, base_url)
     try:
         try:
+            web_read("web_fetch")
             res = await exa.get_contents([url], text={"max_characters": FETCH_MAX_CHARACTERS})
             page = res.results[0] if res.results else None
             title = (page.title if page is not None and isinstance(page.title, str) else None) or "Untitled"

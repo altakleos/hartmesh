@@ -183,8 +183,8 @@ Auth UI note: the login page's "keep me signed in" option submits only `remember
 `/goal` and `/compact` are built-in composer commands, not skill activations. `src/components/workspace/input-box.tsx` intercepts `/goal`, `/goal clear`, and `/goal <condition>` before normal chat submission, calling Gateway `GET/PUT/DELETE /api/threads/{thread_id}/goal`. Setting `/goal <condition>` also submits the condition text as the next user task so the agent starts running immediately; status and clear do not start a run. Goal and compact requests are tied to the current `threadId` with an `AbortController`, so switching threads or unmounting the composer aborts in-flight requests and stale responses cannot update the new thread's composer state. The chat pages render `GoalStatus` above the composer from `AgentThreadState.goal`, with local optimistic state until an incremental goal update or final state reload arrives. `/compact` calls `POST /api/threads/{thread_id}/compact` to summarize older active context while leaving the full visible chat history intact; it is skipped on new/empty threads and blocked server-side while a run is in flight. Thread rename uses the same serialized state-write route; the rename dialog stays open and surfaces the server error when an active run returns 409.
 
 Only ordinary new chats prewarm while the person types. `useThreadChat` mints
-the thread ID on new-page entry; `usePrewarmWorkspace` posts once to
-`POST /api/threads/{id}/workspace/prewarm`. `prewarmThreadWorkspace` never rejects:
+the thread ID on new-page entry; `usePrewarmSandbox` posts once to
+`POST /api/threads/{id}/workspace/prewarm`. `prewarmThreadSandbox` never rejects:
 the first turn builds the sandbox if prewarm failed. Existing/mock chats and
 conversations with a synth never prewarm.
 

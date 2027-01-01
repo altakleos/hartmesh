@@ -284,7 +284,7 @@ def test_bash_terminal_receipt_keeps_failed_descendant_cleanup_separate(sandbox,
     assert sandbox.requires_container_recycle is bool(sweep_exit)
 
 
-def test_negative_abort_cleanup_receipt_marks_workspace_uncertain(sandbox):
+def test_negative_abort_cleanup_receipt_marks_sandbox_uncertain(sandbox):
     sandbox._client.shell.cleanup_session.return_value = SimpleNamespace(success=False, message="Session could not be closed", data={"session_id": "session"})
     assert not sandbox._cleanup_session_best_effort(sandbox._client, "session", context="cancelled command", confirm=True)
     assert sandbox.execution_outcome_uncertain

@@ -1,4 +1,4 @@
-"""Run-start refusals preserve grants and never contain a workspace."""
+"""Run-start refusals preserve grants and never contain a sandbox."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock

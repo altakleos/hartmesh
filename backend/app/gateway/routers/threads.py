@@ -1667,22 +1667,20 @@ async def _materialize_branch_rows(
         except Exception:
             logger.warning("Branch %s starts with the default model: the choice of its conversation could not be copied", sanitize_log_param(new_thread_id))
 
+    async def write_turn(config, turn, replaces=None):
+        from deerflow.runtime import result_history
+
+        state = branch_values(turn, replaces=replaces)
+        sources = await result_history.branch_sources(source_accessor, turn, state)
+        with result_history.carry(new_thread_id, sources):
+            return await writes.write(branch_accessor.aupdate, config, state, as_node="branch")
+
     try:
         head_config = new_config
         if replay_base_tuple is not None:
-            head_config = await writes.write(
-                branch_accessor.aupdate,
-                new_config,
-                branch_values(replay_base_tuple),
-                as_node="branch",
-            )
+            head_config = await write_turn(new_config, replay_base_tuple)
             head_config.setdefault("metadata", {}).update(checkpoint_metadata_updates)
-        await writes.write(
-            branch_accessor.aupdate,
-            head_config,
-            branch_values(snapshot, replaces=replay_base_tuple),
-            as_node="branch",
-        )
+        await write_turn(head_config, snapshot, replay_base_tuple)
     except ConflictError:
         raise
     except _CHECKPOINT_MODE_ERRORS as exc:

@@ -49,7 +49,7 @@ async def test_status_first_delivery_is_silent_and_offers_stop_after_its_full_ac
         assert calls[0].parameters["text"] == "Work has started on a task."
         assert [button["text"] for row in calls[0].parameters["reply_markup"]["inline_keyboard"] for button in row] == ["Show"]
     else:
-        assert "Report findings" in calls[0].parameters["text"] and "Starting" in calls[0].parameters["text"]
+        assert "Report findings" in calls[0].parameters["text"] and "Getting Fixture employee ready…" in calls[0].parameters["text"]
         assert [button["text"] for row in calls[0].parameters["reply_markup"]["inline_keyboard"] for button in row] == ["Stop"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, item.id)
@@ -191,7 +191,7 @@ async def test_status_final_sdk_check_revalidates_source_and_authority(work_deli
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gone", [False, True])
 async def test_a_status_whose_source_moves_during_its_renewal_is_read_again(work_delivery, monkeypatch, gone):
-    """Between the read and the write of a renewal the workspace becomes ready. Only a source that is gone ends the message."""
+    """Between the read and the write of a renewal the sandbox becomes ready. Only a source that is gone ends the message."""
     from _telegram_bot_test_support import ManualClock
 
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow

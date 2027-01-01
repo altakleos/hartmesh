@@ -482,7 +482,7 @@ class SpaceFiles:
                     raise
                 raise _BeforePublication(refusal) from exc
 
-    async def _read(self, *, actor, space_id, permission, call, controller_admission=None):
+    async def _read(self, *, actor, space_id, permission, call, controller_admission=None, export_path=None):
         async def perform():
             async with self.registry.admitted(actor=actor, requests={space_id: (permission, None)}) as (session, rows):
                 volume = await self._volume(session, rows[space_id][0])
@@ -490,7 +490,12 @@ class SpaceFiles:
                     await controller_admission(session, rows)
                 result = None
                 try:
-                    result = await run_file_io(self._io, volume, call)
+                    if export_path is None:
+                        result = await run_file_io(self._io, volume, call)
+                    else:
+                        from deerflow.sandbox.file_material import exported
+
+                        result = await run_file_io(exported, volume, space_id, export_path, lambda: self._io(volume, call))
                     if controller_admission is not None:
                         await controller_admission(session, rows)
                     return result
@@ -509,7 +514,7 @@ class SpaceFiles:
         return await self._bounded_read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, path=path, max_bytes=max_bytes, controller_admission=controller_admission, follow_symlinks=follow_symlinks)
 
     async def export_regular(self, *, actor, space_id, path, maximum_bytes=None, controller_admission):
-        return await self._read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, call=lambda fs: fs.read_named_regular(path, maximum_bytes), controller_admission=controller_admission)
+        return await self._read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, call=lambda fs: fs.read_named_regular(path, maximum_bytes), controller_admission=controller_admission, export_path=path)
 
     async def _bounded_read(self, *, actor, space_id, permission, path, max_bytes, controller_admission=None, follow_symlinks=True):
         options = {} if follow_symlinks else {"follow_symlinks": False}
@@ -970,8 +975,10 @@ class SpaceFiles:
                     return candidate
             raise FileConflict("Destination already exists")
 
-        def publish(filesystem):
-            # An upload can precede the first workspace. Keep directory creation
+        def publish(filesystem, volume):
+            from deerflow.sandbox.file_material import saving_copy
+
+            # An upload can precede the first sandbox. Keep directory creation
             # confined and inside this one durable file operation.
             for folder in folders:
                 trees.ensure_directories(filesystem, folder)
@@ -983,14 +990,16 @@ class SpaceFiles:
                 if match is False or match is True and own_copy:
                     raise FileConflict("Destination already exists")
                 if match is None:
-                    filesystem.write_atomic(chosen, content, expected_sha256=None, create=True)
+                    with saving_copy(volume, space_id, chosen, content):
+                        filesystem.write_atomic(chosen, content, expected_sha256=None, create=True)
                 return {"path": chosen, "size": len(content), "sha256": digest, "deduplicated": match is True}
 
             if self._matches_existing_upload(filesystem, path, content, digest):
                 return {"path": path, "size": len(content), "sha256": digest, "deduplicated": True}
             for candidate in numbered_paths(path):
                 try:
-                    filesystem.write_atomic(candidate, content, expected_sha256=None, create=True)
+                    with saving_copy(volume, space_id, candidate, content):
+                        filesystem.write_atomic(candidate, content, expected_sha256=None, create=True)
                 except UnsafeSpacePath:
                     # An occupied leaf (including a directory) is a collision;
                     # this no-follow lookup still refuses any unsafe parent.
@@ -1009,7 +1018,7 @@ class SpaceFiles:
             destination_id=space_id,
             operation_id=operation_id,
             request=request,
-            call=lambda volumes: self._direct_io(volumes[space_id], "put", publish),
+            call=lambda volumes: self._direct_io(volumes[space_id], "put", lambda fs: publish(fs, volumes[space_id])),
             controller_admission=controller_admission,
             prepare_import_path=prepare_import_path if file_import is not None else None,
             read_later=read_later,
@@ -1081,6 +1090,8 @@ class SpaceFiles:
     async def rename(self, *, actor, space_id, expected_generation, operation_id, path, destination, on_behalf_of: str | None = None, controller_admission=None, host=False):
         _path(path)
         _path(destination)
+        from deerflow.sandbox import file_transfers
+
         return await self._mutate(
             host=host,
             actor=actor,
@@ -1088,7 +1099,7 @@ class SpaceFiles:
             destination_id=space_id,
             operation_id=operation_id,
             request=self._provenance({"action": "rename", "path": path, "destination": destination}, on_behalf_of),
-            call=lambda volumes: self._direct_io(volumes[space_id], "rename", lambda fs: fs.rename(path, destination)),
+            call=lambda volumes: self._direct_io(volumes[space_id], "rename", lambda fs: file_transfers.rename(fs, volumes[space_id], path, destination)),
             controller_admission=controller_admission,
         )
 
@@ -1143,7 +1154,7 @@ class SpaceFiles:
             destination_id=space_id,
             operation_id=operation_id,
             request=request,
-            call=lambda volumes, identity: self._direct_io(volumes[space_id], "copy", lambda fs: trees.copy(fs, source_path, request["path"], stage, identity)),
+            call=lambda volumes, identity: self._direct_io(volumes[space_id], "copy", lambda fs: trees.copy(fs, source_path, request["path"], stage, identity, volume=volumes[space_id])),
             controller_admission=controller_admission,
             prepare_import_path=free_path if copy is not None else None,
         )
@@ -1174,8 +1185,14 @@ class SpaceFiles:
         }
 
         def transfer(volumes):
-            content = self._direct_io(volumes[source_id], "copy", lambda fs: fs.read_bytes(source_path, max_bytes=MAX_TRANSFER_BYTES))
-            return self._direct_io(volumes[destination_id], "copy", lambda fs: fs.write_atomic(destination_path, content, expected_sha256=None, create=True))
+            from deerflow.sandbox import file_material
+
+            source = file_material.on_volume(volumes[source_id], source_path)
+            with file_material.reading(source) as verify:
+                content = self._direct_io(volumes[source_id], "copy", lambda fs: fs.read_bytes(source_path, max_bytes=MAX_TRANSFER_BYTES))
+                origin = verify(content)
+            with file_material.copying(file_material.on_volume(volumes[destination_id], destination_path), content, origin):
+                return self._direct_io(volumes[destination_id], "copy", lambda fs: fs.write_atomic(destination_path, content, expected_sha256=None, create=True))
 
         return await self._mutate(
             actor=actor,

@@ -43,7 +43,7 @@ the paired graph is checked against the fresh primary inspection. A mismatch
 logs only known top-level field names, with unknown names shown as `other`.
 Mount list order is normalized using each complete record; all record fields
 and duplicate multiplicity remain part of the comparison.
-Workspace liveness accepts absence only with return code 1, empty or `[]` output
+Sandbox liveness accepts absence only with return code 1, empty or `[]` output
 and an exact known error naming the original container ID, including Docker 29's
 lowercase form. Confirmed loss enters original-resource containment; an outage
 or ambiguous reply retains the charge and prevents replacement.
@@ -53,7 +53,7 @@ failures, cancellation, accounting invalidation and shutdown clear readiness.
 Refresh publication checks its captured revision and exact runtime bindings,
 so a stale success cannot restore readiness or reopen provider admission.
 Refusal logs distinguish unavailable storage, a missing runtime, pending
-bootstrap and an unqualified workspace. Invalidation logs name fixed reasons,
+bootstrap and an unqualified sandbox. Invalidation logs name fixed reasons,
 and run-inventory logs count mismatches using fixed field labels. Attachment
 diagnostics use booleans for captured state and preparation; none records
 tenant identifiers, metadata keys or values, or file contents.
@@ -65,13 +65,13 @@ qualify the replacement through the normal resume path under the original
 deadline. A filtered scan, a second change or uncertain identity remains pending;
 inspection failures retain captured charges. A failed scan before claims are
 processed closes accounting for restoration. Observation performs no cleanup.
-When another process records a workspace's closing during a pass, the pass finishes
+When another process records a sandbox's closing during a pass, the pass finishes
 that containment under the Home lock with its own absence proof. A closing it cannot
 prove, or one whose synth still has a run, stays pending and holds every synth.
 
-Saving, pausing or deleting a synth closes its workspace in the Gateway itself.
+Saving, pausing or deleting a synth closes its sandbox in the Gateway itself.
 `SpaceAttachments.closing` lists each such closing while it runs. A pass skips a
-listed workspace: its place stays counted, and the pass grants no readiness
+listed sandbox: its place stays counted, and the pass grants no readiness
 unless the container was proved gone before it publishes. When the closing ends,
 the next pass follows at once; if it ended without proof, every synth is held
 from that moment.
@@ -170,7 +170,7 @@ an ordinary chat or change an instance identity.
 Instance execution currently requires the qualified Linux Docker AIO storage
 adapter. Admission probes a fresh nonce through the daemon instead of requiring
 the Gateway and Docker to share a mount namespace: a Gateway container may
-qualify through its mounted local socket. Workspaces use the provider's restricted
+qualify through its mounted local socket. Sandboxes use the provider's restricted
 network controller and exact read-only configured mounts; other transports refuse execution. The existing lead graph,
 run worker, journals and checkpoint accessors remain in use. The environment
 mounts instance Space at `/mnt/spaces/home` and the freshly qualified Company
@@ -202,14 +202,14 @@ A synth sandbox takes one of `sandbox.replicas` slots. Up to
 Work attempts are globally limited to `max(1, replicas - 1)`, including launch
 reservations. Admission reports `busy`, `run-limit`, `work-limit`,
 `restarting` or `starting-elsewhere` when those boundaries refuse work.
-The host contains orphaned workspaces at startup, after 1800 idle seconds,
+The host contains orphaned sandboxes at startup, after 1800 idle seconds,
 after a failed start or an uncertain end, with recorded attribution. A running
 sandbox with no run survives a Gateway restart if its settings still qualify
 and its shell pool meets the current [capacity requirement](../backend/docs/CONFIGURATION.md#aio-shell-session-capacity).
-Closing a workspace under a
+Closing a sandbox under a
 run stops it by its next model call with `ResidentInterrupted` and the recorded
 reason. A busy Space refuses a new message with `storage-busy` and `cause`;
-starting or closing workspaces retain their charge until confirmed containment.
+starting or closing sandboxes retain their charge until confirmed containment.
 Graceful Gateway shutdown records `gateway_stopped` on interrupted runs. This
 managed resident lifecycle assumes one Gateway worker.
 
@@ -260,7 +260,7 @@ bindings unavailable instead of restoring creator-owner access.
 ## Direct agent file writes
 
 The following APIs write through the host's existing Space filesystem. They
-require qualified execution, but do not start, stop or wait for a workspace;
+require qualified execution, but do not start, stop or wait for a sandbox;
 ordinary filesystem concurrency applies while the agent is running.
 
 | Endpoint | Current authority | Body and result |
@@ -320,18 +320,18 @@ and configuration format are unchanged. Downgrade refuses to erase used bindings
 
 Migration `0041_storage_host_replacements` follows `0040_work_execution`. It
 adds the host-replacement table, nullable user seat-release marker, four storage
-attachment fence-attribution columns and three Work-attempt containment/workspace
+attachment fence-attribution columns and three Work-attempt containment/sandbox
 columns, and permits `host` as a Work-event actor. It ships with configuration
 version 54. Normal bootstrap upgrades
 SQLite/PostgreSQL; rollback to release 45 restores the pre-upgrade snapshot.
 
-The Gateway now writes those existing host-attribution and Work-workspace fields
+The Gateway now writes those existing host-attribution and Work-sandbox fields
 through coordinated restoration, exact preparation transfer and settlement.
 Capacity publication requires a complete native census and drained producers;
-workspace qualification remains a separate, retried execution condition. Work
+sandbox qualification remains a separate, retried execution condition. Work
 launches retain exact reservations through commit and worker attachment, including
 caller cancellation. The operator's `agents-hold` file refuses new agent execution
-and closes current local workspaces through maintenance, without taking over a
+and closes current local sandboxes through maintenance, without taking over a
 live foreign lease.
 
 This integration adds no database migration or configuration-version change.
@@ -344,7 +344,7 @@ or fenced. Live leases and unfinished create operations remain protected. An
 unexplained primary, or a secondary attributed to a primary or a retained record,
 keeps admission closed until its identity is resolved. A relay or network with
 neither must pass `require_no_writer`. The census before a Gateway first admits
-anyone then removes it, unless a pending record or a workspace claim still names
+anyone then removes it, unless a pending record or a sandbox claim still names
 it. That removal reads no lease, so it rests on one Gateway per Docker daemon.
 
 ## Instance memory
@@ -531,7 +531,7 @@ refuses used intents. Historical migrations/ancestry fixtures remain immutable.
 egress uses the standing provider allowlist. A network card is available only
 in an interactive conversation of the current owner, never during a
 Work attempt or for anyone else. It offers Keep blocked or a temporary
-allowance, which applies to that agent’s workspace across conversations and
+allowance, which applies to that agent’s sandbox across conversations and
 assignments. Current authority is checked again on the response.
 
 Every network request artifact carries `human_input.details` with `host`, `port`
@@ -544,7 +544,7 @@ through `report_work`/`request_input` instead of a conversational card.
 
 Run `python -m app.gateway.agent_instances` through the privilege-dropping `ai`
 function in the [Compose runbook](../deploy/compose/README.md#commands). Its
-verbs include `list`, `status`, `close-workspace`, `verify`, `export`,
+verbs include `list`, `status`, `close-sandbox`, `verify`, `export`,
 `assign-owner`, `delete`, `adopt-host` and `settle`. Each invocation emits one JSON document;
 exit 0 means complete, 1 refusal/failure, and 2 incomplete or unconfirmed effects.
 

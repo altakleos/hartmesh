@@ -15,6 +15,7 @@ from langgraph.types import Overwrite
 from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware, SummaryGenerationError, create_summarization_middleware
 from deerflow.config.agents_config import validate_agent_name
 from deerflow.config.app_config import AppConfig, get_app_config
+from deerflow.runtime import result_history
 from deerflow.runtime.checkpoint_state import CheckpointStateAccessor
 from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY, DEFAULT_AGENT_NAME_METADATA_VALUE
 from deerflow.tracing import build_langfuse_trace_metadata
@@ -274,16 +275,19 @@ async def compact_thread_context(
         update_config["metadata"] = {CHECKPOINT_AGENT_NAME_METADATA_KEY: (DEFAULT_AGENT_NAME_METADATA_VALUE if checkpoint_agent_name is None else checkpoint_agent_name)}
     if agent_execution is not None:
         await agent_execution.validate()
-    updated_config = await accessor.aupdate(
-        update_config,
-        {
-            "messages": Overwrite(list(result.preserved_messages)),
-            "summary_text": result.summary_text,
-            **({IMPORTED_HISTORY_CHANNEL: imported_history} if imported_history else {}),
-            **({"task_history": result.task_history} if getattr(result, "task_history", None) is not None else {}),
-        },
-        as_node="manual_compaction",
-    )
+    history = result_history.History("compaction", result_history.evidence(checkpoint_tuple), messages, state.get("summary_text"))
+    history.compact(result.messages_to_summarize, state.get("summary_text"), result.summary_text)
+    with result_history.bind(thread_id, history):
+        updated_config = await accessor.aupdate(
+            update_config,
+            {
+                "messages": Overwrite(list(result.preserved_messages)),
+                "summary_text": result.summary_text,
+                **({IMPORTED_HISTORY_CHANNEL: imported_history} if imported_history else {}),
+                **({"task_history": result.task_history} if getattr(result, "task_history", None) is not None else {}),
+            },
+            as_node="manual_compaction",
+        )
     new_checkpoint_id = updated_config.get("configurable", {}).get("checkpoint_id")
 
     return ThreadCompactionResult(

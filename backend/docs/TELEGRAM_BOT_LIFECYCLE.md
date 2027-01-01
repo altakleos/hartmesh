@@ -147,7 +147,7 @@ Telegram checks a saved choice for expiry before checking capacity, and
 the Gateway reserves the use at admission. Work retains its separate admission.
 Retained Telegram content
 reads still require an active target, current Use and conversation audience,
-but do not require execution readiness or a workspace. Paused/retired targets
+but do not require execution readiness or a sandbox. Paused/retired targets
 retain only fixed status delivery; generic web Inspect reads are broader. The borrowed writer rechecks the
 joined link, binding, owner, Use/Inspect provenance and policy/discard snapshot.
 The HTTP binding projection must agree; metadata is never an instance identity.
@@ -168,7 +168,7 @@ the atomic writer locks instance/grants before owner links and checks policy.
 Final human/service authority is reread after all capacity reads. Same-bot token
 repair needs current Use but remains available during policy/execution holds or
 archival; swapping to a different bot uses new-setup admission.
-Setup keeps suspended instances connectable without reserving a workspace.
+Setup keeps suspended instances connectable without reserving a sandbox.
 
 `policy.py` stores every synth's Telegram setting in the existing policy table. Its
 reads and upserts drain admitted SQL through cancellation. Browser policy routes

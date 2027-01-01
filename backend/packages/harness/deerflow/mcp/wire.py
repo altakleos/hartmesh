@@ -67,6 +67,7 @@ from mcp.shared.inbound import find_invalid_x_mcp_header, mcp_param_headers, x_m
 from pydantic import ValidationError
 
 from deerflow.mcp.answer_shape import answer_shape, shape_logger
+from deerflow.mcp.call_checkpoint import Dispatch, Rules, rules_for
 from deerflow.mcp.call_outcome import CallOutcomeUnknown, one_attempt, outcome
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.library_logs import replace_library_texts
@@ -259,6 +260,7 @@ class Exchange:
     def __init__(self, identity: types.Implementation, *, questions: bool = True) -> None:
         self._meta = {stateless: client_meta(identity, stateless=stateless, questions=questions) for stateless in (True, False)}
         self.raw: dict[str, Any] | None = None
+        self.dispatch: Dispatch | None = None
         self.answering: dict[str, Any] = {}  # The answer to a question, sent with the call.
         self.known_tool: dict[str, Any] | None = None  # Told to the library in place of a listing.
 
@@ -270,6 +272,8 @@ class Exchange:
             return {**_LISTED, "tools": [self.known_tool]}
         stateless = method == "server/discover" or message.context.protocol_version == STATELESS_VERSION
         extra = self.answering if method == "tools/call" else {}
+        if method == "tools/call" and self.dispatch:
+            self.dispatch.outgoing(message.params.get("name"), message.params.get("arguments", {}))
         self.raw = await call_next(replace(message, params={**message.params, **extra, "_meta": self._meta[stateless]}))
         if method == "tools/call":
             return {**_ANSWERED, "content": []}
@@ -310,6 +314,7 @@ class Sender:
         self._exchange = exchange
         self._client = client
         self._connection = connection
+        self.dispatch: Dispatch | None = None
 
     @property
     def calls_sent(self) -> int:
@@ -332,6 +337,7 @@ class Sender:
         if self.stateless and "x-mcp-header" in str(input_schema):
             arguments = header_arguments(input_schema, arguments)
             await self._make_known(name, input_schema)
+        self._exchange.dispatch = self.dispatch
         try:
             result = await self._result(self._session.call_tool(name, arguments))
         except Exception as exc:
@@ -661,6 +667,7 @@ async def call_remote_tool(
     server_name: str | None = None,
     connection_scope: str | None = None,
     task: TaskCall | None = None,
+    rules: Rules | None = None,
 ) -> ToolAnswer:
     """One ``tools/call`` with the product's ``_meta``, read whole.
 
@@ -697,6 +704,8 @@ async def call_remote_tool(
                 if task:
                     input_schema = await _task_input_schema(sender, task, name)
                 bring_up.reschedule(None)
+                dispatch = Dispatch(bindings[sender.stateless], name, rules if rules and server.startswith("catalogue:") else Rules())
+                sender.dispatch = dispatch
                 handed_over = True
                 async with asyncio.timeout(task.call_timeout if task else CALL_SECONDS):
                     raw = await sender.call(name, arguments, extra, input_schema)
@@ -720,6 +729,8 @@ async def call_remote_tool(
             task.schemas.clear()  # The service may have changed its tools.
         if replay is not None and isinstance(failure, McpError) and failure.code == _STATE_REFUSED:
             raise ServiceQuestionExpired() from None
+        if handed_over and isinstance(failure, McpError):
+            dispatch.received(None)
         raise (outcome(failure, sender.calls_sent) if handed_over else None) or failure
     try:
         if raw.get("resultType") == "input_required":
@@ -727,7 +738,9 @@ async def call_remote_tool(
         content = list(answer.content)
         if (extra := whole_answer_json(texts_of(content), answer.structuredContent)) is not None:
             content.insert(answer_json_position(answer.content, len(content)), {"type": "text", "text": extra})
-        return ToolAnswer(content=content, structuredContent=answer.structuredContent, isError=answer.isError, meta=answer.meta)
+        delivered = ToolAnswer(content=content, structuredContent=answer.structuredContent, isError=answer.isError, meta=answer.meta)
+        dispatch.received(raw, delivered)
+        return delivered
     except ServiceAsksFirst:
         raise
     except Exception:  # The action was done, and its answer cannot be read.
@@ -758,6 +771,7 @@ def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_tim
             input_schema=input_schema,
             server_name=server_name,
             connection_scope=connection_scope,
+            **({"rules": rules} if (rules := rules_for(request)) else {}),
         )
 
     return send

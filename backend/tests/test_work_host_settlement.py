@@ -31,15 +31,15 @@ async def started(execution, *, ready=False):
     mounts = SpaceAttachments(service.agents.files, ContainedProvider())
     attachment = await mounts.attach(actor=admitted.instance.principal, incarnation=operation(), resources=[ResourceMount(admitted.instance.home_id, admitted.home_generation, "home", writable=True)])
     if ready:
-        await scope.workspace_ready(admitted, attachment.id)
+        await scope.sandbox_ready(admitted, attachment.id)
     return service, admitted, row, sf, scope, record, mounts, attachment
 
 
 @pytest.mark.asyncio
-async def test_workspace_ready_records_correlation_without_advancing_work(execution):
+async def test_sandbox_ready_records_correlation_without_advancing_work(execution):
     service, admitted, row, sf, scope, _record, _mounts, attached = await started(execution)
     before = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
-    await scope.workspace_ready(admitted, attached.id)
+    await scope.sandbox_ready(admitted, attached.id)
     after = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     assert after["revision"] == before["revision"]
     async with sf() as session:
@@ -125,7 +125,7 @@ async def test_finish_returns_new_and_existing_status_without_changing_decisions
 
 @pytest.mark.parametrize("changed", ["container", "host", "generation"])
 @pytest.mark.asyncio
-async def test_workspace_ready_rejects_invalid_container_or_foreign_host(execution, changed):
+async def test_sandbox_ready_rejects_invalid_container_or_foreign_host(execution, changed):
     _service, admitted, _row, sf, scope, _record, _mounts, attached = await started(execution)
     async with sf() as session, session.begin():
         durable = await session.get(SpaceAttachmentRow, attached.id)
@@ -136,7 +136,7 @@ async def test_workspace_ready_rejects_invalid_container_or_foreign_host(executi
         else:
             (await session.get(SpaceMountRow, (attached.id, admitted.instance.home_id))).generation += 1
     with pytest.raises(AgentDenied):
-        await scope.workspace_ready(admitted, attached.id)
+        await scope.sandbox_ready(admitted, attached.id)
     async with sf() as session:
         attempt = await session.get(AgentWorkAttemptRow, scope.attempt_id)
         assert attempt.attachment_id is None and attempt.workspace_ready_at is None

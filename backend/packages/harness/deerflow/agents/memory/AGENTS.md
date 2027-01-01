@@ -411,24 +411,21 @@ The rejection counter and high-rejection warning expose this condition.
 
 #### Searching several memories in one call
 
-DeerMem's optional `backend_config.embedding` describes a service.
-Without it, use words alone. The Compose profile runs EmbeddingGemma 300M
-under the Gemma terms in `deploy/compose/embeddings/`. Keep the model,
-dimensions, question and item prefixes and input limit in configuration.
-An external endpoint receives facts, questions and messages used for
-learning. Change the model name when changing vector spaces.
-In `core/embedding.py`, `client(settings)` returns None when absent. Start a call
-with `questions` or `items`, then use `await call.wait()` on the loop or
-`call.result()` on a thread. The deadline includes other work done meanwhile.
-Keep inputs and replies out of logs. Compare vectors only for the same `model_id`.
-After schema setup the Gateway starts `vectors.background` for enabled database
-DeerMem. Send a synthetic question before indexing, outside query backoff.
-Allow three vector readers. A save signals the worker after commit. No transaction spans
-a service call. On PostgreSQL the session holding the advisory lock writes
-the results. After a disconnect a new session must win the lock again.
-The Gateway observes operator memory settings through `watch_memory_settings`.
-Stop sending to the old destination before publishing a change. Join and
-replace the worker outside the configuration lock.
+Without `backend_config.embedding`, `core/embedding.py`'s `client(settings)`
+returns None. Use words alone. Compose runs EmbeddingGemma 300M under
+Gemma terms in `deploy/compose/embeddings/`. Configure model, dimensions,
+question and item prefixes and input limit. External services receive facts,
+questions and learning messages. Rename models for new vector spaces.
+Match only identical `model_id`. Never log inputs or replies.
+For `questions` and `items`, use `await call.wait()` on the loop or
+`call.result()` on threads. Deadlines start at submission. Allow three readers.
+Two may await one probe without workers. Recheck destination on resumption.
+After schema setup Gateway starts `vectors.background` for enabled database
+DeerMem. Warm up with a synthetic question outside backoff before indexing.
+Signal after commit. Keep calls outside transactions. PostgreSQL writers
+must hold the advisory lock and reacquire after disconnect.
+Use `watch_memory_settings`. Stop sending to old destinations before
+publishing changes. Join and replace workers outside the settings lock.
 
 `MemoryManager.search_memories` takes names, never a person and an agent apart: a missing
 agent name is the main chat's bucket, not all of a person's. Contract: `backends/README.md`

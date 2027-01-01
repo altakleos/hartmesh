@@ -170,7 +170,7 @@ async def test_unrelated_turn_survives_an_abandoned_home_writer(turns, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pending", [False, True])
 @pytest.mark.parametrize("change", ["marker", "owner"])
-async def test_unverified_binding_still_withholds_all_workspace_admission(turns, pending, change, monkeypatch):
+async def test_unverified_binding_still_withholds_all_sandbox_admission(turns, pending, change, monkeypatch):
     from deerflow.spaces import incarnations
 
     home = turns.original.instance.home_id
@@ -197,7 +197,7 @@ async def test_unverified_binding_still_withholds_all_workspace_admission(turns,
             observation.setattr(incarnations, "os", SimpleNamespace(**(vars(os) | {"fstat": fstat})))
         try:
             assert not await turns.host.reconcile()
-            assert not turns.host.workspace_qualified
+            assert not turns.host.sandbox_qualified
             assert turns.claim.container_id in turns.adapter.containers
             assert (await turns.host.app.state.agent_instances.execution_probe(None)).reason == "storage-unavailable"
         finally:
@@ -208,7 +208,7 @@ async def test_unverified_binding_still_withholds_all_workspace_admission(turns,
 
 
 @pytest.mark.asyncio
-async def test_refused_turns_do_not_renew_a_retained_workspace(turns):
+async def test_refused_turns_do_not_renew_a_retained_sandbox(turns):
     admitted = turns.original
     home = admitted.instance.home_id
     registry = turns.host.registry

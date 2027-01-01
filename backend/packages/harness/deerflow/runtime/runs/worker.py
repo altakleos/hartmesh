@@ -57,6 +57,7 @@ from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
 )
 from deerflow.models.response_view import serialize_for_stream
+from deerflow.runtime import result_history
 from deerflow.runtime.checkpoint_mode import (
     aensure_checkpoint_mode_compatible,
     inject_checkpoint_mode,
@@ -1793,12 +1794,12 @@ async def _run_agent(
                     logger.warning("Could not verify the interrupted website decision for run %s", run_id)
             operator_stop = record.cancel_actor_kind == "operator"
             if operator_stop:
-                from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable
+                from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, SANDBOX_OUTCOME_UNVERIFIED, ExecutionUnavailable
                 from deerflow.agent_instances.runtime import current_environment
 
                 sandbox = getattr(getattr(current_environment(), "provider", None), "sandbox", None)
-                if getattr(sandbox, "command_outcome_uncertain", False) or (terminal_error_frame or {}).get("execution_reason") == WORKSPACE_OUTCOME_UNVERIFIED:
-                    failure = ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)
+                if getattr(sandbox, "command_outcome_uncertain", False) or (terminal_error_frame or {}).get("execution_reason") == SANDBOX_OUTCOME_UNVERIFIED:
+                    failure = ExecutionUnavailable(SANDBOX_OUTCOME_UNVERIFIED)
                     cleanup_error = str(failure)
                     terminal_error_frame = {"message": cleanup_error, "name": type(failure).__name__, "reason": failure.reason, "status": failure.status, **failure.extra}
                     shutdown_reason = failure.reason
@@ -2135,7 +2136,7 @@ async def _run_agent(
             environment.defer_sandbox = ctx.agent_execution.work is None and ctx.bound_batch_items is None and ctx.verify_network_reply is None and getattr(ctx, "network_answer", None) is None
             environment.provider = await prepare_environment(ctx.agent_execution, app_config=ctx.app_config, run_id=record.run_id)
             if ctx.agent_execution.work is not None and getattr(ctx.agent_execution.authority.instances, "residents", None) is not None:
-                await ctx.agent_execution.work.workspace_ready(ctx.agent_execution, environment.provider.sandbox.id)
+                await ctx.agent_execution.work.sandbox_ready(ctx.agent_execution, environment.provider.sandbox.id)
             from dataclasses import replace
 
             ctx = replace(ctx, app_config=environment.provider.app_config)
@@ -2626,7 +2627,20 @@ async def _run_agent(
                 return None
             return pre_existing_message_ids | fallback_boundary_ids
 
+        history = result_history.History(run_id, getattr(rollback_point, "result_sources", None), getattr(rollback_point, "messages", ()), getattr(rollback_point, "summary", None))
+        if checkpointer is not None and selected_checkpoint_config != checkpoint_config:
+            history = await result_history.selected(run_id, accessor, selected_checkpoint_config, resumed_messages)
+        if snapshot_capture_failed and checkpointer is not None:
+            history.unknown = True
+        graph_input = result_history.notification(history, getattr(record, "_notification_source", None), graph_input)
+
         async def _stream_once(input_payload: Any, stream_config: RunnableConfig) -> None:
+            from deerflow.runtime.tool_sources import collect_sources
+
+            with result_history.bind(thread_id, history), collect_sources(history.receive):
+                await _consume(input_payload, stream_config)
+
+        async def _consume(input_payload: Any, stream_config: RunnableConfig) -> None:
             nonlocal invocation_id, llm_error_fallback_message
             if input_control is not None:
                 await input_control.inputs.reopen(queue_only=ctx.synth_web_queue)
@@ -4407,6 +4421,8 @@ class RollbackPoint:
     messages: tuple[Any, ...]
     metadata: dict[str, Any]
     pending_writes: tuple[tuple[str, str, Any], ...]
+    result_sources: dict | None = None
+    summary: str | None = None
 
 
 async def _capture_rollback_point(
@@ -4440,6 +4456,8 @@ async def _capture_rollback_point(
         messages=tuple(messages or ()),
         metadata=dict(getattr(snapshot, "metadata", None) or {}),
         pending_writes=tuple(getattr(checkpoint_tuple, "pending_writes", ()) or ()),
+        result_sources=result_history.evidence(checkpoint_tuple),
+        summary=raw_values.get("summary_text") if isinstance(raw_values, dict) else None,
     )
 
 
@@ -4561,6 +4579,8 @@ async def _linearize_delta_checkpoint_resume(
         checkpoint_tuple = await accessor.aget_tuple(checkpoint_config)
         if checkpoint_tuple is None:
             raise CheckpointResumeRejected(f"Run {run_id} could not inspect pending execution for {location} checkpoint {inspected_id} while resuming checkpoint {checkpoint_id}")
+        if location == "selected":
+            selected_sources = result_history.evidence(checkpoint_tuple)
         pending_nodes = tuple(sorted(node for node in (getattr(inspected_snapshot, "next", None) or ()) if node != "__start__")) if resume_command else ()
         if (checkpoint_tuple.checkpoint.get("channel_values") or {}).get("__pregel_tasks") or pending_nodes:
             pending_detail = f" for {pending_nodes}" if pending_nodes else ""
@@ -4588,7 +4608,8 @@ async def _linearize_delta_checkpoint_resume(
     )
 
     mutation_accessor = CheckpointStateAccessor.bind(mutation_graph, checkpointer, mode=accessor.mode)
-    await mutation_accessor.aupdate(head_config, replacement_values, as_node="checkpoint_resume")
+    with result_history.carry(thread_id, selected_sources):
+        await mutation_accessor.aupdate(head_config, replacement_values, as_node="checkpoint_resume")
     configurable.pop("checkpoint_id", None)
     configurable.pop("checkpoint_map", None)
     logger.info("Run %s linearized a delta-mode resume of checkpoint %s onto thread %s", run_id, checkpoint_id, thread_id)
@@ -4669,11 +4690,12 @@ async def _rollback_to_pre_run_checkpoint(
 
     restore_config["metadata"] = checkpoint_agent_binding_metadata(rollback_point.metadata)
 
-    restored_config = await mutation_accessor.aupdate(
-        restore_config,
-        replacement_values,
-        as_node="rollback_restore",
-    )
+    with result_history.carry(thread_id, getattr(rollback_point, "result_sources", None)):
+        restored_config = await mutation_accessor.aupdate(
+            restore_config,
+            replacement_values,
+            as_node="rollback_restore",
+        )
     if not isinstance(restored_config, dict):
         raise RuntimeError(f"Run {run_id} rollback restore returned invalid config: expected dict")
     restored_configurable = restored_config.get("configurable", {})

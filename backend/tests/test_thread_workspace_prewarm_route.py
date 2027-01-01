@@ -29,6 +29,30 @@ def _default_config(monkeypatch):
     monkeypatch.setattr(thread_workspace, "get_app_config", lambda: config)
 
 
+def test_generated_prewarm_contract():
+    app = FastAPI()
+    app.include_router(thread_workspace.router)
+    spec = app.openapi()
+    operation = spec["paths"]["/api/threads/{thread_id}/workspace/prewarm"]["post"]
+    assert operation["operationId"] == "prewarm_thread_workspace_api_threads__thread_id__workspace_prewarm_post"
+    assert operation["responses"]["202"]["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/ThreadWorkspacePrewarmResponse"}
+    schema = spec["components"]["schemas"]["ThreadWorkspacePrewarmResponse"]
+    assert schema["required"] == ["thread_id", "scheduled"]
+    assert schema["properties"] == {
+        "thread_id": {"title": "Thread Id", "type": "string"},
+        "scheduled": {"title": "Scheduled", "type": "boolean"},
+        "reason": {"title": "Reason", "anyOf": [{"type": "string"}, {"type": "null"}]},
+    }
+
+
+def test_sandbox_runtime_keeps_existing_client_values():
+    from deerflow.agent_instances.contract import SANDBOX_OUTCOME_UNVERIFIED
+    from deerflow.runtime.turn_progress import TurnProgressStage
+
+    assert SANDBOX_OUTCOME_UNVERIFIED == "workspace-outcome-unverified"
+    assert TurnProgressStage.SANDBOX_STARTING.value == "workspace_starting"
+
+
 class _PrewarmingProvider:
     def __init__(self, *, fail: bool = False, park: bool = True) -> None:
         self.calls: list[tuple[str, str]] = []

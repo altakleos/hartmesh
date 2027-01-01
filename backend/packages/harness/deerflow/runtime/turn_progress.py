@@ -26,14 +26,14 @@ Synth sandbox starts have a separate paired custom event, ``synth_start``.
 Its sequence advances per run. A subscriber can join an ongoing creation
 without learning about the other users of that sandbox.
 
-Three stages, closed: ``preparing`` (from admission -- the workspace and the
-accepted skills are being made ready), ``workspace_starting`` (a sandbox is
+Three stages, closed: ``preparing`` (the host prepares the working
+folder and accepted skills at admission), ``workspace_starting`` (a sandbox is
 being created; a cold start, tens of seconds on the tenant class) and
 ``thinking`` (the first model request has been sent). The stages are ordered
 and each is published at most once per run, in that order: a stage behind
 one already published is dropped, so a sandbox created after the first model
-request (a lazy or re-acquired one, mid-turn) does not put "starting a
-workspace" under a turn whose tool cards already cover that stretch, and
+request (a lazy or re-acquired one, mid-turn) does not publish a late
+startup stage under a turn whose tool cards already cover that stretch, and
 later model calls do not re-announce ``thinking``. The stream's first frame
 is ``metadata`` (the client learns the run and thread ids from it, and only
 then can it place a label), so the publisher holds frames until the worker
@@ -61,21 +61,21 @@ TURN_PROGRESS_EVENT_TYPE: Final = "turn_progress"
 
 class TurnProgressStage(StrEnum):
     PREPARING = "preparing"
-    WORKSPACE_STARTING = "workspace_starting"
+    SANDBOX_STARTING = "workspace_starting"
     THINKING = "thinking"
 
 
-#: ``WORKSPACE_STARTING`` no longer covers every cold turn. A new chat's
+#: ``SANDBOX_STARTING`` no longer covers every cold turn. A new chat's
 #: sandbox is built when the chat opens, so a turn that reclaims it warm
 #: records no ``SANDBOX_CREATE`` and goes straight from ``PREPARING`` to
 #: ``THINKING`` -- and a person who sends while that build is still running
 #: waits for it inside ``SANDBOX_LOOKUP``, which is also not this phase. Both
 #: are shorter waits than before, under the earlier label; mapping the lookup
-#: here instead would put "workspace starting" on every warm follow-up, which
+#: here instead would put a startup notice on every warm follow-up, which
 #: is the common case and would be a lie.
 _STAGE_BY_PHASE: Final[dict[TurnPhase, TurnProgressStage]] = {
     TurnPhase.ADMISSION: TurnProgressStage.PREPARING,
-    TurnPhase.SANDBOX_CREATE: TurnProgressStage.WORKSPACE_STARTING,
+    TurnPhase.SANDBOX_CREATE: TurnProgressStage.SANDBOX_STARTING,
     TurnPhase.MODEL_REQUEST: TurnProgressStage.THINKING,
 }
 
@@ -83,7 +83,7 @@ _STAGE_BY_PHASE: Final[dict[TurnPhase, TurnProgressStage]] = {
 #: published is dropped.
 _STAGE_ORDER: Final[tuple[TurnProgressStage, ...]] = (
     TurnProgressStage.PREPARING,
-    TurnProgressStage.WORKSPACE_STARTING,
+    TurnProgressStage.SANDBOX_STARTING,
     TurnProgressStage.THINKING,
 )
 

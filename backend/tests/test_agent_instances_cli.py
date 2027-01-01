@@ -3,6 +3,7 @@
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,24 @@ from pathlib import Path
 import pytest
 
 INSTANCE, SPACE, OPERATION = "a" * 32, "b" * 32, "c" * 32
+
+
+def test_rehearsal_uses_the_verb_understood_by_each_bundle():
+    from types import SimpleNamespace
+
+    from _compose_upgrade_rehearsal import close_sandboxes
+
+    r = SimpleNamespace(older=object(), candidate=object(), saved={}, ran_agents=lambda: ["one"], instances={"one": {"id": INSTANCE}})
+
+    def dispatch(bundle, verb, instance, *, accept):
+        assert instance == INSTANCE
+        assert accept == (0, 1)
+        assert verb == ("close-workspace" if bundle is r.older else "close-sandbox")
+        return {"command": verb, "returncode": 0, "verdict": "already_closed"}
+
+    for bundle in (r.older, r.candidate, r.older):
+        close_sandboxes(r, bundle, dispatch)
+    assert r.saved["closed_workspaces"] == [{"one": "already_closed"}] * 3
 
 
 @pytest.mark.parametrize(
@@ -20,6 +39,7 @@ INSTANCE, SPACE, OPERATION = "a" * 32, "b" * 32, "c" * 32
         (["pending", "--after", SPACE + ":" + OPERATION], {"after": SPACE + ":" + OPERATION}),
         (["check-rollback"], {}),
         (["verify"], {}),
+        (["close-sandbox", INSTANCE], {"instance_id": INSTANCE, "end_running_work": False, "wait_seconds": 120}),
         (["close-workspace", INSTANCE], {"instance_id": INSTANCE, "end_running_work": False, "wait_seconds": 120}),
         (["export", INSTANCE, "--end-running-work", "--wait-seconds", "0"], {"instance_id": INSTANCE, "end_running_work": True, "wait_seconds": 0}),
         (["delete", INSTANCE, "--wait-seconds", "1.5"], {"instance_id": INSTANCE, "wait_seconds": 1.5}),
@@ -55,9 +75,15 @@ def test_operator_cli_dispatches_only_the_named_verb_and_prints_one_sorted_docum
         (["list", "--wait-seconds", "1"], "list", "unrecognized arguments"),
         (["delete"], "delete", "required"),
         (["export", "invalid"], "export", "32 hexadecimal"),
+        (["close-sandbox", INSTANCE, "--wait-seconds", "soon"], "close-sandbox", "invalid float value"),
+        (["close-sandbox", "bad"], "close-sandbox", "32 hexadecimal"),
+        (["close-workspace", "bad"], "close-workspace", "32 hexadecimal"),
         (["close-workspace", INSTANCE, "--wait-seconds", "soon"], "close-workspace", "invalid float value"),
+        (["close-sandbox", INSTANCE, "--wait-seconds", "-1"], "close-sandbox", "non-negative"),
         (["close-workspace", INSTANCE, "--wait-seconds", "-1"], "close-workspace", "non-negative"),
+        (["close-sandbox", INSTANCE, "--wait-seconds", "nan"], "close-sandbox", "finite"),
         (["close-workspace", INSTANCE, "--wait-seconds", "nan"], "close-workspace", "finite"),
+        (["close-sandbox", INSTANCE, "--wait-seconds", "inf"], "close-sandbox", "finite"),
         (["close-workspace", INSTANCE, "--wait-seconds", "inf"], "close-workspace", "finite"),
         (["supervise", INSTANCE, "--email", "a@example.com"], "supervise", "supervise is no longer a command; a synth with no owner gets one with assign-owner"),
         (["supervise"], "supervise", "supervise is no longer a command"),
@@ -122,3 +148,14 @@ def test_malformed_invocation_in_a_fresh_process_cannot_import_config_sql_or_gat
     assert document["command"] == "status" and document["note"] == "refused; nothing was changed"
     assert document["error"] == "unrecognized arguments: --json"
     assert result.stdout == json.dumps(document, sort_keys=True) + "\n"
+
+
+def test_operator_guide_close_example_uses_default_running_work_protection():
+    """A reader copying the introductory example must still opt in to stopping active work."""
+    module = importlib.import_module("app.gateway.agent_instances")
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    examples = re.findall(r"`python -m app\.gateway\.agent_instances (close-[^`]+)`", readme)
+    assert examples
+    for example in examples:
+        options = module._parser().parse_args(example.replace("<instance-id>", INSTANCE).split())
+        assert vars(options) == {"command": "close-sandbox", "instance_id": INSTANCE, "end_running_work": False, "wait_seconds": 120}

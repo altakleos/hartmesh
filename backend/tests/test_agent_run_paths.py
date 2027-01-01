@@ -1,6 +1,6 @@
 """The host decides each agent run's folders, on every call.
 
-An agent's workspace is one container without a ``/mnt/user-data`` link for
+An agent's sandbox is one container without a ``/mnt/user-data`` link for
 workspace, uploads or outputs. These tests read what the host sends the sandbox
 client; the native Docker tier shows what the container does with it.
 """
@@ -145,7 +145,7 @@ def test_the_gate_that_reads_before_a_write_reads_the_same_file():
     assert client.sent == [f"{WORK}/outputs/a.txt"]
 
 
-def test_two_runs_of_one_workspace_each_resolve_their_own_folder_on_every_interleaved_call():
+def test_two_runs_of_one_sandbox_each_resolve_their_own_folder_on_every_interleaved_call():
     clients = {name: Client() for name in FOLDERS}
     runtimes = {name: _runtime(_execution(name), clients[name]) for name in FOLDERS}
     for _ in range(2):
@@ -270,7 +270,7 @@ def test_a_client_supplied_stand_in_names_no_folder():
 
 
 def test_a_helper_works_in_its_parents_folder():
-    from deerflow.agent_instances.runtime import current_environment, execution_scope, helper_workspace_scope
+    from deerflow.agent_instances.runtime import current_environment, execution_scope, helper_sandbox_scope
 
     parent = replace(_execution("two"), batch_mode="submit")
     helper = parent.for_helper()
@@ -278,7 +278,7 @@ def test_a_helper_works_in_its_parents_folder():
     assert run_paths({AGENT_EXECUTION_CONTEXT_KEY: helper}) == FOLDERS["two"]
     with execution_scope(parent) as environment:
         record = environment.run_record = object()
-        with helper_workspace_scope(helper):
+        with helper_sandbox_scope(helper):
             assert current_environment().run_record is record
 
 
@@ -396,7 +396,7 @@ def test_an_oversized_result_is_saved_in_the_runs_outputs_under_the_name_the_mod
     real = translate_path(virtual, FOLDERS["two"])
     assert client.files == {real: "text" * 50}
     assert all("/mnt/user-data" not in sent for sent in client.sent) and any(real in sent for sent in client.sent)
-    # The folder exists only in the workspace: no call writes it on this host.
+    # The folder exists only in the sandbox: no call writes it on this host.
     assert budget._resolve_outputs_path(request) is None
     ordinary = SimpleNamespace(runtime=SimpleNamespace(context={"thread_id": "chat"}, state={"thread_data": OTHER}))
     assert budget._resolve_sandbox_outputs_dir(ordinary) is None

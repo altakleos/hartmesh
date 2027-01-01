@@ -1,4 +1,4 @@
-"""Read-only preconditions for a deliberately removed qualification workspace.
+"""Read-only preconditions for a deliberately removed qualification sandbox.
 
 The caller supplies bounded reads. This helper neither grants native execution
 authority nor proves that every native resource has finished finalization.
@@ -12,12 +12,12 @@ from dataclasses import dataclass
 from datetime import datetime
 
 
-class WorkspaceBarrierError(AssertionError):
+class SandboxBarrierError(AssertionError):
     """A captured removal has not been safely observed."""
 
 
 def _refuse():
-    raise WorkspaceBarrierError("Workspace retirement observation is invalid") from None
+    raise SandboxBarrierError("Sandbox retirement observation is invalid") from None
 
 
 def _text(value):
@@ -25,7 +25,7 @@ def _text(value):
 
 
 @dataclass(frozen=True)
-class CapturedWorkspace:
+class CapturedSandbox:
     instance_id: str
     owner_id: str
     instance_generation: int
@@ -64,7 +64,7 @@ class CapturedWorkspace:
 
 
 def _scope(captured, row):
-    if type(captured) is not CapturedWorkspace or not isinstance(row, Mapping):
+    if type(captured) is not CapturedSandbox or not isinstance(row, Mapping):
         _refuse()
     expected = dict(
         attachment_id=captured.attachment_id,
@@ -123,14 +123,14 @@ def _phase(captured, row):
     return phase
 
 
-def validate_workspace_capture(captured: CapturedWorkspace, row: Mapping[str, object] | None) -> None:
+def validate_sandbox_capture(captured: CapturedSandbox, row: Mapping[str, object] | None) -> None:
     """Validate complete initial active scope without inferring human custody."""
     if _phase(captured, row) != "active":
         _refuse()
 
 
-def wait_for_workspace_retirement(
-    captured: CapturedWorkspace,
+def wait_for_sandbox_retirement(
+    captured: CapturedSandbox,
     *,
     read_attachment: Callable[[float], Mapping[str, object] | None],
     is_absent: Callable[[str, float], bool],
@@ -144,7 +144,7 @@ def wait_for_workspace_retirement(
     All reads and polling consume the original deadline. A callback must enforce
     its supplied timeout; results that complete at the deadline are rejected.
     """
-    if type(captured) is not CapturedWorkspace or type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 90:
+    if type(captured) is not CapturedSandbox or type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 90:
         _refuse()
     previous_time = None
 
@@ -164,7 +164,7 @@ def wait_for_workspace_retirement(
     def remaining():
         value = deadline - now()
         if value <= 0:
-            raise WorkspaceBarrierError("Workspace retirement exceeded its deadline") from None
+            raise SandboxBarrierError("Sandbox retirement exceeded its deadline") from None
         return value
 
     def read(callback, *args):

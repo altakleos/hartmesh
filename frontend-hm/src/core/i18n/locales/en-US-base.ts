@@ -117,10 +117,9 @@ export function createEnUS(product: string): Translations {
         `There is nothing to stop: ${name} has already stopped working on this.`,
       stopFailed: "The work could not be stopped. Try again.",
       reconcileAttempt: "Close this by hand",
-      containmentReceipt: (name) =>
-        `The change that closed ${name}'s workspace`,
+      containmentReceipt: (name) => `The change that stopped ${name}’s work`,
       containmentNotice: (name) =>
-        `Use this only if the work stays unresolved. Closing the work records that ${name}'s workspace was closed. The work is not marked done, and ${name} is not started again.`,
+        `Use this only if the work stays unresolved. This records that ${name} stopped working on this task. The task stays open. Nothing starts again.`,
       responsibilities: "Responsibilities",
       currentWork: "Current work on this page",
       needsInput: "Needs attention on this page",
@@ -133,7 +132,7 @@ export function createEnUS(product: string): Translations {
       candidate:
         "Completion report awaiting confirmation; not submitted for review.",
       uncertain: (name) =>
-        `${name}'s last step did not report back. ${name}'s workspace is being closed safely; this usually takes under a minute.`,
+        `${name}’s last step did not report back. We’re stopping this work. This usually takes under a minute.`,
       suggestion: "Suggested follow-up",
       delegateSuggestion: "Prepare delegation",
       attemptStatus: {
@@ -226,9 +225,9 @@ export function createEnUS(product: string): Translations {
         `Stopped because the service was restarted or maintained. What ${name} had done is kept in its files. Press Resume to continue.`,
       stoppedPlain: "Stopped. Press Resume to continue.",
       uncertainWaiting: (name) =>
-        `${name}'s last step did not report back. ${name}'s workspace will be closed when ${name}'s other work finishes; this task can be resumed after that.`,
+        `${name}'s last step did not report back. We’ll stop this work when ${name} finishes its other work. You can then resume this task.`,
       attemptFailed: (name, support) =>
-        `${name} stopped working on this because of an error. Press Resume to try again; if this keeps happening, ask ${support}.`,
+        `${name} stopped working on this because of an error. Press Resume to try again. If this keeps happening, ask ${support}.`,
       endedWithoutReport: (name, mayEdit) =>
         `${name} stopped without reporting a result or asking a question. What it wrote last is in the task’s conversation. ${mayEdit ? "If it asked something there, edit the task to include the answer. Then press Resume." : "Press Resume to go on."}`,
       endedWithoutReportReader: (name, owner) =>
@@ -248,11 +247,11 @@ export function createEnUS(product: string): Translations {
         runLimit: (name, action) =>
           `${name} is busy with other work. Press ${action} again shortly.`,
         restarting: (name, action) =>
-          `${name} has to restart. Press ${action} again in a few minutes.`,
+          `${name} is not ready yet. Press ${action} again in a few minutes.`,
         startingElsewhere: (name, action) =>
-          `${name} is starting for other work. Press ${action} again in a moment.`,
+          `${name} is not ready yet. Press ${action} again in a moment.`,
         startFailed: (name, action, support) =>
-          `${name}'s workspace could not start, so no work was done. Press ${action} to try again; if this keeps happening, ask ${support}.`,
+          `${name} could not get ready for this task. Press ${action} to try again. If this keeps happening, ask ${support}.`,
         stepLimit: (name, action, mayEdit) =>
           `${name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press ${action} to go on${mayEdit ? ", or edit the task to ask for less" : ""}.`,
       },
@@ -295,46 +294,58 @@ export function createEnUS(product: string): Translations {
         other: "Updated",
       },
       contained: {
-        containerAbsent: (name) =>
-          `${name}'s workspace stopped unexpectedly while it was working on this.`,
+        containerAbsent: (name) => `${name} stopped working unexpectedly.`,
         runOrphaned: (name) =>
           `The service restarted while ${name} was working on this.`,
         runNeverStarted: (name) =>
           `The request to start ${name} was not completed. Nothing was changed.`,
         startFailed: (name, support) =>
-          `${name}'s workspace could not start, so no work was done. Press Resume to try again; if this keeps happening, ask ${support}.`,
+          `${name} could not get ready for this task. Press Resume to try again. If this keeps happening, ask ${support}.`,
         outcomeUncertain: (name) =>
-          `${name}'s last step did not report back, so its workspace was closed to keep the files safe. Check the files before you continue.`,
+          `${name}'s last step did not report back. Work stopped to protect the files. Check the files before you continue.`,
         idle: (name) =>
-          `${name} did not finish this, and its workspace closed after a period without activity.`,
+          `${name} stopped after a period without activity. The task was left unfinished.`,
         lifecycle: (name) =>
-          `${name}'s owner paused it or changed its instructions while it was working on this, which stopped this work.`,
+          `${name}'s work stopped because of a change by its owner.`,
         storageRecovery: (name) =>
-          `${name}'s workspace closed during this task. Check the files before continuing.`,
+          `${name} stopped during this task. Check the files before continuing.`,
         operator: (name, provider) =>
-          `${name}'s workspace was closed for maintenance${provider ? ` by ${provider}` : ""} while it was working on this.`,
+          provider
+            ? `${provider} stopped ${name}'s work for maintenance.`
+            : `${name}'s work stopped for maintenance.`,
         hostReplaced: (name) =>
           `The service moved to a new server while ${name} was working on this. Its files are as of the last backup; check the files before you continue.`,
         unknown: (name) => `${name}'s work on this was interrupted.`,
         kept: "What it had done is kept in its files; nothing was submitted for review.",
-        candidate:
-          "It had written a completion report before this happened; the report was not submitted. Press Resume so it can check the work and report again.",
+        candidate: (name) =>
+          `Work stopped unexpectedly. ${name} wrote up the result, but the report was not submitted. Press Resume so it can check the work and report again.`,
       },
     },
     sandboxNetwork: {
       title: "Website access request",
-      blocked: (name, host, minutes, provider) =>
-        `${name} tried to reach ${host}. Allowing access covers all of ${name}'s conversations and tasks for ${minutes} minutes. Denying this request leaves other permissions in place. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
+      blocked: (name, host, duration, provider) =>
+        `${name} tried to reach ${host}. Allowing access covers all of ${name}'s conversations and tasks for ${duration}. Denying this request leaves other permissions in place. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
       neverAllowed:
-        "Addresses inside the company network can never be allowed.",
-      allow: (minutes) => `Allow for ${minutes} minutes`,
+        "Private, loopback, link-local, multicast and cloud metadata addresses can never be allowed.",
+      duration: (seconds) =>
+        seconds === 60
+          ? "1 minute"
+          : seconds % 60 === 0
+            ? `${seconds / 60} minutes`
+            : `${seconds} seconds`,
+      chat: (host, duration) =>
+        `This chat runs code in a sandbox. It can stay open across replies or close while the chat continues. Allow access to ${host} for ${duration} or until this sandbox closes?`,
+      untilClosed: "Allow until this sandbox closes",
+      choseLifetime: (host) =>
+        `“Allow until this sandbox closes” was selected for ${host}.`,
+      allow: (duration) => `Allow for ${duration}`,
       denyRequest: "Deny this request",
       denyEffect: "Denying this request leaves other permissions in place.",
       selectedAllow: "“Allow” was selected for this request.",
       selectedDeny:
         "“Deny this request” was selected. Other permissions are unchanged.",
-      choseAllow: (host, minutes) =>
-        `“Allow for ${minutes} minutes” was selected for ${host}.`,
+      choseAllow: (host, duration) =>
+        `“Allow for ${duration}” was selected for ${host}.`,
       choseDeny: (host) =>
         `“Deny this request” was selected for ${host}. Other permissions are unchanged.`,
       expired: "This website request expired.",
@@ -434,9 +445,9 @@ export function createEnUS(product: string): Translations {
       conversationLimit: (name) =>
         `${name} is busy with other work. Send your message again shortly.`,
       restarting: (name) =>
-        `${name} has to restart and waits for other work to finish. Send your message again in a few minutes.`,
+        `${name} is not ready yet. Send your message again in a few minutes.`,
       startingElsewhere: (name) =>
-        `${name} is starting for other work. Send your message again in a moment.`,
+        `${name} is not ready yet. Send your message again in a moment.`,
       interruptedByManager: (name) =>
         `${name}'s reply stopped because of an action by its owner. Your saved files are safe. Send your message again to continue.`,
       commandOutcomeUnknown: (name) =>
@@ -606,7 +617,7 @@ export function createEnUS(product: string): Translations {
       settings: {
         renamed: "Renamed.",
         briefNote: (name) =>
-          `Saving the instructions stops what ${name} is doing now; the next message starts it again. After that, unfinished tasks wait until you confirm them on the Tasks tab.`,
+          `Saving the instructions stops what ${name} is doing now. Send a new message to continue the conversation. Unfinished tasks wait until you confirm them on the Tasks tab.`,
         briefApplied: "The instructions were saved.",
         runningNow: (name) => `${name} is working right now. That work stops.`,
         deleteUnverified: (name, provider) =>
@@ -655,7 +666,7 @@ export function createEnUS(product: string): Translations {
       rename: "Rename",
       delete: "Delete",
       pending: (name) =>
-        `This change is not finished: it is not yet confirmed that ${name}'s workspace is closed. ${name} cannot work until the change is finished.`,
+        `We cannot confirm that ${name} has stopped. ${name} cannot work until this change is complete.`,
       retry: "Try again",
       refresh: "Refresh",
       loading: "Loading…",
@@ -918,7 +929,7 @@ export function createEnUS(product: string): Translations {
       settings: {
         memorySwitch: (name) => `${name} remembers between conversations`,
         memorySwitchHelp: (name) =>
-          `When this is off, ${name} neither learns nor uses what it remembered. What it remembered is kept until you clear it. Changing this stops what ${name} is doing now; the next message starts it again.`,
+          `When this is off, ${name} neither learns nor uses what it remembered. What it remembered is kept until you clear it. Changing this stops what ${name} is doing now. Send a new message to continue the conversation.`,
         saveBrief: "Save instructions",
         briefKeepHelp: (name) =>
           `${name} follows what its instructions say about what to keep to itself, but it can still slip.`,
@@ -1449,9 +1460,9 @@ export function createEnUS(product: string): Translations {
       residentStartingLong: (name) =>
         `${name} is still getting ready. This can take longer after a quiet period.`,
       residentStartFailed: (name, support) =>
-        `${name}'s workspace did not start. Send your message again; if this keeps happening, ask ${support}.`,
-      preparing: "Preparing your workspace…",
-      workspaceStarting: "Starting a fresh workspace…",
+        `${name} could not get ready. Try again. If this keeps happening, ask ${support}.`,
+      preparing: "Preparing…",
+      sandboxStarting: "Getting ready for the next step…",
       thinking: "Thinking…",
     },
 
@@ -2271,7 +2282,7 @@ export function createEnUS(product: string): Translations {
           stopped_early:
             "The task stopped before it finished. Review the task and try again.",
           sandbox_capacity_exceeded:
-            "No execution space was available for the task. Try again later.",
+            "Too much was running at once for the task to use its tools. Try again later.",
           loop_capped:
             "The task repeated the same action until it was stopped. Change the instructions before trying again.",
           token_capped:
@@ -2731,8 +2742,7 @@ export function createEnUS(product: string): Translations {
       branchFailed: "Failed to branch conversation.",
       streamReplayGap:
         "Some live updates expired. The conversation was restored from saved state.",
-      sandboxBusy:
-        "Sandboxes are temporarily unavailable. Please try again shortly.",
+      sandboxBusy: "Too much is running at once. Please try again shortly.",
       streamServerError: (status) =>
         `The service is temporarily unavailable (HTTP ${status}). Please try again.`,
       outlineLabel: "Conversation outline",

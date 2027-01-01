@@ -8,9 +8,19 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import nullcontext
+from contextvars import ContextVar
 from pathlib import Path
 
 from deerflow.uploads.companions import resolve_companion
+
+_outline_observer = ContextVar("outline_observer", default=None)
+
+
+def _observe(path, stream):
+    observer = _outline_observer.get()
+    return observer(path, stream) if observer else nullcontext()
+
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +143,7 @@ def extract_outline(md_path: Path) -> list[dict]:
     fence_length = 0
     in_html_comment = False
     try:
-        with md_path.open(encoding="utf-8-sig") as f:
+        with md_path.open(encoding="utf-8-sig") as f, _observe(md_path, f):
             for lineno, line in enumerate(f, 1):
                 if in_html_comment:
                     in_html_comment = "-->" not in line
@@ -220,7 +230,7 @@ def extract_outline_for_file(file_path: Path) -> tuple[list[dict], list[str]]:
     preview: list[str] = []
     remaining_chars = _OUTLINE_PREVIEW_MAX_CHARS
     try:
-        with md_path.open(encoding="utf-8-sig") as f:
+        with md_path.open(encoding="utf-8-sig") as f, _observe(md_path, f):
             for line in f:
                 stripped = line.strip()
                 if stripped:

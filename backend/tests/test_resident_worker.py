@@ -34,7 +34,7 @@ async def test_worker_records_work_readiness_before_dispatch_and_completes_faile
         if readiness_fails:
             raise RuntimeError("readiness SQL failed")
 
-    work_service = SimpleNamespace(bind=AsyncMock(), workspace_ready=AsyncMock(side_effect=ready), finish=AsyncMock(side_effect=lambda *args, **kwargs: order.append("finish") or "failed"))
+    work_service = SimpleNamespace(bind=AsyncMock(), sandbox_ready=AsyncMock(side_effect=ready), finish=AsyncMock(side_effect=lambda *args, **kwargs: order.append("finish") or "failed"))
     work = WorkAttempt(work_service, "work", "attempt")
     authority = SimpleNamespace(instances=SimpleNamespace(residents=residents), validate=AsyncMock(), update_run_metadata=AsyncMock())
     execution = replace(make_execution(), authority=authority, work=work)
@@ -76,7 +76,7 @@ async def test_worker_records_work_readiness_before_dispatch_and_completes_faile
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("failure", ["refusal", "fenced", "pending", "diagnostic_cancel"])
-async def test_worker_maps_workspace_error_and_always_completes_registry(monkeypatch, failure):
+async def test_worker_maps_sandbox_error_and_always_completes_registry(monkeypatch, failure):
     attachments = SimpleNamespace(fence_reason=AsyncMock(return_value="operator" if failure == "fenced" else None))
     if failure == "diagnostic_cancel":
         attachments.fence_reason.side_effect = asyncio.CancelledError

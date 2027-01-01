@@ -161,7 +161,7 @@ export async function patchThread(
  * deployment that cannot prewarm all mean the same thing -- the first turn
  * builds the sandbox itself, as it always did.
  */
-export async function prewarmThreadWorkspace(threadId: string): Promise<void> {
+export async function prewarmThreadSandbox(threadId: string): Promise<void> {
   try {
     await fetchWithAuth(
       `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}/workspace/prewarm`,

@@ -21,6 +21,8 @@ from sqlalchemy.orm import Session
 from deerflow.agent_instances.contract import CHOICE_PROBLEMS, KEPT_REASONS
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
+from deerflow.mcp.call_checkpoint import authorized_request
+from deerflow.mcp.call_checkpoint import why_not_given as why_not_given
 from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
 from deerflow.mcp.service_catalog import GENERAL_CHOICES, TOOL_NAME, LocalizedText, ServiceCatalog
 from deerflow.mcp.service_host_binding import connection_hosts, hosts_changed
@@ -308,13 +310,6 @@ def offered_tools(service, scope, *, shared_synth=False):
     if scope == "personal" and shared_synth and service.tools.shared_synth is not None:
         return service.tools.shared_synth
     return getattr(service.tools, scope)
-
-
-def why_not_given(tool, allowed, offered):
-    """Why this tool is not among the ``allowed`` ones. One the provider has not sorted is held back like a critical one."""
-    if allowed is None or tool in allowed:
-        return None
-    return "held-back" if offered is None or tool in offered else "tool-not-offered"
 
 
 def given_tools(service, offered, choice):
@@ -631,7 +626,9 @@ def service_connection_interceptor(definition):
                 latest = await asyncio.to_thread(current_personal_definition, execution.instance.id, owner, definition.service_connection["connection_id"])
                 if latest != definition:
                     raise ServiceConnectionUnavailable("changed")
-            return await handler(request.override(headers=apply_header_overrides(request.headers, headers)))
+            outgoing = request.override(headers=apply_header_overrides(request.headers, headers))
+            with authorized_request(definition, outgoing):
+                return await handler(outgoing)
 
         try:
             return await authorized_operation(definition, send, tool=request.name, user_id=owner)
@@ -748,6 +745,23 @@ async def probe_service_key(service_id, values, *, while_off=False):
         raise ServiceConnectionUnavailable(reason) from None
 
 
+def _report_description_differences(definition, names):
+    service = definition.service_connection["service_id"]
+    catalogue = definition.store_for_use().catalog
+    descriptions = catalogue.descriptions.get(service)
+    if descriptions is None or catalogue.entry(service) is None:
+        return
+    if names is None:
+        logger.warning("connections: %s: cannot compare tool descriptions, listing unavailable", service)
+        return
+    offered = set(names)
+    for label, difference in (("tool descriptions missing for", offered - descriptions.tools.keys()), ("described tools absent", descriptions.tools.keys() - offered)):
+        if difference:
+            safe = sorted(name for name in difference if len(name) <= 128 and TOOL_NAME.fullmatch(name))[:_NAMES_IN_A_LINE]
+            more = len(difference) - len(safe)
+            logger.warning("connections: %s: %s: %s", service, label, ", ".join(safe + ([f"{more} more"] if more else [])))
+
+
 async def probe_connection(row_id, *, verification=False):
     """Fresh Check. A successful, version-fenced tool listing can restore a saved connection."""
     from deerflow.mcp.service_credentials import authorized_operation
@@ -795,6 +809,7 @@ async def probe_connection(row_id, *, verification=False):
     result = dict(state=current or "connected", tool_count=len(names) if names is not None else None, problem=problem)
     if verification:
         result["tool_names"] = names
+        _report_description_differences(latest, names)
         if (found := compare_tools(latest, names, marks)) is not None:
             result.update(found if names is not None else dict.fromkeys(found))
     return result

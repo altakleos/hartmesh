@@ -5,6 +5,7 @@ import json
 import logging
 import socket
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -17,6 +18,7 @@ from deerflow.constants import (
     MCP_TASK_REMOTE_ID_MAX_LENGTH,
     MCP_TASK_RESULT_ARTIFACT_MAX_BYTES,
 )
+from deerflow.mcp.call_checkpoint import observe_calls
 from deerflow.mcp.tasks import (
     McpTaskConnectionUnavailableError,
     McpTaskDriverRegistry,
@@ -25,6 +27,7 @@ from deerflow.mcp.tasks import (
     TaskSnapshot,
     TaskStatus,
     TaskSubmitRequest,
+    delivery,
 )
 from deerflow.persistence.mcp_tasks import DuplicateMcpRemoteTaskError
 from deerflow.runtime.cancellation import wait_for_task_until
@@ -116,6 +119,7 @@ class McpTaskService:
         max_result_bytes: int = 65_536,
         result_preview_max_chars: int = 2_000,
         launch_notification: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+        include_notification_source: bool = False,
         get_run: Callable[..., Awaitable[Any | None]] | None = None,
     ) -> None:
         self._repository = repository
@@ -129,6 +133,7 @@ class McpTaskService:
         self._max_result_bytes = max_result_bytes
         self._result_preview_max_chars = result_preview_max_chars
         self._launch_notification = launch_notification
+        self._include_notification_source = include_notification_source
         self._get_run = get_run
         self._lease_owner = f"{socket.gethostname()}:{uuid.uuid4().hex}"
         self._task: asyncio.Task[None] | None = None
@@ -940,10 +945,12 @@ class McpTaskService:
         try:
             if driver is None:
                 raise LookupError(f"No MCP task driver registered as {driver_name!r}")
-            snapshot = self._normalize_snapshot(await driver.cancel(TaskReference.from_record(record)))
+            observed = deque(maxlen=1)
+            with observe_calls(observed.append):
+                snapshot = self._normalize_snapshot(await driver.cancel(TaskReference.from_record(record)))
             if snapshot.status not in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
                 raise McpTaskProtocolError("MCP task cancellation must return a terminal status")
-            await self._apply_cancel_snapshot(record, snapshot)
+            await self._apply_cancel_snapshot(record, snapshot, source=delivery.source(record, observed, "cancel_tool"))
         except McpTaskConnectionUnavailableError as exc:
             logger.error(
                 "MCP task cancellation cannot resolve the task connection (task_id=%s, driver=%s): %s",
@@ -976,7 +983,7 @@ class McpTaskService:
                 action="release cancel retry",
             )
 
-    async def _apply_cancel_snapshot(self, record: dict[str, Any], snapshot: TaskSnapshot) -> None:
+    async def _apply_cancel_snapshot(self, record: dict[str, Any], snapshot: TaskSnapshot, *, source=None) -> None:
         _require_control_lease()
         applied = await self._repository.apply_cancel_snapshot(
             record["id"],
@@ -990,6 +997,7 @@ class McpTaskService:
             error=snapshot.error,
             input_required=snapshot.input_required,
             completed_at=datetime.now(UTC),
+            **({"result_source": source} if source else {}),
         )
         if not applied:
             logger.info(
@@ -1151,6 +1159,7 @@ class McpTaskService:
                 dispatch_version=dispatch_version,
                 dispatch_attempt=int(record.get("dispatch_attempt") or 0),
                 event=dict(record.get("dispatch_event") or {}),
+                **({"_notification_source": delivery.notification_source(record)} if self._include_notification_source else {}),
             )
         except PermanentNotificationError as exc:
             completed_at = _notification_completion_time(not_before=now)
@@ -1515,8 +1524,10 @@ class McpTaskService:
             )
             return
 
+        observed = deque(maxlen=1)
         try:
-            snapshot = self._normalize_snapshot(await driver.get_status(TaskReference.from_record(record)))
+            with observe_calls(observed.append):
+                snapshot = self._normalize_snapshot(await driver.get_status(TaskReference.from_record(record)))
         except (McpTaskConnectionUnavailableError, McpTaskProtocolError) as exc:
             logger.error(
                 "MCP task status failed permanently (task_id=%s, driver=%s): %s",
@@ -1528,6 +1539,7 @@ class McpTaskService:
                 record,
                 TaskSnapshot(status=TaskStatus.FAILED, error=_bound_error(str(exc))),
                 polled_at=datetime.now(UTC),
+                source=delivery.source(record, observed, "status_tool") if observed else None,
             )
             return
         except Exception as exc:  # noqa: BLE001 - driver boundary; retry on the next poll
@@ -1545,13 +1557,14 @@ class McpTaskService:
                     record,
                     now=polled_at,
                     error=retry_error,
+                    poll_source=delivery.source(record, observed, "status_tool") if observed else None,
                 ),
                 action="release poll retry",
             )
             return
 
         polled_at = datetime.now(UTC)
-        await self._apply_snapshot(record, snapshot, polled_at=polled_at)
+        await self._apply_snapshot(record, snapshot, polled_at=polled_at, source=delivery.source(record, observed, "status_tool"))
 
     async def _apply_snapshot(
         self,
@@ -1559,6 +1572,7 @@ class McpTaskService:
         snapshot: TaskSnapshot,
         *,
         polled_at: datetime,
+        source=None,
     ) -> None:
         _require_control_lease()
         applied = await self._repository.apply_snapshot(
@@ -1574,6 +1588,7 @@ class McpTaskService:
             input_required=snapshot.input_required,
             next_poll_at=self._next_poll_at(snapshot, now=polled_at),
             polled_at=polled_at,
+            **({"result_source": source} if source else {}),
         )
         if not applied:
             logger.info(
@@ -1590,7 +1605,7 @@ class McpTaskService:
         interval = min(interval, MCP_TASK_POLL_AFTER_MAX_SECONDS)
         return now + timedelta(seconds=interval)
 
-    async def _release_after_error(self, record: dict, *, now: datetime, error: str) -> None:
+    async def _release_after_error(self, record: dict, *, now: datetime, error: str, poll_source: list[str] | None = None) -> None:
         _require_control_lease()
         consecutive_errors = max(0, int(record.get("consecutive_poll_error_count") or 0))
         retry_seconds = min(
@@ -1605,6 +1620,7 @@ class McpTaskService:
             lease_token=record["lease_token"],
             next_poll_at=now + timedelta(seconds=retry_seconds),
             error=bounded_error,
+            **({"poll_source": poll_source} if poll_source else {}),
             tracking_degraded_after_errors=self._tracking_degraded_after_errors,
         )
 

@@ -84,6 +84,20 @@ def test_ordinary_network_card_keeps_its_wording_and_controls(locale, expected, 
     assert view.keyboard[0][0]["label_values"] == {"minutes": 7}
 
 
+@pytest.mark.parametrize("locale,expected", [("en-US", "90 seconds"), ("zh-CN", "90 秒")])
+@pytest.mark.parametrize("agent_kind", ["lead_agent", "instance"])
+def test_website_duration_uses_verified_seconds(locale, expected, agent_kind):
+    from app.telegram_bots.render import render_plain
+
+    raw = request(source="sandbox_network", details={"host": "site.example", "port": 8443, "ttl_seconds": 90})
+    view = present(raw, locale=locale, agent_kind=agent_kind)
+    assert expected in text(view)
+    button = buttons(view)[0]
+    assert expected in render_plain(button["label"], locale, **button["label_values"])
+    raw["details"]["ttl_seconds"] = 30
+    assert not present(raw, locale=locale, agent_kind=agent_kind).keyboard
+
+
 @pytest.mark.parametrize("required", [True, False])
 def test_typed_form_field_has_reply_bar_or_skip_but_not_both(required):
     raw = request(version=2, input_mode="form", fields=[{"name": "value", "label": "A literal <value>", "type": "text", "required": required}])

@@ -63,7 +63,7 @@ class ResidentSettingsChanged(StorageHostUnqualified):
     """A resident this host prepared was admitted under settings it no longer uses.
 
     The record is this host's own (same container, daemon, incarnation and
-    roots), so the workspace is safe to close and start again. ``changed``
+    roots), so the sandbox is safe to close and start again. ``changed``
     names what differs: read-only mounts, network settings or shell capacity. An upgrade
     changes the network policy on every release, because its digest covers
     the pinned proxy image.
@@ -261,7 +261,7 @@ class DockerStorageAdapter:
 
     def _call(self, *arguments):
         if self._operator_only and (arguments[0] in {"create", "start"} or arguments[0] == "run" and not self._probe_pool):
-            raise StorageAdapterUnsupported("Operator adapters cannot create or start a workspace")
+            raise StorageAdapterUnsupported("Operator adapters cannot create or start a sandbox")
         try:
             return self._runner(["docker", *arguments], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -398,7 +398,7 @@ class DockerStorageAdapter:
         expected.update((root.source, root.destination, False) for root in plan.readonly_roots)
         expected.update((source, destination, False) for source, destination, readonly in self._configured_mounts if readonly is True)
         if any(readonly is not True for _source, _destination, readonly in self._configured_mounts):
-            raise StorageAdapterUnsupported("Writable configured workspace roots are unsupported")
+            raise StorageAdapterUnsupported("Writable configured sandbox roots are unsupported")
         if not isinstance(mounts, list) or len(mounts) != len(expected):
             raise StorageAdapterUnsupported("Environment has undeclared storage roots")
         actual = set()
@@ -768,7 +768,7 @@ class DockerStorageAdapter:
 
         adapter = cls(prepare=prepare, runner=backend._run, probe_image=backend._image, pool=pool, clean_probe=clean_probe, _operator_only=operator_only, _probe_pool=probe_pool)
         # Storage can be qualified before this provider supports its configured
-        # workspace topology. Preparation and resume retain the same guard.
+        # sandbox topology. Preparation and resume retain the same guard.
         adapter._execution_guard = topology
         adapter._backend = backend
         adapter._configured_mounts = configured

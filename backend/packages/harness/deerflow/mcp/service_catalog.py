@@ -302,6 +302,8 @@ class ServiceCatalog:
         self.categories: tuple[ServiceCategory, ...] = ()
         self._clients: dict[str, ServiceClientDisplay] = {}
         self._pictures: dict[str, ServicePicture] = {}
+        self.descriptions = {}
+        self.description_faults: set[str] = set()
 
     def picture(self, service_id: str) -> ServicePicture | None:
         return self._pictures.get(service_id)
@@ -342,6 +344,21 @@ class ServiceCatalog:
         """A reader of a connection or a pending sign-in passes its ``client_origin``."""
         entry = self._offered.get(service_id)
         return self.with_origin(entry.model_copy(deep=True), origin) if entry is not None else None
+
+    def description_changes(self, previous) -> list[str]:
+        changes = []
+        for name in sorted(self.descriptions.keys() | previous.descriptions.keys()):
+            current = self.descriptions.get(name)
+            old = previous.descriptions.get(name)
+            if current is None or old is None:
+                action = "removed" if current is None else "added"
+                changes.append(f"{name}: tool descriptions {action}")
+            else:
+                if old.coverage != current.coverage:
+                    changes.append(f"{name}: tool coverage changed")
+                if old.trust != current.trust:
+                    changes.append(f"{name}: tool trust changed")
+        return changes[:100] + ([f"{len(changes) - 100} more changes"] if len(changes) > 100 else [])
 
     def entries(self) -> tuple[ServiceEntry, ...]:
         return tuple(entry.model_copy(deep=True) for entry in self._offered.values())

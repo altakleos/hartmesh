@@ -181,6 +181,37 @@ async def test_renewal_classifies_provider_status(installation, answer, state, r
 
 
 @pytest.mark.asyncio
+async def test_only_verification_compares_tool_descriptions(installation, caplog, monkeypatch):
+    from deerflow.mcp.tool_descriptions import parse_descriptions
+
+    env = installation("sample-mail")
+    env.store.catalog.descriptions["sample-mail"] = parse_descriptions({"version": 1, "service_id": "sample-mail", "tools": {"withdraw": {"effect": "change", "fields": {}}}}, "sample-mail")
+    responses = iter([["reply"], ["reply"], [], None])
+    calls = []
+
+    async def listing(definition, headers):
+        calls.append(1)
+        names = next(responses)
+        if names is None:
+            raise TimeoutError
+        return [], names, {"reply": {"readOnlyHint"}}
+
+    monkeypatch.setattr(runtime, "_list_tools", listing)
+    await runtime.probe_connection(env.id)
+    assert "tool descriptions" not in caplog.text
+    result = await runtime.probe_connection(env.id, verification=True)
+    assert result == {"state": "connected", "tool_count": 1, "problem": None, "tool_names": ["reply"]}
+    assert "tool descriptions missing for: reply" in caplog.text and "described tools absent: withdraw" in caplog.text
+    caplog.clear()
+    await runtime.probe_connection(env.id, verification=True)
+    assert "described tools absent: withdraw" in caplog.text and "listing unavailable" not in caplog.text
+    caplog.clear()
+    await runtime.probe_connection(env.id, verification=True)
+    assert "listing unavailable" in caplog.text and "withdraw" not in caplog.text
+    assert len(calls) == 4
+
+
+@pytest.mark.asyncio
 async def test_check_lists_unfiltered_names_and_repairs_only_after_success(installation):
     env = installation("sample-mail")
     with env.store.transaction(write=True) as db:

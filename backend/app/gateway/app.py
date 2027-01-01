@@ -1249,6 +1249,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     max_result_bytes=mcp_tasks_config.max_result_bytes,
                     result_preview_max_chars=mcp_tasks_config.result_preview_max_chars,
                     launch_notification=lambda **kwargs: launch_mcp_task_notification_run(app=app, **kwargs),
+                    include_notification_source=True,
                     get_run=lambda run_id, **kwargs: app.state.run_manager.get(
                         run_id,
                         raise_on_store_error=True,

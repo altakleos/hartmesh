@@ -1,4 +1,4 @@
-"""Workspace refusals retain the generic host envelope and stable sentences."""
+"""Sandbox refusals retain the generic host envelope and stable sentences."""
 
 import httpx
 import pytest
@@ -22,7 +22,7 @@ from deerflow.agent_instances import contract
         ("ResidentFilesBusy", "storage-busy", "River's files are being changed right now and cannot be used. Try again in a few minutes."),
     ],
 )
-async def test_workspace_refusal_uses_existing_http_envelope(class_name, reason, detail):
+async def test_sandbox_refusal_uses_existing_http_envelope(class_name, reason, detail):
     refusal = getattr(contract, class_name)("River", cause="workflow")
     assert isinstance(refusal, contract.ResidentUnavailable)
     assert isinstance(refusal, contract.Refusal)

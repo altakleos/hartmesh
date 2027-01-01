@@ -335,7 +335,7 @@ class _BoundAgentRuns:
                 except AgentRunError:
                     # Scope changes must not turn a lost admission reply into a
                     # second run. Recover only a recorded owner/thread/plugin
-                    # key; never enter admission or prepare a workspace here.
+                    # key; never enter admission or prepare a sandbox here.
                     if admission_key is not None:
                         key = _scope_http_run_idempotency_key(request, thread_id, admission_key)
                         recorded = await get_run_manager(request).find_idempotent_run(thread_id, key, user_id=self._user_id)

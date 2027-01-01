@@ -238,7 +238,7 @@ OperatorActions._agent: agent_instances | registry._sf
 OperatorActions._close: RunRepository | RunRepository.live_synth_run_ids | registry._sf
 OperatorActions._close.perform: admission(session, ()) | contain_host(admission=admission) | registry._sf | registry.host_locked
 OperatorActions._close.perform.admission: RunRepository x2 | RunRepository.interrupt_synth_runs | RunRepository.live_synth_run_ids | agent_work x3 | agent_work_attempts x3
-OperatorActions._close_workspace: registry._sf
+OperatorActions._close_sandbox: registry._sf
 OperatorActions._delete: ?instance.owner_id is None | registry._sf
 OperatorActions._delete.admission: agent_instances x2 | require_orphaned(self.agents, session, current)
 OperatorActions._delete.perform: _answer(owner=owner_document) x2 | registry._sf x2
@@ -261,9 +261,9 @@ check_rollback: agent_instances x4 | runs x2 | storage_spaces x3
 [app/gateway/agent_operator_services.py]
 OperatorCommands._adopt_host: registry._sf
 OperatorCommands._pending: registry._sf
+OperatorCommands._sandbox.inspect: self.adapter._owned(entry, row.id)
 OperatorCommands._snapshot: agent_instance_grants x2 | agent_instances x2 | agent_work x3 | agent_work_attempts x5 | agent_work_events x3 | hm_storage_feature_links | registry._sf | runs x3 | storage_space_file_operations x3 | storage_spaces
 OperatorCommands._status: ?row.owner_id is None
-OperatorCommands._workspace.inspect: self.adapter._owned(entry, row.id)
 inspect_operator_volume: files._binding_spec | files._check_incarnation | files._empty
 operator_services: RunRepository
 [app/gateway/agent_operator_settlement.py]
@@ -681,7 +681,7 @@ ResidentRuntime._close_for_file_settlement.idle: registry._has_reservation | reg
 ResidentRuntime._close_incomplete_resident: contain_host(admission=admit)
 ResidentRuntime._close_incomplete_resident.admit: ?owner is None | ?owner.owner_id != identity.owner_id | agent_instances x4 | agent_work x3 | agent_work_attempts x3 | run_store | run_store._borrowed_inflight | storage_spaces
 ResidentRuntime._close_incomplete_resident.require_idle: ?claim.actor != identity.principal | registry._has_reservation | registry.in_flight
-ResidentRuntime._contain_held_workspaces: ?claim.actor != owners[0].principal | ?current_owner.principal != claim.actor | ?owner is not None | registry.entry | run_store | run_store.interrupt_held_synth_runs
+ResidentRuntime._contain_held_sandboxes: ?claim.actor != owners[0].principal | ?current_owner.principal != claim.actor | ?owner is not None | registry.entry | run_store | run_store.interrupt_held_synth_runs
 ResidentRuntime._inventory_runs: run_manager x2 | run_store x2
 ResidentRuntime._prove_native_accounting: agent_instances | agent_instances._sf | files._binding_spec
 ResidentRuntime._prove_native_accounting.account.capture: ?(current.container_id, current.container_name, current.owner, current.native_slots) != (actual.container_id, actual.container_name, actual.owner, actual.slots)
@@ -3152,7 +3152,8 @@ confirmed: agent_instances x2 | synth_library_entries x3
 covering: synth_library_entries x3
 own: synth_library_entries
 [packages/harness/deerflow/agent_instances/library_save.py]
-save: agent_files x2 | agent_files.apply x2 | apply(admission=admission) x2 | entry_stat(actor=reader, controller_admission=admission) | export_regular(actor=reader, controller_admission=admission) | files.entry_stat | files.export_regular | synth_library_entries
+_save: agent_files x2 | agent_files.apply x2 | apply(admission=admission) x2 | entry_stat(actor=reader, controller_admission=admission) | export_regular(actor=reader, controller_admission=admission) | files.entry_stat | files.export_regular | synth_library_entries
+save: _save(admission=admission)
 [packages/harness/deerflow/agent_instances/lifecycle.py]
 InstanceLifecycle._match: SpaceFiles | SpaceFiles._operation_id
 InstanceLifecycle._parent: self.agents.owned(session, actor, instance_id)
@@ -3260,7 +3261,7 @@ check_network_decision: ?owner_id is None | access.synths.owner_matches <- agent
 complete_environment.perform: get(user_id=record.user_id) | run_manager x2
 qualified_attachments: ?host.pool_runtime_owner is not owner | ?owner is None | ?owner is not None x4
 requester_can_manage: access.synths.manages <- agent_access.manages(getattr(execution.instance, 'access', None))
-require_live_workspace: run_manager | run_manager.check_operator_stop
+require_live_sandbox: run_manager | run_manager.check_operator_stop
 validate_bound_job: access.conversations.owned_by <- conversations.owned_by(bound, execution.requester.subject_id) | access.conversations.requested_by <- conversations.requested_by(record, bound.user_id)
 [packages/harness/deerflow/agent_instances/service.py]
 AgentInstances.__init__: SpaceFiles | agent_files
@@ -3472,8 +3473,8 @@ WorkExecution._followup: access.tasks.standing <- task_access.standing(session, 
 WorkExecution._locked: agent_conversations | self.work._parent(session, execution.requester, execution.instance.id, lock=True) | storage_spaces x3 | threads_meta x2
 WorkExecution._request: human_input_events | human_input_requests x4
 WorkExecution._require_open: agent_lifecycle_operations x3
+WorkExecution._sandbox_attachment: ?(attached.actor_kind, attached.actor_id) != ('nonhuman', parent.principal_id)
 WorkExecution._sources: agent_work_attempts x3
-WorkExecution._workspace_attachment: ?(attached.actor_kind, attached.actor_id) != ('nonhuman', parent.principal_id)
 WorkExecution.activation_exists: agent_work_attempts x3
 WorkExecution.activation_receipt: access.tasks.requested_by <- task_access.requested_by(attempt.requester_id, actor.subject_id) | agent_work_attempts x3 | self.work._parent(session, actor, instance_id)
 WorkExecution.bind: access.conversations.requested_by <- conversation_access.requested_by(record, execution.requester.subject_id)
@@ -4556,7 +4557,8 @@ superseded_due: subagent_batch_items x3
 [packages/harness/deerflow/persistence/team_history.py]
 stays: ?TeamStayRow.user_id == user_id | team_stays x4
 [packages/harness/deerflow/persistence/teams.py]
-initial_policy: access.team_policy.default_policy <- default_policy() | team_policy
+initial_policy: team_policy
+installation_policy: access.team_policy.default_policy <- default_policy()
 [packages/harness/deerflow/persistence/thread_meta/__init__.py]
 make_thread_store: ThreadMetaRepository
 [packages/harness/deerflow/persistence/thread_meta/beginning.py]
@@ -4766,6 +4768,9 @@ RunJournal.__init__: DbRunEventStore | event_store x2
 RunJournal._make_event: ?self._evidence_owner_id is not AUTO
 RunJournal.finish_evidence: DbRunEventStore
 RunJournal.record_connection_call: update(user_id=receipts[0].get('user_id'))
+[packages/harness/deerflow/runtime/result_history.py]
+branch_sources: aget_tuple
+selected: aget_tuple
 [packages/harness/deerflow/runtime/runs/capture_io.py]
 capture_io_scope: ?owner is not None
 run_capture_io: ?owner is None
@@ -4884,7 +4889,7 @@ _reread_goal_and_checkpoint: checkpointer x2
 _retired_capture_entry: RunManager | run_manager x2 | run_manager.finish_capture_io | run_manager.set_finalizing
 _rollback_to_pre_run_checkpoint: checkpointer x4
 _run_accepts_inputs: RunManager | run_manager
-_run_agent: ?prepared_chat.mounts.user is not None | ?record.user_id is not None | RunManager | checkpointer x21 | ensure_thread_dirs | event_store x15 | event_store.put | list_by_thread(user_id=record.user_id) | mcp_task_repo x2 | mcp_task_repo.list_by_thread | run_manager x17 | run_manager.record_assembly_evidence | run_manager.set_status | run_manager.set_status_if_not_cancelled x3 | run_manager.try_start | run_manager.update_model_name | run_manager.update_run_progress | run_manager.wait_for_prior_finalizing | thread_store x3 | thread_store.update_status
+_run_agent: ?prepared_chat.mounts.user is not None | ?record.user_id is not None | RunManager | checkpointer x23 | ensure_thread_dirs | event_store x15 | event_store.put | list_by_thread(user_id=record.user_id) | mcp_task_repo x2 | mcp_task_repo.list_by_thread | run_manager x17 | run_manager.record_assembly_evidence | run_manager.set_status | run_manager.set_status_if_not_cancelled x3 | run_manager.try_start | run_manager.update_model_name | run_manager.update_run_progress | run_manager.wait_for_prior_finalizing | thread_store x3 | thread_store.update_status
 _run_agent._close_fenced_stream: run_manager | run_manager.set_finalizing
 _run_agent._fallback_scope: checkpointer
 _run_agent._finish_cancellation: checkpointer x2 | run_manager x6 | run_manager.resolve_shutdown_interrupt | run_manager.set_finalizing | run_manager.set_status x2
@@ -4911,6 +4916,13 @@ bind_authenticated_user: ?user_id != user_id.strip() | ?user_id is not None
 get_effective_user_id: ?user is None
 require_current_user: ?user is None
 resolve_user_id: ?user is None
+[packages/harness/deerflow/sandbox/file_material.py]
+copying: publication
+reading: publication
+writing: files.pop | publication
+[packages/harness/deerflow/sandbox/file_transfers.py]
+TreeCopy.published: _publish
+rename: _publish x2
 [packages/harness/deerflow/sandbox/lease.py]
 SandboxClientLease.release: ?self.owner_id is None
 SandboxLeaseManager._active_owner_binding: ?self._bindings_by_owner.get(owner_id) is not existing
