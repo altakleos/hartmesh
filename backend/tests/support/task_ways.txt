@@ -183,6 +183,7 @@ h/persistence/scheduled_task_details/sql.py: ScheduledTaskDetailsRepository.get
 h/extensions/host_capabilities.py: HostCapabilities.__init__ HostCapabilities.start
 h/runtime/capture_resources.py: OwnedCheckpointSaver.alist
 h/runtime/context_compaction.py: compact_thread_context
+h/runtime/result_history.py: branch_sources selected
 h/runtime/events/message_seq.py: stamp_messages_with_seq
 h/runtime/events/producer.py: run_producer_context
 h/runtime/events/terminal.py: RecoveryTerminalPublisher.__init__ RecoveryTerminalPublisher.lifecycle_guard _RecoveryRunLifecycleGuard _RecoveryRunLifecycleGuard.__call__ _RecoveryRunLifecycleGuard.check_in_session confirm_terminal_event

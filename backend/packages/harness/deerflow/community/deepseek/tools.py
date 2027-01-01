@@ -14,6 +14,7 @@ from deerflow.agents.middlewares.pii_redaction_middleware import redact_text_exc
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_max_results import coerce_max_results
 from deerflow.community.url_safety import safe_public_result_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.runtime.cancellation import drained_async_context
@@ -257,6 +258,7 @@ async def web_search_tool(query: str, max_results: int = _DEFAULT_MAX_RESULTS) -
         }
         try:
             async with asyncio.timeout(options.timeout_seconds):
+                web_read("web_search")
                 response = await client.post(_ENDPOINT, json=payload, timeout=options.timeout_seconds)
                 response.raise_for_status()
                 result = _normalize(response.json(), query, max_results, pii_config)

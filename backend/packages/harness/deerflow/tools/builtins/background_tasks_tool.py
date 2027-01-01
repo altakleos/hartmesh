@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from langchain.tools import tool
 
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
+from deerflow.mcp.tasks.delivery import deliver_error
 from deerflow.mcp.tasks.models import TaskStatus
 from deerflow.mcp.tasks.runtime import get_mcp_task_submitter
 from deerflow.mcp_scope import runtime_thread_incarnation
@@ -45,6 +46,8 @@ async def _list_background_tasks_impl(
         **({"status": TaskStatus(status)} if status is not None else {}),
     )
     tasks = [_public_task(record) for record in records]
+    for record in records:
+        deliver_error(record)
     return {"tasks": tasks, "count": len(tasks)}
 
 
@@ -84,6 +87,7 @@ async def cancel_background_task(
     except (LookupError, ValueError) as exc:
         return {"cancelled": False, "message": neutralize_untrusted_tags(str(exc))}
     public = _public_task(record)
+    deliver_error(record)
     return {
         "cancelled": public["status"] == "cancelled",
         "task": public,

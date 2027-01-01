@@ -16,6 +16,7 @@ from langchain.tools import tool
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url, validate_hosted_fetch_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,7 @@ def web_search_tool(query: str, max_results: int | None = None, time_range: Sear
     if time_range is not None:
         payload["freshness"] = time_range
 
+    web_read("web_search")
     data, error = _sofya_post(_SOFYA_SEARCH_PATH, api_key, payload)
     if error is not None:
         return json.dumps({"error": error, "query": query}, ensure_ascii=False)
@@ -211,6 +213,7 @@ def web_fetch_tool(url: str) -> str:
     if not api_key:
         return f"Error: {_missing_key_message('web_fetch')}"
 
+    web_read("web_fetch")
     data, error = _sofya_post(_SOFYA_FETCH_PATH, api_key, {"urls": [url]})
     if error is not None:
         return f"Error: {error}"

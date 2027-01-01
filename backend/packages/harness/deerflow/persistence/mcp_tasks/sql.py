@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.access import conversations
-from deerflow.mcp.tasks import ATTENTION_TASK_STATUSES, POLLABLE_TASK_STATUSES, TERMINAL_TASK_STATUSES
+from deerflow.mcp.tasks import ATTENTION_TASK_STATUSES, POLLABLE_TASK_STATUSES, TERMINAL_TASK_STATUSES, delivery
 from deerflow.mcp.tasks.models import TaskStatus
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -239,6 +239,7 @@ class McpTaskRepository:
     @staticmethod
     def _row_to_dict(row: McpTaskRow, *, include_internal: bool = False) -> dict[str, Any]:
         data = row.to_dict()
+        delivery.separate_source(data)
         thread_incarnation = data.pop("thread_incarnation", None)
         if include_internal:
             data["_thread_incarnation"] = thread_incarnation
@@ -288,7 +289,7 @@ class McpTaskRepository:
             result_artifact=result_artifact,
             error=error,
             input_required=input_required,
-            driver_data=dict(driver_data or {}),
+            driver_data=delivery.driver_data(driver_data),
             notification_status="none",
             next_poll_at=next_poll_at,
             completed_at=now if status in _TERMINAL_STATUS_VALUES else None,
@@ -475,6 +476,7 @@ class McpTaskRepository:
         input_required: dict[str, Any] | None,
         next_poll_at: datetime | None,
         polled_at: datetime,
+        result_source: list[str] | None = None,
     ) -> bool:
         async with self._sf() as session:
             if not await self._lock_control_task_row(session, task_id):
@@ -519,6 +521,7 @@ class McpTaskRepository:
                 return False
             row = (await session.execute(select(McpTaskRow).where(McpTaskRow.id == task_id))).scalar_one_or_none()
             if row is not None:
+                delivery.remember(row, result_source)
                 _record_event_if_changed(row, tracking_degraded=False, now=polled_at)
             await session.commit()
             return True
@@ -532,6 +535,7 @@ class McpTaskRepository:
         next_poll_at: datetime,
         error: str,
         tracking_degraded_after_errors: int = 3,
+        poll_source: list[str] | None = None,
     ) -> bool:
         async with self._sf() as session:
             now = datetime.now(UTC)
@@ -564,6 +568,7 @@ class McpTaskRepository:
             # consistently and record the poll-failure tracking event.
             row = (await session.execute(select(McpTaskRow).where(McpTaskRow.id == task_id))).scalar_one_or_none()
             if row is not None:
+                delivery.remember_poll_failure(row, poll_source)
                 _record_event_if_changed(
                     row,
                     tracking_degraded=int(row.consecutive_poll_error_count or 0) >= tracking_degraded_after_errors,
@@ -724,6 +729,7 @@ class McpTaskRepository:
         error: str | None,
         input_required: dict[str, Any] | None,
         completed_at: datetime,
+        result_source: list[str] | None = None,
     ) -> bool:
         if status not in _TERMINAL_STATUS_VALUES:
             raise ValueError("A cancellation response must report a terminal task status")
@@ -761,6 +767,7 @@ class McpTaskRepository:
                 return False
             row = (await session.execute(select(McpTaskRow).where(McpTaskRow.id == task_id))).scalar_one_or_none()
             if row is not None:
+                delivery.remember_cancellation(row, result_source)
                 _record_event_if_changed(row, tracking_degraded=False, now=completed_at)
             await session.commit()
             return True

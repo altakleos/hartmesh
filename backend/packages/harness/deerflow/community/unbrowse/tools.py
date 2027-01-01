@@ -19,6 +19,7 @@ from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.url_safety import validate_hosted_fetch_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -177,6 +178,7 @@ def web_fetch_tool(url: str) -> str:
     render = _resolve_render(config_extra.get("render"))
 
     arguments = {"url": url, "formats": ["markdown"], "render": render}
+    web_read("web_fetch")
     data, error = _call_unbrowse_tool(_UNBROWSE_SCRAPE_TOOL, api_key, arguments)
     if error is not None:
         return f"Error: {error}"

@@ -28,6 +28,7 @@ from deerflow.community.search_max_results import coerce_max_results
 from deerflow.community.search_signs import inspect_error
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url as _safe_public_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -309,6 +310,7 @@ async def web_search_tool(query: str, max_results: int = 5, time_range: SearchTi
         raise SearchUnavailable("misconfigured", "api_key")
 
     base_url = extra.get("base_url")
+    web_read("web_search")
     data = await _serper_post(_SERPER_SEARCH_ENDPOINT, api_key, search_query, max_results, time_range=time_range, base_url=base_url, **_retry_options(config))
     organic = _response_items(data, "organic")
     if not organic and not (include or exclude):
@@ -359,6 +361,7 @@ async def image_search_tool(query: str, max_results: int = 5) -> str:
         raise SearchUnavailable("misconfigured", "api_key")
 
     base_url = extra.get("base_url")
+    web_read("image_search")
     data = await _serper_post(_SERPER_IMAGES_ENDPOINT, api_key, query, max_results, base_url=base_url, **_retry_options(config))
     images = _response_items(data, "images")
     if not images:

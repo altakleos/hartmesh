@@ -49,6 +49,7 @@ from deerflow.mcp import service_questions as words
 from deerflow.mcp.service_answers import ServiceBlocked
 from deerflow.mcp.service_questions import MAX_ROUNDS, ServiceAsksFirst, ServiceForm, ServiceQuestionExpired, input_responses
 from deerflow.mcp.wire import Replay, client_identity, replaying
+from deerflow.runtime.tool_sources import replay_answer
 from deerflow.runtime.user_context import resolve_runtime_user_id
 
 logger = logging.getLogger(__name__)
@@ -265,7 +266,8 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             expected = ("service", row["service_id"], row["remote_tool"]) if row["service_id"] else ("server", row["server"], row["remote_tool"])
             if _target(request) != expected:
                 raise words.ConnectionChangedError
-            result = await handler(request)
+            with replay_answer(keep_block=not row["answered_at"]):
+                result = await handler(request)
         except words.ConnectionChangedError:
             await repository.finish(row["id"], run_id, "not_done")
             return _message(request, told("The connection changed. Nothing was sent. Do not try again."), artifact=outcome)

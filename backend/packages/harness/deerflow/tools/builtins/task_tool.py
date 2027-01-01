@@ -1385,7 +1385,10 @@ async def _execute_delegation(
 
     # Keep the provider tool-call ID for stream/message correlation, but use a
     # server-generated execution ID for process-wide background task control.
-    execution_id = executor.execute_async(prompt, task_id=tool_call_id)
+    from deerflow.runtime.tool_sources import helper_sources
+
+    with helper_sources() as forward_sources:
+        execution_id = executor.execute_async(prompt, task_id=tool_call_id)
     if input_control is not None:
         input_control.bind_execution(tool_call_id, execution_id)
 
@@ -1540,6 +1543,7 @@ async def _execute_delegation(
                         )
                     except Exception:
                         logger.warning(f"[trace={trace_id}] Acceptance checklist failed for task {tool_call_id}; result flows back unchecked", exc_info=True)
+                forward_sources()
                 return result_command(
                     tool_call_id=tool_call_id,
                     status="completed",

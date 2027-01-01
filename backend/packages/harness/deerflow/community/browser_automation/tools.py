@@ -34,6 +34,7 @@ from langgraph.types import Command
 
 from deerflow.community.url_safety import resolve_host_addresses as _resolve_host_addresses
 from deerflow.community.url_safety import resolve_public_addresses, validate_public_http_url
+from deerflow.community.web_reads import observe_web_reads, web_read
 from deerflow.config import get_app_config
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.constants import BROWSER_FRAMES_DIRNAME
@@ -230,11 +231,13 @@ async def _capture_step_screenshot(runtime: Runtime, session: BrowserSession, ac
         outputs_path = _thread_outputs_path(runtime) if writer is None else None
         if isinstance(outputs_path, str):
             return None
-        content = await session.screenshot_bytes(
-            full_page=False,
-            image_type=_PROGRESS_SCREENSHOT_ENCODING.image_type,
-            quality=_PROGRESS_SCREENSHOT_ENCODING.quality,
-        )
+        # The progress frame and any capture diagnostic stay off the model path.
+        with observe_web_reads():
+            content = await session.screenshot_bytes(
+                full_page=False,
+                image_type=_PROGRESS_SCREENSHOT_ENCODING.image_type,
+                quality=_PROGRESS_SCREENSHOT_ENCODING.quality,
+            )
         name = _step_screenshot_name(action)
         final_name = await writer(name, content, frames=True) if writer is not None else await asyncio.to_thread(_write_screenshot, outputs_path / _BROWSER_FRAMES_DIRNAME, name, content)
         with contextlib.suppress(Exception):
@@ -338,6 +341,7 @@ async def browser_navigate_tool(runtime: Runtime, url: str, tool_call_id: Annota
             return _tool_message(url_error, tool_call_id)
         with _resolve_session(runtime, await _launch_config()) as session:
             snapshot = await session.navigate(url)
+            web_read("browser_navigate")
             screenshot = await _capture_step_screenshot(runtime, session, "navigate")
             return _snapshot_command(runtime, session, snapshot, tool_call_id, f"Navigated to {url}.", screenshot)
     except Exception as e:
@@ -351,6 +355,7 @@ async def browser_snapshot_tool(runtime: Runtime, tool_call_id: Annotated[str, I
     try:
         with _resolve_session(runtime, await _launch_config()) as session:
             snapshot = await session.snapshot()
+            web_read("browser_snapshot")
             screenshot = await _capture_step_screenshot(runtime, session, "snapshot")
             return _snapshot_command(runtime, session, snapshot, tool_call_id, "", screenshot)
     except Exception as e:
@@ -372,6 +377,7 @@ async def browser_click_tool(runtime: Runtime, ref: int, tool_call_id: Annotated
     try:
         with _resolve_session(runtime, await _launch_config()) as session:
             snapshot = await session.click(ref)
+            web_read("browser_click")
             screenshot = await _capture_step_screenshot(runtime, session, "click")
             return _snapshot_command(runtime, session, snapshot, tool_call_id, f"Clicked element [{ref}].", screenshot)
     except Exception as e:
@@ -400,6 +406,7 @@ async def browser_type_tool(
     try:
         with _resolve_session(runtime, await _launch_config()) as session:
             snapshot = await session.type_text(ref, text, submit=submit)
+            web_read("browser_type")
             action = f"Typed into element [{ref}] and submitted." if submit else f"Typed into element [{ref}]."
             screenshot = await _capture_step_screenshot(runtime, session, "type")
             return _snapshot_command(runtime, session, snapshot, tool_call_id, action, screenshot)
@@ -416,6 +423,7 @@ async def browser_get_text_tool(runtime: Runtime, tool_call_id: Annotated[str, I
         max_chars = _as_int(cfg.get("max_chars"), 8000)
         with _resolve_session(runtime, await _launch_config()) as session:
             text = await session.get_text(max_chars=max_chars)
+            web_read("browser_get_text")
         return _tool_message(text or "(page has no visible text)", tool_call_id)
     except Exception as e:
         logger.error(f"browser_get_text failed: {e}")
@@ -428,6 +436,7 @@ async def browser_back_tool(runtime: Runtime, tool_call_id: Annotated[str, Injec
     try:
         with _resolve_session(runtime, await _launch_config()) as session:
             snapshot = await session.back()
+            web_read("browser_back")
             screenshot = await _capture_step_screenshot(runtime, session, "back")
             return _snapshot_command(runtime, session, snapshot, tool_call_id, "Went back.", screenshot)
     except Exception as e:
@@ -546,6 +555,7 @@ async def browser_screenshot_tool(
             content = await session.screenshot_bytes(full_page=full_page)
             name = _safe_screenshot_name(filename)
             final_name = await writer(name, content, frames=False) if writer is not None else await asyncio.to_thread(_publish_screenshot_no_overwrite, outputs_path, name, content)
+        web_read("browser_screenshot")
         virtual_path = f"{_OUTPUTS_VIRTUAL_PREFIX}/{final_name}"
         return Command(
             update={

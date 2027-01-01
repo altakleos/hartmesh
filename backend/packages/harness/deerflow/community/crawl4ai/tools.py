@@ -6,6 +6,7 @@ from langchain.tools import tool
 from deerflow.community.fetch_signals import coerce_max_chars, truncate_markdown
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.url_safety import validate_delegated_backend_url, validate_public_http_url
+from deerflow.community.web_reads import LocalWebFailure, web_read
 from deerflow.config import get_app_config
 
 from .crawl4ai_client import Crawl4AiClient
@@ -140,6 +141,9 @@ async def web_fetch_tool(url: str) -> str:
         filter_mode = _coerce_filter(cfg.get("filter") if cfg is not None else None)
         client = _build_client(cfg)
         markdown = await client.fetch_markdown(url, filter_mode=filter_mode)
+        if isinstance(markdown, LocalWebFailure):
+            return str(markdown)
+        web_read("web_fetch")
 
         if markdown.startswith("Error:"):
             return markdown

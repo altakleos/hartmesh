@@ -19,6 +19,7 @@ from langchain.tools import tool
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_max_results import coerce_max_results
 from deerflow.community.url_safety import safe_public_result_url, validate_hosted_fetch_url, validate_public_http_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ def web_search_tool(query: str, max_results: int | None = None) -> str:
     if not api_key:
         return json.dumps({"error": _missing_key_message("web_search"), "query": query}, ensure_ascii=False)
 
+    web_read("web_search")
     data, error = _specstream_request("GET", _SPECSTREAM_SEARCH_PATH, api_key, params={"q": query.strip()[:_SPECSTREAM_MAX_QUERY_CHARS]})
     if error is not None:
         return json.dumps({"error": error, "query": query}, ensure_ascii=False)
@@ -183,6 +185,7 @@ def web_fetch_tool(url: str) -> str:
     if not api_key:
         return f"Error: {_missing_key_message('web_fetch')}"
 
+    web_read("web_fetch")
     data, error = _specstream_request("POST", _SPECSTREAM_EXTRACT_PATH, api_key, payload={"urls": [url], "format": "markdown"})
     if error is not None:
         return f"Error: {error}"

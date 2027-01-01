@@ -6,6 +6,7 @@ from langchain.tools import tool
 
 from deerflow.community.search_guard import call_limit, inner_wait
 from deerflow.community.url_safety import validate_hosted_fetch_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 from deerflow.utils.readability import ReadabilityExtractor
 
@@ -110,6 +111,7 @@ async def web_search_tool(query: str) -> str:
     """
 
     client = await asyncio.to_thread(_get_infoquest_client)
+    web_read("web_search")
     return await client.web_search(query)
 
 
@@ -129,6 +131,7 @@ async def web_fetch_tool(url: str) -> str:
         return url_error
 
     client = await asyncio.to_thread(_get_infoquest_client)
+    web_read("web_fetch")
     result = await client.fetch(url)
     if result.startswith("Error: "):
         return result
@@ -152,4 +155,5 @@ async def image_search_tool(query: str) -> str:
         query: The query to search for images.
     """
     client = await asyncio.to_thread(_get_infoquest_client)
+    web_read("image_search")
     return await client.image_search(query)

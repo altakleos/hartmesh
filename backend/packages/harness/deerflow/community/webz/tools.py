@@ -13,6 +13,7 @@ from langchain.tools import tool
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -135,6 +136,7 @@ async def web_search_tool(
         body["filters"] = filters
     try:
         async with await asyncio.to_thread(httpx.AsyncClient, timeout=30.0, follow_redirects=False) as client:
+            web_read("web_search")
             response = await client.post(
                 "https://api.webz.io/api/news/context",
                 headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},

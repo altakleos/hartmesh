@@ -16,6 +16,7 @@ from deerflow.community.search_signs import inspect_sdk_error
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url, validate_hosted_fetch_url
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 from deerflow.config.tool_config import ToolConfig
 from deerflow.utils.file_io import await_drained
@@ -186,6 +187,7 @@ async def web_search_tool(query: str, time_range: SearchTimeRange | None = None)
         search_kwargs["time_range"] = time_range
     if request_timeout(60) > 60:
         search_kwargs["timeout"] = request_timeout(60)
+    web_read("web_search")
     res = await _request("web_search", config, lambda client: client.search(query, **search_kwargs))
     results = _response_objects(res, "results")
     normalized_results = [
@@ -217,6 +219,7 @@ async def web_fetch_tool(url: str) -> str:
     # Config resolution stats and hashes the config files; the client reads it off the event loop.
     limit = request_timeout()
     options = {"timeout": limit} if limit > 30 else {}
+    web_read("web_fetch")
     res = await _request("web_fetch", _UNSET, lambda client: client.extract([url], **options))
     # The company failing is SearchUnavailable above. A page it reports it could not
     # extract is that page's failure, and its reason is the company's text: not kept.

@@ -29,6 +29,7 @@ from deerflow.community.search_guard import SearchUnavailable, kind_for_status, 
 from deerflow.community.search_signs import inspect_error
 from deerflow.community.url_safety import safe_public_result_url, validate_hosted_fetch_url
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
+from deerflow.community.web_reads import web_read
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -148,6 +149,7 @@ async def web_search_tool(query: str, max_results: int | None = None) -> str:
     if not api_key:
         raise SearchUnavailable("misconfigured", "api_key")
 
+    web_read("web_search")
     data = await _post_search(api_key, {"query": query, "max_results": count})
 
     results = _response_results(data)
@@ -184,6 +186,7 @@ async def web_fetch_tool(url: str) -> str:
     if not api_key:
         raise SearchUnavailable("misconfigured", "api_key")
 
+    web_read("web_fetch")
     data = await _post_search(api_key, {"query": url, "mode": "page", "max_results": 1})
 
     results = _response_results(data)
