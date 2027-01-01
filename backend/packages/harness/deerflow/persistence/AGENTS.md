@@ -1,5 +1,9 @@
 # Persistence lifecycle
 
+Store [sign-in and account evidence](../../../../docs/account-continuity.md)
+with credentials on the same locked row. Replace it on installation,
+preserve only matching evidence on renewal or rewrap, and omit it from exports.
+
 Count `enabled` and `running` tasks across origins. Lock the owner before the
 task for creation and reactivation. Host restoration bypasses the limit.
 

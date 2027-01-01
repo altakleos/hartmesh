@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 from uuid import uuid4
 
 from sqlalchemy import and_, case, not_, or_, select, text, update
@@ -38,6 +39,25 @@ CODE_WAITS = "waiting"
 _LOSS_KEPT = timedelta(days=30)
 # Longer than an exchange takes. Whoever began it is gone by then, and so is the answer.
 EXCHANGE_OVER = timedelta(minutes=1)
+
+
+class _ScopedBinding(Protocol):
+    def matches(self, service_id: str, scope: str, owner_user_id: str | None, method: str, client_origin: str, /) -> bool: ...
+
+
+class InstallationBinding(_ScopedBinding, Protocol):
+    def install(self, previous: ServiceConnectionRow | None, row_id: str, sign_in: str, /) -> dict | None: ...
+
+
+class RenewalBinding(_ScopedBinding, Protocol):
+    def renew(self, previous: ServiceConnectionRow, /) -> dict | None: ...
+
+
+def _maintenance_versions():
+    """Only advance evidence for the exact credential being maintained."""
+    row = ServiceConnectionRow.__table__.c
+    current = and_(row.credential_version == row.version, row.credential_sign_in.is_not(None))
+    return dict(version=row.version + 1, credential_version=case((current, row.version + 1)))
 
 
 def possible_loss():
@@ -140,6 +160,18 @@ class ServiceConnectionRepository:
         row = ProviderAppRow.__table__
         return self.session.scalar(select(row.c.app).where(row.c.state_at > moment, row.c.state_at <= datetime.now(UTC) + _CLOCKS_DIFFER).limit(1)) is not None
 
+    def _locked_connection(self, *where) -> ServiceConnectionRow | None:
+        """Always compare with the row at lock acquisition, even in a borrowed session."""
+        if self.dialect == "sqlite":
+            connection = self.session.connection()
+            if not connection.connection.driver_connection.in_transaction:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            else:
+                # Take the writer before selecting, or propagate a stale-snapshot failure.
+                row = ServiceConnectionRow.__table__
+                self.session.execute(update(row).where(text("1 = 0")).values(version=row.c.version))
+        return self.session.scalar(select(ServiceConnectionRow).where(*where).with_for_update().execution_options(populate_existing=True))
+
     def save_connection(
         self,
         *,
@@ -159,11 +191,13 @@ class ServiceConnectionRepository:
         private_account: bool | None = None,
         first_choice: str | None = None,
         choice: str | None = None,
+        binding: InstallationBinding | None = None,
     ) -> tuple[str, bool]:
         """Save new access with the app it came from, returning (persistent id, reconnected).
 
         Only call wrap_for_id to seal locally held credentials. A racing first
         insert may have to call it again for the other writer's winning id.
+        The optional local binding runs exactly once, after that id is known.
         A company connection needs a ``first_choice``, which only a new one
         gets: connecting again keeps what an administrator saved. A ``choice``
         that was named replaces both.
@@ -172,19 +206,13 @@ class ServiceConnectionRepository:
             raise ValueError("A new company connection, and no other, begins with a choice.")
         if choice is not None and (scope != "company" or choice not in (WITH, WITHOUT)):
             raise ValueError("Only the company's connection has a choice of its own.")
+        if binding is not None and not binding.matches(service_id, scope, owner_user_id, method, client_origin):
+            raise ValueError("Credential binding does not match the connection.")
         row = ServiceConnectionRow.__table__
         key = (row.c.service_id == service_id, row.c.scope == scope, row.c.owner_user_id == owner_user_id)
-        if self.dialect == "sqlite":
-            connection = self.session.connection()
-            if not connection.connection.driver_connection.in_transaction:
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
-            else:
-                # A borrowed transaction may already have started. Acquire the
-                # writer before selecting, or propagate a stale-snapshot failure.
-                self.session.execute(update(row).where(text("1 = 0")).values(version=row.c.version))
-        locked_id = select(row.c.id).where(*key).with_for_update()
-        row_id = self.session.scalar(locked_id)
+        sign_in = uuid4().hex
         values = dict(
+            credential_sign_in=sign_in,
             method=method,
             client_id=client_id,
             connected_by=connected_by,
@@ -201,7 +229,8 @@ class ServiceConnectionRepository:
             refresh_lease_owner=None,
             refresh_lease_until=None,
         )
-        if row_id is None:
+        previous = self._locked_connection(*key)
+        while previous is None:
             candidate = uuid4().hex
             access, refresh = wrap_for_id(candidate)
             insert = self._insert(row).values(
@@ -213,6 +242,7 @@ class ServiceConnectionRepository:
                 access_token_enc=access,
                 refresh_token_enc=refresh,
                 version=1,
+                credential_version=1,
                 choice=choice or first_choice,
             )
             # Target the natural key only. Other errors, including a primary
@@ -225,12 +255,20 @@ class ServiceConnectionRepository:
                 predicate = text("scope = 'personal'")
             inserted = self.session.scalar(insert.on_conflict_do_nothing(index_elements=index_columns, index_where=predicate).returning(row.c.id))
             if inserted is not None:
+                if binding is not None:
+                    proof = binding.install(None, inserted, sign_in)
+                    self.session.execute(update(row).where(row.c.id == inserted).values(account_binding=proof))
                 return inserted, False
-            row_id = self.session.execute(locked_id).scalar_one()
+            # If a disconnect already removed the winner, start over with a new id.
+            previous = self._locked_connection(*key)
+        row_id = previous.id
         access, refresh = wrap_for_id(row_id)
         if choice is not None:
             values["choice"] = choice
-        self.session.execute(update(row).where(row.c.id == row_id).values(**values, access_token_enc=access, refresh_token_enc=refresh, version=row.c.version + 1))
+        proof = binding.install(previous, row_id, sign_in) if binding is not None else None
+        self.session.execute(
+            update(ServiceConnectionRow).where(row.c.id == row_id).values(**values, access_token_enc=access, refresh_token_enc=refresh, version=row.c.version + 1, credential_version=row.c.version + 1, account_binding=proof)
+        )
         return row_id, True
 
     def claim_refresh(self, row_id: str, *, version: int, lease_owner: str) -> bool:
@@ -254,17 +292,32 @@ class ServiceConnectionRepository:
         release = update(row).where(row.c.id == row_id, row.c.refresh_lease_owner == lease_owner).values(refresh_lease_owner=None, refresh_lease_until=None)
         return self.session.execute(release).rowcount == 1
 
-    def finish_refresh(self, row_id: str, lease_owner: str, *, access_token_enc: str, refresh_token_enc: str | None, access_expires_at: float | None) -> bool:
+    def finish_refresh(self, row_id: str, lease_owner: str, *, access_token_enc: str, refresh_token_enc: str | None, access_expires_at: float | None, binding: RenewalBinding | None = None) -> bool:
         """Store the rotated tokens only while the row still holds this lease."""
         row = ServiceConnectionRow.__table__
+        held = (row.c.id == row_id, row.c.refresh_lease_owner == lease_owner)
+        values = _maintenance_versions()
+        if binding is not None:
+            previous = self._locked_connection(*held)
+            if previous is None:
+                return False
+            if not binding.matches(previous.service_id, previous.scope, previous.owner_user_id, previous.method, previous.client_origin):
+                raise ValueError("Credential binding does not match the connection.")
+            if previous.credential_sign_in and previous.credential_version == previous.version and previous.account_binding is not None:
+                proof = binding.renew(previous)
+                values["account_binding"] = proof
+                if proof is None:
+                    # Keep rotated tokens for legacy callers, retire the old sign-in for protected use.
+                    values.update(credential_sign_in=None, credential_version=None)
+        # Synchronize a predecessor that the caller may already hold in this session.
         finish = (
-            update(row)
-            .where(row.c.id == row_id, row.c.refresh_lease_owner == lease_owner)
+            update(ServiceConnectionRow)
+            .where(*held)
             .values(
                 access_token_enc=access_token_enc,
                 refresh_token_enc=refresh_token_enc,
                 access_expires_at=access_expires_at,
-                version=row.c.version + 1,
+                **values,
                 refresh_lease_owner=None,
                 refresh_lease_until=None,
             )
@@ -274,7 +327,7 @@ class ServiceConnectionRepository:
     def rewrap_connection(self, row_id: str, *, version: int, access_token_enc: str, refresh_token_enc: str | None) -> bool:
         """Replace ciphertext only for the credential version that was opened."""
         row = ServiceConnectionRow.__table__
-        rewrap = update(row).where(row.c.id == row_id, row.c.version == version).values(access_token_enc=access_token_enc, refresh_token_enc=refresh_token_enc, version=row.c.version + 1)
+        rewrap = update(row).where(row.c.id == row_id, row.c.version == version).values(access_token_enc=access_token_enc, refresh_token_enc=refresh_token_enc, **_maintenance_versions())
         return self.session.execute(rewrap).rowcount == 1
 
     def record_success(self, row_id: str, now: datetime) -> bool:

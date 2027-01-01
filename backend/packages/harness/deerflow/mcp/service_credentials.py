@@ -16,6 +16,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 
 from deerflow.agent_instances.contract import AgentConflict
+from deerflow.mcp.account_continuity import bind_exchange
 from deerflow.mcp.call_checkpoint import require_permission
 from deerflow.mcp.headers import illegal_header_value_reason
 from deerflow.mcp.service_connections import (
@@ -65,6 +66,8 @@ class Access:
     issued_hosts: tuple[str, ...]
     connected_at: datetime
     client_origin: str
+    owner_user_id: str | None
+    credential_sign_in: str | None = None
 
     def headers(self):
         if self.method == "key":
@@ -81,6 +84,8 @@ class Access:
 synth_reader: ContextVar[str | None] = ContextVar("connection_synth_reader", default=None)
 # The synth that uses the connection now. It never gets into a definition: synths with the same limit share one.
 calling_synth: ContextVar[str | None] = ContextVar("connection_calling_synth", default=None)
+# Internal proof of the installation selected for this operation's headers.
+_selected_sign_in: ContextVar[str | None] = ContextVar("selected_sign_in", default=None)
 
 
 def _administrator(db, row, user_id):
@@ -142,10 +147,19 @@ def _owners_choice(row):
         raise ServiceConnectionUnavailable(exc.reason) from None
 
 
-def _read(definition, tool, user_id, *, check=False):
+def _credential_session(store, connection):
+    if connection is None:
+        return store.transaction(write=True)
+    if store.sessions is None or store.sessions.kw.get("bind") is not connection.engine or not connection.in_transaction():
+        raise ServiceConnectionUnavailable("removed")
+    # The controlled review already owns the writer and row locks.
+    return store.sessions(bind=connection, join_transaction_mode="rollback_only")
+
+
+def _read(definition, tool, user_id, *, check=False, connection=None):
     data = definition.service_connection
     store = definition.store_for_use()
-    with store.transaction(write=True) as db:
+    with _credential_session(store, connection) as db:
         row = db.get(ServiceConnectionRow, data["connection_id"], with_for_update=True)
         if row is None or (row.service_id, row.scope, row.owner_user_id) != (data["service_id"], data["scope"], data["owner_user_id"]):
             raise ServiceConnectionUnavailable("removed")
@@ -193,7 +207,24 @@ def _read(definition, tool, user_id, *, check=False):
             raise _needs(store, db, definition, row, entry, user_id=user_id)
         db.refresh(row)
         live_lease = bool(row.refresh_lease_owner and row.refresh_lease_until and row.refresh_lease_until >= db.scalar(select(db_now(db.get_bind().dialect.name))))
-        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease, tuple(row.issued_hosts), row.connected_at, row.client_origin)
+        return Access(
+            row.id,
+            row.version,
+            row.method,
+            secrets[0],
+            secrets[1],
+            row.access_expires_at,
+            entry,
+            row.client_id,
+            row.state,
+            row.scope,
+            live_lease,
+            tuple(row.issued_hosts),
+            row.connected_at,
+            row.client_origin,
+            row.owner_user_id,
+            row.credential_sign_in if row.credential_version == row.version else None,
+        )
 
 
 def _repository(store, operation, *args, **kwargs):
@@ -293,7 +324,7 @@ def _refresh_form(store, access):
     return form
 
 
-def _finish(store, access, owner, body):
+def _finish(store, access, lease_owner, body):
     value = body.get("access_token")
     if not isinstance(value, str) or not value or illegal_header_value_reason(value) or str(body.get("token_type", "")).lower() != "bearer":
         raise _not_renewed(access)
@@ -305,7 +336,8 @@ def _finish(store, access, owner, body):
         store,
         ServiceConnectionRepository.finish_refresh,
         access.id,
-        owner,
+        lease_owner,
+        binding=bind_exchange(store, access.entry, scope=access.scope, owner=access.owner_user_id, origin=access.client_origin, method=access.method, material=body, exchange=lease_owner, renewing=True),
         access_token_enc=store.cipher.wrap(f"service-connection:{access.id}:access", value),
         refresh_token_enc=store.cipher.wrap(f"service-connection:{access.id}:refresh", refresh),
         access_expires_at=expires,
@@ -412,9 +444,11 @@ async def authorized_operation(definition, operation, *, tool=None, user_id=None
             # Use the very credential that supplies the headers, including
             # when authorization is retried after a refresh.
             account = catalogue_account.set((access.id, access.connected_at.isoformat()))
+            selected = _selected_sign_in.set(getattr(access, "credential_sign_in", None))
             try:
                 result = await operation(access.headers())
             finally:
+                _selected_sign_in.reset(selected)
                 catalogue_account.reset(account)
         except Exception as exc:
             if http_status_of(exc) != 401:

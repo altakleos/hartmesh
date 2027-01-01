@@ -91,6 +91,16 @@ class ServiceConnectionRow(Base):
     private_account: Mapped[bool | None] = mapped_column(Boolean)
     # What everybody may do with the company's account, ``WITH`` or ``WITHOUT``. A person's own has none here.
     choice: Mapped[str | None] = mapped_column(String(16))
+    # Private to this credential installation. A version mismatch invalidates both the sign-in and the account proof.
+    credential_sign_in: Mapped[str | None] = mapped_column(String(32))
+    credential_version: Mapped[int | None] = mapped_column(BigInteger)
+    account_binding: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+    def to_dict(self, *, exclude: set[str] | None = None) -> dict:
+        return super().to_dict(exclude={"credential_sign_in", "credential_version", "account_binding"} | (exclude or set()))
+
+    def __repr__(self) -> str:
+        return "ServiceConnectionRow()"
 
 
 class ServiceSignInRow(Base):

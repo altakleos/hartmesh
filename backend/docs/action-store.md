@@ -35,8 +35,10 @@ no authority.
 Run synchronous `store.write()` blocks on a worker. SQLite uses full
 synchronization and `BEGIN IMMEDIATE`. PostgreSQL uses synchronous commit,
 a five-second lock timeout and a row lock on the head before reading the
-document. Keep the block short. Perform no external calls, credential lookups
-or waits inside it. Use a result only after successful context exit. Changed
+document. Keep the block short. Check the selected sign-in and local rights
+using this same transaction. Never open a second transaction, renew a
+credential, call an external service or wait for user input inside it.
+Use a result only after successful context exit. Changed
 documents and their revisions commit together. Unchanged documents skip the
 update.
 

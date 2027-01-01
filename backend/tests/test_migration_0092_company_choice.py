@@ -70,6 +70,9 @@ def test_the_column_has_the_shape_of_a_new_database_and_a_second_run_opens_nothi
     command.stamp(before.config, PREVIOUS)
     before.upgrade(REVISION)
     assert (_layout(before), before.contents()) == (upgraded, contents)
+    # The live ORM includes columns added after this revision.
+    before.upgrade("head")
+    upgraded = _layout(before)
 
     def renew(connection):
         connection.execute(sa.text(f"DROP TABLE {TABLE}" + (" CASCADE" if connection.dialect.name == "postgresql" else "")))

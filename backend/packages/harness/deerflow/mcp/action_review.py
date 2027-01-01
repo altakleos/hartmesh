@@ -154,6 +154,19 @@ class Reviews:
         _require(definition.enabled is True and definition.url == route.destination and request.name == route.tool)
         _require(definition.service_connection.get("connection_id") == route.connection and definition.service_connection.get("service_id") == route.service)
         _require(catalogue_account.get() == (route.connection, auth.sign_in))
+        from deerflow.mcp.service_connections import StoredConnectionDefinition
+
+        stored = isinstance(definition, StoredConnectionDefinition)
+        if stored or auth.credential_sign_in is not None or hasattr(self.host, "account_context"):
+            from deerflow.mcp.account_continuity import check_sender
+
+            _require(auth.credential_sign_in and callable(getattr(self.host, "account_context", None)))
+            if stored:
+                from deerflow.mcp.service_credentials import _selected_sign_in
+
+                _require(_selected_sign_in.get() == auth.credential_sign_in)
+                _require(definition.store_for_use() is self.host.account_context()[0])
+            check_sender(self.store.transaction(), self.host, auth)
         return auth, person
 
     def _get(self, db, key, *, delegate=False):
@@ -179,13 +192,18 @@ class Reviews:
             key = self.store.seal(identity)
             a = db["actions"].get(key)
             _require(a)
-            self._access(a)
-            signature = self.store.seal([args, valid_until, draft])
+            auth, _ = self._access(a)
+            inputs = [args, valid_until, draft]
+            if auth.credential_sign_in:
+                inputs.append(auth.binding)
+            signature = self.store.seal(inputs)
             if a["state"] != "issued":
                 _require(signature == a["signature"])
                 return key
             _require(time.time() < a["valid"])
             a.update(key=key, signature=signature, deadline=None)
+            if auth.credential_sign_in:
+                a["origin"] = self._origin(auth)
             self._prepare(db, a, args, valid_until, draft, False)
             return key
 
@@ -347,6 +365,22 @@ class Reviews:
 
     def edit(self, key):
         self._stop(key, "editing")
+
+    def _origin(self, auth):
+        route = auth.route
+        return self.store.seal([auth.owner, auth.actor, auth.work, route.connection, route.service, route.destination, route.tool, self.host.company])
+
+    def change_sender(self, key):
+        """Retire the previous preparation. Require a separate new review."""
+        with self._write() as db:
+            auth = self.host.authorize()
+            a = db["actions"].get(key)
+            _require(a and auth.credential_sign_in and self._origin(auth) == a.get("origin") and auth.binding != a["owner"])
+            self._access({"owner": auth.binding})
+            _age(db, a)
+            _require(a["state"] in {"ready", "review", "service", "editing", "wait"})
+            _close(db, a, "editing")
+            a["owner"] = auth.binding
 
     def replace(self, key, args, valid_until, *, draft=None):
         with self._write() as db:

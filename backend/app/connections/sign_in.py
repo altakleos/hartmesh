@@ -19,6 +19,7 @@ from app.connections import service_status
 from app.connections.authority import hold_person, lock_company_administrator
 from app.connections.company_choice import end_waiting
 from app.connections.store import ConnectionRefusal, Switching, unavailable
+from deerflow.mcp.account_continuity import bind_exchange
 from deerflow.mcp.service_catalog import ServiceEntry
 from deerflow.mcp.service_connections import first_choice, whom_to_ask
 from deerflow.mcp.service_credentials import sign_in_service_refuses
@@ -408,11 +409,14 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
 
                 seconds = tokens.get("expires_in")
                 granted = tokens.get("scope")
+                owner = user if pending.scope == "personal" else None
+                binding = bind_exchange(service.store, exchange.entry, scope=pending.scope, owner=owner, origin=exchange.origin, method="sign-in", material=tokens, exchange=hashed)
                 _, reconnected = repo.save_connection(
                     issued_hosts=connection_hosts(entry),
                     service_id=pending.service_id,
                     scope=pending.scope,
-                    owner_user_id=user if pending.scope == "personal" else None,
+                    owner_user_id=owner,
+                    binding=binding,
                     method="sign-in",
                     client_id=exchange.client.client_id,
                     client_origin=exchange.origin,

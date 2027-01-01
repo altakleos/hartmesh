@@ -36,13 +36,19 @@ class Authority:
     work: str
     sign_in: str
     route: Route
+    credential_sign_in: str | None = None
 
     @property
     def binding(self):
         for value in (self.owner, self.actor, self.work, self.sign_in, *asdict(self.route).values()):
             if type(value) is not str or not value:
                 raise ValueError
-        return _digest(asdict(self))
+        fields = asdict(self)
+        if self.credential_sign_in is None:
+            fields.pop("credential_sign_in")
+        elif type(self.credential_sign_in) is not str or not self.credential_sign_in:
+            raise ValueError
+        return _digest(fields)
 
 
 @dataclass(frozen=True, repr=False)
@@ -125,12 +131,19 @@ def _arguments(host, authority, arguments):
 def _live(host, authority, arguments, action):
     """Re-read the same grant and pack after adapter waits, without renewing credentials."""
     from deerflow.mcp.service_connections import StoredConnectionDefinition
-    from deerflow.mcp.service_credentials import _read
+    from deerflow.mcp.service_credentials import _read, _selected_sign_in
 
     definition, request, schema = host.checkpoint()
     if isinstance(definition, StoredConnectionDefinition):
-        access = _read(definition, authority.route.tool, authority.actor)
+        from deerflow.mcp.action_store import _local_transaction
+
+        active = _local_transaction.get()
+        if active is not None and not authority.credential_sign_in:
+            raise ValueError
+        access = _read(definition, authority.route.tool, authority.actor, connection=active[1] if active else None)
         if (access.id, access.connected_at.isoformat()) != (authority.route.connection, authority.sign_in):
+            raise ValueError
+        if authority.credential_sign_in is not None and not authority.credential_sign_in == access.credential_sign_in == _selected_sign_in.get():
             raise ValueError
     with authorized_request(definition, request):
         rules = rules_for(request)
