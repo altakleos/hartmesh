@@ -1314,12 +1314,19 @@ RESTORED_TABLES = (*UNTOUCHED_TABLES, "user_preferences", "first_page_rows")
 ADDED_EMPTY = {"agent_conversations": ("begun_alone",)}
 
 
-def row_problems(saved: Mapping, current: Mapping, tables: Sequence[str]) -> list[str]:
+def row_problems(saved: Mapping, current: Mapping, tables: Sequence[str], *, upgrading: bool = False) -> list[str]:
+    def expected(table):
+        if upgrading and table == "agent_conversation_participants":
+            # Existing positions win on later upgrades. A restored snapshot has its original schema.
+            defaults = {"participation_id": None, "seen_message_seq": 0, "colleague_version": 0}
+            return [defaults | row for row in saved[table]]
+        return saved[table]
+
     def as_saved(table):
         added = [column for column in ADDED_EMPTY.get(table, ()) if saved[table] and column not in saved[table][0]]
         return [{column: value for column, value in row.items() if column not in added or value is not None} for row in current[table]]
 
-    return [f"the rows of {table} are not the saved ones" for table in tables if as_saved(table) != saved[table]]
+    return [f"the rows of {table} are not the saved ones" for table in tables if as_saved(table) != expected(table)]
 
 
 # What only an upgrade from a release without it shows; what a release has, its API says in phase 1.

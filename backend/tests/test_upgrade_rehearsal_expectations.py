@@ -179,3 +179,22 @@ OLDER = {"thread_id": "t", "kind": "conversation"}
 def test_a_column_the_upgrade_adds_empty_does_not_change_a_saved_row(before, after, problem):
     saved, current = {"agent_conversations": [before]}, {"agent_conversations": [after]}
     assert bool(row_problems(saved, current, ["agent_conversations"])) is problem
+
+
+def test_upgrade_requires_exact_initial_positions_and_preserves_existing_participants():
+    table = "agent_conversation_participants"
+    old = {"thread_id": "chat", "user_id": "reader"}
+    first = dict(old, participation_id=None, seen_message_seq=0, colleague_version=0)
+
+    def compare(before, after, *, upgrading=True):
+        return row_problems({table: [before]}, {table: [after]}, [table], upgrading=upgrading)
+
+    assert not compare(old, first)
+    assert not compare(old, old, upgrading=False)
+    assert compare(old, first, upgrading=False)
+    assert compare(old, old)
+    for key, value in (("user_id", "other"), ("participation_id", "new"), ("seen_message_seq", 1), ("colleague_version", 1), ("unexpected", None)):
+        changed = first | {key: value}
+        assert compare(old, changed)
+        assert compare(changed, first)
+        assert not compare(changed, changed)
