@@ -1428,6 +1428,7 @@
     },
     "pack report": [
       "identity: absent",
+      "access/teams.json: absent (offline check, permissions unchanged)",
       "product pack at <pack>: connections.json format 1, revision as-before, sha256 <digest>; 8 services: 7 offered, 1 awaiting test, 0 left out; 5 guides; 0 pictures; 0 problems",
       "chat apps: none, 0 offered, 0 pictures",
       "product pack themes at <pack>: none (no folder themes)",

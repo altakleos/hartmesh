@@ -12,7 +12,7 @@ from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.access import team_policy
 from deerflow.access.teams import Denied as Denied
 from deerflow.access.teams import Roster, distinct, require
-from deerflow.persistence.readers import one_moment
+from deerflow.persistence.readers import one_moment, reader_session
 from deerflow.persistence.team_history import stays
 from deerflow.persistence.teams import TeamPolicyRow, TeamRow, TeamStayRow
 from deerflow.persistence.user.access import local_account
@@ -36,10 +36,15 @@ class Deployment:
     def __init__(self, sessions):
         self.sessions = sessions
 
+    async def current(self):
+        """Read one verified row even when there is no proposal to review."""
+        async with reader_session(self.sessions) as session:
+            row, policy = await _active(session)
+            return row.revision, policy
+
     async def preview(self, raw):
-        async with one_moment(self.sessions) as session:
-            row, active = await _active(session)
-            return team_policy.preview(active, row.revision, team_policy.parse(raw))
+        revision, active = await self.current()
+        return team_policy.preview(active, revision, team_policy.parse(raw))
 
     async def apply(self, review, raw):
         async with self.sessions.begin() as session:
