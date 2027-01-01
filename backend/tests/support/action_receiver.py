@@ -163,11 +163,11 @@ def _receive(pipe):
     return pipe.recv()
 
 
-def _worker(url, host, receiver, now, method, args, stage, pipe):
+def _worker(url, host, receiver, now, method, args, stage, pipe, factory):
     catalogue_account.set(("connection", "signed-in"))
     time.time = lambda: now
     engine = sa.create_engine(url)
-    case = Case(engine, host, receiver)
+    case = factory(engine, host, receiver)
     delivered = False
 
     def pause():
@@ -241,11 +241,11 @@ def _worker(url, host, receiver, now, method, args, stage, pipe):
 
 
 @contextmanager
-def paused(case, stage, method, *args):
+def paused(case, stage, method, *args, factory=Case):
     """Pause a fresh worker at a SQL or adapter boundary. No reply simulates abrupt death."""
     ctx = multiprocessing.get_context("spawn")
     parent, child = ctx.Pipe()
-    process = ctx.Process(target=_worker, args=(case.engine.url, case.host, case.receiver, time.time(), method, args, stage, child))
+    process = ctx.Process(target=_worker, args=(case.engine.url, case.host, case.receiver, time.time(), method, args, stage, child, factory))
     process.start()
     child.close()
     try:

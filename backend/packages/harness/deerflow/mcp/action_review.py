@@ -49,6 +49,8 @@ def _hide(a):
 
 
 def _close(db, a, state, missing=None):
+    if "group" in a:
+        a["ends"] = _limit(a)
     if a.get("chain") in db["attempts"]:
         _settle(db, a, "success" if state == "success" else "failure")
     _hide(a)
@@ -98,12 +100,22 @@ def _age(db, a):
             _close(db, a, "expired", missing)
 
 
+def _all_actions(db):
+    yield from db["actions"].values()
+    for group in db.get("groups", {}).values():
+        yield from group["members"]
+
+
 def _compact(db):
+    if db.get("groups"):
+        from deerflow.mcp.send_history import reclaim
+
+        reclaim(db)
     for key, a in list(db["actions"].items()):
         _age(db, a)
         if a["state"] in _DONE or (a["state"] == "issued" and a["valid"] <= time.time()):
             del db["actions"][key]
-    db["floor"] = min((a["born"] for a in db["actions"].values() if a["state"] not in _UNCERTAIN or a.get("lost")), default=db["serial"])
+    db["floor"] = min((a["born"] for a in _all_actions(db) if a["state"] not in _DONE | _UNCERTAIN or a.get("lost")), default=db["serial"])
     for chain, row in list(db["attempts"].items()):
         if row["state"] == "failure" or (row["state"] == "success" and row["seq"] <= db["floor"]):
             del db["attempts"][chain]
@@ -129,7 +141,7 @@ class Reviews:
     @contextmanager
     def _write(self):
         def grants(db):
-            return {(_digest([a["owner"], a["chain"]]), a["draft"]) for a in db["actions"].values() if a.get("draft")}
+            return {(_digest([a["owner"], a["chain"]]), a["draft"]) for a in _all_actions(db) if a.get("draft")}
 
         with self.store.write() as db:
             previous = grants(db)
@@ -178,9 +190,9 @@ class Reviews:
 
     def issue(self):
         with self._write() as db:
-            if len(db["actions"]) >= 32 or len(db["attempts"]) >= 32:
+            if sum(1 for _ in _all_actions(db)) >= 32 or len(db["attempts"]) >= 32:
                 _compact(db)
-            _require(len(db["actions"]) < 1024)
+            _require(sum(1 for _ in _all_actions(db)) < 1024)
             cmd = _id()
             a = dict(owner=self.host.authorize().binding, state="issued", born=_tick(db), valid=time.time() + 86400)
             self._access(a)
@@ -230,10 +242,17 @@ class Reviews:
 
     def _call(self, a, *, new=False):
         draft, chain = a["draft"], a["chain"]
-        original = self.host.open()._check(draft, attempt=None if new else chain) if draft else None
-        call = self.calls._prepare(chain, self._arguments(a), draft, original, new=new)
+        # Group issuance has already taken custody before preparation can be retried.
+        unclaimed = new and "group" not in a
+        original = self.host.open()._check(draft, attempt=None if unclaimed else chain) if draft else None
+        call = self.calls._prepare(chain, self._arguments(a), draft, original, new=unclaimed)
         _require(call.owner == a["owner"] and self.adapter.supports(call.route) and type(self.host.company) is bool)
-        wire = self.store.seal([call.definition, call.payload.decode(), call.owner, self.host.company, call.proof.record()])
+        evidence = call.proof.record()
+        if "group" in a:
+            # Qualified identity records can change without changing the
+            # envelope. The comparison stamp binds both sets on every review.
+            del evidence["work"], evidence["targets"]
+        wire = self.store.seal([call.definition, call.payload.decode(), call.owner, self.host.company, evidence])
         if new:
             a["wire"] = wire
         _require(wire == a["wire"])
@@ -532,6 +551,10 @@ class Reviews:
 
     def forget(self, owner):
         with self._write() as db:
+            if db.get("groups"):
+                from deerflow.mcp.send_history import reclaim
+
+                reclaim(db, owner)
             for key, a in list(db["actions"].items()):
                 if a["owner"] == owner:
                     if a["state"] == "active" and not a["lease"]["out"]:
