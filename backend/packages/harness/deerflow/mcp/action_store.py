@@ -47,11 +47,16 @@ def _encode(value: object) -> bytes:
 
 
 def _validate(rows: dict, serial: int = 0, floor: int = 0) -> None:
-    _require(type(rows) is dict and rows.keys() == {"serial", "floor", "actions", "attempts"})
+    _require(type(rows) is dict and rows.keys() - {"groups"} == {"serial", "floor", "actions", "attempts"})
     _require(type(rows["floor"]) is int and type(rows["serial"]) is int)
     _require(floor <= rows["floor"] <= rows["serial"] < 2**63 and serial <= rows["serial"])
     for collection in (rows["actions"], rows["attempts"]):
         _require(type(collection) is dict and all(key and type(record) is dict for key, record in collection.items()))
+    _require(all("group" not in a for a in rows["actions"].values()))
+    if "groups" in rows:
+        from deerflow.mcp.send_history import validate
+
+        validate(rows)
 
 
 def _sqlite_file(db: sa.Connection) -> tuple[int, int]:

@@ -159,13 +159,22 @@ class Vault:
 
     def claim(self, binding, handle, proposal, expected):
         """Transfer custody once. The old binding cannot consume this preparation."""
-        _key(proposal)
+        return self.claim_many(binding, [(handle, proposal, expected)])[0]
+
+    def claim_many(self, binding, transfers):
+        """Acquire the entire ordered set of grants in one vault commit."""
+        _require(type(transfers) is list and 0 < len(transfers) <= MAX_RECORDS)
+        deadlines = []
         with self._transaction() as db:
-            deadline, body = _get(db, binding, handle)
-            _require(body == expected and proposal != binding)
-            db.execute("UPDATE drafts SET binding=?,checksum=? WHERE handle=?", (proposal, _checksum(proposal, handle, deadline, body), handle))
-            _deadline(deadline)
-        return _deadline(deadline)
+            for handle, proposal, expected in transfers:
+                _key(proposal)
+                deadline, body = _get(db, binding, handle)
+                _require(body == expected and proposal != binding)
+                db.execute("UPDATE drafts SET binding=?,checksum=? WHERE handle=?", (proposal, _checksum(proposal, handle, deadline, body), handle))
+                deadlines.append(deadline)
+            _deadline(min(deadlines))
+        _deadline(min(deadlines))
+        return deadlines
 
     def replace(self, binding: str, handle: str, body: bytes) -> None:
         with self._transaction() as db:

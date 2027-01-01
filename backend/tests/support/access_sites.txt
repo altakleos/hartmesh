@@ -78,7 +78,7 @@ read_use: runs
 _rows: ?grants.user_id == actor_id | synth_connection_grants
 needed_services: _reader
 [app/connections/pack_report.py]
-main: app.permissions
+main: access.team_pack.read_proposal <- read_proposal(args.directory) | app.permissions
 [app/connections/personal_grants.py]
 _accessible: access.synths.access <- agent_access.access(session, instance_id, actor.subject_id, lock=locked) | agent_instances | agents._human(actor, session=session)
 _change: ?SynthConnectionGrantRow.user_id == actor.subject_id | _owned(actor, service_id) | _reader | synth_connection_grants x8
@@ -1484,7 +1484,7 @@ SynthWorker.stop: run_manager | run_manager.cancel
 with_rights: ?task['synth']['owner_id'] == owner_id
 [app/gateway/teams.py]
 Deployment.apply: access.team_policy.PolicyError <- team_policy.PolicyError('Review the policy again') | access.team_policy.parse <- team_policy.parse(raw) | access.team_policy.preview <- team_policy.preview(active, row.revision, candidate)
-Deployment.preview: access.team_policy.parse <- team_policy.parse(raw) | access.team_policy.preview <- team_policy.preview(active, row.revision, team_policy.parse(raw))
+Deployment.preview: access.team_policy.parse <- team_policy.parse(raw) | access.team_policy.preview <- team_policy.preview(active, revision, team_policy.parse(raw))
 Teams._change: ?actor in view.company.able | access.teams.require <- require(actor in view.company.able)
 Teams.add: ?person in view.company.on | ?person not in roster.people | access.teams.require <- require(person in view.company.on and person not in roster.people) | access.teams.require <- require(team is not None) | team_stays | view.authorize(actor, team, 'add')
 Teams.create: team_stays | teams | view.authorize(actor, parent, 'create')
@@ -1603,6 +1603,8 @@ BatchOperator.list: runs x2 | subagent_batches x5
 recover_unavailable_batches: SubagentBatchRepository
 [app/subagent_batches/service.py]
 batch_owner_allowed: ?owner is not None | ?user_id == AUTH_DISABLED_USER_ID | ?user_id == make_safe_user_id(channel_user_id)
+[app/team_policy.py]
+_run: Deployment(async_sessionmaker(connection, expire_on_commit=False)) | access.team_pack.read_proposal <- read_proposal(root) x3 | access.team_policy.preview <- preview(active, revision, proposal.policy)
 [app/telegram_bots/acts.py]
 Acts._act_scope: ?(row.link_id, row.bot_id, row.owner_user_id, row.binding_generation, row.telegram_user_id, row.chat_id, row.message_id, row.kind) != (link.id, link.bot_id, link.owner_user_id, link.binding_generation, link.telegram_user_id, link.chat_id, message, 'settings')
 Acts._apply_settings: ?TelegramBotLinkRow.owner_user_id == link.owner_user_id x2 | ?TelegramPersonSettingsRow.owner_user_id == link.owner_user_id
@@ -2985,6 +2987,8 @@ may_launch: ?owner_id == synth_owner | ?pressed_by == owner_id | owned_by(schedu
 may_replay: ?(act.actor_id, act.action, act.request) == (actor_id, action, request)
 owned_by: ?schedule.user_id == user_id
 record_of: ?schedule.get('user_id') == user_id
+[packages/harness/deerflow/access/team_pack.py]
+_load: access.team_policy.parse <- parse(raw.decode('utf-8'))
 [packages/harness/deerflow/access/team_policy.py]
 _consequences: policy.allows('promote_self', 'member') | policy.allows(a, 'manager')
 _consequences.roles: policy.allows(action, role)
@@ -4028,6 +4032,23 @@ Calls.status: ?self.host.authorize().binding == call.owner
 Calls.submit.validate: ?self.host.authorize().binding != call.owner
 [packages/harness/deerflow/mcp/recorded_use.py]
 _received: ?action['owner'] != attempt.get('owner')
+[packages/harness/deerflow/mcp/send_groups.py]
+Groups._review: ?person == auth.actor | ?worker.access(group, delegate=True) == (auth, person, people) | worker.access(group, delegate=True) x2
+Groups.cancel: worker.access(group, delegate=True)
+Groups.change_sender: ?group['owner'] != auth.binding | worker.access(group)
+Groups.create: worker.access(group)
+Groups.edit: worker.access(group)
+Groups.issue: _Member(self, key).access(group)
+Groups.replace: worker.access(group)
+Groups.select: ?person == self.host.person() | worker.access(group, delegate=True)
+_Member._exchange: self.access(db['groups'][self.key])
+_Member._get: self.access(group) | self.access(group, delegate=delegate)
+_Member._write: self.access(group, delegate=True)
+_Member.access: ?a.get('approver') == person | ?actor in people | ?actor not in people | ?group['selection']['person'] not in people | ?person == actor x2 | ?person == group['selection']['person'] | ?person == live | ?person in people
+_Member.readers: self._eligible(p, group['actor'])
+[packages/harness/deerflow/mcp/send_history.py]
+reclaim: ?group['owner'] != owner | ?owner is not None
+validate: ?a['owner'] == group['owner'] | ?attempt['owner'] == a['owner'] | ?success['owner'] == a['owner']
 [packages/harness/deerflow/mcp/service_choice_notes.py]
 _who: ?owner is None | ?reader == owner.id | agent_instances
 [packages/harness/deerflow/mcp/service_connections.py]

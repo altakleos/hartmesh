@@ -66,6 +66,16 @@ They do not prevent adoption.
 
 ## Installation and recovery
 
+The [operator workflow](../../deploy/compose/README.md#team-permissions)
+uses `python -m app.team_policy` from the backend directory. The offline
+pack report and this command share `deerflow.access.team_pack.read_proposal`.
+Only the command with `--apply` can submit the installed file for activation.
+Treat both the terminal and the configuration as trusted deployment inputs.
+The command opens an existing database and keeps the same connection with
+no transaction open during confirmation. PostgreSQL queries use the schema
+of the visible policy table, which can differ from the first schema in
+the search path. SQLite uses the existing file and normal WAL visibility.
+
 Use `default_policy()` only to initialize the installation during creation or
 first upgrade. Subsequent checks use the database row. Parse the stored rules
 and verify the format, positive revision and digest before use. The digest
@@ -84,8 +94,10 @@ unsupported or inconsistent stored policy data must prevent operations that
 depend on it and surface a fault. Keep account protection and unrelated access
 checks independent. Preserve the active table and revision when rolling back
 software. Block a downgrade that would discard adopted rules or bypass them.
-After restoring a backup, verify which revocations it includes before resuming
-team changes.
+After restoring data or a crash that could have lost an acknowledged change,
+isolate the database from writers. Check the revision and digest along with
+the rules against an independent record of the intended grants. Reapply any
+missing revocations and inspect again before resuming team changes.
 
 ## Storage and account changes
 

@@ -102,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.notes and not args.previous:
         parser.error("--notes requires --previous")
+    from deerflow.access.team_pack import read_proposal
     from deerflow.config.identity_pack import read_identity
     from deerflow.config.prompt_pack import read_prompts
 
@@ -112,6 +113,9 @@ def main(argv: list[str] | None = None) -> int:
     for line in prompts.lines():
         print(line)
     attention |= prompts.invalid
+    proposal = read_proposal(args.directory)
+    print(proposal.report() + " (offline check, permissions unchanged)")
+    attention |= bool(proposal.fault)
     catalogue = load_service_pack(args.directory)
     attention |= bool(catalogue.description_faults)
     attention |= bool(catalogue.review_faults)
