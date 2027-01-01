@@ -5057,7 +5057,7 @@ FinalSteps.allowance: ?host.person() == auth.actor == parent.user_id | scheduled
 FinalSteps.before_delivery: runs x4
 FinalSteps.claimable: scheduled_tasks x2
 FinalSteps.downgrade: scheduled_task_runs | scheduled_tasks x2
-FinalSteps.drained: ?task.user_id == origin.actor | scheduled_task_runs | scheduled_tasks
+FinalSteps.drained: ?task.user_id == origin.actor | runs | scheduled_task_runs | scheduled_tasks
 FinalSteps.latest: ?actor == host.person() == parent.user_id | scheduled_task_runs x3 | scheduled_tasks x2
 FinalSteps.origin: scheduled_tasks x2
 FinalSteps.outcome: ?host.person() == auth.actor == origin.actor | scheduled_tasks x2
@@ -5066,7 +5066,7 @@ FinalSteps.retire: ?host.person() == origin.actor | scheduled_tasks x2
 FinalSteps.skips: ?host.person() == auth.actor == origin.actor | scheduled_tasks x2
 _Review._access: ?auth.actor == person == self.origin.actor
 _Review._write: scheduled_tasks x2
-_producer: runs x5
+_producer: runs x7 | scheduled_task_runs x2
 _revisions: scheduled_task_runs x2 | scheduled_tasks x7
 [packages/harness/deerflow/scheduler/instruction_sources.py]
 _previous: _reads(data)

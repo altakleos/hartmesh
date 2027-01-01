@@ -24,6 +24,7 @@ from deerflow.persistence.scheduled_task_runs.finalization import finalize_occur
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow as Run
 from deerflow.persistence.scheduled_task_runs.projection import pause_unschedulable
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow as Task
+from deerflow.scheduler.host_notes import RUN_ERROR_INTERRUPTED
 from deerflow.scheduler.schedules import stored_next_run_at
 
 _tables = sa.MetaData()
@@ -59,14 +60,30 @@ class Origin:
     producer: str | None = None
 
 
-def _producer(db, run, *, continuation=False):
+def _live_worker(db, row):
+    # Evaluate the database clock after acquiring the producer lock.
+    _require(row.producer_state == "open" and row.producer_epoch and row.cancel_action is None)
+    lease = sa.literal(row.lease_expires_at)
+    live = lease > sa.func.clock_timestamp() if db.dialect.name == "postgresql" else sa.func.julianday(lease) > sa.func.julianday("now")
+    return db.scalar(sa.select(live))
+
+
+def _producer(db, origin, *, continuation=False):
     # Some controlled launchers have no durable producer. When there is one,
     # serialize the last check with its independent takeover transaction.
-    row = db.execute(sa.select(RunRow.producer_state, RunRow.producer_epoch, RunRow.status, RunRow.stop_reason).where(RunRow.run_id == run).with_for_update()).one_or_none()
+    fields = (RunRow.producer_state, RunRow.producer_epoch, RunRow.status, RunRow.stop_reason, RunRow.cancel_action, RunRow.lease_expires_at)
+    row = db.execute(sa.select(*fields).where(RunRow.run_id == origin.run).with_for_update()).one_or_none()
     if row is None:
         return None
     if row.producer_state == "revoked":
-        _require(continuation and row.status == "error" and row.stop_reason == "scheduled_task_orphan_recovered" and row.producer_epoch)
+        _require(continuation and row.status == "error" and row.stop_reason == "scheduled_task_orphan_recovered" and row.producer_epoch and row.cancel_action is None)
+    elif row.status == "running":
+        if not _live_worker(db, row):
+            # Once the owner has confirmed drain, the linked decision can
+            # still continue without the execution lease.
+            _require(continuation and db.scalar(sa.select(Run.status).where(Run.id == origin.occurrence)) in ("interrupted", "success", "unmet"))
+    else:
+        _require(continuation and row.status in ("interrupted", "success") and row.cancel_action is None)
     return row.producer_epoch
 
 
@@ -196,7 +213,7 @@ class FinalSteps:
             run = db.scalar(sa.select(Run.run_id).where(Run.id == row["last"], Run.task_id == task))
             origin = Origin(task, row["last"], run, actor, step["work"])
             self._check(db, parent, row, origin)
-            return replace(origin, producer=_producer(db, run, continuation=True))
+            return replace(origin, producer=_producer(db, origin, continuation=True))
 
     def origin(self, task, occurrence, run, actor):
         with self.store.write():
@@ -211,7 +228,7 @@ class FinalSteps:
                 return origin
             _require(row["prior"])
             _require(json.loads(_prior(self.store, task).decrypt(row["prior"].encode()))[0] == occurrence)
-            return replace(origin, producer=_producer(db, run))
+            return replace(origin, producer=_producer(db, origin))
 
     def _check(self, db, parent, row, origin):
         _require(parent.user_id == origin.actor and parent.status != "cancelled")
@@ -287,6 +304,15 @@ class FinalSteps:
             _require(row.status == "running" and row.run_id == origin.run and task.user_id == origin.actor)
             data = await session.run_sync(lambda s: _step(s.connection(), self.store, origin.task, origin.occurrence))
             _require(data["work"] == origin.work)
+            durable = await session.get(RunRow, origin.run, with_for_update=True)
+            if durable is not None:
+                if durable.status not in ("pending", "running"):
+                    # Use the same committed outcome as a subsequent poll.
+                    await runs._finalize_recovered(session, task, row, durable, error=RUN_ERROR_INTERRUPTED, now=now)
+                    return
+                _require(durable.status == "running" and durable.producer_epoch == origin.producer and await session.run_sync(lambda s: _live_worker(s.connection(), durable)))
+            else:
+                _require(origin.producer is None)
             await finalize_occurrence(session, task, row, status="interrupted", error=None, finished_at=now, run_id=origin.run, observer=runs._finalization_observer, web_notice_observer=runs._web_notice_observer)
 
     async def before_delivery(self, session, task, occurrence, *, status="interrupted", stop_reason=None):
@@ -474,7 +500,7 @@ class _Review(Reviews):
         return reasons
 
     def _prepare(self, db, a, args, valid, draft, revised):
-        _require(_producer(self.store.transaction(), self.origin.run) == self.origin.producer)
+        _require(_producer(self.store.transaction(), self.origin) == self.origin.producer)
         a["scheduled"] = self.origin.work
         a["schedule_ref"] = [self.origin.task, self.origin.occurrence]
         return super()._prepare(db, a, args, valid, draft, revised)
@@ -482,8 +508,9 @@ class _Review(Reviews):
     def _exchange(self, db, a, retry):
         # Both reservation and departure recheck this fence. A receipt for
         # an earlier departure can still be recorded after the owner is lost.
-        _require(_producer(self.store.transaction(), self.origin.run, continuation=True) == self.origin.producer)
-        return super()._exchange(db, a, retry)
+        exchange = super()._exchange(db, a, retry)
+        _require(_producer(self.store.transaction(), self.origin, continuation=True) == self.origin.producer)
+        return exchange
 
     def status_saved(self):
         """Recover the qualified status operation without exposing a handle."""

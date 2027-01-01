@@ -67,9 +67,13 @@ Keep decisions, identifiers, exact dates and service data off shared surfaces.
 
 ## Recovery
 
-When another scheduler takes over an expired run, the original producer
-loses the ability to prepare or send. A call that already left can still
-record its receipt. Use `latest` and `pending` to continue the existing
+While a durable worker is running, preparation and submission require a
+live lease and no cancellation request. A committed error or timeout
+blocks submission immediately. `drained` preserves that outcome even before
+the next poll. A call that already left can still record its receipt.
+
+After normal drain, a linked decision can outlive the execution lease.
+After takeover, the old worker cannot send. Use `latest` and `pending` to continue the existing
 decision with the original requester. If takeover committed before the
 occurrence could settle, the next recovery pass preserves the previous
 processing result for a linked call with no independent verdict.
