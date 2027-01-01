@@ -137,6 +137,9 @@ class Reviews:
 
         with self.store.write() as db:
             previous = grants(db)
+            for action in db["actions"].values():
+                if action.get("scheduled") and not action.get("schedule_closed"):
+                    _age(db, action)
             yield db
             retired = previous - grants(db)
         for binding, draft in retired:

@@ -351,6 +351,8 @@ class TimedTasks:
                 raise Refusal("The task is being worked on, or about to be.", reason="piece-working")
             if held is not None:
                 raise Refusal("The task still waits for a person.", reason="piece-waits", because=held.reason)
+            if (steps := session.info.get("final_steps")) and await steps.held(session, task, now, trial=True):
+                raise Refusal("The task still waits for a person.", reason="piece-waits", because="question")
             time = ScheduledTaskRunRow(id=f"task-run-{uuid4().hex}", task_id=task.id, thread_id=str(uuid4()), scheduled_for=now, trigger="manual", status="queued", launch_accounted=False, created_at=now)
             task.last_occurrence_seq += 1
             time.occurrence_seq = task.last_occurrence_seq

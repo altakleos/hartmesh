@@ -79,14 +79,14 @@ class Schedule:
         c.host.authority = replace(c.host.authority, work=self.origin.work)
         review = self.review(wait)
         with result_history.bind(self.origin.work, result_history.History("local")):
-            self.key = review.create(review.issue(), arguments() if args is None else args, time.time() + 864000)
+            self.key = review.create(review.issue(), getattr(c.accounts, "args", arguments()) if args is None else args, time.time() + 864000)
         return review
 
 
 @pytest_asyncio.fixture
-async def plan(review_case, monkeypatch):
+async def plan(review_case, monkeypatch, request):
     c = review_case
-    c.accounts = Accounts(c, personal=True)
+    c.accounts = Accounts(c, personal=True, other=getattr(request, "param", False))
     c.host.warnings = ("approval",)
     from test_scheduled_task_manual_claim import TABLES
 
@@ -118,7 +118,7 @@ async def test_later_dates_do_not_resume_a_wait(plan, mode, manual):
     assert len(p.starts) == 1
     r = await p.prepare()
     token = r.view(p.key)["decision"]
-    await p.steps.drained(p.sf, p.origin, now=start)
+    await p.steps.drained(p.runs, p.origin, now=start)
     assert await p.runs.count_active_runs() == 0
     assert (await p.manual())["outcome"] == "conflict"
     p.clock.now += DAY
@@ -158,7 +158,7 @@ async def test_standing_choice_is_for_an_uninterrupted_task(plan, change):
     p.case.receiver.responses = [question()]
     assert r.send(p.key) == "service"
     token = r.view(p.key)["decision"]
-    await p.steps.drained(p.sf, p.origin, now=start)
+    await p.steps.drained(p.runs, p.origin, now=start)
     if change == "pause":
         await edit(status="paused")
         await edit(status="enabled")
@@ -204,7 +204,7 @@ async def test_expiry_without_a_sweep(plan, wait, skipped):
     await p.poll()
     r = await p.prepare(wait)
     v = r.view(p.key)
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     p.restart()
     p.clock.now += DAY + timedelta(seconds=2)
     await p.poll()
@@ -212,17 +212,19 @@ async def test_expiry_without_a_sweep(plan, wait, skipped):
     with pytest.raises(ValueError):
         p.review().answer(p.key, v["decision"], "approve")
     assert p.steps.outcome(p.origin, p.case.host) == "expired"
+    assert p.steps.outcome(p.origin, p.case.host, detail=True) == ("expired", "review", v["deadline"])
     assert p.case.counts() == (0, 0, 0)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("plan", [True, False], indirect=True)
 async def test_delayed_poll_and_repeated_questions(plan):
     p = plan
     await p.task()
     await p.poll()
     r = await p.prepare()
     token = r.view(p.key)["decision"]
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     with pytest.raises(ValueError):
         p.case.reviews.answer(p.key, token, "approve")
     r.answer(p.key, token, "approve")
@@ -259,9 +261,9 @@ async def test_recovery_does_not_answer_old_questions(plan, cause):
             row = await session.get(ScheduledTaskRunRow, p.origin.occurrence)
             row.status, row.lease_owner = "failed", EXECUTION_RETIREMENT_PENDING
         with pytest.raises(ValueError):
-            await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+            await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     else:
-        await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+        await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     if cause == "withdraw":
         p.case.host.allowed = False
     if cause == "disconnect":
@@ -298,7 +300,7 @@ async def test_polling_skips_are_private_and_paged(plan):
     await p.task()
     await p.poll()
     r = await p.prepare(wait=5 * 86400)
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     await p.task("fresh_thread_per_run", "other")
     await p.poll()
     assert len(p.starts) == 2
@@ -333,7 +335,7 @@ async def test_wait_keeps_prior_failure_and_run_count(plan):
         task.last_thread_id = "earlier-topic"
     await p.poll()
     r = await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     p.clock.now += DAY
     await p.poll()
     r.answer(p.key, r.view(p.key)["decision"], "cancel")
@@ -351,7 +353,7 @@ async def test_a_trial_leaves_earlier_or_one_time_work_due(plan, offset, once):
     await p.task(due=due)
     assert (await p.manual())["outcome"] == "launched"
     r = await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=now)
+    await p.steps.drained(p.runs, p.origin, now=now)
     if once:
         await p.tasks.update("first", user_id="actor", updates={"schedule_type": "once", "schedule_spec": {"run_at": due.isoformat()}, "next_run_at": due})
     p.clock.now += DAY * 2
@@ -376,7 +378,7 @@ async def test_one_wait_cannot_starve_the_only_slot(plan, broken):
     await p.task(due=p.clock.now - DAY if broken == "overdue" else p.clock.now + DAY)
     await p.manual()
     await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     if broken == "missing":
         with p.case.engine.begin() as db:
             db.execute(_steps.delete())
@@ -397,7 +399,7 @@ async def test_shorter_service_expiry_uses_the_first_deadline(plan):
     await p.poll()
     r = await p.prepare()
     v = r.view(p.key)
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     r.answer(p.key, v["decision"], "approve")
     earlier = time.time() + 86401
     p.case.receiver.responses = [question(expires=earlier)]
@@ -416,6 +418,7 @@ async def test_shorter_service_expiry_uses_the_first_deadline(plan):
         assert p.key not in rows["actions"]
     with pytest.raises(ValueError):
         p.review().answer(p.key, service["decision"], "ALLOW")
+    assert p.steps.outcome(p.origin, p.case.host, detail=True) == ("expired", "service", earlier)
     assert p.case.counts() == (1, 0, 0)
 
 
@@ -435,7 +438,7 @@ async def test_next_run_compares_real_work_after_uncertain_delivery(plan, separa
     grant(p)
     r = await p.prepare()
     assert r.view(p.key)["state"] == "ready"
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     original = p.case.adapter._send
 
     def lose(exchange):
@@ -487,7 +490,7 @@ async def test_neutral_delivery_keeps_the_goal_streak(plan, mode):
         p.clock.now += DAY
     await p.poll()
     r = await p.prepare(60)
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     if mode == "cancel":
         r.cancel(p.key)
     elif mode != "expire":
@@ -514,23 +517,28 @@ async def test_neutral_delivery_keeps_the_goal_streak(plan, mode):
 
 @pytest.mark.asyncio
 async def test_task_grant_and_chat_are_independent(plan):
+    from deerflow.mcp.standing_choices import Choices, Limits
+    from deerflow.runtime.result_history import Contribution
+
     p = plan
     await p.task()
     c = p.case
     grant(p)
     typed = c.host.authority
-    c.host.warnings = ("approval",)
+    await p.poll()
+    row = await p.runs.get_active_run("first")
+    work = p.steps.origin("first", row["id"], row["run_id"], "actor").work
+    choices = Choices(lambda actor, auth, kind: actor == "actor" and kind == "task")
+    choices.grant(c.accounts.current(), replace(typed, work=work), "task", actor="actor")
+    c.host.reasons = lambda: choices.reasons(c.accounts.current(), c.host.authority, limits=Limits(ordinary=frozenset({"send"})), source=Contribution(frozenset(), False), definition={"name": "send", "inputSchema": c.host.schema})
     key = c.create()
     assert c.reviews.view(key)["state"] == "review"
-    await p.poll()
-    c.host.warnings = ()
     r = await p.prepare()
     assert r.view(p.key)["state"] == "ready"
     c.receiver.responses = [question()]
     assert r.send(p.key) == "service"
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     c.host.authority = typed
-    c.host.warnings = ("approval",)
     c.reviews.cancel(key)
     assert c.reviews.view(c.create())["state"] == "review"
     with pytest.raises(ValueError):
@@ -549,7 +557,7 @@ async def test_competing_answer_and_restart_at_handoff(plan, phase, withdraw):
     await p.task()
     await p.poll()
     r = await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     choice = r.view(p.key)["decision"]
     gate = Barrier(2, timeout=20)
 
@@ -617,7 +625,7 @@ async def test_abandoned_departure_is_final_until_the_next_date(plan):
     await p.poll()
     r = await p.prepare()
     r.answer(p.key, r.view(p.key)["decision"], "approve")
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     p.clock.now += DAY - timedelta(seconds=2)
     exchange, token = r._reserve(p.key, False)
     r._depart(p.key, exchange, token)
@@ -643,7 +651,14 @@ async def test_end_of_work_and_decision_are_separate(plan):
     await p.poll()
     r = await p.prepare()
     token = r.view(p.key)["decision"]
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    observed = []
+
+    async def watch(session, task, occurrence, *, events):
+        observed.extend(events)
+
+    p.runs.set_finalization_observer(watch)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
+    assert observed == ["task_finished"]
     p.clock.now += DAY
     await p.poll()
     task = await p.tasks.get("first", user_id="actor")
@@ -661,7 +676,7 @@ async def test_review_history_is_local_to_the_installation(plan):
     await p.poll()
     r = await p.prepare()
     token = r.view(p.key)["decision"]
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     with pytest.raises(ValueError):
         p.steps.downgrade()
     p.restart()
@@ -711,7 +726,7 @@ async def test_end_limit_during_wait_never_creates_skip(plan):
     await p.tasks.update("first", user_id="actor", updates={"end_at": p.clock.now + timedelta(hours=1)})
     await p.poll()
     r = await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     p.clock.now += DAY
     await p.poll()
     assert (await p.tasks.get("first", user_id="actor"))["status"] == "completed"
@@ -731,7 +746,7 @@ async def test_clock_change_survives_another_edit(plan):
     await p.tasks.update("first", user_id="actor", updates={"schedule_type": "cron", "schedule_spec": spec, "timezone": "America/New_York"})
     await p.poll()
     r = await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     first = next_run_at("cron", spec, "America/New_York", now=p.clock.now)
     assert first - p.clock.now == timedelta(hours=23)
     p.clock.now = first
@@ -750,7 +765,7 @@ async def test_an_edit_cannot_count_a_skipped_instant_twice(plan):
     await p.task()
     await p.poll()
     r = await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     p.clock.now += DAY
     await p.poll()
     await p.tasks.update("first", user_id="actor", updates={"next_run_at": p.clock.now})
@@ -766,16 +781,191 @@ async def test_older_wait_keeps_its_retained_date_before_another_trial(plan):
     await p.task()
     await p.poll()
     r = await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     older = p.origin
     p.clock.now += DAY + timedelta(minutes=5)
     r.cancel(p.key)
     prior = p.case.host.authority
     assert (await p.manual())["outcome"] == "launched"
     second = await p.prepare()
-    await p.steps.drained(p.sf, p.origin, now=p.clock.now)
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
     second.cancel(p.key)
     await p.poll()
     assert len(p.starts) == 2
     p.case.host.authority = prior
     assert p.steps.skips(older, p.case.host) == [p.clock.now - timedelta(minutes=5)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["restart", "stop", "plain"])
+async def test_normal_completion_and_startup_agree_about_neutral_work(plan, ending):
+    from deerflow.persistence.scheduled_task_runs.finalization import finalize_occurrence
+    from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+    from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+    from deerflow.scheduler.host_notes import RUN_ERROR_RESTARTED
+
+    p = plan
+    await p.task()
+    async with p.sf.begin() as session:
+        task = await session.get(ScheduledTaskRow, "first")
+        task.last_run_id, task.last_error = "earlier", "prior-problem"
+    await p.poll()
+    r = await p.prepare()
+    decision = r.view(p.key)["decision"]
+    p.restart()
+    if ending == "restart":
+        assert await p.runs.mark_stale_active_runs(error=RUN_ERROR_RESTARTED) == 1
+    else:
+        async with p.sf.begin() as session:
+            task = await session.get(ScheduledTaskRow, "first", with_for_update=True)
+            row = await session.get(ScheduledTaskRunRow, p.origin.occurrence, with_for_update=True)
+            if ending == "stop":
+                row.stop_requested_run_id = p.origin.run
+            else:
+                row.goal_objective = "Find a date"
+                await finalize_occurrence(session, task, row, status="success", error=None, finished_at=p.clock.now, run_id=p.origin.run)
+        if ending == "stop":
+            await p.steps.drained(p.runs, p.origin, now=p.clock.now)
+    current = await p.tasks.get("first", user_id="actor")
+    assert current["last_run_id"] == "earlier"
+    if ending == "stop":
+        assert current["status"] == "paused" and p.origin.run in current["last_error"]
+    else:
+        assert current["last_error"] == "prior-problem"
+    assert (await p.runs.list_by_task("first"))[0]["status"] == "interrupted"
+    assert p.review().view(p.key)["decision"] == decision
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("poll", [True, False])
+async def test_expired_question_cannot_warn_of_a_duplicate(plan, poll):
+    p = plan
+    await p.task()
+    await p.poll()
+    grant(p)
+    r = await p.prepare()
+    p.case.receiver.responses = [question(expires=time.time() + 60)]
+    assert r.send(p.key) == "service"
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
+    p.clock.now += DAY
+    if not poll:
+        p.steps.reap()
+        assert p.steps.outcome(p.origin, p.case.host) == "expired"
+    await p.poll()
+    assert len(p.starts) == 2
+    next_review = await p.prepare()
+    assert next_review.view(p.key)["state"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_qualified_status_does_not_reserve_the_task_again(plan):
+    from test_action_lifecycle import _verified
+
+    from deerflow.mcp.action_questions import Reply
+
+    p = plan
+    await p.task()
+    await p.poll()
+    grant(p)
+    r = await p.prepare()
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
+    p.case.receiver.responses = [Reply("lost")]
+    assert r.send(p.key) == "unknown"
+    p.restart()
+    p.case.host.reference = _verified
+    p.case.host.reply = "done"
+    p.review().status(p.key)
+    assert p.steps.outcome(p.origin, p.case.host) == "success"
+    with pytest.raises(ValueError):
+        r.send(p.key, retry=True)
+    assert len(p.case.host.checks) == 1 and p.case.counts() == (1, 0, 0)
+
+
+def finish_from_another_process(url, receiver, settings, folder, now):
+    from support.action_receiver import Caller, Case
+
+    engine = sa.create_engine(url)
+    time.time = lambda: now
+    try:
+        root = folder / "next"
+        root.mkdir()
+        host = Caller(root)
+        c = Case(engine, host, receiver)
+        Accounts(c, personal=True, existing=settings)
+        host.warnings = ("approval",)
+        steps = FinalSteps(c.store)
+        origin = steps.latest("first", host)
+        host.authority = replace(host.authority, work=origin.work)
+        r = steps.review(origin, host, c.adapter)
+        key = r.pending()
+        v = r.view(key)
+        r.answer(key, v["decision"], "approve")
+        assert r.send(key) == "success"
+        return v["deadline"]
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_only_durable_records_cross_a_process_restart(plan, tmp_path):
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    p = plan
+    await p.task()
+    await p.poll()
+    r = await p.prepare()
+    deadline = r.view(p.key)["deadline"]
+    await p.steps.drained(p.runs, p.origin, now=p.clock.now)
+    p.clock.now += DAY
+    await p.poll()
+    c = p.case
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        recovered = pool.submit(finish_from_another_process, c.engine.url, c.receiver, (c.accounts.connection, c.accounts.contract), tmp_path, time.time()).result(timeout=100)
+    assert recovered == deadline
+    assert c.counts() == (1, 0, 1)
+    assert p.steps.outcome(p.origin, c.host) == "success"
+
+
+@pytest.mark.asyncio
+async def test_installation_change_does_not_move_an_open_deadline(plan, monkeypatch, caplog):
+    from deerflow.config import app_config
+    from deerflow.persistence.scheduled_tasks.sql import ScheduledTaskQuotaExceeded
+
+    p = plan
+    c = p.case
+    p.tasks.max_active_tasks_per_user = 1
+    await p.task()
+    await p.poll()
+    row = await p.runs.get_active_run("first")
+    origin = p.steps.origin("first", row["id"], row["run_id"], "actor")
+    c.host.authority = replace(c.host.authority, work=origin.work)
+    policy = {"action_review_wait_seconds": 240}
+
+    def installed(*, use_runtime_override):
+        assert not use_runtime_override
+        return app_config.AppConfig.model_construct(**policy)
+
+    monkeypatch.setattr(app_config, "get_app_config", installed)
+    r = p.steps.installed_review(origin, c.host, c.adapter)
+    secret = "fuchsia-branch-123"
+    with result_history.bind(origin.work, result_history.History("local")):
+        key = r.create(r.issue(), arguments() | {"text": secret}, time.time() + 500)
+    deadline = r.view(key)["deadline"]
+    assert deadline == time.time() + 240
+    policy["action_review_wait_seconds"] = 120
+    r = p.steps.installed_review(origin, c.host, c.adapter)
+    assert r.wait == 120 and r.view(key)["deadline"] == deadline
+    decision = r.view(key)["decision"]
+    await p.steps.drained(p.runs, origin, now=p.clock.now)
+    with pytest.raises(ScheduledTaskQuotaExceeded):
+        await p.task(name="second")
+    c.host.respondents.add("colleague")
+    for c.host.user in ["colleague", "stranger"]:
+        for operation in [lambda: r.answer(key, decision, "approve"), lambda: r.view(key), lambda: p.steps.outcome(origin, c.host), lambda: p.steps.skips(origin, c.host)]:
+            with pytest.raises(ValueError) as error:
+                operation()
+            assert secret not in str(error.value)
+    exposed = repr(await p.tasks.list_by_user("actor")) + repr(await p.runs.list_by_task("first")) + repr(p.starts) + caplog.text
+    assert all(marker not in exposed for marker in (secret, key, decision, origin.work))
+    assert c.counts() == (0, 0, 0)

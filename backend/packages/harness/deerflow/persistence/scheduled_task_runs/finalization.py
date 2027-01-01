@@ -167,6 +167,11 @@ async def finalize_occurrence(
     # "no verdict" outcome.
     if verdict is not None and not isinstance(verdict, dict):
         verdict = None
+    previous = None
+    if task is not None and (steps := session.info.get("final_steps")) and verdict is None and stop_reason is None and status in ("interrupted", "success"):
+        previous = await steps.before_delivery(session, task, occurrence)
+        if previous is not None:
+            status, error = "interrupted", None
     if status in {"success", "unmet"} and occurrence.goal_objective is not None and stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:
         # A failed checkpoint publication may leave an earlier verdict or no
         # verdict. The run's durable stop rules out a satisfied occurrence.
@@ -265,6 +270,10 @@ async def finalize_occurrence(
             events += ("task_paused",)
             record_pause(task, reason="consecutive_unmet", when=finished_at)
     pause_unschedulable(task, schedule_error, notice_at=finished_at if occurrence.trigger == "scheduled" else None)
+    if previous is not None:
+        task.last_run_id, task.last_thread_id, prior_error = previous
+        if not is_host_pause_marker(task.last_error):
+            task.last_error = prior_error
     task.updated_at = finished_at
     await observe_web_notice(web_notice_observer, session, task, occurrence, previous_notice)
     if observer is not None:

@@ -125,6 +125,8 @@ def _revisions(session, context):
             db = session.connection()
             row = _registered(db, store, task.id)
             row["generation"] = uuid4().hex
+            if sa.inspect(task).attrs.user_id.history.has_changes():
+                row.update(epoch=uuid4().hex, last=None, prior=None)
             _save(db, store, row)
     for task in session.deleted:
         if isinstance(task, Task):
@@ -166,6 +168,20 @@ class FinalSteps:
     def sessions(self, engine):
         return async_sessionmaker(engine, expire_on_commit=False, sync_session_class=_Session, info={"final_steps": self})
 
+    def latest(self, task, host):
+        """Rebuild the server-side origin before binding its controlled caller."""
+        with self.store.write():
+            db = self.store.transaction()
+            parent = db.execute(sa.select(Task.__table__).where(Task.id == task).with_for_update()).one()
+            row = _registered(db, self.store, task)
+            actor = host.authorize().actor
+            _require(row["last"] and actor == host.person() == parent.user_id)
+            step = _step(db, self.store, task, row["last"])
+            run = db.scalar(sa.select(Run.run_id).where(Run.id == row["last"], Run.task_id == task))
+            origin = Origin(task, row["last"], run, actor, step["work"])
+            self._check(db, parent, row, origin)
+            return origin
+
     def origin(self, task, occurrence, run, actor):
         with self.store.write():
             db = self.store.transaction()
@@ -173,7 +189,12 @@ class FinalSteps:
             row = _registered(db, self.store, task)
             work = self.store.seal(["scheduled", task, row["epoch"], occurrence, run, actor])
             origin = Origin(task, occurrence, run, actor, work)
-            self._check(db, parent, row, origin)
+            active = self._check(db, parent, row, origin)
+            if row["last"] == occurrence:
+                _require(_step(db, self.store, task, occurrence)["work"] == work)
+            else:
+                _require(active.status == "running" and row["prior"])
+                _require(json.loads(_prior(self.store, task).decrypt(row["prior"].encode()))[0] == occurrence)
             return origin
 
     def _check(self, db, parent, row, origin):
@@ -185,6 +206,10 @@ class FinalSteps:
 
     def review(self, origin, host, adapter, **kwargs):
         return _Review(self, origin, host, adapter, **kwargs)
+
+    def installed_review(self, origin, host, adapter):
+        configured = Reviews.from_installation(self.store, host, adapter)
+        return self.review(origin, host, adapter, wait_seconds=configured.wait)
 
     def _permit(self, db, task, host, auth):
         from deerflow.mcp.account_continuity import current
@@ -205,31 +230,40 @@ class FinalSteps:
             _require(host.person() == auth.actor == parent.user_id and not host.company and parent.context_mode != "agent_work" and host.may_grant(task, auth) is True)
             return self._permit(db, task, host, auth)
 
-    def outcome(self, origin, host):
-        with self.store.write():
+    def outcome(self, origin, host, *, detail=False):
+        with self.store.write() as rows:
             db = self.store.transaction()
             parent = db.execute(sa.select(Task.__table__).where(Task.id == origin.task).with_for_update()).one()
             self._check(db, parent, _registered(db, self.store, origin.task), origin)
             auth = host.authorize()
             _require(host.person() == auth.actor == origin.actor and auth.work == origin.work)
-            return _step(db, self.store, origin.task, origin.occurrence)["outcome"]
+            data = _step(db, self.store, origin.task, origin.occurrence)
+            _require(data["work"] == origin.work)
+            if data["end"] is None:
+                self._expire(db, rows, rows["actions"][data["key"]])
+            data = _step(db, self.store, origin.task, origin.occurrence)
+            if detail:
+                return data["outcome"], data.get("missing"), data["end"]
+            return data["outcome"]
 
     def skips(self, origin, host, *, after=None, limit=100):
         _require(type(limit) is int and 1 <= limit <= 100)
-        auth = host.authorize()
-        _require(host.person() == auth.actor == origin.actor and auth.work == origin.work)
         with self.store.write():
             db = self.store.transaction()
             parent = db.execute(sa.select(Task.__table__).where(Task.id == origin.task).with_for_update()).one()
             self._check(db, parent, _registered(db, self.store, origin.task), origin)
+            _require(_step(db, self.store, origin.task, origin.occurrence)["work"] == origin.work)
+            auth = host.authorize()
+            _require(host.person() == auth.actor == origin.actor and auth.work == origin.work)
             query = sa.select(_skips.c.due).where(_skips.c.task == origin.task, _skips.c.occurrence == origin.occurrence)
             if after:
                 query = query.where(_skips.c.due > utc(after))
             return [utc(v) for v in db.scalars(query.order_by(_skips.c.due).limit(limit))]
 
-    async def drained(self, sf, origin, *, now):
+    async def drained(self, runs, origin, *, now):
         """Called by the launch owner only after physical execution has drained."""
-        async with sf() as session, session.begin():
+        async with runs._sf() as session, session.begin():
+            _require(session.info.get("final_steps") is self)
             if session.get_bind().dialect.name == "sqlite":
                 await session.execute(sa.text("BEGIN IMMEDIATE"))
             task = await session.get(Task, origin.task, with_for_update=True)
@@ -237,13 +271,24 @@ class FinalSteps:
             _require(row.status == "running" and row.run_id == origin.run and task.user_id == origin.actor)
             data = await session.run_sync(lambda s: _step(s.connection(), self.store, origin.task, origin.occurrence))
             _require(data["work"] == origin.work)
-            state = await session.run_sync(lambda s: _registered(s.connection(), self.store, task.id))
+            await finalize_occurrence(session, task, row, status="interrupted", error=None, finished_at=now, run_id=origin.run, observer=runs._finalization_observer, web_notice_observer=runs._web_notice_observer)
+
+    async def before_delivery(self, session, task, occurrence):
+        """Take the pre-launch projection once, only for a linked launch."""
+
+        def take(s):
+            db = s.connection()
+            state = _registered(db, self.store, task.id)
+            if state["last"] != occurrence.id:
+                return None
+            _step(db, self.store, task.id, occurrence.id)
             previous = json.loads(_prior(self.store, task.id).decrypt(state["prior"].encode()))
-            _require(previous[0] == row.id)
-            await finalize_occurrence(session, task, row, status="interrupted", error=None, finished_at=now, run_id=origin.run)
-            task.last_run_id, task.last_thread_id, task.last_error = previous[1:]
+            _require(previous[0] == occurrence.id)
             state["prior"] = None
-            await session.run_sync(lambda s: _save(s.connection(), self.store, state))
+            _save(db, self.store, state)
+            return previous[1:]
+
+        return await session.run_sync(take)
 
     def retire(self, origin, host, adapter):
         """Reconcile a withdrawn server association under the handoff locks."""
@@ -282,9 +327,27 @@ class FinalSteps:
                 _close(rows, a, "cancelled")
             a["schedule_closed"] = True
             if data:
-                data.update(end=time.time(), outcome="withdrawn" if a["state"] == "cancelled" else a["state"])
+                data.update(end=a.get("schedule_expired", time.time()), outcome="withdrawn" if a["state"] == "cancelled" else a["state"], missing=a.get("missing"))
                 _record(db, self.store, origin.task, origin.occurrence, data)
             return True
+
+    def _expire(self, db, rows, a):
+        _age(rows, a)
+        if a["state"] not in _DONE | _UNCERTAIN:
+            return
+        task, occurrence = a["schedule_ref"]
+        if not db.scalar(sa.select(Task.id).where(Task.id == task).with_for_update()):
+            return
+        data = _step(db, self.store, task, occurrence)
+        _require(data["work"] == a["scheduled"] and data["key"] == a["key"])
+        if data["end"] is None:
+            data.update(end=a["schedule_expired"], outcome=a["state"], missing=a.get("missing"))
+            _record(db, self.store, task, occurrence, data)
+        a["schedule_closed"] = True
+
+    async def remove(self, session, tasks):
+        for task in tasks:
+            await session.run_sync(lambda s, task=task: _remove(s.connection(), task))
 
     def reap(self):
         """Retire expired payloads after their linked task has durable evidence."""
@@ -293,12 +356,7 @@ class FinalSteps:
             for a in rows["actions"].values():
                 if not a.get("scheduled") or a.get("schedule_closed"):
                     continue
-                _age(rows, a)
-                if a["state"] not in _DONE | _UNCERTAIN:
-                    continue
-                link = db.execute(sa.select(_steps.c.id, _steps.c.task).where(_steps.c.data["work"].as_string() == a["scheduled"])).one_or_none()
-                if link and _step(db, self.store, link.task, link.id)["end"] is not None:
-                    a["schedule_closed"] = True
+                self._expire(db, rows, a)
             _compact(rows)
 
     async def claimable(self, session, stmt, now, limit):
@@ -308,6 +366,7 @@ class FinalSteps:
         if start:
             stmt = stmt.where(sa.tuple_(Task.next_run_at, Task.id) > start)
         batch = list(await session.scalars(stmt.limit(limit + 32)))
+        last = (batch[-1].next_run_at, batch[-1].id) if batch else None
         eligible = []
         self._cursor = None
         for task in batch:
@@ -316,7 +375,7 @@ class FinalSteps:
                 if len(eligible) == limit:
                     return eligible
         if len(batch) == limit + 32:
-            self._cursor = (batch[-1].next_run_at, batch[-1].id)
+            self._cursor = last
         return eligible
 
     def _current(self, db, task, now):
@@ -330,11 +389,11 @@ class FinalSteps:
             _require(a["scheduled"] == data["work"])
             _age(rows, a)
             if a["state"] in _DONE | _UNCERTAIN:
-                data.update(end=a["schedule_expired"], outcome=a["state"])
+                data.update(end=a["schedule_expired"], outcome=a["state"], missing=a.get("missing"))
                 _record(db, self.store, task, row["last"], data)
         return row["last"], data
 
-    async def held(self, session, task, now, *, due=False, trial=False):
+    async def held(self, session, task, now, *, due=False, trial=False, assignment=False):
         try:
             latest = await session.run_sync(lambda s: self._current(s.connection(), task.id, now))
         except (ValueError, KeyError, TypeError, InvalidTag, sa.exc.NoResultFound):
@@ -345,6 +404,8 @@ class FinalSteps:
         date = utc(task.next_run_at) if task.next_run_at else None
         if due and task.schedule_type == "once" and task.context_mode == "agent_work":
             return False
+        if assignment and task.schedule_type == "once" and date and data["end"] is not None:
+            return data["start"] <= date.timestamp() < data["end"]
         inspect_date = due or (trial and data["end"] is not None and task.status in ("enabled", "running"))
         if inspect_date and date and date <= utc(now) and data["start"] <= date.timestamp() and (data["end"] is None or date.timestamp() < data["end"]):
             if task.schedule_type != "once":
@@ -370,6 +431,12 @@ class _Review(Reviews):
         _require(auth.credential_sign_in and auth.actor == person == self.origin.actor and auth.work == self.origin.work)
         return auth, person
 
+    def pending(self):
+        with self._write() as rows:
+            key = _step(self.store.transaction(), self.store, self.origin.task, self.origin.occurrence)["key"]
+            self._get(rows, key)
+            return key
+
     def _reasons(self):
         reasons = super()._reasons()
         _require(type(reasons) in (list, tuple))
@@ -381,7 +448,15 @@ class _Review(Reviews):
 
     def _prepare(self, db, a, args, valid, draft, revised):
         a["scheduled"] = self.origin.work
+        a["schedule_ref"] = [self.origin.task, self.origin.occurrence]
         return super()._prepare(db, a, args, valid, draft, revised)
+
+    def status(self, key):
+        from copy import copy
+
+        reader = copy(self)
+        reader._checking = True
+        return Reviews.status(reader, key)
 
     @contextmanager
     def _write(self):
@@ -393,10 +468,11 @@ class _Review(Reviews):
             state = _registered(db, self.store, o.task)
             run = self.steps._check(db, task, state, o)
             _require(task.context_mode != "agent_work" or self.host.company)
-            existing = state["last"] == o.occurrence
+            checking = getattr(self, "_checking", False)
+            existing = checking or state["last"] == o.occurrence
             if existing:
                 data = _step(db, self.store, o.task, o.occurrence)
-                _require(data["work"] == o.work and data["end"] is None)
+                _require(data["work"] == o.work and (data["end"] is None or (checking and data["outcome"] in _UNCERTAIN)))
             else:
                 _require(run.status == "running" and task.schedule_type != "once")
                 if state["last"]:
@@ -414,6 +490,6 @@ class _Review(Reviews):
                 data = dict(work=o.work, key=a["key"], start=time.time(), end=None, outcome=None)
             _require(a["key"] == data["key"])
             if a["state"] in _DONE | _UNCERTAIN:
-                data.update(end=a.get("schedule_expired", time.time()), outcome="refused" if a.get("refused") else a["state"])
+                data.update(end=data["end"] if data["end"] is not None else a.get("schedule_expired", time.time()), outcome="refused" if a.get("refused") else a["state"], missing=a.get("missing"))
                 a["schedule_closed"] = True
             _record(db, self.store, o.task, o.occurrence, data, new=not existing)

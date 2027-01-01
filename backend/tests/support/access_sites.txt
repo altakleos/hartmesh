@@ -5051,11 +5051,13 @@ bash_tool: ?windows_user_id is not None
 ensure_sandbox_initialized: ?owner_id is None x2
 [packages/harness/deerflow/scheduler/final_steps.py]
 FinalSteps._check: ?parent.user_id == origin.actor | scheduled_task_runs x3
+FinalSteps._expire: scheduled_tasks x2
 FinalSteps._permit: ?row.owner_user_id == auth.actor
 FinalSteps.allowance: ?host.person() == auth.actor == parent.user_id | scheduled_tasks x2
 FinalSteps.claimable: scheduled_tasks x2
 FinalSteps.downgrade: scheduled_task_runs | scheduled_tasks x2
 FinalSteps.drained: ?task.user_id == origin.actor | scheduled_task_runs | scheduled_tasks
+FinalSteps.latest: ?actor == host.person() == parent.user_id | scheduled_task_runs x3 | scheduled_tasks x2
 FinalSteps.origin: scheduled_tasks x2
 FinalSteps.outcome: ?host.person() == auth.actor == origin.actor | scheduled_tasks x2
 FinalSteps.provision: scheduled_tasks

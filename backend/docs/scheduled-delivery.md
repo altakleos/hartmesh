@@ -30,14 +30,15 @@ Keep decisions, identifiers, exact dates and service data off shared surfaces.
    provenance evidence. A personal task allowance requires explicit authority
    and applies to this unchanged task, connection period and tool. The host
    provides current restrictions at every check. A company action always asks.
-2. Use `review` with the installed provider wait duration. Issue and create
+2. Use `installed_review` to take the wait duration from the provider. Issue and create
    the action while the launch is still live. Its preparation and link commit
    together. Keep the key within that host. A fresh process opens the same
-   store and recovers the original origin and key from trusted work records.
+   store, calls `latest(task, host)` to recover the launch, binds that work
+   to the caller and calls the review's `pending()` for the key.
    The review supplies the current question and deadline. Only its original
    requester can view or decide. A response continues the stored call.
 3. Let the existing completion path record any actual processing verdict.
-   For a neutral ordinary run call `drained` once after the owner observes
+   For a neutral ordinary run call `drained(runs, origin, now=...)` once after the owner observes
    physical completion. A task timeout still needs its independent fenced
    retirement confirmation. Use normal assignment settlement for synth work.
 4. A poll inspects at most the requested batch plus 32 candidates and rotates
@@ -48,12 +49,17 @@ Keep decisions, identifiers, exact dates and service data off shared surfaces.
    Every date in that list was withheld by the linked call. A one-time edit
    follows the existing rule for its task kind.
 5. Use `outcome` for the delivery result, independently of the processing
-   result. An unknown or acknowledged submission has no confirmed completion.
+   result. With `detail=True` it also returns which answer was missing on
+   expiry and the time the hold ended. An unknown or acknowledged submission
+   has no confirmed completion. Only a qualified status check can resolve
+   that uncertainty without reopening the hold.
    Never replay it. Fresh preparations compare prior effects. Call `retire`
    with the original trusted association on loss of authority, deletion,
    cancellation or a new sign-in, before forgetting the actor's history.
    It preserves evidence of work that already left. Use `reap` to reclaim
-   closed payloads after polling. Polling needs no sweep to observe expiry.
+   expired payloads even without polling. Polling needs no sweep to observe
+   expiry. Deleting the task removes its links and dates. Reconcile the action
+   separately with the original trusted association.
 
 ## Recovery
 
