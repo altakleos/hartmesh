@@ -237,6 +237,39 @@ def test_cancelling_probe_allows_one_successor_only_after_transport_exit(service
     assert len(calls) == 1 and sender._retry_at is None
 
 
+@pytest.mark.parametrize("shutdown", [True, False])
+def test_expired_probe_keeps_its_place_until_transport_leaves(service, monkeypatch, shutdown):
+    embedding, calls, answers = service
+    sender = embedding.client(settings())
+    now = 100
+    monkeypatch.setattr(embedding, "monotonic", lambda: now)
+    sender._retry_at = 0.0
+    queued = []
+
+    def submit(send, texts, size):
+        if shutdown:
+            raise RuntimeError
+        queued.append((send, texts))
+
+    monkeypatch.setattr(embedding._workers, "submit", submit)
+    first = sender.questions(["probe"])
+    now += 2
+    assert first.result() is None
+    now += 31
+    if not shutdown:
+        assert sender.questions(["early"])._answer.done()
+        assert len(queued) == 1
+        send, texts = queued.pop()
+        send(texts)
+    shutdown = False
+    answers.append(reply((0, [1, 2])))
+    check = sender.questions(["fresh"])
+    send, texts = queued.pop()
+    send(texts)
+    assert check.result() == [[1, 2]]
+    assert len(calls) == 1 and sender._retry_at is None
+
+
 def test_no_call_without_settings(service):
     embedding, calls, _ = service
     assert embedding.client(DeerMemConfig().embedding) is None and calls == []

@@ -160,10 +160,12 @@ class Call:
         finally:
             self._sending = None
 
-    def _finish(self, status: int | None, answer: Vectors | None, *, expired: bool = False) -> None:
+    def _finish(self, status: int | None, answer: Vectors | None, *, expired: bool = False, retired: bool = False) -> None:
         waiting = {}
         with self._owner._lock:
             if self._answer.done():
+                if retired and self._owner._probe is self:
+                    self._owner._probe = None
                 return
             if expired or status == 408 or monotonic() >= self._deadline:
                 expired = True
@@ -178,6 +180,10 @@ class Call:
                     waiting, self._owner._waiting = self._owner._waiting, {}
                 if self.reason not in ("cancelled", "changed"):
                     self._owner._record(self, answer is not None, expired)
+            # A caller may time out long before the transport is gone.
+            # Keep the probe exclusive even beyond the retry interval.
+            if retired and self._owner._probe is self:
+                self._owner._probe = None
             generation = self._owner._generation
             self._answer.set_result(answer)
         for reader, texts in waiting.items():
@@ -207,7 +213,7 @@ class Call:
             _workers.submit(self._send, tuple(texts), self._owner._config.transport_slots)
         except RuntimeError:  # The process is shutting down.
             self._release()
-            self._finish(None, None)
+            self._finish(None, None, retired=True)
 
     def _send(self, texts: Sequence[str]) -> None:
         status, answer = None, None
@@ -217,12 +223,7 @@ class Call:
             pass
         finally:
             self._release()
-            self._finish(status, answer)
-            # An abandoned probe must not start a pause or admit a replacement
-            # until the transport has actually left.
-            with self._owner._lock:
-                if self._owner._probe is self:
-                    self._owner._probe = None
+            self._finish(status, answer, retired=True)
 
 
 class Client:
@@ -279,7 +280,6 @@ class Client:
         if succeeded and self._probe is not call:
             return
         self._generation += 1
-        self._probe = None
         if succeeded:
             capacity.count("recovered")
             if self._retry_at:
