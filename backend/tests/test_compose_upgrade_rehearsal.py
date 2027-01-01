@@ -1134,7 +1134,7 @@ def table_rows(bundle):
 
 def check_rows(r, bundle, tables):
     current = table_rows(bundle)
-    problems = row_problems(r.saved["rows"], current, tables)
+    problems = row_problems(r.saved["rows"], current, tables, upgrading=bundle is r.candidate)
     assert not problems, problems
     return {table: len(current[table]) for table in tables}
 
