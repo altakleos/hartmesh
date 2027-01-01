@@ -58,7 +58,7 @@ def _revision(metadata):
     return metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns
 
 
-def _copy_file(parent, name, expected, target):
+def _copy_file(parent, name, expected, target, transfer, path):
     node = os.open(name, _ANY, dir_fd=parent)
     try:
         if _revision(os.fstat(node)) != _revision(expected):
@@ -69,11 +69,14 @@ def _copy_file(parent, name, expected, target):
     destination = None
     try:
         destination = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=target)
+        proof = transfer.begin(path, source)
         size = 0
         while chunk := os.read(source, 1 << 20):
             size += len(chunk)
             if size > expected.st_size:
                 raise SourceChanged(SOURCE_CHANGED)
+            if proof:
+                proof[0].update(chunk)
             view = memoryview(chunk)
             while view:
                 view = view[os.write(destination, view) :]
@@ -81,13 +84,15 @@ def _copy_file(parent, name, expected, target):
             raise SourceChanged(SOURCE_CHANGED)
         os.fchmod(destination, stat.S_IMODE(expected.st_mode) & 0o770 | 0o600)
         os.fsync(destination)
+        if proof:
+            transfer.staged(path, proof, source, destination)
     finally:
         os.close(source)
         if destination is not None:
             os.close(destination)
 
 
-def _copy_directory(source, target, owner, depth):
+def _copy_directory(source, target, owner, depth, transfer, prefix=""):
     if depth > MAX_DEPTH:
         raise UnsafeSpacePath("The folder is nested too deeply")
     before = os.fstat(source)
@@ -106,14 +111,14 @@ def _copy_directory(source, target, owner, depth):
                     os.mkdir(name, 0o700, dir_fd=target)
                     made = os.open(name, _DIRECTORY, dir_fd=target)
                     try:
-                        _copy_directory(child, made, owner, depth + 1)
+                        _copy_directory(child, made, owner, depth + 1, transfer, prefix + name + "/")
                         os.fchmod(made, stat.S_IMODE(expected.st_mode) & 0o770 | 0o700)
                     finally:
                         os.close(made)
                 finally:
                     os.close(child)
             elif stat.S_ISREG(expected.st_mode):
-                _copy_file(source, name, expected, target)
+                _copy_file(source, name, expected, target, transfer, prefix + name)
         except (FileNotFoundError, NotADirectoryError):
             raise SourceChanged(SOURCE_CHANGED) from None
     if _revision(os.fstat(source)) != _revision(before):
@@ -122,7 +127,7 @@ def _copy_directory(source, target, owner, depth):
     os.fsync(target)
 
 
-def copy(filesystem, source, destination, stage, identity):
+def copy(filesystem, source, destination, stage, identity, *, volume=None):
     """Publish a copy of the folder *source* at the free name *destination*."""
     try:
         origin = filesystem.open_directory(source)
@@ -133,7 +138,10 @@ def copy(filesystem, source, destination, stage, identity):
         try:
             if os.fstat(target).st_ino != identity["inode"]:
                 raise FilesystemUnavailable("Private directory stage changed before publication")
-            _copy_directory(origin, target, os.fstat(filesystem._data_fd), 0)
+            from deerflow.sandbox.file_transfers import TreeCopy
+
+            transfer = TreeCopy(filesystem, volume, source, destination)
+            _copy_directory(origin, target, os.fstat(filesystem._data_fd), 0, transfer)
         except OSError as exc:
             if exc.errno in _FULL:
                 raise SpaceFull("The filesystem has no room; nothing was published") from exc
@@ -144,6 +152,7 @@ def copy(filesystem, source, destination, stage, identity):
         if parent:
             ensure_directories(filesystem, parent)
         directory_creation.publish(filesystem, destination, identity, stage=stage)
+        transfer.published()
     except BaseException:
         if filesystem.published_action is None:
             purge(filesystem, stage)

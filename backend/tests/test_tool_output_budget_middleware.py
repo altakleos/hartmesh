@@ -1931,6 +1931,128 @@ class TestWrapModelCall:
 
 
 class TestToolOutputBlobRestore:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("outcome", ["commit", "rollback", "replace"])
+    async def test_native_branch_reuses_only_the_verified_copy(self, monkeypatch, tmp_path, outcome):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from test_compose_chat_storage import pinned_chat_volume
+
+        from app.gateway import chat_storage
+        from app.gateway.chat_branch import NativeBranchClone
+        from deerflow.agents.middlewares import tool_output_budget_middleware as mod
+        from deerflow.config.paths import Paths
+        from deerflow.runtime.result_history import Contribution, History, Read, bind, branch_evidence
+        from deerflow.sandbox import file_material as files
+        from deerflow.spaces.chat_paths import ChatStoragePaths
+        from deerflow.spaces.incarnations import prepare_marker, verify_bound
+
+        disk = pinned_chat_volume(tmp_path)
+        prepare_marker(disk, "a" * 32)
+        volume = verify_bound(disk, "a" * 32)
+        paths = ChatStoragePaths(Paths(tmp_path / "legacy"), user_id="alice", user=volume)
+        paths.ensure_thread_dirs("source", user_id="alice")
+        prepared = chat_storage.PreparedChatStorage(paths, paths.mounts("source", user_id="alice"))
+        monkeypatch.setattr(chat_storage, "prepare_chat_request", AsyncMock(return_value=prepared))
+        data = b"sample" * 12000
+        root = paths.sandbox_outputs_dir("source", user_id="alice")
+        request, ref = self._request(root, data)
+        message = request.messages[0].model_copy(update={"id": "receipt"})
+        path = message.additional_kwargs[TOOL_OUTPUT_BLOB_KEY]["virtual_path"]
+        name = path.removeprefix("/mnt/user-data/outputs/")
+        location = files.on_volume(volume, str((root / name).relative_to(volume.data_path)))
+        monkeypatch.setattr(files, "locate", lambda runtime, path: location)
+        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: SimpleNamespace(get_bytes=lambda ref: data))
+        origin = Contribution(frozenset({Read("run", "op", "service", "tool")}), False)
+        history = History("source")
+        with bind("source", history):
+            files.remember_blob(path, ref.sha256, origin, receipt=message.id)
+            mod._restore_tool_output_blobs([message], outputs_path=str(root))
+            assert files.lookup(location, files.before(location), data) == origin
+        state = {"messages": [message]}
+        retained = branch_evidence(history.dump(), state, state)
+        assert retained["files"]
+        index = volume.control_path / ".material"
+        original = index.read_bytes()
+        clone = NativeBranchClone(prepared, "target")
+        root = paths.sandbox_outputs_dir("target", user_id="alice")
+        try:
+            await clone.stage(SimpleNamespace(), "source")
+            await clone.publish(SimpleNamespace())
+            if outcome == "replace":
+                replacement = root / "other"
+                replacement.write_bytes(data)
+                replacement.replace(root / name)
+            clone.committed = outcome != "rollback"
+        finally:
+            await clone.close()
+        if outcome == "rollback":
+            assert not root.exists()
+            assert index.read_bytes() == original
+            return
+        location = files.on_volume(volume, str((root / name).relative_to(volume.data_path)))
+        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: pytest.fail("unexpected blob fetch"))
+        with bind("target", History("later", retained)):
+            mod._restore_tool_output_blobs([message], outputs_path=str(root))
+            assert files.lookup(location, files.before(location), data) == (origin if outcome == "commit" else files.GAP)
+
+    @pytest.mark.parametrize("fork", [False, True])
+    def test_equal_outputs_keep_evidence_per_delivery(self, monkeypatch, tmp_path, fork):
+        from types import SimpleNamespace
+
+        from test_result_history import event
+
+        from deerflow.agents.middlewares import tool_output_budget_middleware as mod
+        from deerflow.mcp.call_checkpoint import _emit
+        from deerflow.runtime.result_history import History, bind
+        from deerflow.runtime.tool_sources import collect_sources, delivery
+        from deerflow.sandbox import file_material as files
+
+        data = b"same" * 100
+        _, ref = self._request(tmp_path, data)
+        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: SimpleNamespace(get_bytes=lambda ref: data, put_bytes=lambda *a, **kw: ref))
+
+        def locate(runtime, path):
+            return files.Location(tmp_path, path.removeprefix("/mnt/user-data/outputs/"), "owner")
+
+        monkeypatch.setattr(files, "locate", locate)
+        receipts = []
+        prior = None
+        for number in (1, 2):
+            h = History("run", prior)
+            with bind("thread", h), collect_sources(h.receive), delivery(SimpleNamespace(tool_call={"id": "same"})) as finish:
+                _emit(event(number))
+                message = ToolMessage(content=data.decode(), name="remote", tool_call_id="same")
+                saved = finish(mod._patch_tool_message(message, ToolOutputConfig(externalize_min_chars=1), str(tmp_path)))
+            receipts.append(saved)
+            prior = h.dump()
+        assert receipts[0].id != receipts[1].id
+        assert receipts[0].additional_kwargs == receipts[1].additional_kwargs
+        if fork:
+            from deerflow.runtime.result_history import branch_evidence
+
+            original = {"messages": receipts[::-1]}
+            stripped = receipts[1].model_copy(update={"additional_kwargs": {}})
+            assert not branch_evidence(prior, original, {"messages": [stripped]}).get("files")
+            prior = branch_evidence(prior, original, {"messages": [receipts[1]]})
+            assert len(prior["files"]) == 1
+        location = locate(None, receipts[0].additional_kwargs[TOOL_OUTPUT_BLOB_KEY]["virtual_path"])
+        for number, receipt in enumerate(receipts, 1):
+            (tmp_path / location.name).unlink()
+            with bind("thread", History("later", prior)):
+                mod._restore_tool_output_blobs([receipt], outputs_path=str(tmp_path))
+                material = files.lookup(location, files.before(location), data)
+                if fork and number == 1:
+                    assert material.unknown and not material.reads
+                    continue
+                assert not material.unknown and [r.dispatch for r in material.reads] == [str(number)]
+        (tmp_path / location.name).unlink()
+        with bind("thread", History("later", prior)):
+            unlinked = receipt.model_copy(update={"id": "unrecognized"})
+            mod._restore_tool_output_blobs([unlinked], outputs_path=str(tmp_path))
+            assert files.lookup(location, files.before(location), data).unknown
+
     @staticmethod
     def _request(tmp_path, data: bytes, *, virtual_path: str | None = None) -> tuple[ModelRequest, BlobRef]:
         ref = BlobRef(
@@ -1961,6 +2083,33 @@ class TestToolOutputBlobRestore:
             state={"thread_data": {"outputs_path": str(tmp_path)}},
         )
         return request, ref
+
+    def test_same_blob_recovers_each_chats_own_record(self, monkeypatch, tmp_path):
+        from types import SimpleNamespace
+
+        from deerflow.agents.middlewares import tool_output_budget_middleware as mod
+        from deerflow.runtime.result_history import Contribution, History, Read, bind
+        from deerflow.sandbox import file_material as material
+
+        data = b"same"
+        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: SimpleNamespace(get_bytes=lambda ref: data))
+        for owner in ("first", "second"):
+            root = tmp_path / owner
+            root.mkdir()
+            request, ref = self._request(root, data)
+            path = request.messages[0].additional_kwargs[TOOL_OUTPUT_BLOB_KEY]["virtual_path"]
+            location = material.Location(root, ".tool-results/remote_executor-tc-1.txt", owner)
+            monkeypatch.setattr(material, "locate", lambda runtime, path: location)
+            source = Contribution(frozenset({Read("run", "op", "service", "tool")}) if owner == "first" else frozenset(), False)
+            history = History(owner)
+            with bind(owner, history):
+                material.remember_blob(path, ref.sha256, source)
+            with bind(owner, History("later", history.dump())):
+                ToolOutputBudgetMiddleware().wrap_model_call(request, lambda prepared: [])
+                assert material.lookup(location, material.before(location), data) == source
+                (root / location.name).write_bytes(data)
+                ToolOutputBudgetMiddleware().wrap_model_call(request, lambda prepared: [])
+                assert material.lookup(location, material.before(location), data).unknown
 
     def test_model_call_restores_exact_bytes_on_another_gateway(self, monkeypatch, tmp_path):
         from deerflow.agents.middlewares import tool_output_budget_middleware as mod

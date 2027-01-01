@@ -3,9 +3,9 @@
 [Child skill views](../../../../../docs/guide/subagents.md) share thread data. Scope injected catalogs to the execution owner. Managed children retain admitted mounts. Check read-only skill/ACP roots before either tool path acquires a provider.
 [Lazy projections](../../../../README.md#sandbox-system). Restore requires a thread ID, including forks.
 
-Local Linux abort kills only owned process groups and rescans exact environment markers for detached children. Exclude Gateway. Limit to eight passes/two seconds, checking each entry. Workers retain reaping and pipe timeouts.
+Linux abort targets owned groups and rescans exact markers for detached children. Exclude Gateway. Check each entry within eight passes/two seconds. Keep reaping and pipe timeouts.
 
-Use declared `python_libraries_profile: hartmesh` and Dockerfile import assertions. Prefer the initialized AIO image/profile snapshot. Cold prompts only read config. Unknown environments get generic guidance. Omit it without Bash. See `test_sandbox_preinstalled.py`.
+Use `python_libraries_profile: hartmesh` with Dockerfile import checks. Prefer the AIO snapshot, config alone on cold prompts, generic hints for unknown environments, none without Bash. See `test_sandbox_preinstalled.py`.
 
 Upstream's run-scoped cancellation (`command_scope.py`) is off for Local and AIO
 (`supports_command_cancellation = False`); per-call abort stays the stop path.
@@ -195,3 +195,5 @@ in the workspace and stop on a directory-change failure. Preserve provider exit
 status with receipts. Never inject a GitHub installation token into a shell.
 
 Instance shells require isolated containers. Refuse local handles before dispatch, even with host opt-in.
+
+[File evidence](../../../../docs/FILE_EVIDENCE.md) never grants access.

@@ -29,6 +29,34 @@ async def library_file(surface, name):
 
 
 @pytest.mark.asyncio
+async def test_saved_source_is_not_replaced_when_a_receipt_is_reused(surface):
+    from _synth_files_test_support import SpaceBackingRow
+    from sqlalchemy import select
+    from test_result_history import event, result
+
+    from deerflow.runtime.result_history import History, bind
+    from deerflow.sandbox import file_material as files
+    from deerflow.spaces.incarnations import BoundVolume
+
+    chat = await surface.chat(BOB)
+    path = f"conversations/{chat}/outputs/note"
+    target = await surface.put(path, b"note")
+    async with surface.sf() as session:
+        binding = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == surface.agent.home_id))
+    volume = BoundVolume(await surface.volume(), binding.backing_handle)
+    history = History("original")
+    history.receive(result(1), (event(1),))
+    _, runtime, *_ = await tool_run(surface, BOB, chat)
+    for current in (history, History("replacement")):
+        with bind(chat, current), files.writing(files.on_volume(volume, path), "note"):
+            target.write_bytes(b"note")
+        saved = await call_tool(runtime, "/mnt/user-data/outputs/note")
+        assert saved.artifact == {"library_path": "note"}
+        dest = files.on_volume(volume, "library/note")
+        assert files.lookup(dest, files.before(dest), b"note").reads == history.reads
+
+
+@pytest.mark.asyncio
 async def test_a_participant_saves_an_independent_copy_that_outlives_the_working_file_and_its_conversation(surface):
     chat = await surface.chat(BOB)
     working = await surface.put(f"conversations/{chat}/outputs/report.txt", b"report")

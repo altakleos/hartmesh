@@ -47,6 +47,13 @@ def destination(source, library_path=None) -> str:
 
 
 async def save(agents, *, instance, requester, operation_id, source, record: LibraryFile, admission, library_path=None, reader=None) -> Saved:
+    from deerflow.sandbox.file_material import library_copy
+
+    with library_copy(instance.home_id, source):
+        return await _save(agents, instance=instance, requester=requester, operation_id=operation_id, source=source, record=record, admission=admission, library_path=library_path, reader=reader)
+
+
+async def _save(agents, *, instance, requester, operation_id, source, record: LibraryFile, admission, library_path=None, reader=None) -> Saved:
     """Copy *source*, a path of the Home, into the library for *requester*.
 
     *admission* is the rule of the place the source lies in, for every transaction

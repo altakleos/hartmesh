@@ -19,6 +19,40 @@ class Read(NamedTuple):
     tool: str
 
 
+class Contribution(NamedTuple):
+    reads: frozenset[Read]
+    unknown: bool
+
+
+class Transfer(NamedTuple):
+    dispatch_id: str
+    material: Contribution
+    outside: bool = True
+
+
+def active_history():
+    active = _active.get()
+    return active[1] if active and isinstance(active[1], History) else None
+
+
+def contribution():
+    active = _active.get()
+    if active and isinstance(active[1], History):
+        history = active[1]
+        with history.lock:
+            return Contribution(frozenset(history.reads), history.unknown or history.incomplete)
+    return Contribution(frozenset(), True)
+
+
+def inherit(material=None):
+    """Forward earlier evidence without changing the identity of a read."""
+    from uuid import uuid4
+
+    from deerflow.mcp.call_checkpoint import _emit
+
+    _emit(Transfer(uuid4().hex, material or Contribution(frozenset(), True)))
+
+
 def _key(kind, ident, body):
     raw = json.dumps([kind, ident, body], sort_keys=True, default=str, ensure_ascii=True)
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -41,7 +75,9 @@ class History:
         self.incomplete = False
         self.links = {}
         self.compacted = None
+        self.files = {}
         try:
+            self.files = dict(stored.get("files", {})) if stored else {}
             table = [Read(*item) for item in stored["reads"]] if stored else []
             links = stored["links"] if stored else {}
             self.incomplete = bool(stored and stored.get("incomplete"))
@@ -83,6 +119,15 @@ class History:
                 sources = set()
                 gap = False
                 for event in events:
+                    if isinstance(event, Transfer):
+                        gap |= event.material.unknown
+                        for prior in event.material.reads:
+                            if prior not in self.reads and len(self.reads) >= LIMIT:
+                                gap = True
+                                continue
+                            self.reads.add(prior)
+                            sources.add(prior)
+                        continue
                     if not event.outside:
                         continue
                     item = Read(self.run, event.dispatch_id, event.connection_ref, event.tool)
@@ -118,7 +163,7 @@ class History:
         with self.lock:
             table = sorted(self.reads)
             masks = {item: 1 << i for i, item in enumerate(table)}
-            return {"incomplete": self.incomplete, "reads": [list(item) for item in table], "links": {key: [hex(sum(masks[item] for item in items)), gap] for key, (items, gap) in self.links.items()}}
+            return {"files": dict(self.files), "incomplete": self.incomplete, "reads": [list(item) for item in table], "links": {key: [hex(sum(masks[item] for item in items)), gap] for key, (items, gap) in self.links.items()}}
 
 
 _active = ContextVar("result_history", default=None)
@@ -134,12 +179,19 @@ def bind(thread_id, history):
 
 
 @contextmanager
-def detached():
-    token = _active.set(None)
-    try:
-        yield
-    finally:
-        _active.reset(token)
+def helper_history():
+    """Share the private file index, never the parent's message or checkpoint scope."""
+    parent = active_history()
+    child = None
+    if parent is not None:
+        child = History(parent.run)
+        with parent.lock:
+            child.lock = parent.lock
+            child.files = parent.files
+            child.reads.update(parent.reads)
+            child.unknown = parent.unknown or parent.incomplete
+    with bind(object(), child):
+        yield child
 
 
 def _current(config):
@@ -236,6 +288,8 @@ async def selected(run, accessor, config, messages):
 
 
 def branch_evidence(stored, original, values):
+    from deerflow.sandbox.file_material import retained_blob
+
     before = original.get("messages") or []
     after = values.get("messages") or []
     after = getattr(after, "value", after)
@@ -245,6 +299,11 @@ def branch_evidence(stored, original, values):
     for old, new in zip(before, after):
         if getattr(old, "id", None) != getattr(new, "id", None) or not hasattr(old, "type"):
             continue
+        # Only a saved output can be restored in the new workspace. Never
+        # transplant the original workspace's live file identities.
+        key = retained_blob(old, new)
+        if key is not None and key in source.files:
+            target.files[key] = source.files[key]
         if link := source.links.get(_message(old)):
             target.reads.update(link[0])
             target._bind(_message(new), *link)

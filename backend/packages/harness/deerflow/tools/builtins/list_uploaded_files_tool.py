@@ -254,6 +254,9 @@ def _list_uploaded_files_impl(
     page_end = offset + max_results
     truncated = total_count > page_end
     visible = candidates[offset:page_end]
+    from deerflow.runtime.result_history import inherit
+    from deerflow.sandbox import delayed_material
+
     omitted_paths = [p.name for _, p, _ in candidates[page_end:]]
 
     files: list[dict] = []
@@ -268,7 +271,9 @@ def _list_uploaded_files_impl(
 
         should_include_outline = outline_for_all or filename in outline_filenames
         if should_include_outline:
-            outline, preview = extract_outline_for_file(file_path)
+            outline, preview, origin = delayed_material.outline(runtime, file_path, extract_outline_for_file)
+            if outline or preview:
+                inherit(origin)
             if outline:
                 file_info["outline"] = [{**entry, "title": neutralize_untrusted_tags(entry["title"])} if "title" in entry else entry for entry in outline]
             if preview:
@@ -287,6 +292,8 @@ def _list_uploaded_files_impl(
         result["next_cursor"] = _make_cursor(page_end, revision)
 
     if files:
+        # A document's contents do not establish the origin of directory entries.
+        inherit()
         result["message"] = f"Found {total_count} historical file(s)."
     else:
         result["message"] = "No historical uploaded files in this thread."

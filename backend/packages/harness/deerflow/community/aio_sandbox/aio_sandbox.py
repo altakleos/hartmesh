@@ -2010,17 +2010,17 @@ class AioSandbox(Sandbox):
                 # exact path; otherwise ask the sandbox itself.
                 body = e.body
                 missing = e.status_code == 404 and ((isinstance(body, dict) and body.get("success") is False and body.get("message") == f"File does not exist: {path}") or self._confirms_absence(path))
-                return SandboxReadFailure(unreadable, e, missing=missing)
+                return SandboxReadFailure(unreadable, e, missing=missing, local_notice=True)
             logger.error("Failed to read file %r in sandbox: HTTP %s", path, e.status_code)
             return SandboxReadFailure(f"Error: failed to read {path} (HTTP {e.status_code})", e)
         except httpx.RemoteProtocolError as e:
             # The server sends the response headers before it opens the file,
             # so a file it may not read (e.g. root-owned) ends the body early.
             logger.warning("Sandbox read_file of %r ended early (%s)", path, type(e).__name__)
-            return SandboxReadFailure(unreadable, e)
+            return SandboxReadFailure(unreadable, e, local_notice=True)
         except UnicodeDecodeError as e:
             logger.debug("Sandbox read_file of %r is not UTF-8 text", path)
-            return SandboxReadFailure(unreadable, e)
+            return SandboxReadFailure(unreadable, e, local_notice=True)
         except OSError as e:
             if e.errno == errno.EFBIG:
                 # Raise instead of returning an error string: str_replace
@@ -2028,10 +2028,10 @@ class AioSandbox(Sandbox):
                 # file whenever old_str happens to occur in it.
                 raise OSError(errno.EFBIG, f"File is larger than {_MAX_DOWNLOAD_SIZE // (1024 * 1024)} MB; read part of it with bash (head, tail or sed -n)", path) from None
             logger.error("Sandbox read_file failed for %r (%s)", path, type(e).__name__)
-            return SandboxReadFailure(unreadable, e)
+            return SandboxReadFailure(unreadable, e, local_notice=True)
         except Exception as e:
             logger.error("Sandbox read_file failed for %r (%s)", path, type(e).__name__)
-            return SandboxReadFailure(unreadable, e)
+            return SandboxReadFailure(unreadable, e, local_notice=True)
         if start_line is None and end_line is None:
             return content
         return slice_file_lines(content, start_line, end_line)
