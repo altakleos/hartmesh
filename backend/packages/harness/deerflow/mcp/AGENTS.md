@@ -8,11 +8,10 @@ display and companion faults local. Only verification compares operation names.
 Offline [drafts](../../../../docs/draft-files.md) use
 [attachment fields](../../../../docs/attachment-fields.md) and a private
 [vault](../../../../docs/draft-vault.md).
-Use qualified [attempts](../../../../docs/attempts.md) and a single-submission
-adapter. Never send a protected call through ordinary retries.
-Offline [reviews](../../../../docs/action-review.md) and
-[groups](../../../../docs/send-groups.md) bind inputs and recheck
-[accounts](../../../../docs/account-continuity.md).
+Use [attempts](../../../../docs/attempts.md) with one submission, no ordinary retry.
+Offline [reviews](../../../../docs/action-review.md) and [groups](../../../../docs/send-groups.md)
+bind inputs and [accounts](../../../../docs/account-continuity.md).
+Read [edits](../../../../docs/item-versions.md) outside SQL.
 
 Persist issued hosts and ports with tokens, keys and provided client secrets.
 Bind legacy rows at first known catalogue. Check before discovery, calls,

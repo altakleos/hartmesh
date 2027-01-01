@@ -3,7 +3,7 @@
 from deerflow.mcp.account_continuity import check_sender
 from deerflow.mcp.standing_choices import Choices, Task
 from deerflow.runtime.instruction_history import Instructions
-from deerflow.runtime.result_history import for_work
+from deerflow.runtime.result_history import Read, for_work
 from deerflow.sandbox.file_material import GAP, pack, unpack
 
 
@@ -24,6 +24,10 @@ def _seal(store, action):
 
 
 def capture(store, host, action, original):
+    if "item" in action and "inputs" in action:
+        # A new version of this item still uses the original work.
+        include_item(store, action)
+        return
     auth = host.authorize()
     if auth.binding != action["owner"]:
         raise ValueError("Action unavailable")
@@ -32,6 +36,16 @@ def capture(store, host, action, original):
         for file in original.files:
             material = material.merge(file.source)
     action["inputs"] = dict(material=pack(material), task=_task(host)[1])
+    if "item" in action:
+        include_item(store, action)
+    else:
+        action["input_binding"] = _seal(store, action)
+
+
+def include_item(store, action):
+    if read := action["item"].get("source"):
+        material = unpack(action["inputs"]["material"])
+        action["inputs"]["material"] = pack(material._replace(reads=material.reads | {Read(*read)}))
     action["input_binding"] = _seal(store, action)
 
 

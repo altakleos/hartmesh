@@ -304,6 +304,7 @@ class ServiceCatalog:
         self._pictures: dict[str, ServicePicture] = {}
         self.descriptions = {}
         self.description_faults: set[str] = set()
+        self.item_versions = {}
         self.reviews = {}
         self.review_faults: set[str] = set()
 
@@ -365,6 +366,10 @@ class ServiceCatalog:
                     changes.append(f"{name}: tool coverage changed")
                 if old.trust != current.trust:
                     changes.append(f"{name}: tool trust changed")
+        for name in sorted(self.item_versions.keys() | previous.item_versions.keys()):
+            if self.item_versions.get(name) != previous.item_versions.get(name):
+                action = "removed" if name not in self.item_versions else "added" if name not in previous.item_versions else "changed"
+                changes.append(f"{name}: item conditions {action}")
         return changes[:100] + ([f"{len(changes) - 100} more changes"] if len(changes) > 100 else [])
 
     def entries(self) -> tuple[ServiceEntry, ...]:
