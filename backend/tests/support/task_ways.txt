@@ -3,6 +3,7 @@
 # A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
 
 [asks]
+app/connections/usage.py: _candidates
 app/gateway/discovery_groups.py: search confirm
 app/gateway/discover_chats.py: admission candidates readable heads positions replay_check
 app/gateway/discover_files.py: _sources _presented confirm matches unchanged
@@ -234,6 +235,8 @@ h/persistence/user/im_notifications.py: ImNotificationPreferencesRepository.patc
 h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 
 [other]
+# Only visible synth grants. _candidates separately checks both task policies.
+app/connections/usage.py: _grants
 # Rank already admitted rows. The route uses the ordinary corpus.
 app/gateway/discover_files.py: _item _key
 app/gateway/discovery_groups.py: ranked

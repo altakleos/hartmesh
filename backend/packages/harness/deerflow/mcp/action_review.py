@@ -26,6 +26,11 @@ def _require(ok):
         raise ValueError("Action unavailable")
 
 
+def origin_seal(store, owner, actor, work, connection, service, destination, tool, company):
+    """Stable across changes of sender on the same catalogue connection."""
+    return store.seal([owner, actor, work, connection, service, destination, tool, company])
+
+
 def _id():
     return uuid4().hex
 
@@ -381,7 +386,7 @@ class Reviews:
 
     def _origin(self, auth):
         route = auth.route
-        return self.store.seal([auth.owner, auth.actor, auth.work, route.connection, route.service, route.destination, route.tool, self.host.company])
+        return origin_seal(self.store, auth.owner, auth.actor, auth.work, route.connection, route.service, route.destination, route.tool, self.host.company)
 
     def change_sender(self, key):
         """Retire the previous preparation. Require a separate new review."""
