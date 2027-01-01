@@ -55,7 +55,9 @@ def _validate(rows: dict, serial: int = 0, floor: int = 0) -> None:
 
 
 def _sqlite_file(db: sa.Connection) -> tuple[int, int]:
-    _, _, path = db.exec_driver_sql("PRAGMA database_list").one()
+    databases = {name: path for _, name, path in db.exec_driver_sql("PRAGMA database_list")}
+    _require(databases.keys() <= {"main", "temp"})
+    path = databases["main"]
     _require(bool(path))
     info = Path(path).stat()
     return info.st_dev, info.st_ino

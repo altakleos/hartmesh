@@ -298,6 +298,103 @@ def _change_worker(url, entry, contract, scope, owner, method):
         engine.dispose()
 
 
+def test_proof_cannot_cross_namespaces():
+    store, entry, config = setup()
+    row = connected(store, entry)
+    assert current(store, entry, row)
+    assert current(store, entry, SimpleNamespace(**(vars(row) | {"owner_user_id": "someone"}))) is None
+    original = config.contract
+    config.contract = replace(original, scheme="other")
+    assert current(store, entry, row) is None
+    entry.id = row.service_id = "other"
+    config.contract = replace(original, service=entry.id)
+    assert current(store, entry, row) is None
+
+
+def test_label_edit_is_not_a_new_sign_in(review_case):
+    from sqlalchemy.orm import Session
+    from support.account_cases import Accounts
+
+    from deerflow.persistence.service_connections.model import ServiceConnectionRow
+
+    case = review_case
+    accounts = Accounts(case, personal=True)
+    before = accounts.current()
+    key = case.create()
+    case.receiver.responses = [question()]
+    case.reviews.send(key)
+    token = case.reviews.view(key)["decision"]
+    with Session(case.engine) as db, db.begin():
+        db.get(ServiceConnectionRow, accounts.connection).account_label = "renamed"
+    accounts.reopen()
+    assert before == accounts.current()
+    case.reviews.answer(key, token, "ALLOW")
+    assert case.reviews.send(key) == "success"
+    assert case.counts() == (1, 1, 1)
+
+
+def test_new_work_after_renewal_and_reconnect(review_case):
+    from support.account_cases import Accounts
+
+    from deerflow.mcp.standing_choices import Choices, Limits
+    from deerflow.runtime.result_history import Contribution
+
+    case = review_case
+    accounts = Accounts(case, personal=True, other=True)
+    host = case.host
+    choices = Choices(_manage)
+    choices.grant(accounts.current(), host.authority, "connection", actor="actor")
+    host.reasons = lambda: choices.reasons(accounts.current(), host.authority, limits=Limits(ordinary=frozenset({"reschedule"})), source=Contribution(frozenset(), False), definition={"name": "reschedule", "inputSchema": host.schema})
+    _renew(accounts)
+    assert accounts.save(label="different name") == "same"
+    assert case.counts() == (0, 0, 0)
+    assert case.reviews.send(case.create(accounts.args)) == "success"
+    assert case.counts() == (1, 0, 1)
+
+
+def test_temporary_tables_do_not_hide_primary(action_engine):
+    if action_engine.dialect.name == "sqlite":
+        from deerflow.mcp.action_store import ActionStore
+
+        with action_engine.begin() as db:
+            db.exec_driver_sql("CREATE TEMP TABLE local_preview (id INT)")
+        store = ActionStore.create(action_engine, "installation", b"local" * 8)
+        with store.write() as rows:
+            assert not rows["actions"]
+
+
+def test_borrowed_session_preserves_outer_transaction(action_engine):
+    from sqlalchemy.orm import sessionmaker
+
+    from deerflow.mcp.service_credentials import _credential_session
+
+    sessions = sessionmaker(action_engine)
+    store = SimpleNamespace(sessions=sessions)
+    with action_engine.connect() as db:
+        with db.begin():
+            db.exec_driver_sql("CREATE TABLE probe (id INT)")
+        with db.begin() as outer:
+            db.exec_driver_sql("INSERT INTO probe VALUES (1)")
+            with _credential_session(store, db) as borrowed:
+                assert borrowed.connection() is db
+                assert db.exec_driver_sql("SELECT count(*) FROM probe").scalar() == 1
+            assert outer.is_active
+            outer.rollback()
+        assert db.exec_driver_sql("SELECT count(*) FROM probe").scalar() == 0
+
+
+def test_existing_controlled_issuance(review_case):
+    from _recovery_fields import arguments
+
+    c = review_case
+    until = time.time() + 300
+    identity = c.reviews.issue()
+    key = c.reviews.create(identity, arguments(), until)
+    with c.store.write() as db:
+        db["actions"][key]["signature"] = c.store.seal([arguments(), until, None])
+    assert c.reopen().create(identity, arguments(), until) == key
+
+
 @pytest.mark.parametrize("lapse", [False, True])
 def test_separate_worker_reads_current_revision(review_case, tmp_path, lapse):
     import json

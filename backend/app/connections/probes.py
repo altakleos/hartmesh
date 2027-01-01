@@ -1,6 +1,7 @@
 """Validate a company key or check an existing account without holding database locks over the network."""
 
 import json
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -16,6 +17,9 @@ from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.utils.file_io import run_file_io
+
+# The installed adapter can associate local evidence with this probe. Never send this to the service.
+key_exchange: ContextVar[str | None] = ContextVar("connection_key_exchange", default=None)
 
 
 class InvalidConnectionFields(ValueError):
@@ -61,7 +65,7 @@ def _key_start(service, service_id, switch_on):
         return _key_target(service, db, service_id, switching=switching), switching
 
 
-def _save_key(service, service_id, actor, values, choice, switching, probed):
+def _save_key(service, service_id, actor, values, choice, switching, probed, exchange):
     with service.store.transaction(write=True) as db:
         if not lock_company_administrator(db, actor):
             raise ConnectionRefusal("not-administrator", "Only an administrator can do this.", status=403)
@@ -70,7 +74,7 @@ def _save_key(service, service_id, actor, values, choice, switching, probed):
             service.switch_on_with_connection(db, service_id, actor, switching)
         binding = None
         if probed == entry:
-            binding = bind_exchange(service.store, entry, scope="company", owner=None, origin="own", method="key", material=values, exchange=uuid4().hex)
+            binding = bind_exchange(service.store, entry, scope="company", owner=None, origin="own", method="key", material=values, exchange=exchange)
         ServiceConnectionRepository(db).save_connection(
             binding=binding,
             issued_hosts=connection_hosts(entry),
@@ -101,13 +105,17 @@ async def put_key(service, service_id, actor, values, *, choice=None, switch_on=
     probed = entry if get_connection_store() is service.store else None
     if isinstance(values, dict):
         values = values.copy()
+    exchange = uuid4().hex
+    token = key_exchange.set(exchange)
     try:
         await probe_service_key(service_id, values, **({} if switching is None else {"while_off": True}))
     except ValueError:
         raise InvalidConnectionFields("Invalid connection fields.") from None
     except ServiceConnectionUnavailable as exc:
         raise _refusal(exc.reason, entry.name) from None
-    return await run_drained_write("save checked company key", _save_key, (ConnectionRefusal,), service, service_id, actor, values, choice, switching, probed)
+    finally:
+        key_exchange.reset(token)
+    return await run_drained_write("save checked company key", _save_key, (ConnectionRefusal,), service, service_id, actor, values, choice, switching, probed, exchange)
 
 
 def _check_target(service, service_id, scope, owner):

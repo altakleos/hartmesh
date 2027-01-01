@@ -19,7 +19,9 @@ material, account evidence or period to a model, transcript, export or log.
 Keep the verifier trusted, synchronous, side-effect free and offline. It
 must bind a response to the exact accepted credential exchange and return
 no claim when that is impossible. The local receiver records in tests model
-this obligation. Provider configuration alone cannot meet it.
+this obligation. A local adapter for company keys uses the per-probe
+`key_exchange` context to match results even when the same key is
+submitted concurrently. Provider configuration alone cannot meet it.
 
 The qualification source must persist a distinct revision for every
 uninterrupted period of support, including periods with identical settings.
@@ -40,7 +42,9 @@ changing legacy renewal. Version mismatches withhold authority.
 ## Controlled host
 
 Pass a trusted `account_context()` yielding the connection store and current
-catalogue entry. Use the same SQL primary and schema as the action store.
+catalogue entry. Bind the connection sessions and action store to the
+same synchronous SQLAlchemy engine and schema. Read credentials within
+the active review transaction so a nested writer cannot block it.
 Supply the exact credential identity in `Authority.credential_sign_in`
 beside the usual time binding and use the verified scoped account on the
 route. The controlled host must admit the actual requester, lock current

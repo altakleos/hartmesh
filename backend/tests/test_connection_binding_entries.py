@@ -3,11 +3,14 @@
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from secrets import token_bytes
 
 import pytest
-from sqlalchemy import select
+from _recovery_fields import arguments, pack
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from support.action_receiver import Caller, Case, Receiver, question
 from support.provider_app import ADMINISTRATOR, MEMBER, NOW
 from support.provider_app_company import BOTH_DATABASES
 from support.provider_app_company import company as company
@@ -19,6 +22,8 @@ from app.connections.store import ConnectionRefusal
 from app.gateway.account_export import service_questions_export_document
 from deerflow.mcp import service_connections, service_credentials
 from deerflow.mcp.account_continuity import Contract, Identity, Source, current
+from deerflow.mcp.tool_call import ToolCall
+from deerflow.mcp.tool_descriptions import parse_descriptions
 from deerflow.persistence.service_connections.model import ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_questions.model import ServiceQuestionRow
 from deerflow.persistence.user.model import UserRow
@@ -40,15 +45,16 @@ class LocalAdapter:
         here.service.store.identity_source = Source(token_bytes(32), {entry.id: contract}.get, lambda candidate: candidate == contract, self.attest)
 
         if here.vendor.typed_key:
-            respond = here.vendor._mcp
+            listing = service_connections._list_tools
 
-            def probe(headers, message):
-                reply = respond(headers, message)
-                if message.get("method") == "tools/list" and reply.status == 200:
-                    self.receipts[here.vendor.key] = self.account
-                return reply
+            async def probe(definition, headers):
+                exchange = probes.key_exchange.get()
+                result = await listing(definition, headers)
+                if exchange and definition.store_for_use() is here.service.store and definition.url == entry.mcp_url:
+                    self.receipts[exchange] = self.account
+                return result
 
-            monkeypatch.setattr(here.vendor, "_mcp", probe)
+            monkeypatch.setattr(service_connections, "_list_tools", probe)
         else:
             endpoint = here.signer if origin == "provider" else here.vendor
             issue = endpoint._issue
@@ -61,7 +67,7 @@ class LocalAdapter:
             monkeypatch.setattr(endpoint, "_issue", grant)
 
     def attest(self, contract, context, material):
-        account = self.receipts.pop(material.get("access_token") or material.get("token"))
+        account = self.receipts.pop(material.get("access_token", context.exchange))
         self.exchanges.add(context.exchange)
         return Identity(context, ORGANISATION, account) if account else None
 
@@ -75,6 +81,82 @@ def _read_access(here, owner):
     definitions = service_connections.stored_definitions(owner_user_id=owner, company=owner is None)
     definition = definitions[("my_" if owner else "") + here.slug]
     return service_credentials._read(definition, None, owner)
+
+
+@BOTH_DATABASES
+async def test_stored_definition_and_review_share_final_admission(company, database, tmp_path, monkeypatch):
+    here = company("moss-crm")
+    LocalAdapter(here, monkeypatch, "provider")
+    here.vendor.tools = ("send", "inspect", "status")
+    entry = here.service.catalog.entry(here.slug, "provider")
+    here.service.catalog.descriptions[here.slug] = parse_descriptions(pack(here.slug), here.slug)
+    assert await here.connect(MEMBER) == "connected"
+    row = here.row(MEMBER)
+    binding = _binding(here, row)
+    name = "my_" + here.slug
+    definition = service_connections.stored_definitions(owner_user_id=MEMBER, company=False)[name]
+    found = await service_connections.discover_service_connection(name, expected_definition=definition)
+    assert isinstance(found.definition, service_connections.StoredConnectionDefinition)
+    assert found.definition.store_for_use() is here.service.store
+    [tool] = [item for item in found.tools if item.remote_name == "send"]
+
+    def exercise():
+        host = Caller(tmp_path)
+        host.company, host.user, host.respondents = False, MEMBER, {MEMBER}
+        host.route = replace(host.route, service=entry.id, destination=entry.mcp_url, connection=row.id, account=binding.account)
+        host.authority = replace(host.authority, route=host.route, owner=MEMBER, actor=MEMBER, sign_in=row.connected_at.isoformat())
+        host.checkpoint = lambda: (found.definition, ToolCall(tool.remote_name, {}, name), tool.args_schema)
+        host.warnings = ("approval",)
+        case = Case(here.service.store.sessions.kw["bind"], host, Receiver(tmp_path / "receiver.sqlite"), fresh=True)
+        # The timestamp alone cannot turn an old host into a protected sender.
+        with pytest.raises(ValueError):
+            case.reviews.issue()
+        host.authority = replace(host.authority, credential_sign_in=binding.sign_in)
+        host.account_context = lambda: (here.service.store, entry.model_copy(update={"mcp_url": "https://other.example.test/mcp"}))
+        with pytest.raises(ValueError):
+            case.reviews.issue()
+        host.account_context = lambda: (here.service.store, entry)
+
+        def approved(work):
+            key = case.create(arguments() | {"work": [work]})
+            view = case.reviews.view(key)
+            assert view["state"] == "review" and view["account"] == binding.account
+            case.reviews.answer(key, view["decision"], "approve")
+            return key
+
+        key = approved("first")
+        assert case.counts() == (0, 0, 0)
+        case.receiver.responses = [question()]
+        assert case.reviews.send(key) == "service"
+        case.reopen()
+        case.reviews.answer(key, case.reviews.view(key)["decision"], "ALLOW")
+        assert case.counts() == (1, 0, 0)
+        assert case.reviews.send(key) == "success" and case.counts() == (1, 1, 1)
+        assert case.effects()[0]["args"]["work"] == ["first"]
+
+        key = approved("second")
+        submit = case.adapter.submit
+
+        def revoke(exchange, *, before_send):
+            here.service.set_enabled(here.slug, False, ADMINISTRATOR)
+            return submit(exchange, before_send=before_send)
+
+        case.adapter.submit = revoke
+        with pytest.raises(service_connections.ServiceConnectionUnavailable) as refusal:
+            case.reviews.send(key)
+        assert refusal.value.reason == "switched-off"
+        assert case.counts() == (1, 1, 1)
+
+    async def operation(headers):
+        assert headers == {"Authorization": "Bearer " + here.tokens(MEMBER)[0]}
+        await asyncio.to_thread(exercise)
+
+    # Keep a nested transaction waiting on its own connection row from blocking the suite.
+    @event.listens_for(database, "begin")
+    def bound_wait(connection):
+        connection.exec_driver_sql("PRAGMA busy_timeout=500" if connection.dialect.name == "sqlite" else "SET LOCAL lock_timeout='500ms'")
+
+    await service_credentials.authorized_operation(found.definition, operation, tool="send", user_id=MEMBER)
 
 
 def _private(here, row, caplog, *outputs):
@@ -166,6 +248,46 @@ async def test_delayed_refresh_evidence_cannot_replace_the_winning_sign_in(compa
 
 
 @BOTH_DATABASES
+async def test_identical_company_keys_have_independent_overlapping_probes(company, monkeypatch):
+    here = company("hazel-pay")
+    here.service.set_enabled(here.slug, True, ADMINISTRATOR)
+    adapter = LocalAdapter(here, monkeypatch, "own")
+
+    async def replace_key():
+        return await probes.put_key(here.service, here.slug, ADMINISTRATOR, {"token": here.vendor.key})
+
+    await replace_key()
+    original = _binding(here, here.row())
+    checked, release = asyncio.Event(), asyncio.Event()
+    probe = probes.probe_service_key
+
+    async def pause_first(*args, **kwargs):
+        result = await probe(*args, **kwargs)
+        if not checked.is_set():
+            checked.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(probes, "probe_service_key", pause_first)
+    pending = asyncio.create_task(replace_key())
+    try:
+        await asyncio.wait_for(checked.wait(), 10)
+        adapter.account = "different-workspace"
+        await replace_key()
+        intermediate = _binding(here, here.row())
+        assert intermediate.account != original.account
+    finally:
+        release.set()
+        await pending
+    winner = _binding(here, here.row())
+    assert winner and winner.account == original.account
+    assert len({original.period, intermediate.period, winner.period}) == 3
+    assert len(adapter.exchanges) == 3 and not adapter.receipts
+    assert probes.key_exchange.get() is None
+    assert all(exchange not in repr(here.vendor.requests) for exchange in adapter.exchanges)
+
+
+@BOTH_DATABASES
 async def test_replacing_a_checked_company_key(company, monkeypatch, caplog):
     here = company("hazel-pay")
     here.service.set_enabled(here.slug, True, ADMINISTRATOR)
@@ -181,6 +303,7 @@ async def test_replacing_a_checked_company_key(company, monkeypatch, caplog):
     with pytest.raises(ConnectionRefusal) as refused:
         await replace("unaccepted-private-value")
     assert refused.value.reason == "service-refused"
+    assert probes.key_exchange.get() is None
     assert "unaccepted-private-value" not in str(refused.value) + caplog.text
     assert here.row().credential_sign_in == first.credential_sign_in
     _private(here, first, caplog, first_view, str(refused.value))

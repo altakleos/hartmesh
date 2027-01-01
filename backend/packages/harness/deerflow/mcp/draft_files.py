@@ -135,7 +135,12 @@ def _live(host, authority, arguments, action):
 
     definition, request, schema = host.checkpoint()
     if isinstance(definition, StoredConnectionDefinition):
-        access = _read(definition, authority.route.tool, authority.actor)
+        from deerflow.mcp.action_store import _local_transaction
+
+        active = _local_transaction.get()
+        if active is not None and not authority.credential_sign_in:
+            raise ValueError
+        access = _read(definition, authority.route.tool, authority.actor, connection=active[1] if active else None)
         if (access.id, access.connected_at.isoformat()) != (authority.route.connection, authority.sign_in):
             raise ValueError
         if authority.credential_sign_in is not None and authority.credential_sign_in != access.credential_sign_in:

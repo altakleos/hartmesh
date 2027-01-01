@@ -145,10 +145,19 @@ def _owners_choice(row):
         raise ServiceConnectionUnavailable(exc.reason) from None
 
 
-def _read(definition, tool, user_id, *, check=False):
+def _credential_session(store, connection):
+    if connection is None:
+        return store.transaction(write=True)
+    if store.sessions is None or store.sessions.kw.get("bind") is not connection.engine or not connection.in_transaction():
+        raise ServiceConnectionUnavailable("removed")
+    # The controlled review already owns the writer and row locks.
+    return store.sessions(bind=connection, join_transaction_mode="rollback_only")
+
+
+def _read(definition, tool, user_id, *, check=False, connection=None):
     data = definition.service_connection
     store = definition.store_for_use()
-    with store.transaction(write=True) as db:
+    with _credential_session(store, connection) as db:
         row = db.get(ServiceConnectionRow, data["connection_id"], with_for_update=True)
         if row is None or (row.service_id, row.scope, row.owner_user_id) != (data["service_id"], data["scope"], data["owner_user_id"]):
             raise ServiceConnectionUnavailable("removed")

@@ -154,10 +154,15 @@ class Reviews:
         _require(definition.enabled is True and definition.url == route.destination and request.name == route.tool)
         _require(definition.service_connection.get("connection_id") == route.connection and definition.service_connection.get("service_id") == route.service)
         _require(catalogue_account.get() == (route.connection, auth.sign_in))
-        if auth.credential_sign_in is not None or hasattr(self.host, "account_context"):
+        from deerflow.mcp.service_connections import StoredConnectionDefinition
+
+        stored = isinstance(definition, StoredConnectionDefinition)
+        if stored or auth.credential_sign_in is not None or hasattr(self.host, "account_context"):
             from deerflow.mcp.account_continuity import check_sender
 
             _require(auth.credential_sign_in and callable(getattr(self.host, "account_context", None)))
+            if stored:
+                _require(definition.store_for_use() is self.host.account_context()[0])
             check_sender(self.store.transaction(), self.host, auth)
         return auth, person
 
@@ -185,7 +190,10 @@ class Reviews:
             a = db["actions"].get(key)
             _require(a)
             auth, _ = self._access(a)
-            signature = self.store.seal([args, valid_until, draft, auth.binding])
+            inputs = [args, valid_until, draft]
+            if auth.credential_sign_in:
+                inputs.append(auth.binding)
+            signature = self.store.seal(inputs)
             if a["state"] != "issued":
                 _require(signature == a["signature"])
                 return key
