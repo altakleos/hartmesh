@@ -867,6 +867,42 @@ it("a task made from a suggestion says whose words it holds", async () => {
     },
   });
 });
+for (const [locale, example] of [
+  ["en-US", "For example: List the next steps from my notes."],
+  ["zh-CN", "例如：根据我的笔记列出接下来要做的事。"],
+] as const) {
+  it(`${locale} requires an objective even when the example is visible`, async () => {
+    const submit = rs.fn();
+    await act(async () => {
+      renderSynth(
+        <AssignmentPageForm
+          instance={instance}
+          manager
+          saving={false}
+          submit={submit}
+          cancelHref="/workspace"
+          leave={() => undefined}
+        />,
+        locale,
+      );
+    });
+    const copy = assignmentPagesTranslations(locale);
+    const field = screen.getByLabelText<HTMLTextAreaElement>(copy.objective);
+    expect(field.placeholder).toBe(example);
+    expect(field.value).toBe("");
+    fireEvent.change(screen.getByLabelText(copy.criteria), {
+      target: { value: "All counted" },
+    });
+    await press(copy.save);
+    expect(submit).not.toHaveBeenCalled();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(field, { target: { value: "Count the crates" } });
+    await press(copy.save);
+    expect(submit.mock.calls[0]![0]).toMatchObject({
+      objective: "Count the crates",
+    });
+  });
+}
 it.each([
   ["the person edits the words", "Count them twice", []],
   ["the synth suggests something else meanwhile", undefined, ["words"]],

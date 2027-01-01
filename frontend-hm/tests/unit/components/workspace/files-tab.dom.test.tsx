@@ -126,6 +126,7 @@ function show(
   change: Partial<SynthDetail> = {},
   place: FilePlace = "library",
   path = "",
+  locale: "en-US" | "zh-CN" = "en-US",
 ) {
   const ui = (current: Partial<SynthDetail>) => (
     <HomeFileTransferProvider>
@@ -137,7 +138,7 @@ function show(
       />
     </HomeFileTransferProvider>
   );
-  const view = renderSynth(ui(change));
+  const view = renderSynth(ui(change), locale);
   return {
     ...view,
     update: (current: Partial<SynthDetail>) => view.show(ui(current)),
@@ -292,6 +293,31 @@ test("an empty library says what will appear there", async () => {
   show(shared);
   await screen.findByText(copy.library.empty);
 });
+for (const [locale, hint, reader] of [
+  [
+    "en-US",
+    "Add files for Nova & <Co> to use, such as instructions or examples.",
+    "Kim has not added a file yet.",
+  ],
+  [
+    "zh-CN",
+    "添加供 Nova & <Co> 使用的文件，例如说明或示例。",
+    "Kim 还没有添加文件。",
+  ],
+] as const) {
+  test(`${locale} empty library shows the synth name as text only in the owner's hint`, async () => {
+    routes[FOLDER] = listing();
+    const name = "Nova & <Co>";
+    await act(async () => {
+      show({ name }, "library", "", locale);
+    });
+    await screen.findByText(hint);
+    cleanSynth();
+    show({ name, ...shared }, "library", "", locale);
+    await screen.findByText(reader);
+    expect(screen.queryByText(hint)).toBeNull();
+  });
+}
 test("a person deletes a file they saved themselves and no other", async () => {
   routes[FOLDER] = listing(
     file("mine.txt", { saved_by: "owner-1", saved_at: "2026-11-01T10:00:00Z" }),

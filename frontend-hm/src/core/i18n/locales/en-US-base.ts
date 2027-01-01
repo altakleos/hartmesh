@@ -1077,7 +1077,7 @@ export function createEnUS(product: string): Translations {
           `Everyone ${name} is shared with can open what is in the library. Only you can change it.`,
         empty: "The library is empty.",
         addHint: (name) =>
-          `Add the files ${name} should work from: a price list, your terms, how you answer common questions.`,
+          `Add files for ${name} to use, such as instructions or examples.`,
         readerEmpty: (person) => `${person} has not added a file yet.`,
         by: (person) => `Saved by ${person}`,
         made: (name) => `Made by ${name}`,

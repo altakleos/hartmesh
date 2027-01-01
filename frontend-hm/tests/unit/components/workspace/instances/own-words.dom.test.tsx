@@ -211,6 +211,55 @@ beforeEach(() => {
 });
 afterEach(cleanSynth);
 
+for (const [locale, copy, description, name, label, submit] of [
+  [
+    "en-US",
+    synthStartEn.own,
+    "For example: turn my notes into a short summary",
+    "For example: Notes helper",
+    "Name",
+    "Create synth",
+  ],
+  [
+    "zh-CN",
+    synthStartZh.own,
+    "例如：把我的笔记整理成简短的摘要",
+    "例如：笔记助手",
+    "名称",
+    "创建 Synth",
+  ],
+] as const) {
+  for (const fromJob of [false, true]) {
+    test(`${locale} examples stay out of the fields when starting from ${fromJob ? "a job" : "a description"}`, async () => {
+      list(READY, fromJob ? [maps] : []);
+      await show(locale);
+      const words = field(copy.question);
+      expect(words.placeholder).toBe(description);
+      expect(words.value).toBe("");
+      if (fromJob) {
+        await press(/Read old maps/);
+      } else {
+        answers(written);
+        type(words, WORDS);
+        await press(copy.goOn);
+        expect(asked()).toEqual([{ text: WORDS, asked: false }]);
+      }
+      const input = field(label);
+      expect(input.value).toBe(fromJob ? "Map reader" : "Seed keeper");
+      type(input, "");
+      expect(input.placeholder).toBe(name);
+      await press(submit);
+      expect(synths.createSynth).not.toHaveBeenCalled();
+      type(input, "Nova");
+      await press(submit);
+      expect(rs.mocked(synths.createSynth).mock.calls[0]![0]).toMatchObject({
+        name: "Nova",
+        brief: fromJob ? maps.instructions.en : written.instructions,
+      });
+    });
+  }
+}
+
 test("own words become instructions, a name and needs, to read and to create", async () => {
   answers(written);
   await show();
