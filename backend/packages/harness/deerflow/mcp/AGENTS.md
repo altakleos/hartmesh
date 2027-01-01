@@ -5,7 +5,9 @@ and [reviews](../../../../docs/TOOL_REVIEWS.md) by service at startup. Renderer 
 read separately. Unreadable packs give an empty catalogue. Keep connection fields strict,
 display and companion faults local. Only verification compares operation names.
 Reviews affect presentation only. Use [observe_calls](../../../../docs/MCP_CALL_CHECKPOINT.md)
-for private result origins.
+for private result origins. The internal [file preparation](../../../../docs/draft-files.md)
+uses [attachment fields](../../../../docs/attachment-fields.md) and a private
+[vault](../../../../docs/draft-vault.md). Keep it outside ordinary calls.
 
 Persist issued hosts and ports with tokens, keys and provided client secrets.
 Bind legacy rows at first known catalogue. Check before discovery, calls,

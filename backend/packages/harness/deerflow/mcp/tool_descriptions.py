@@ -9,7 +9,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 from deerflow.mcp.tool_answer import answer_part
 
@@ -35,6 +35,16 @@ class DescriptionFault:
     reason: str
 
 
+class Delivery(NamedTuple):
+    name: str
+    metadata: tuple[str, ...]
+    content: str | None
+    encoding: str | None
+    item: str | None
+    revision: str | None
+    contract: str | None
+
+
 @dataclass(frozen=True)
 class Field:
     type: str
@@ -46,6 +56,7 @@ class Field:
     fields: Mapping[str, Field]
     items: Field | None
     can_send: bool
+    delivery: Delivery | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -64,6 +75,8 @@ class Operation:
     lookup: Reference | None
     trust: str
     receipts: frozenset[str] = field(repr=False)
+    selector: str | None = None
+    selector_value: Any = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -174,9 +187,33 @@ def _fields(data: Any, path: str, depth: int = 0) -> Mapping[str, Field]:
     return MappingProxyType({_name(name, f"{path}[{i}]"): _field(value, f"{path}[{i}]", depth) for i, (name, value) in enumerate(data.items())})
 
 
+def _delivery(data: dict, fields: Mapping[str, Field], path: str) -> Delivery:
+    _keys(data, path, "name metadata", "content encoding item revision contract")
+    _check("content" in data or "item" in data, path)
+    _check(("encoding" in data) == ("content" in data) and data.get("encoding", "base64") == "base64", path + ".encoding")
+    _check(("revision" in data) == ("contract" in data), path + ".contract")
+    if "contract" in data:
+        _check("item" in data, path + ".item")
+        _name(data["contract"], path + ".contract")
+    _check(type(data["metadata"]) is list, path + ".metadata")
+    metadata = tuple(_name(key, path + ".metadata") for key in data["metadata"])
+    sources = {key: _name(data[key], path + "." + key) for key in ("name", "content", "item", "revision") if key in data}
+    names = [*metadata, *sources.values()]
+    _check(len(set(names)) == len(names) and set(names) == fields.keys(), path, "field-conflict")
+    for key, name in sources.items():
+        spec = fields[name]
+        role = "reference" if key in ("item", "revision") else "data"
+        _check(spec.type == "string" and spec.role == role and not spec.nullable and spec.default is _MISSING, path + "." + key)
+        if "item" in data and "content" in data and key != "name":
+            _check(not spec.required, path + "." + key)
+    _check(fields[data["name"]].required, path + ".name")
+    _check(all(fields[k].type in _SCALARS and fields[k].role in ("data", "reference") for k in metadata), path + ".metadata")
+    return Delivery(data["name"], tuple(sorted(metadata)), data.get("content"), data.get("encoding"), data.get("item"), data.get("revision"), data.get("contract"))
+
+
 def _field(data: dict, path: str, depth: int, *, item: bool = False) -> Field:
     _check(depth < 12, path, "too-deep")
-    _keys(data, path, "type role", "nullable unit fields items" + ("" if item else " required default"))
+    _keys(data, path, "type role", "nullable unit fields items delivery" + ("" if item else " required default"))
     kind, role = data["type"], data["role"]
     _check(type(kind) is str and kind in _TYPES, path + ".type")
     _check(role in ("data", "text", "reference", "recipient", "amount", "notify", "attachment"), path + ".role")
@@ -203,7 +240,11 @@ def _field(data: dict, path: str, depth: int, *, item: bool = False) -> Field:
         _check(not required and (default == [] or kind in _SCALARS) and _matches(kind, default), path + ".default")
         if default == []:
             default = ()
-    spec = Field(kind, role, data.get("unit"), required, nullable, default, fields, items, sends)
+    delivery = None
+    if "delivery" in data:
+        _check(kind == "object" and role == "attachment" and not nullable, path + ".delivery")
+        delivery = _delivery(data["delivery"], fields, path + ".delivery")
+    spec = Field(kind, role, data.get("unit"), required, nullable, default, fields, items, sends, delivery)
     if default is not _MISSING:
         _inspect(spec, _MISSING, path + ".default", [])
     return spec
@@ -232,7 +273,7 @@ def _operation(data: dict, path: str, selector: str | None) -> Operation:
     lookup = _reference(data["lookup"], fields, _path(path, "lookup")) if "lookup" in data else None
     if any(f.can_send for f in fields.values()):
         _check(effect != "lookup" and (effect != "change" or lookup is not None), _path(path, "effect"), "recipient-conflict")
-    return Operation(effect, fields, lookup, trust, _receipts(data, _path(path, "receipts")))
+    return Operation(effect, fields, lookup, trust, _receipts(data, _path(path, "receipts")), selector, data.get("value"))
 
 
 def _tool(data: dict) -> Tool:
@@ -258,7 +299,10 @@ def _field_rule(spec: Field):
     children = {name: _field_rule(child) for name, child in spec.fields.items()}
     # Defaults and selectors cannot be null, so null uniquely represents absence.
     default = None if spec.default is _MISSING else spec.default
-    return [spec.type, spec.role, spec.unit, spec.required, spec.nullable, default, children, _field_rule(spec.items) if spec.items else None]
+    rule = [spec.type, spec.role, spec.unit, spec.required, spec.nullable, default, children, _field_rule(spec.items) if spec.items else None]
+    if spec.delivery:
+        rule.append(spec.delivery)
+    return rule
 
 
 def _operation_rule(op: Operation):
@@ -314,7 +358,12 @@ def _inspect(spec: Field, value: Any, path: str, unresolved: list[str]) -> bool:
         return False
     _check(_matches(spec.type, value), path, "wrong-type")
     if spec.type == "object":
-        return _inspect_fields(spec.fields, value, path, unresolved)
+        sends = _inspect_fields(spec.fields, value, path, unresolved)
+        if delivery := spec.delivery:
+            _check(bool(value[delivery.name]), path, "missing-name")
+            _check((delivery.content in value) != (delivery.item in value), path, "ambiguous-source")
+            _check(delivery.revision not in value or delivery.item in value, path, "missing-item")
+        return sends
     if spec.items:
         sends = False
         for index, item in enumerate(value):
