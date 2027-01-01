@@ -5600,7 +5600,7 @@ sample question to the configured service and waits up to three seconds.
 After one slow search, the next question checks whether the service
 has recovered. Other searches can use the time left in their own second
 if that check succeeds. A failed check pauses attempts for 30 seconds.
-The Gateway shares two active searches and eight waiting places across
+The Gateway shares three active searches and seven waiting places across
 conversations and explicit searches by default. See
 [capacity and diagnostics](deploy/compose/README.md#sizing-memory-search) and the
 [Gemma terms](deploy/compose/embeddings/TERMS.txt) before installing

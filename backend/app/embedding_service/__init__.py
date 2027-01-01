@@ -86,6 +86,26 @@ def load(settings: Settings, memory_mib: int, factory=_runtime):
 def vectors(encode):
     lock = asyncio.Lock()
     active = 0
+    fastest_ns = 0
+    prepared = False
+
+    def encode_in_time(text, deadline_ms):
+        nonlocal fastest_ns, prepared
+        start = time_ns()
+        if deadline_ms is not None:
+            left = deadline_ms * 1_000_000 - start
+            if left <= 0:
+                raise TimeoutError
+            if left < fastest_ns:
+                # A cold start or unusual input must not prevent recovery.
+                fastest_ns = 0
+                raise TimeoutError
+        result = encode(text)
+        elapsed = time_ns() - start
+        if prepared and elapsed > 0 and (not fastest_ns or elapsed < fastest_ns):
+            fastest_ns = elapsed
+        prepared = True
+        return result
 
     async def run(texts, deadline_ms=None):
         nonlocal active
@@ -99,7 +119,7 @@ def vectors(encode):
                 async with lock:
                     if deadline_ms is not None and time_ns() // 1_000_000 >= deadline_ms:
                         raise TimeoutError
-                    task = asyncio.create_task(asyncio.to_thread(encode, text))
+                    task = asyncio.create_task(asyncio.to_thread(encode_in_time, text, deadline_ms))
                     try:
                         result.append(await asyncio.shield(task))
                     except asyncio.CancelledError:

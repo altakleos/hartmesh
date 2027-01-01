@@ -418,11 +418,10 @@ question and item prefixes and input limit. External services receive facts,
 questions and learning messages. Rename models for new vector spaces.
 Match only identical `model_id`. Never log inputs or replies.
 For `questions` and `items`, use `await call.wait()` on the loop or
-`call.result()` on threads. Interactive deadlines start before FIFO admission.
-Keep defaults in EmbeddingConfig. Derive transport and worker capacity
-from max_active plus one indexing slot. Readers behind the single probe
-occupy active positions without workers. Check destination again at dispatch.
-Report fixed aggregate counters only. Carry cancellation through read_lifetime.
+`call.result()` on threads. Start the one-second budget before worker handoff.
+Carry read_lifetime through FIFO admission and ranking. Probe waiters
+consume active slots. Give transports max_active plus one for indexing.
+Recheck destination at dispatch. Log counts only.
 After schema setup Gateway starts `vectors.background` for enabled database
 DeerMem. Warm up with a synthetic question outside backoff before indexing.
 Signal after commit. Keep calls outside transactions. PostgreSQL writers

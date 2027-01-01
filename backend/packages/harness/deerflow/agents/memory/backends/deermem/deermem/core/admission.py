@@ -16,13 +16,14 @@ class Capacity:
         self._changed = Condition()
         self._active = self._questions = self._transports = 0
         self._queue: dict[object, float] = {}
+        self._booked = set()
         self._counts = Counter()
         self._next_report = 0.0
 
     def snapshot(self) -> dict[str, int]:
         with self._changed:
             now = monotonic()
-            return dict(self._counts, active=self._active, waiting=len(self._queue), oldest_ms=round((now - next(iter(self._queue.values()), now)) * 1000), questions=self._questions, transports=self._transports)
+            return dict(self._counts, active=self._active, handoffs=len(self._booked), waiting=len(self._queue), oldest_ms=round((now - next(iter(self._queue.values()), now)) * 1000), questions=self._questions, transports=self._transports)
 
     def count(self, name: str, amount: int = 1) -> None:
         """Only fixed event names and counts. Never include a service or user identifier."""
@@ -35,6 +36,22 @@ class Capacity:
             totals = self.snapshot()
         logger.info("Memory retrieval totals %s", totals)
 
+    def _full(self, settings):
+        held = len(self._booked) + len(self._queue) + max(self._active, self._questions)
+        return held >= settings.max_active + settings.max_waiting
+
+    def book(self, settings, signal):
+        """Count pending thread handoffs against the same overall allowance."""
+        with self._changed:
+            if self._full(settings):
+                return False
+            self._booked.add(signal)
+            return True
+
+    def unbook(self, signal):
+        with self._changed:
+            self._booked.discard(signal)
+
     def _wake(self, _):
         with self._changed:
             self._changed.notify_all()
@@ -43,6 +60,9 @@ class Capacity:
         """FIFO, including when a new caller races a notified sleeper."""
         ticket = object()
         with self._changed:
+            self._booked.discard(signal)
+            if self._full(settings):
+                return "full"
 
             def room():
                 return max(self._active, self._questions) < settings.max_active and self._transports < settings.transport_slots

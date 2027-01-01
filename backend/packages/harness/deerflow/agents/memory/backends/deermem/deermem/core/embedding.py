@@ -49,7 +49,7 @@ def _tls():
     return httpx.create_ssl_context(trust_env=False)
 
 
-async def _request(config: EmbeddingConfig, texts: Sequence[str], prefix: str, deadline: float) -> tuple[int, Vectors | None]:
+async def _request(config: EmbeddingConfig, texts: Sequence[str], prefix: str, deadline: float, dispatch) -> tuple[int | None, Vectors | None]:
     url = str(config.url).rstrip("/")
     if not url.endswith("/v1/embeddings"):
         url += "/embeddings" if url.endswith("/v1") else "/v1/embeddings"
@@ -62,6 +62,8 @@ async def _request(config: EmbeddingConfig, texts: Sequence[str], prefix: str, d
     # Use the transport directly. There are no redirects, cookies, proxy settings
     # or access logs, and compressed answers cannot expand past our limit.
     async with asyncio.timeout(deadline - monotonic()), httpx.AsyncHTTPTransport(trust_env=False, verify=_tls()) as transport:
+        if not dispatch():
+            return None, None
         left = deadline - monotonic()
         if left <= 0:
             raise TimeoutError
@@ -126,26 +128,31 @@ class Call:
             except RuntimeError:
                 pass  # The worker already closed its loop.
 
+    def _dispatch(self) -> bool:
+        """Check publication after transport setup, immediately before handoff."""
+        config = self._owner._config
+        if self._source is not None or self._resuming is not None:
+            # Admit the deferred request under the same lock order as
+            # the original search. Neither lock spans network I/O.
+            guard = self._source.submitting_embedding() if self._source is not None else nullcontext(config)
+            with guard as current, self._owner._lock:
+                if current != config:
+                    self.reason = "changed"
+                    return False
+                if self._answer.done() or (self._resuming is not None and self._resuming != self._owner._generation) or monotonic() >= self._deadline:
+                    return False
+                if self._resuming is not None:
+                    self._generation = self._resuming
+        return not self._answer.done() and monotonic() < self._deadline
+
     async def _deliver(self, texts: Sequence[str]) -> tuple[int | None, Vectors | None]:
         self._sending = asyncio.current_task()
         try:
             if self._answer.done() or monotonic() >= self._deadline:
                 return None, None
             config = self._owner._config
-            if self._source is not None or self._resuming is not None:
-                # Admit the deferred request under the same lock order as
-                # the original search. Neither lock spans network I/O.
-                guard = self._source.submitting_embedding() if self._source is not None else nullcontext(config)
-                with guard as current, self._owner._lock:
-                    if current != config:
-                        self.reason = "changed"
-                        return None, None
-                    if self._answer.done() or (self._resuming is not None and self._resuming != self._owner._generation) or monotonic() >= self._deadline:
-                        return None, None
-                    if self._resuming is not None:
-                        self._generation = self._resuming
             prefix = config.before_question if self._question else config.before_item
-            result = await _request(config, texts, prefix, self._deadline)
+            result = await _request(config, texts, prefix, self._deadline, self._dispatch)
             if self._source is not None and self._source.current_embedding() != config:
                 self.reason = "changed"
                 return None, None
@@ -169,7 +176,7 @@ class Call:
             if self._generation == self._owner._generation:
                 if self._owner._probe is self:
                     waiting, self._owner._waiting = self._owner._waiting, {}
-                if self._owner._probe is self or self.reason not in ("cancelled", "changed"):
+                if self.reason not in ("cancelled", "changed"):
                     self._owner._record(self, answer is not None, expired)
             generation = self._owner._generation
             self._answer.set_result(answer)
@@ -211,6 +218,11 @@ class Call:
         finally:
             self._release()
             self._finish(status, answer)
+            # An abandoned probe must not start a pause or admit a replacement
+            # until the transport has actually left.
+            with self._owner._lock:
+                if self._owner._probe is self:
+                    self._owner._probe = None
 
 
 class Client:
@@ -245,7 +257,7 @@ class Client:
         with self._lock:
             reader = question and not warm_up
             # These readers occupy active positions. The probe uses one.
-            if reader and self._probe is not None and texts and call._deadline > now and len(self._waiting) < self._config.max_active - 1:
+            if reader and self._probe is not None and not self._probe._answer.done() and texts and call._deadline > now and len(self._waiting) < self._config.max_active - 1:
                 self._waiting[call] = tuple(texts)
                 return call
             paused = reader and self._retry_at is not None and (now < self._retry_at or self._probe is not None)

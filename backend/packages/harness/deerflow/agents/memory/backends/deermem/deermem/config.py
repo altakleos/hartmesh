@@ -64,8 +64,8 @@ class EmbeddingConfig(BaseModel):
     before_question: str = ""
     before_item: str = ""
     max_chars: int = Field(default=2048, gt=0, strict=True)
-    max_active: int = Field(default=2, ge=1, le=8, strict=True)
-    max_waiting: int = Field(default=8, ge=0, le=31, strict=True)
+    max_active: int = Field(default=3, ge=1, le=8, strict=True)
+    max_waiting: int = Field(default=7, ge=0, le=31, strict=True)
 
     @property
     def transport_slots(self) -> int:

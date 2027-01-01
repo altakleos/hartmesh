@@ -38,7 +38,7 @@ def test_capacity_is_shared_through_ranking(service, overrides):
     from deerflow.agents.memory.backends.deermem.deermem.core import mixed
 
     embedding, calls, answers = service
-    active, waiting = overrides.get("max_active", 2), overrides.get("max_waiting", 8)
+    active, waiting = overrides.get("max_active", 3), overrides.get("max_waiting", 7)
     answers.extend(reply((0, [1, 2])) for _ in range(active + waiting + 1))
     config = DeerMemConfig(embedding=settings(**overrides))
 
@@ -193,6 +193,48 @@ def test_replacement_during_encoding_discards_the_old_answer(service):
     with mixed.reading(config, "old") as (call, _):
         assert mixed.ready(call) is None
     assert len(calls) == 1 and calls[0].url.host == "local.invalid"
+
+
+def test_service_replaced_during_transport_setup(service, monkeypatch):
+    from deerflow.agents.memory.backends.deermem.deermem.core import mixed
+
+    _, calls, answers = service
+    installed = settings()
+    config = DeerMemConfig(embedding_settings=lambda: installed)
+    answers.append(reply((0, [1, 2])))
+    original = httpx.AsyncHTTPTransport.__aenter__
+
+    async def change(self):
+        nonlocal installed
+        installed = None
+        return await original(self)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "__aenter__", change)
+    with mixed.reading(config, "old") as (call, _):
+        assert mixed.ready(call) is None
+    assert not calls
+
+
+def test_cancelling_probe_allows_one_successor_only_after_transport_exit(service, monkeypatch):
+    embedding, calls, answers = service
+    sender = embedding.client(settings())
+    sender._retry_at = 0.0
+    queued = []
+    monkeypatch.setattr(embedding._workers, "submit", lambda send, texts, size: queued.append((send, texts)))
+    first = sender.questions(["abandon"])
+    first.cancel()
+    assert sender._retry_at == 0.0
+    other = sender.questions(["early"])
+    assert len(queued) == 1
+    send, texts = queued.pop()
+    send(texts)
+    assert other.result() is None
+    answers.append(reply((0, [1, 2])))
+    check = sender.questions(["retry"])
+    send, texts = queued.pop()
+    send(texts)
+    assert check.result() == [[1, 2]]
+    assert len(calls) == 1 and sender._retry_at is None
 
 
 def test_no_call_without_settings(service):
@@ -414,7 +456,7 @@ def test_readers_during_a_probe_keep_their_own_deadline_and_ranking(service, mon
             assert calls.count(name) == int(sent)
             assert call._deadline <= 102.1
         assert calls.count("check") == 1
-        assert sender._retry_at == (now + 30 if failed else None)
+        assert sender._retry_at == (0 if outcome == "changed" else now + 30 if failed else None)
 
 
 @pytest.mark.parametrize("replace", [False, True])

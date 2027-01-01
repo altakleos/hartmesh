@@ -40,8 +40,8 @@ until every memory in the search is ready. Removing the entire
 
 ### Sizing memory search
 
-Under `memory.backend_config.embedding`, set `max_active` (1–8, default 2)
-and `max_waiting` (0–31, default 8) to whole numbers. The sum cannot
+Under `memory.backend_config.embedding`, set `max_active` (1–8, default 3)
+and `max_waiting` (0–31, default 7) to whole numbers. The sum cannot
 exceed 32. This bounds threads occupied by semantic lookups. Use zero
 waiting places for immediate word search when busy. Existing
 configurations inherit both defaults. Delete either override to restore
@@ -56,19 +56,21 @@ transport and worker allow indexing to progress. For a shared endpoint,
 budget up to `max_active + 1` requests per process. The bundled service
 accepts nine requests across all clients and encodes one text at a time
 to bound model memory. It yields between texts in an indexing batch.
-It checks the Gateway's deadline before starting a text. Keep the
+It checks the Gateway's deadline before starting a text. If less time
+remains than its fastest observed encode after warm-up, it skips that
+text and resets the estimate. Keep the
 clocks aligned. External services may continue after the Gateway stops
 waiting.
 
-Measure your endpoint with indexing running. In a synthetic serial test,
-two active searches and eight waiting handled bursts of ten at 50 ms per
-text. The 95th percentile wait was about 410 ms. At 350 ms per text,
-plan for pairs, since a third simultaneous encode takes the total
-over a second. At 10 ms per text the same burst waited about 90 ms at
-the 95th percentile with indexing still progressing. For a faster shared
-service that processes requests in parallel, try raising the active
-limit within its measured headroom before extending the queue. These
-examples use simulated timings. Check actual recall on your hardware.
+Size for peak arrivals and check actual recall with indexing running.
+For example, a serial encoder processing 20 texts per second can handle a
+burst of ten within a second. With three active and seven waiting, allow
+about 360 ms for admission at the 95th percentile. At 350 ms per encoding,
+plan for pairs, since three serial encodes exceed the deadline. For a
+shared service processing 100 texts per second, a comparable burst can
+reduce that wait to about 80 ms. These figures are illustrative. If
+`full` rises while `expired` stays low and indexing keeps up, try adding
+waiting places. Raise the active limit only with spare service capacity.
 
 Search Gateway logs for `Memory retrieval totals`. Compare successive
 process totals, logged on activity at most once every 30 seconds.
@@ -79,7 +81,7 @@ finished, including empty memories. Neither proves searches are working.
 `service_full`, `expired`, `paused`, `unavailable` and `changed`.
 Check `waited` and cumulative `wait_ms` against `expired` before adding
 waiting places. Compare `probes` and `recovered` after a failure.
-The current `active`, `waiting`, `oldest_ms`, `questions` and `transports`
+The current `handoffs`, `active`, `waiting`, `oldest_ms`, `questions` and `transports`
 show outstanding work. A healthy process can still be returning only words.
 
 ## First upgrade to database memory

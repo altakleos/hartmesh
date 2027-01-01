@@ -44,6 +44,12 @@ def reading(config: DeerMemConfig | None, text: str):
         yield None, None
         return
     signal = config.embedding_lifetime() if config.embedding_lifetime else None
+    if signal is not None:
+        deadline = min(deadline, signal.started + 1)
+        if signal.refused or signal.changed():
+            embedding.capacity.count("full" if signal.refused else "changed")
+            yield None, None
+            return
     refused = embedding.capacity.enter(service, lambda: deadline - embedding.monotonic(), signal)
     if refused:
         embedding.capacity.count(refused)

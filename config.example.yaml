@@ -2826,8 +2826,8 @@ memory:
     #   before_question: "task: search result | query: "
     #   before_item: "title: none | text: "
     #   max_chars: 2048     # Includes the prefix. The local model reads up to 512 tokens.
-    #   max_active: 2       # Concurrent searches per Gateway process.
-    #   max_waiting: 8      # Additional searches waiting within their original second.
+    #   max_active: 3       # Concurrent searches per Gateway process.
+    #   max_waiting: 7      # Additional searches waiting within their original second.
     #   api_key: $EMBEDDING_API_KEY  # Only for a service requiring a bearer token.
     storage_path: ""            # Root directory for file storage and upgrades. Empty uses runtime_home.
     storage_class: file         # file (default) or a dotted MemoryStorage class path; invalid persistent backends fail fast
