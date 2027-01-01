@@ -108,6 +108,11 @@ _synth_of: agent_instances | get(actor=PrincipalRef('human', user))
 return_from_service: ?user is None | agent_instances
 [app/connections/sign_in_service.py]
 _chat_app: app.permissions
+[app/connections/usage.py]
+_candidates: ?Task.user_id == Attempt.requester_id | access.tasks.reads <- task_access.reads(actor) | access.tasks.reads_task <- task_access.reads_task(actor) | agent_conversations x5 | agent_instances x8 | agent_work x6 | agent_work_attempts x18 | scheduled_task_details x3 | scheduled_task_pieces x9 | scheduled_task_runs x6 | scheduled_tasks x7 | threads_meta x3
+_grants: access.synths.granted_to <- agent_access.granted_to(person.c, actor) | access.synths.manages <- agent_access.manages(synth.access) | access.synths.people <- agent_access.people() | agent_instances x6 | connections._readable(choice)
+_read.current: ActionStore
+company_usage.viewer: ?actor != str(user.id) | ?person.subject_id != actor | agent_instances x2 | agent_instances._actor(request) | agent_instances._service | agents._human(person)
 [app/gateway/account_data/chats.py]
 <module>: _space_files
 _Chat.still_goes: allowed(Whose.CHAT, self.gone)
@@ -4031,6 +4036,8 @@ McpOAuthTokenStore.forget_unconfigured: ?owner_user_id is None
 [packages/harness/deerflow/mcp/protected_calls.py]
 Calls.status: ?self.host.authorize().binding == call.owner
 Calls.submit.validate: ?self.host.authorize().binding != call.owner
+[packages/harness/deerflow/mcp/recorded_use.py]
+_received: ?action['owner'] != attempt.get('owner')
 [packages/harness/deerflow/mcp/send_groups.py]
 Groups._review: ?person == auth.actor | ?worker.access(group, delegate=True) == (auth, person, people) | worker.access(group, delegate=True) x2
 Groups.cancel: worker.access(group, delegate=True)

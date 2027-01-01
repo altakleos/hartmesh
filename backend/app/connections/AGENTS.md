@@ -1,5 +1,9 @@
 # Service connections
 
+Keep the internal [usage preview](../../docs/company-usage.md) read-only.
+Use the installed catalogue and viewer's current synth and task rights on
+each page. A retained response and a current grant are independent.
+
 Keep [account proof](../../docs/account-continuity.md) local to the successful
 credential exchange. Labels and sign-in claims alone convey no authority.
 

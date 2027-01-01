@@ -22,4 +22,9 @@ def lock_company_administrator(db, actor):
     # A role change locks the row; turning off and releasing take the key too.
     # The facts are read after both.
     row = db.get(UserRow, actor, with_for_update=True)
+    return current_administrator(db, actor, row)
+
+
+def current_administrator(db, actor, row):
+    """Account checks shared by the locked writer and the read-only preview."""
     return bool(row and not row.needs_setup and account_active(db, actor) and not account_refusal(row) and holds_admin_role(db, row))
