@@ -243,6 +243,8 @@ def test_withdraw_reason_does_not_approve(review_case):
 
 
 def test_external_overlap_during_rewrite(review_case):
+    from support.action_receiver import paused, resume
+
     c = review_case
     r = c.reviews
     c.host.warnings = ("outside",)
@@ -253,7 +255,11 @@ def test_external_overlap_during_rewrite(review_case):
     original = c.host.authority
     c.host.authority = replace(original, work="other-internal-work")
     other = c.create(arguments() | {"text": "different confidential content"})
-    assert r.send(other) == "success"
+    with paused(c, "received", "send", other) as pipe:
+        c.host.authority = original
+        assert r.view(key)["state"] == "editing"
+        assert c.counts() == (1, 0, 1)
+        assert resume(pipe) == "success"
     r.cleanup()
     c.host.authority = original
     c.host.warnings = ("outside",)
@@ -415,3 +421,172 @@ def test_cancel_disables_retry(review_case):
     assert r.view(key)["state"] == "unknown"
     assert r.view(c.create())["risk"] == "possible"
     assert c.counts() == (1, 0, 0)
+
+
+@pytest.mark.parametrize("change", ["alias", "session", "disabled"])
+def test_live_inputs_at_handoff(review_case, change):
+    from deerflow.mcp.service_questions import catalogue_account
+
+    c = review_case
+    r = c.reviews
+    key = c.create(arguments() | {"to": "alias"})
+    c.receiver.responses = [question()]
+    assert r.send(key) == "service"
+    r.answer(key, r.view(key)["decision"], "ALLOW")
+    submit = c.adapter.submit
+
+    def changed(exchange, *, before_send):
+        if change == "alias":
+            c.host.aliases["alias"] = "new-reader"
+        if change == "session":
+            catalogue_account.set(("connection", "new-sign-in"))
+        if change == "disabled":
+            definition, request, schema = c.host.checkpoint()
+            definition.enabled = False
+            c.host.checkpoint = lambda: (definition, request, schema)
+        return submit(exchange, before_send=before_send)
+
+    c.adapter.submit = changed
+    with pytest.raises(ValueError):
+        r.send(key)
+    assert c.counts() == (1, 0, 0)
+
+
+def test_reject_changed_target_before_initial(review_case):
+    c = review_case
+    key = c.create(arguments() | {"to": "alias"})
+    submit = c.adapter.submit
+
+    def changed(exchange, *, before_send):
+        c.host.aliases["alias"] = "new-reader"
+        return submit(exchange, before_send=before_send)
+
+    c.adapter.submit = changed
+    with pytest.raises(ValueError):
+        c.reviews.send(key)
+    assert c.counts() == (0, 0, 0)
+
+
+def test_present_final_arguments(review_case):
+    c = review_case
+    c.host.warnings = ("outside",)
+    key = c.create(c.change())
+    assert type(c.reviews.view(key)["arguments"]["slot"]) is int
+
+
+def test_first_service_wait_includes_validation(review_case, monkeypatch):
+    c = review_case
+    r = c.reopen(wait_seconds=2)
+    now = time.time()
+    start = now
+    monkeypatch.setattr(time, "time", lambda: now)
+    declare = c.adapter._declare
+
+    def delayed(*args):
+        nonlocal now
+        now = start + 10
+        return declare(*args)
+
+    c.adapter._declare = delayed
+    key = c.create()
+    c.receiver.responses = [question()]
+    r.send(key)
+    v = r.view(key)
+    assert v["deadline"] == start + 2
+    assert v["state"] == "expired" and v["missing"] == "service"
+    assert c.counts() == (1, 0, 0)
+
+
+def test_expiry_after_decision(review_case, monkeypatch):
+    c = review_case
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    c.host.warnings = ("reason",)
+    key = c.create()
+    r = c.reviews
+    approve(r, key)
+    now += 605
+    view = r.view(key)
+    assert view["state"] == "expired" and view["missing"] is None
+
+
+def test_no_recovery_drops_body(review_case):
+    c = review_case
+    args = c.change() | {"event": "discard-after-use"}
+    key = c.create(args)
+    c.receiver.responses = [Reply("unknown")]
+    assert c.reviews.send(key) == "unknown"
+    with c.store.write() as db:
+        assert "discard-after-use" not in str(db)
+    assert c.reviews.view(c.create(args))["risk"] == "possible"
+
+
+def test_retained_success_loses_owner_information(review_case):
+    c = review_case
+    r = c.reviews
+    earlier = c.create()
+    auth = c.host.authority
+    c.host.authority = replace(auth, work="second-place")
+    other = c.host.authority.binding
+    assert r.send(c.create()) == "success"
+    r.cleanup()
+    r.forget(other)
+    with c.store.write() as db:
+        (row,) = db["attempts"].values()
+        assert other not in repr(db)
+        assert row["evidence"]["scope"] is None
+        assert not row["evidence"]["work"] and not row["evidence"]["targets"]
+    c.host.authority = auth
+    assert r.view(earlier)["risk"] == "repeat"
+
+
+def test_installation_wait_without_runtime_overrides(review_case, monkeypatch):
+    from deerflow.config import app_config
+    from deerflow.mcp.action_review import Reviews
+
+    c = review_case
+    c.host.warnings = ("outside",)
+
+    def configured(*, use_runtime_override):
+        assert not use_runtime_override
+        return app_config.AppConfig.model_construct(**data)
+
+    monkeypatch.setattr(app_config, "get_app_config", configured)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    data = {}
+    c.reviews = Reviews.from_installation(c.store, c.host, c.adapter)
+    first = c.create()
+    data["action_review_wait_seconds"] = 60
+    c.reviews = Reviews.from_installation(c.store, c.host, c.adapter)
+    assert c.reviews.view(first)["deadline"] == now + 259200
+    assert c.reviews.view(c.create())["deadline"] == now + 60
+    data["action_review_wait_seconds"] = None
+    with pytest.raises(ValueError):
+        Reviews.from_installation(c.store, c.host, c.adapter)
+
+
+def _verified(route, attempt, digest):
+    return Receipt(route, attempt, digest, "receiver-verified")
+
+
+@pytest.mark.parametrize("operation", ["retry", "status"])
+def test_one_recovery_winner(review_case, operation):
+    from support.action_receiver import paused, resume
+
+    c = review_case
+    r = c.reviews
+    key = c.create()
+    c.receiver.responses = [Reply("lost")]
+    assert r.send(key) == "unknown"
+    c.host.reference = _verified
+    c.host.reply = "done"
+    with paused(c, "reserved" if operation == "retry" else "checking", operation, key) as pipe:
+        r = c.reopen()
+        r.status(key)
+        assert c.host.checks == []
+        with pytest.raises(ValueError):
+            r.send(key, retry=True)
+        resume(pipe)
+    assert r.view(key)["state"] == "success"
+    assert c.counts() == (2 if operation == "retry" else 1, 0, int(operation == "retry"))

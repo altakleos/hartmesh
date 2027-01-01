@@ -13,6 +13,7 @@ from uuid import uuid4
 from deerflow.mcp.action_questions import Adapter, Exchange
 from deerflow.mcp.attempts import Evidence, _compare
 from deerflow.mcp.protected_calls import Calls, Receipt
+from deerflow.mcp.service_questions import catalogue_account
 from deerflow.mcp.tool_descriptions import _digest
 
 _END = 253402300800
@@ -81,11 +82,18 @@ def _age(db, a):
             _release(db, a)
     if a.get("lost") and now >= a["protected"]:
         a["lost"] = False
+    if a["state"] in _UNCERTAIN and not a.get("lost") and not a.get("can_check"):
+        _hide(a)
     if now >= _limit(a):
         if a["state"] in _UNCERTAIN:
             _hide(a)
         else:
-            _close(db, a, "expired", "service" if a.get("question") and a["state"] != "review" else "review")
+            missing = None
+            if a.get("asked") and not a.get("approver"):
+                missing = "review"
+            elif a.get("question") and not a.get("choice"):
+                missing = "service"
+            _close(db, a, "expired", missing)
 
 
 def _compact(db):
@@ -100,6 +108,16 @@ def _compact(db):
 
 
 class Reviews:
+    @classmethod
+    def from_installation(cls, store, host, adapter):
+        """Read only the provider's configuration, never a runtime override."""
+        from deerflow.config.app_config import get_app_config
+
+        config = get_app_config(use_runtime_override=False)
+        if hasattr(config, "action_review_wait_seconds"):
+            return cls(store, host, adapter, wait_seconds=config.action_review_wait_seconds)
+        return cls(store, host, adapter)
+
     def __init__(self, store, host, adapter, *, wait_seconds=72 * 3600):
         _require(type(wait_seconds) is int and 0 < wait_seconds < _END - time.time())
         _require(type(adapter) is Adapter)
@@ -129,6 +147,11 @@ class Reviews:
         person = self.host.person()
         _require(type(person) is str and person and auth.binding == a["owner"] and self.adapter.supports(auth.route))
         _require(person == auth.actor or (delegate and self._eligible(person, auth.actor)))
+        definition, request, _ = self.host.checkpoint()
+        route = auth.route
+        _require(definition.enabled is True and definition.url == route.destination and request.name == route.tool)
+        _require(definition.service_connection.get("connection_id") == route.connection and definition.service_connection.get("service_id") == route.service)
+        _require(catalogue_account.get() == (route.connection, auth.sign_in))
         return auth, person
 
     def _get(self, db, key, *, delegate=False):
@@ -190,15 +213,15 @@ class Reviews:
         original = self.host.open()._check(draft, attempt=None if new else chain) if draft else None
         call = self.calls._prepare(chain, self._arguments(a), draft, original, new=new)
         _require(call.owner == a["owner"] and self.adapter.supports(call.route) and type(self.host.company) is bool)
-        wire = self.store.seal([call.definition, call.payload.decode(), call.owner, self.host.company])
+        wire = self.store.seal([call.definition, call.payload.decode(), call.owner, self.host.company, call.proof.record()])
         if new:
             a["wire"] = wire
         _require(wire == a["wire"])
         return call, original
 
-    def _start(self, a):
+    def _start(self, a, arrived=None):
         if a["deadline"] is None:
-            deadline = time.time() + self.wait
+            deadline = (time.time() if arrived is None else arrived) + self.wait
             _require(deadline < _END)
             a["deadline"] = deadline
 
@@ -220,10 +243,14 @@ class Reviews:
             reasons.append("changed")
         return d.risk, reasons, self.store.seal([d._stamp, reasons])
 
-    def _refresh(self, db, a):
+    def _refresh(self, db, a, *, preview=None):
         if a["state"] in _DONE | _UNCERTAIN | {"active", "editing"}:
             return None
         call, original = self._call(a)
+        if preview is not None:
+            # Show final typed arguments without the server's retry identifier.
+            supplied = self._arguments(a)
+            preview.update({name: value for name, value in json.loads(call.payload).items() if name in supplied})
         risk, reasons, stamp = self._assess(db, a, call, original)
         actor = self.host.authorize().actor
         if reasons:
@@ -253,7 +280,8 @@ class Reviews:
     def view(self, key):
         with self._write() as db:
             a = self._get(db, key, delegate=True)
-            self._refresh(db, a)
+            preview = {}
+            self._refresh(db, a, preview=preview)
             auth, person = self._access(a, delegate=a["state"] == "review")
             question = None
             if a["state"] == "service":
@@ -261,7 +289,7 @@ class Reviews:
             state = a["state"]
             if state == "review":
                 _require(self._eligible(person, auth.actor))
-            args = self._arguments(a) if state in ("review", "ready", "service", "wait") else None
+            args = preview if state in ("review", "ready", "service", "wait") else None
             return dict(
                 state=state,
                 arguments=args,
@@ -352,7 +380,7 @@ class Reviews:
             until = min(time.time() + 60, _limit(a), a["protected"] if retry else _END)
             lease = dict(token=_id(), until=until, out=False, previous=rows.get(chain))
             lease["from"] = a["state"]
-            rows[chain] = dict(state="active", until=until, evidence=call.proof.record(), seq=_tick(db))
+            rows[chain] = dict(owner=call.owner, state="active", until=until, evidence=call.proof.record(), seq=_tick(db))
             a.update(state="active", lease=lease)
             return exchange, lease["token"]
 
@@ -373,7 +401,7 @@ class Reviews:
                 a["protected"] = time.time() + call.seconds
             lease.update(out=True, previous=None)
             digest = _digest([a["exchange"], exchange.digest]) if exchange.retry else exchange.digest
-            a.update(state="active", lease=lease, question=None, choice=None, lost=False, exchange=digest)
+            a.update(state="active", lease=lease, question=None, choice=None, lost=False, exchange=digest, can_check=call.status is not None)
             db["attempts"][a["chain"]] = active
             return lease["until"]
 
@@ -391,6 +419,7 @@ class Reviews:
         return self._finish(key, token, exchange, reply)
 
     def _finish(self, key, token, exchange, reply):
+        arrived = time.time()
         with self._write() as db:
             a = self._get(db, key)
             lease = a.get("lease")
@@ -411,9 +440,10 @@ class Reviews:
                     except ValueError:
                         pass
                     else:
-                        self._start(a)
+                        self._start(a, arrived)
                         a.update(question=form, state="service", number=form["number"], decision=_id())
                 _settle(db, a, "question" if a["state"] == "service" else "unknown")
+                _age(db, a)
             return a["state"]
 
     def _reference(self, a, call):
@@ -467,9 +497,10 @@ class Reviews:
         with self._write() as db:
             for key, a in list(db["actions"].items()):
                 if a["owner"] == owner:
-                    row = db["attempts"].get(a.get("chain"))
-                    if row:
-                        row.update(evidence=Evidence(None, None, None).record(), seq=_tick(db))
-                        if row["state"] != "failure":
-                            row.update(state="unknown")
                     del db["actions"][key]
+            for chain, row in list(db["attempts"].items()):
+                if row.get("owner") == owner:
+                    del db["attempts"][chain]
+                    # Keep the comparison age but invalidate old warning stamps.
+                    state = row["state"] if row["state"] in {"success", "failure"} else "unknown"
+                    db["attempts"][_id()] = dict(evidence=Evidence(None, None, None).record(), state=state, seq=row["seq"])

@@ -19,8 +19,9 @@ Acquire current admissions before entering the component and order withdrawal
 through the same gates. Hold these admissions through the final local check.
 Host and declaration callbacks under the SQL lock must use local data only.
 
-Use the provider's installation setting as the keyword argument
-`Reviews(store, host, adapter, wait_seconds=...)`. Omission gives 259200
+Use `Reviews.from_installation(store, host, adapter)` to read the provider's
+optional top-level `action_review_wait_seconds` from the installed configuration.
+Runtime overrides have no effect. Omission gives 259200
 seconds. Supply a positive integer with an end before UTC year 10000.
 The first local or service question saves the absolute deadline. Later
 configuration changes apply only to new waits. The preparation and each

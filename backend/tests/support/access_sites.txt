@@ -3982,6 +3982,18 @@ shared_mutation_state: ensure_shared_dir
 [packages/harness/deerflow/integrations/lark_cli.py]
 _abandon_lark_login_runs: ?run.user_id == user_id
 probe_lark_auth: ?user is None
+[packages/harness/deerflow/mcp/action_questions.py]
+Adapter.question: self._scope(choice)
+Adapter.view: self._scope(choice)
+[packages/harness/deerflow/mcp/action_review.py]
+Reviews._access: ?auth.binding == a['owner'] | ?person == auth.actor | self._eligible(person, auth.actor)
+Reviews._call: ?call.owner == a['owner']
+Reviews._eligible: ?person == actor
+Reviews._exchange: self._eligible(a['approver'], self.host.authorize().actor)
+Reviews._refresh: self._eligible(a['approver'], actor)
+Reviews.answer: self._eligible(person, auth.actor)
+Reviews.forget: ?a['owner'] == owner | ?row.get('owner') == owner
+Reviews.view: self._eligible(person, auth.actor)
 [packages/harness/deerflow/mcp/agent_auth.py]
 _current_binding: ?user_id not in binding.owners
 capture_agent_authority: ?user_id in binding.owners

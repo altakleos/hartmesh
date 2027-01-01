@@ -221,8 +221,16 @@ def _worker(url, host, receiver, now, method, args, stage, pipe):
     if stage == "reserved":
         case.adapter.submit = reserved
     case.adapter._send = transport
+    if stage == "checking":
+        lookup = host.lookup
+
+        def at_lookup(*inputs):
+            pause()
+            return lookup(*inputs)
+
+        host.lookup = at_lookup
     try:
-        result = getattr(case.reviews, method)(*args)
+        result = case.reviews.send(*args, retry=True) if method == "retry" else getattr(case.reviews, method)(*args)
     except ValueError:
         result = "denied"
     else:

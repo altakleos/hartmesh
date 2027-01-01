@@ -10,9 +10,7 @@ uses [attachment fields](../../../../docs/attachment-fields.md) and a private
 [vault](../../../../docs/draft-vault.md). Keep it outside ordinary calls.
 The [private attempt checks](../../../../docs/attempts.md) also require a qualified
 single-submission adapter. Never send a protected call through ordinary retries.
-Keep [action review](../../../../docs/action-review.md) offline. Its SQL store
-orders decisions and attempts together. Only the controlled adapter may resume
-a round, after committing the final handoff. Never resume through legacy tools.
+Keep [action review](../../../../docs/action-review.md) offline.
 
 Persist issued hosts and ports with tokens, keys and provided client secrets.
 Bind legacy rows at first known catalogue. Check before discovery, calls,

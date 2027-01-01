@@ -44,7 +44,7 @@ The document holds the issuance serial, retirement floor, actions and
 competing attempts. Both counters are monotonic. The action owner controls
 validation, retention, deletion and access. Retain private preparation
 references and only the exact data needed to recover outstanding work.
-Erase ended forms and continuation state. Preserve unresolved evidence
+Remove closed forms and continuation state. Preserve unresolved evidence
 and retire old creation identities even after dropping finished records.
 Exclude credentials. Keep records, seals, answers and identifiers out of
 model inputs, logs, shared history, telemetry and public diagnostics.
