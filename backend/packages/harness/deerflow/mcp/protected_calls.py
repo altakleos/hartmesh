@@ -74,6 +74,7 @@ class _Call:
     seconds: int
     status: object
     route: Route
+    definition: str
 
 
 class Calls:
@@ -146,7 +147,7 @@ class Calls:
         if host.authorize() != auth:
             raise ValueError
         _live(host, auth, arguments, action)
-        return _Call(auth.binding, call, proof, _canonical(args).encode(), seconds, rule.status if scope else None, route)
+        return _Call(auth.binding, call, proof, _canonical(args).encode(), seconds, rule.status if scope else None, route, action)
 
     def propose(self, arguments, deadline, *, draft=None, original=None, approval=False):
         key = uuid4().hex
