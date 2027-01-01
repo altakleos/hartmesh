@@ -5066,8 +5066,10 @@ FinalSteps.retire: ?host.person() == origin.actor | scheduled_tasks x2
 FinalSteps.skips: ?host.person() == auth.actor == origin.actor | scheduled_tasks x2
 _Review._access: ?auth.actor == person == self.origin.actor
 _Review._write: scheduled_tasks x2
-_producer: runs x7 | scheduled_task_runs x2
+_locked_producer: runs x7
+_producer: scheduled_task_runs x2
 _revisions: scheduled_task_runs x2 | scheduled_tasks x7
+_terminal_withdrawal: scheduled_task_runs x2
 [packages/harness/deerflow/scheduler/instruction_sources.py]
 _previous: _reads(data)
 at_launch: ?Task.user_id == task['user_id'] | _reads(data) | scheduled_tasks x7

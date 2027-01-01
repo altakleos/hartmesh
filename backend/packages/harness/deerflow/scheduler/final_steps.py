@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from deerflow.mcp.action_review import _DONE, _UNCERTAIN, Reviews, _age, _close, _compact, _hide, _release, _require, _settle
 from deerflow.persistence.run.model import RunRow
-from deerflow.persistence.scheduled_task_runs.finalization import finalize_occurrence, utc
+from deerflow.persistence.scheduled_task_runs.finalization import finalize_occurrence, stopped_run_error, utc
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow as Run
 from deerflow.persistence.scheduled_task_runs.projection import pause_unschedulable
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow as Task
@@ -68,22 +68,42 @@ def _live_worker(db, row):
     return db.scalar(sa.select(live))
 
 
+def _locked_producer(db, origin):
+    fields = (RunRow.producer_state, RunRow.producer_epoch, RunRow.status, RunRow.stop_reason, RunRow.cancel_action, RunRow.lease_expires_at)
+    return db.execute(sa.select(*fields).where(RunRow.run_id == origin.run).with_for_update()).one_or_none()
+
+
+def _terminal_withdrawal(db, origin, row):
+    """Only a settled outcome can permanently end a linked decision."""
+    if row is None or row.status in ("pending", "running"):
+        return None
+    if row.cancel_action is not None:
+        return "cancelled"
+    if row.producer_state == "revoked":
+        if row.status == "error" and row.stop_reason == "scheduled_task_orphan_recovered" and row.producer_epoch:
+            return None
+        return "withdrawn"
+    if row.status == "success" and row.stop_reason:
+        # The occurrence holds the launch's goal even if the task was edited.
+        has_goal = db.execute(sa.select(Run.goal_objective.is_not(None)).where(Run.id == origin.occurrence)).scalar_one()
+        if stopped_run_error(row.status, row.stop_reason, has_goal=has_goal) is not None:
+            return "withdrawn"
+    return None if row.status in ("interrupted", "success") else "withdrawn"
+
+
 def _producer(db, origin, *, continuation=False):
     # Some controlled launchers have no durable producer. When there is one,
     # serialize the last check with its independent takeover transaction.
-    fields = (RunRow.producer_state, RunRow.producer_epoch, RunRow.status, RunRow.stop_reason, RunRow.cancel_action, RunRow.lease_expires_at)
-    row = db.execute(sa.select(*fields).where(RunRow.run_id == origin.run).with_for_update()).one_or_none()
+    row = _locked_producer(db, origin)
     if row is None:
         return None
-    if row.producer_state == "revoked":
-        _require(continuation and row.status == "error" and row.stop_reason == "scheduled_task_orphan_recovered" and row.producer_epoch and row.cancel_action is None)
-    elif row.status == "running":
+    if row.status == "running":
         if not _live_worker(db, row):
             # Once the owner has confirmed drain, the linked decision can
             # still continue without the execution lease.
             _require(continuation and db.scalar(sa.select(Run.status).where(Run.id == origin.occurrence)) in ("interrupted", "success", "unmet"))
     else:
-        _require(continuation and row.status in ("interrupted", "success") and row.cancel_action is None)
+        _require(continuation and row.status != "pending" and _terminal_withdrawal(db, origin, row) is None)
     return row.producer_epoch
 
 
@@ -351,6 +371,7 @@ class FinalSteps:
                 return False
             [a] = candidates
             data = None
+            reason = "withdrawn"
             state = _registered(db, self.store, origin.task) if task else None
             if state:
                 _require(host.person() == origin.actor)
@@ -365,7 +386,9 @@ class FinalSteps:
                 except ValueError:
                     pass
                 else:
-                    return False
+                    reason = _terminal_withdrawal(db, origin, _locked_producer(db, origin))
+                    if reason is None:
+                        return False
             _age(rows, a)
             if a["state"] == "active":
                 if a["lease"]["out"]:
@@ -379,7 +402,7 @@ class FinalSteps:
                 _close(rows, a, "cancelled")
             a["schedule_closed"] = True
             if data:
-                data.update(end=a.get("schedule_expired", time.time()), outcome="withdrawn" if a["state"] == "cancelled" else a["state"], missing=a.get("missing"))
+                data.update(end=a.get("schedule_expired", time.time()), outcome=reason if a["state"] == "cancelled" else a["state"], missing=a.get("missing"))
                 _record(db, self.store, origin.task, origin.occurrence, data)
             return True
 
@@ -483,6 +506,14 @@ class _Review(Reviews):
         auth, person = super()._access(a)
         _require(auth.credential_sign_in and auth.actor == person == self.origin.actor and auth.work == self.origin.work)
         return auth, person
+
+    def _get(self, db, key, *, delegate=False):
+        action = super()._get(db, key, delegate=delegate)
+        if delegate:
+            # Viewing and answering require a usable decision. Recording
+            # a receipt for an earlier departure must remain possible.
+            _producer(self.store.transaction(), self.origin, continuation=True)
+        return action
 
     def pending(self):
         with self._write() as rows:

@@ -761,12 +761,14 @@ async def test_review_history_is_local_to_the_installation(plan):
     assert len(p.starts) == 2 and p.case.counts() == (0, 0, 0)
 
 
-async def _launch_with_run(p):
+async def _launch_with_run(p, *, goal=False):
     from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
-    await p.task()
+    await p.task("fresh_thread_per_run" if goal else "reuse_thread")
     async with p.sf.begin() as session:
         task = await session.get(ScheduledTaskRow, "first")
+        if goal:
+            task.goal_objective = "Find a suitable date"
         task.last_run_id, task.last_thread_id, task.last_error = "earlier", "earlier-topic", "prior-problem"
     await p.poll()
     [start] = p.starts
@@ -881,6 +883,126 @@ async def test_durable_worker_authority_before_the_next_poll(plan, cause, stage)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reserved", [False, True])
+@pytest.mark.parametrize("goal,reason,expected", [(False, "loop_capped", "failed"), (True, "service_asks:Amber", "failed"), (True, "loop_capped", "success"), (True, "model_stream_interrupted", "unmet")])
+async def test_delivery_and_poll_agree_about_a_stopped_run(plan, reserved, goal, reason, expected):
+    p = plan
+    await _launch_with_run(p, goal=goal)
+    grant(p)
+    worker = await p.prepare()
+    if reserved:
+        exchange, token = worker._reserve(p.key, False)
+    assert await p.runs._run_repository.update_status(p.origin.run, "success", owner_worker_id="original", stop_reason=reason, goal_verdict={"satisfied": True} if goal else None)
+
+    def deliver():
+        if not reserved:
+            return worker.send(p.key)
+        assert worker._depart(p.key, exchange, token)
+        return worker._finish(p.key, token, exchange, p.case.receiver.send(exchange))
+
+    if expected == "failed":
+        with pytest.raises(ValueError):
+            deliver()
+        with pytest.raises(ValueError):
+            p.steps.latest("first", p.case.host)
+    elif not reserved:
+        assert deliver() == "success"
+    await p.poll()
+    [run] = await p.runs.list_by_task("first")
+    assert run["status"] == expected
+    if expected == "failed":
+        with pytest.raises(ValueError):
+            deliver()
+        assert p.steps.retire(p.origin, p.case.host, p.case.adapter)
+        assert p.case.counts() == (0, 0, 0)
+    else:
+        if reserved:
+            assert deliver() == "success"
+        assert p.case.counts() == (1, 0, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_run_cannot_prepare_a_delivery(plan):
+    p = plan
+    active = await _launch_with_run(p)
+    p.origin = p.steps.origin("first", active["id"], active["run_id"], "actor")
+    p.case.host.authority = replace(p.case.host.authority, work=p.origin.work)
+    worker = p.review()
+    issued = worker.issue()
+    assert await p.runs._run_repository.update_status(p.origin.run, "success", owner_worker_id="original", stop_reason="loop_capped")
+    with result_history.bind(p.origin.work, result_history.History("local")), pytest.raises(ValueError):
+        worker.create(issued, arguments(), time.time() + 300)
+    assert p.case.counts() == (0, 0, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_run_loses_its_decision_before_the_poll(plan):
+    p = plan
+    await _launch_with_run(p)
+    worker = await p.prepare()
+    decision = worker.view(p.key)["decision"]
+    assert await p.runs._run_repository.update_status(p.origin.run, "success", owner_worker_id="original", stop_reason="loop_capped")
+    with pytest.raises(ValueError):
+        worker.answer(p.key, decision, "approve")
+    with pytest.raises(ValueError):
+        worker.view(p.key)
+    assert p.steps.retire(p.origin, p.case.host, p.case.adapter)
+    await p.poll()
+    [run] = await p.runs.list_by_task("first")
+    assert run["status"] == "failed"
+    assert p.case.counts() == (0, 0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["drain", "poll"])
+@pytest.mark.parametrize("stage", ["waiting", "reserved", "departed"])
+async def test_confirmed_worker_cancellation_retires_the_wait(plan, finish, stage):
+    p = plan
+    await _launch_with_run(p)
+    worker = await p.prepare()
+    decision = worker.view(p.key)["decision"]
+    if stage != "waiting":
+        worker.answer(p.key, decision, "approve")
+        exchange, token = worker._reserve(p.key, False)
+        if stage == "departed":
+            assert worker._depart(p.key, exchange, token)
+            p.case.receiver.send(exchange)
+    durable = p.runs._run_repository
+    assert await durable.request_cancel(p.origin.run, action="interrupt", require_live_lease=True) == "interrupt"
+    assert not p.steps.retire(p.origin, p.case.host, p.case.adapter)
+    assert await durable.update_status(p.origin.run, "interrupted", owner_worker_id="original")
+    if finish == "drain":
+        await p.steps.drained(p.runs, p.origin, now=p.clock.now)
+    else:
+        await p.poll()
+    p.restart()
+    assert await p.runs.count_active_runs() == 0
+    with pytest.raises(ValueError):
+        p.steps.latest("first", p.case.host)
+    if stage == "waiting":
+        with pytest.raises(ValueError):
+            worker.answer(p.key, decision, "approve")
+        with pytest.raises(ValueError):
+            worker.view(p.key)
+    [run] = await p.runs.list_by_task("first")
+    recovered = p.steps.origin("first", run["id"], run["run_id"], "actor")
+    assert p.steps.retire(recovered, p.case.host, p.case.adapter)
+    assert not p.steps.retire(p.origin, p.case.host, p.case.adapter)
+    assert p.steps.outcome(p.origin, p.case.host) == ("unknown" if stage == "departed" else "cancelled")
+    with pytest.raises(ValueError):
+        worker.answer(p.key, decision, "approve")
+    p.clock.now += DAY
+    p.restart()
+    await p.poll()
+    assert len(p.starts) == 2
+    grant(p)
+    next_review = await p.prepare()
+    view = next_review.view(p.key)
+    assert (view["state"], view["risk"]) == (("review", "possible") if stage == "departed" else ("ready", "clear"))
+    assert p.case.counts() == ((1, 0, 1) if stage == "departed" else (0, 0, 0))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("ending", ["drain", "success", "takeover"])
 async def test_saved_decision_outlives_worker_lease(plan, ending):
     p = plan
@@ -888,7 +1010,10 @@ async def test_saved_decision_outlives_worker_lease(plan, ending):
     worker = await p.prepare()
     decision = worker.view(p.key)["decision"]
     if ending == "takeover":
+        await _expire_worker(p)
+        assert not p.steps.retire(p.origin, p.case.host, p.case.adapter)
         await _takeover(p, True)
+        assert not p.steps.retire(p.origin, p.case.host, p.case.adapter)
     elif ending == "success":
         assert await p.runs._run_repository.update_status(p.origin.run, "success", owner_worker_id="original")
         await _expire_worker(p)

@@ -68,9 +68,16 @@ Keep decisions, identifiers, exact dates and service data off shared surfaces.
 ## Recovery
 
 While a durable worker is running, preparation and submission require a
-live lease and no cancellation request. A committed error or timeout
-blocks submission immediately. `drained` preserves that outcome even before
-the next poll. A call that already left can still record its receipt.
+live lease and no cancellation request. Delivery uses the scheduler's
+rules for stops, including service questions and goal verdicts. A committed
+failure blocks submission immediately. `drained` preserves that outcome
+even before the next poll. A call that already left can still record its
+receipt.
+
+After the worker confirms cancellation, call `retire` with the original
+association. This closes the wait and preserves uncertainty for a call
+that may have left. A cancellation request alone or a lapse in the
+worker's lease leaves the decision pending until reconciliation.
 
 After normal drain, a linked decision can outlive the execution lease.
 After takeover, the old worker cannot send. Use `latest` and `pending` to continue the existing
