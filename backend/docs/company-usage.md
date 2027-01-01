@@ -64,7 +64,9 @@ identify that action. Only the parent is listed. A sign-in or rename
 preserving the row may preserve matches across different accounts. A
 replacement row starts separately.
 
-The normal extensions document is read once per permission pass. Only
+Each permission pass normally reads the extensions file twice, for
+four reads in total. A failed task query can add one more read when
+the preview checks grants again in a fresh transaction. Only
 shared synths the viewer can open enter the ordered grant search. The
 page size defaults to 50 and is at most 100. Older directories above the
 installation limit are read in batches of 100. The sample considers up to
