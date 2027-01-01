@@ -542,6 +542,76 @@ async def test_only_bound_attempts_are_sampled(desk, monkeypatch):
     assert received == d.case.counts()
 
 
+@pytest.mark.parametrize("failed_pass", [1, 2])
+async def test_missing_attempt_history_preserves_current_grants(desk, monkeypatch, failed_pass):
+    from app.connections import usage
+
+    d = desk
+    assert d.case.reviews.send(d.prepare(await d.direct())) == "success"
+    expected = await d.preview(history=None)
+    assert expected["grants"] and not expected["recorded_tasks"]
+    calls = []
+    original = usage._candidates
+
+    def unavailable(db, actor, accessible):
+        calls.append(True)
+        if len(calls) == failed_pass:
+            db.execute(sa.text("SELECT * FROM absent_attempts"))
+        return original(db, actor, accessible)
+
+    monkeypatch.setattr(usage, "_candidates", unavailable)
+    assert await d.preview() == expected
+    assert len(calls) >= failed_pass
+
+
+async def test_new_grant_never_borrows_old_sharing(desk, monkeypatch):
+    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+
+    d = desk
+    d.viewer("bob")
+    d.grant(d.c.instance.id, None)
+    reads = []
+    original = d.service.read_extensions
+
+    def change():
+        reads.append(True)
+        if len(reads) == 2:
+            with d.service.store.transaction(write=True) as db:
+                db.delete(db.get(AgentInstanceGrantRow, (d.c.instance.id, "bob")))
+            d.grant(d.c.instance.id, "without")
+        return original()
+
+    monkeypatch.setattr(d.service, "read_extensions", change)
+    result = await d.preview()
+    assert len(reads) >= 2 and result["grants"] == []
+    assert not result["recorded_tasks"]
+
+
+@pytest.mark.parametrize("when", ["before", "during"])
+async def test_route_permission_changes_without_a_new_session(desk, monkeypatch, when):
+    from app.gateway import authz
+
+    d = desk
+    assert d.case.reviews.send(d.prepare(await d.direct())) == "success"
+    grants = ["agents:read"] if when == "during" else []
+    seen = []
+    original = d.case.store.snapshot
+
+    async def resolve(user, *, is_internal):
+        return list(grants)
+
+    def withdraw(db):
+        seen.append(True)
+        grants.clear()
+        return original(db)
+
+    monkeypatch.setattr(authz, "resolve_route_permissions", resolve)
+    monkeypatch.setattr(d.case.store, "snapshot", withdraw)
+    assert await d.preview() is None
+    assert d.request.state.auth.has_permission("agents", "read")
+    assert seen == ([True] if when == "during" else [])
+
+
 async def test_connection_and_viewer_still_current(desk, monkeypatch):
     d = desk
     key = d.prepare(await d.direct())

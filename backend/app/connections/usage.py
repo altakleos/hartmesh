@@ -28,8 +28,11 @@ from deerflow.utils.file_io import run_file_io
 MAX_ATTEMPTS = 100
 
 
-def _switches(service, row, entry, db):
-    raw = service.read_extensions()
+class _HistoryGap(Exception):
+    pass
+
+
+def _switches(raw, row, entry, enabled):
     binding = connections.catalogue_binding(row.id)
     agents = raw.get("agentConnections", {}).get("agents", {})
     if not binding or not isinstance(agents, dict):
@@ -38,7 +41,7 @@ def _switches(service, row, entry, db):
     for name, definition in raw.get("mcpServers", {}).items():
         if name == entry.id or connections.binding_id(definition) == binding or (definition.get("capability") or {}).get("id") == f"service-connection:{row.id}":
             raise ValueError
-    return agents, binding, _build(service.store, db, row).enabled
+    return agents, binding, enabled
 
 
 def _grants(db, actor, row, entry, switches, limit, after):
@@ -130,45 +133,76 @@ def _candidates(db, actor, accessible):
 
 
 def _read(service, actor, version, service_id, history, installation, limit, after):
-    def current(db):
+    def current(db, initial, include_history):
         user = db.get(UserRow, actor)
         if not current_administrator(db, actor, user) or user.token_version != version or service.store is not get_connection_store():
             raise ValueError
-        entry = service.catalog.entry(service_id)
         row = db.scalar(select(ServiceConnectionRow).where(ServiceConnectionRow.service_id == service_id, ServiceConnectionRow.scope == "company"))
-        if not entry or not entry.kinds.company or not row or not row.id:
+        entry = service._entry_of(row) if row and row.id else None
+        if not entry or not entry.kinds.company:
             raise ValueError
+        connection = (row.id, entry)
         if not app_config.agent_connections_enabled():
-            return row.id, None, None, []
+            return connection, None, None, []
         try:
-            switches = _switches(service, row, entry, db)
+            enabled = _build(service.store, db, row).enabled
+            switches = _switches(initial, row, entry, enabled)
         except Exception:
-            return row.id, None, None, []
+            return connection, None, None, []
         grants, following, accessible = _grants(db, actor, row, entry, switches, limit, after)
-        candidates = _candidates(db, actor, accessible) if accessible and type(history) is ActionStore and history.installation == installation else []
-        return row.id, grants, following, candidates
+        candidates = []
+        if include_history and accessible and type(history) is ActionStore and history.installation == installation:
+            try:
+                candidates = _candidates(db, actor, accessible)
+            except Exception:
+                raise _HistoryGap from None
+        # The grant file has its own lifetime. Compare only what the same
+        # SQL snapshot may reveal, ignoring changes to unrelated switches.
+        try:
+            latest = _switches(service.read_extensions(), row, entry, enabled)
+        except Exception:
+            return connection, None, None, []
+        if _grants(db, actor, row, entry, latest, limit, after) != (grants, following, accessible):
+            return connection, None, None, []
+        return connection, grants, following, candidates
 
-    with service.store.transaction() as db:
-        connection, _, _, candidates = current(db)
+    def snapshot(include_history):
+        try:
+            initial = service.read_extensions()
+        except Exception:
+            initial = None
+        with service.store.transaction() as db:
+            return current(db, initial, include_history)
+
+    try:
+        connection, _, _, candidates = snapshot(True)
+    except _HistoryGap:
+        # A failed SELECT can leave the transaction unusable. Repeat all
+        # grant and authority checks without depending on task tables.
+        connection, _, _, candidates = snapshot(False)
     matched = set()
     if candidates:
         # Keep optional history on a separate transaction. A missing table
         # aborts a PostgreSQL transaction and must not hide the switches.
         try:
             with service.store.sessions() as db:
-                matched = recorded(db.connection(), history, candidates, connection, service.catalog.entry(service_id), service.catalog.descriptions.get(service_id))
+                connection_id, entry = connection
+                matched = recorded(db.connection(), history, candidates, connection_id, entry, service.catalog.descriptions.get(service_id))
         except Exception:
             matched = set()
-    with service.store.transaction() as db:
-        latest, grants, following, candidates = current(db)
-        if latest != connection:
-            return None
-        tasks = {("schedule" if item.occurrence_id else "assignment", item.synth_id, item.task_id or item.work_id) for item in candidates if item in matched}
-        return dict(grants=grants, next_grant=following, recorded_tasks=[dict(kind=kind, synth_id=synth, task_id=task) for kind, synth, task in sorted(tasks)], coverage="examples", private_work_excluded=True)
+    try:
+        latest, grants, following, candidates = snapshot(bool(matched))
+    except _HistoryGap:
+        latest, grants, following, candidates = snapshot(False)
+    if latest != connection:
+        return None
+    tasks = {("schedule" if item.occurrence_id else "assignment", item.synth_id, item.task_id or item.work_id) for item in candidates if item in matched}
+    return dict(grants=grants, next_grant=following, recorded_tasks=[dict(kind=kind, synth_id=synth, task_id=task) for kind, synth, task in sorted(tasks)], coverage="examples", private_work_excluded=True)
 
 
 async def company_usage(request, service_id, *, installation, history=None, limit=50, after=None):
     """Read one page of visible switches and a bounded sample of recorded calls."""
+    from app.gateway.authz import resolve_route_permissions_for_request
     from app.gateway.routers import agent_instances
     from app.gateway.routers.connections import _administrator
 
@@ -183,6 +217,8 @@ async def company_usage(request, service_id, *, installation, history=None, limi
         if person.subject_id != actor:
             raise ValueError
         await agents._human(person)
+        if "agents:read" not in await resolve_route_permissions_for_request(request, user):
+            raise ValueError
         return service, actor, user.token_version
 
     if type(limit) is not int or not 1 <= limit <= 100 or (after is not None and (type(after) is not str or len(after) > 32)):

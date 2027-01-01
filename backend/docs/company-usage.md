@@ -12,8 +12,11 @@ Never take the history, identity or work binding from a client. Leave SQL
 parameter logging disabled. The session must have company administrator
 authority and permission to read synths. The host checks the session,
 account, role ceilings, installed service, switch, sharing and task access
-again after reading history. The answer grants no permission for any later
-operation.
+again after reading history. It checks the current route policy within
+the authenticated session's permissions. It compares the visible switches
+before and after each database snapshot. A missing task table causes a
+fresh check of grants alone. The answer grants no permission for any
+later operation.
 
 ## Reading an answer
 
