@@ -327,6 +327,8 @@ Runtime product identity comes from the public `/api/v1/auth/product-identity`
 (`core/product/server.ts`). Layouts pass one complete validated snapshot to
 `RuntimeProductProvider`, i18n, titles/icons and entry pages. Public identity has no provider. Pack images are optional. Paint panel and page logo variants before hydration. Keep legacy and payload validation separate. Retain admitted identity on
 failure; fresh failures show unavailable. See [contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
+Login and workspace offer [installation](../docs/WEB_APP.md) from that snapshot.
+Keep icon rendering server-side. Recheck identity before reusing any rendition.
 
 About waits for the reader and feature discovery, shows the version, and
 shows provider support and Markdown only to administrators. Keep sign-in

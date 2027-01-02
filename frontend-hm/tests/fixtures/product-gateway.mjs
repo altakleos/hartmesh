@@ -12,6 +12,9 @@ const authFixture = configured || process.env.E2E_AUTH_GATEWAY_FIXTURE === "1";
 const logo =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=";
 const signInOutageFixture = process.env.E2E_SIGN_IN_OUTAGE_FIXTURE === "1";
+// Keep the browser icon within the Gateway's supported range (32px square).
+const browserIcon =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAO0lEQVRIiWPQdzpFU8QwaoHTaBCdGk1F+qMZ7dRoUaE/Wpo6jVY4+qNVptNoq+LUaMPLabTpeGpQt64BH6rsPf9kzvMAAAAASUVORK5CYII=";
 const longProductName = "North Coast Inventory and Planning Group";
 const productName = signInOutageFixture ? longProductName : "HartMesh";
 let outage = false;
@@ -21,7 +24,7 @@ const identity = configured
       schema_version: 1,
       mode: "configured",
       name: productName,
-      product: { name: productName, logo, browser_icon: logo },
+      product: { name: productName, logo, browser_icon: browserIcon },
       provider: null,
     }
   : {

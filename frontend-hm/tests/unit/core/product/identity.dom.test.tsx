@@ -360,6 +360,32 @@ test("fresh unavailable page has no invented identity or children", () => {
   expect(screen.queryByRole("link")).toBeNull();
 });
 
+test("the provider keeps the framework's tab icon mounted on refresh", () => {
+  const link = document.createElement("link");
+  link.rel = "icon";
+  link.href = png;
+  document.head.append(link);
+  try {
+    const view = render(
+      <RuntimeProductProvider snapshot={profile("Two")} initialLocale="en-US">
+        <Surface />
+      </RuntimeProductProvider>,
+    );
+    expect(link.isConnected).toBe(true);
+    link.href = "data:,";
+    view.rerender(
+      <RuntimeProductProvider snapshot={null} initialLocale="en-US">
+        <Surface />
+      </RuntimeProductProvider>,
+    );
+    expect(link.href).toBe(png);
+    view.unmount();
+    expect(link.isConnected).toBe(true);
+  } finally {
+    link.remove();
+  }
+});
+
 test("established page retains the complete identity when reader becomes unavailable", () => {
   providerAnswer("Two");
   const { rerender } = render(

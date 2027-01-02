@@ -76,6 +76,8 @@ If the chat cannot load the question, **Try again** checks its status without su
 
 The operator can install a common product name, browser icon and logos for light and dark backgrounds. See [installation identities](docs/RUNTIME_PRODUCT_IDENTITY.md).
 
+On HTTPS, you can [install HartMesh from your browser](docs/WEB_APP.md) or keep using the site in a tab. Both need a connection and the usual sign-in.
+
 Operators can [review team permissions](deploy/compose/README.md#team-permissions)
 with `python -m app.team_policy`. Changes to the installation's team records
 use the rules in its database. Installing new pack files alone leaves those

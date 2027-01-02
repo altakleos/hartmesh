@@ -14,6 +14,8 @@ for ownership, upstream syncs, and validation.
 
 ## Quick Start
 
+For a phone or computer on an existing HTTPS site, see [Install or remove the web app](../docs/WEB_APP.md).
+
 ### Prerequisites
 
 - Node.js 22+

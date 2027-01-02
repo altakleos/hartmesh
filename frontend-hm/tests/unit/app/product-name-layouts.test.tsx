@@ -4,7 +4,10 @@ import { isValidElement, type ReactElement } from "react";
 import { RuntimeProductProvider } from "@/core/product/context";
 
 rs.mock("@/core/product/server", () => ({
-  getServerSideProductIdentity: rs.fn(async () => ({ name: "Acme Assist" })),
+  getServerSideProductIdentity: rs.fn(async () => ({
+    name: "Acme Assist",
+    product: { browser_icon: null },
+  })),
   productMetadata: rs.fn(async () => ({
     title: "Acme Assist",
     icons: { icon: "/favicon.ico" },

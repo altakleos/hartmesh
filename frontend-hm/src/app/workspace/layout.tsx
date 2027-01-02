@@ -12,6 +12,7 @@ import {
   getServerSideProductIdentity,
   productMetadata,
 } from "@/core/product/server";
+import { touchIcon } from "@/core/product/web-app";
 
 import { WorkspaceContent } from "./workspace-content";
 
@@ -65,6 +66,7 @@ export default async function WorkspaceLayout({
 
   return (
     <RuntimeProductProvider
+      installationIcon={touchIcon(snapshot)}
       initialLocale={locale}
       snapshot={snapshot}
       offlineFallback={

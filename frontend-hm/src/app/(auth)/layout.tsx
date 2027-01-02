@@ -12,6 +12,7 @@ import {
   getServerSideProductIdentity,
   productMetadata,
 } from "@/core/product/server";
+import { touchIcon } from "@/core/product/web-app";
 
 export const dynamic = "force-dynamic";
 
@@ -57,6 +58,7 @@ export default async function AuthLayout({
 
   return (
     <RuntimeProductProvider
+      installationIcon={touchIcon(snapshot)}
       initialLocale={locale}
       snapshot={snapshot}
       offlineFallback={<GatewayOfflineFallback signedOut />}
