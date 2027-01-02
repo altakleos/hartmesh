@@ -57,18 +57,24 @@ class _Member(Reviews):
         with super()._write() as db:
             group = db.get("groups", {}).get(self.key)
             _require(group and (group["prepared"] or creating))
-            advance(db, group)
-            try:
-                yield db
-                if self.respondent:
-                    # Individual answers reprepare one call. A callback can
-                    # withdraw inspection of a different member in that time.
-                    _require(self.access(group, delegate=True)[:2] == self.respondent)
-            except _Withdrawn:
-                stop(db, group, "withdrawn")
-                denied = True
-            advance(db, group)
+            with self._association(db, group, creating):
+                advance(db, group)
+                try:
+                    yield db
+                    if self.respondent:
+                        # Individual answers reprepare one call. A callback can
+                        # withdraw inspection of a different member in that time.
+                        _require(self.access(group, delegate=True)[:2] == self.respondent)
+                except _Withdrawn:
+                    stop(db, group, "withdrawn")
+                    denied = True
+                advance(db, group)
         _require(not denied)
+
+    @contextmanager
+    def _association(self, db, group, creating):
+        _require("scheduled" not in group and "schedule_issue" not in group)
+        yield
 
     def readers(self, group):
         people = self.host.reviewers()
@@ -164,6 +170,11 @@ class _Member(Reviews):
 class Groups:
     """Issue once per intent. Save the command before retryable creation."""
 
+    member = _Member
+
+    def _issue(self, group):
+        pass
+
     def __init__(self, store, host, adapter, certify, *, wait_seconds=72 * 3600):
         self.store, self.host, self.adapter = store, host, adapter
         self.core = Reviews(store, host, adapter, wait_seconds=wait_seconds)
@@ -209,8 +220,9 @@ class Groups:
             key = self.store.seal(["ordered", intent])
             auth = self.host.authorize()
             group = dict(key=key, actor=auth.actor, owner=auth.binding, origin=self.core._origin(auth), signature=self.store.seal(items), born=_tick(db), valid=time.time() + 86400, prepared=False, selection=None, stop=None)
+            self._issue(group)
             group["members"] = items
-            _Member(self, key).access(group)
+            self.member(self, key).access(group)
             group["members"] = self._bind(group, items)
             group["order"] = _digest([[a["key"], a["source"]] for a in group["members"]])
             db.setdefault("groups", {})[key] = group
@@ -219,7 +231,7 @@ class Groups:
     def create(self, intent, items):
         items = _items(items)
         key = self.store.seal(["ordered", intent])
-        worker = _Member(self, key)
+        worker = self.member(self, key)
         with worker._write(creating=True) as db:
             group = db.get("groups", {}).get(key)
             _require(group and group["signature"] == self.store.seal(items))
@@ -285,12 +297,13 @@ class Groups:
             names = _digest([entry["name"] for entry in recipients])
             stamps.append([a["key"], a["chain"], a.get("wire"), a.get("envelope"), names, a.get("stamp"), a.get("decision"), a["deadline"], a["valid"]])
         version = None
-        if proposed and len(proofs) == len(rows):
+        eligible = [r for r in rows if not (group.get("scheduled") and r["state"] == "expired")]
+        if proposed and eligible and len(proofs) == len(eligible):
             for i, proof in enumerate(proofs):
                 for j in range(i):
                     if not proof.separate(proofs[j].record()):
-                        rows[i]["overlap"] = rows[j]["overlap"] = True
-            if all(row["state"] == "review" for row in rows):
+                        eligible[i]["overlap"] = eligible[j]["overlap"] = True
+            if all(row["state"] == "review" for row in eligible):
                 version = self.store.seal([group["key"], group["order"], people, stamps])
         common = combine(rule, rows, self.host)
         _require(worker.access(group, delegate=True) == (auth, person, people))
@@ -309,14 +322,14 @@ class Groups:
         )
 
     def view(self, key):
-        worker = _Member(self, key)
+        worker = self.member(self, key)
         with worker._write() as db:
             return self._review(db, db["groups"][key], worker)
 
     def select(self, key, version, ids):
         _require(type(version) is str and version and type(ids) is list and 0 < len(ids) <= MAX_SENDS and all(type(item) is str for item in ids))
         ids = ids.copy()
-        worker = _Member(self, key)
+        worker = self.member(self, key)
         with worker._write() as db:
             group = db["groups"][key]
             _, person, _ = worker.access(group, delegate=True)
@@ -325,10 +338,12 @@ class Groups:
             if group["selection"]:
                 _require(group["selection"] == receipt)
                 return
-            if self._review(db, group, worker)["version"] == version and all(time.time() < _limit(a) for a in group["members"]):
+            available = [a for a in group["members"] if not (group.get("scheduled") and a["state"] == "expired")]
+            _require(ids == [a["key"] for a in available if a["key"] in ids])
+            if self._review(db, group, worker)["version"] == version and all(time.time() < _limit(a) for a in available):
                 _require(len(db["attempts"]) + len(ids) <= 1024 and person == self.host.person())
                 group.update(selection=receipt, accepted=_digest(receipt))
-                for a in group["members"]:
+                for a in available:
                     if a["key"] in ids:
                         a.update(approver=person, decision=None, state="ready")
                     else:
@@ -338,7 +353,7 @@ class Groups:
         raise ValueError("Decision unavailable")
 
     def cancel(self, key):
-        worker = _Member(self, key)
+        worker = self.member(self, key)
         with worker._write() as db:
             group = db["groups"][key]
             worker.access(group, delegate=True)
@@ -346,16 +361,16 @@ class Groups:
             stop(db, group, "cancelled")
 
     def answer(self, key, member, decision, choice):
-        _Member(self, key).answer(member, decision, choice)
+        self.member(self, key).answer(member, decision, choice)
 
     def send(self, key, member, *, retry=False):
-        return _Member(self, key).send(member, retry=retry)
+        return self.member(self, key).send(member, retry=retry)
 
     def status(self, key, member):
-        _Member(self, key, checking=True).status(member)
+        self.member(self, key, checking=True).status(member)
 
     def edit(self, key, member):
-        worker = _Member(self, key)
+        worker = self.member(self, key)
         with worker._write() as db:
             group = db["groups"][key]
             worker.access(group)
@@ -368,7 +383,7 @@ class Groups:
 
     def replace(self, key, member, item):
         item = _items([item])[0]
-        worker = _Member(self, key)
+        worker = self.member(self, key)
         with worker._write() as db:
             group = db["groups"][key]
             worker.access(group)
@@ -382,11 +397,11 @@ class Groups:
     def change_sender(self, key, items):
         """Only a fresh review of the entire, still undecided proposal."""
         items = _items(items)
-        worker = _Member(self, key)
+        worker = self.member(self, key)
         with self.core._write() as db:
             group = db.get("groups", {}).get(key)
             auth = self.host.authorize()
-            _require(group and group["prepared"] and not group["selection"] and not group["stop"])
+            _require(group and group["prepared"] and not group["selection"] and not group["stop"] and not group.get("scheduled"))
             _require(auth.credential_sign_in and self.core._origin(auth) == group["origin"] and group["owner"] != auth.binding)
             _require([a["source"] for a in group["members"]] == [item["source"] for item in items])
             group["owner"] = auth.binding

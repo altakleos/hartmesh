@@ -610,7 +610,10 @@ class Reviews:
             _compact(db)
 
     def forget(self, owner):
+        from deerflow.scheduler.final_groups import forget
+
         with self._write() as db:
+            forget(self.store, db, owner)
             if db.get("groups"):
                 from deerflow.mcp.send_history import reclaim
 

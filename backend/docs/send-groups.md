@@ -1,7 +1,8 @@
 # Selecting controlled sends
 
 This private synchronous caller builds on [controlled reviews](action-review.md).
-It has no route, live adapter, task integration or default registration. An
+It has no route, live adapter or default registration. For recurring launches
+use the [scheduled caller](scheduled-delivery.md#ordered-sends). An
 extension cannot serialize local decisions, credential checks and leases with
 the final handoff or participate in the encrypted history transaction.
 
