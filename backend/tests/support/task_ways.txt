@@ -262,7 +262,8 @@ app/gateway/synth_branch.py: SynthBranchSource._guard SynthBranchSource.create
 h/agent_instances/agent_files.py: AgentFiles.status
 h/agent_instances/areas.py: <module> _holding
 h/agent_instances/conversation_folders.py: _deleted_among _guard remove_for_thread
-h/agent_instances/conversation_people.py: _locked _nobody_remains add delete_if_nobody_remains nobody_remains participants require_alone
+h/agent_instances/conversation_consent.py: AdditionRow Additions._check Additions._thread Additions._visit
+h/agent_instances/conversation_people.py: _locked _nobody_remains add check_person delete_if_nobody_remains nobody_remains participants require_alone
 h/agent_instances/file_recovery.py: _synth
 h/agent_instances/jobs.py: _stands claim_conversation
 h/access/memory.py: require_audience
