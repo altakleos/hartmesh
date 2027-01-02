@@ -5084,10 +5084,11 @@ _user_identity_prefix: ?user_id is not None
 bash_tool: ?windows_user_id is not None
 ensure_sandbox_initialized: ?owner_id is None x2
 [packages/harness/deerflow/scheduler/final_groups.py]
-ScheduledGroups.pending: self.member(self, data['group']).access(group)
+ScheduledGroups._saved: worker.access(group)
 _Scheduled._access: ?auth.actor == person == self.origin.actor
 _Scheduled._eligible: ?person == actor == self.origin.actor | super()._eligible(person, actor)
 _Scheduled.access: ?self.host.person() == self.origin.actor | super().access(group)
+forget: ?group['owner'] == owner
 results: ?auth.actor in host.reviewers() | ?auth.binding == owner
 retire: ?origin.actor in host.reviewers()
 [packages/harness/deerflow/scheduler/final_steps.py]

@@ -310,7 +310,9 @@ class FinalSteps:
             _require(host.person() == auth.actor == origin.actor and auth.work == origin.work)
             data = _step(db, self.store, origin.task, origin.occurrence)
             _require(data["work"] == origin.work)
-            if "group" in data:
+            if "forget_after" in data:
+                self._current(db, origin.task, time.time())
+            elif "group" in data:
                 if data["end"] is None:
                     from deerflow.scheduler.final_groups import reconcile
 
@@ -500,6 +502,11 @@ class FinalSteps:
         if not row["last"]:
             return None
         data = _step(db, self.store, task, row["last"])
+        if "forget_after" in data:
+            if time.time() >= data["forget_after"] and data["end"] is None:
+                data["end"] = data["forget_after"]
+                _record(db, self.store, task, row["last"], data)
+            return row["last"], data
         if data["end"] is None:
             rows = self.store.snapshot(db)
             if "group" in data:
@@ -533,7 +540,7 @@ class FinalSteps:
             if task.schedule_type != "once":
                 if not await session.scalar(sa.select(_skips.c.occurrence).where(_skips.c.task == task.id, _skips.c.due == date)):
                     link = occurrence
-                    if "group" in data:
+                    if "phase" in data:
                         retained = data.get("retained")
                         reason = retained[1] if retained and retained[0] == date.timestamp() else data["phase"]
                         link = self.store.seal(["skip", occurrence, reason])

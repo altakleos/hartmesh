@@ -108,7 +108,9 @@ def advance(db, group):
         return
     scheduled = bool(group.get("scheduled"))
     for a in group["members"]:
-        if scheduled and a["state"] in _UNCERTAIN and a.get("lost"):
+        lease = a.get("lease")
+        reserved_retry = lease and not lease["out"] and lease["from"] in _UNCERTAIN
+        if scheduled and (a["state"] in _UNCERTAIN or reserved_retry) and a.get("lost"):
             cutoff = min(a["protected"], _limit(a))
             if time.time() >= cutoff:
                 a["schedule_expired"] = cutoff

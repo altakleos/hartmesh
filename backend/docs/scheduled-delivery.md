@@ -118,7 +118,8 @@ remain absolute. The host supplies the customer's schedule, inspection
 rights and task allowances.
 
 Issue once and keep the opaque intent and original instructions in the
-originating work. Retry a lost creation reply with the identical arguments.
+launch record. If creation succeeds but the response is lost, submit the same
+intent with identical arguments.
 Only a running launch can create the selection. All rows and the sealed
 association commit together, before the worker drains. A failed preparation
 cannot send anything. An issued intent that never reached preparation can
@@ -141,6 +142,9 @@ cannot retract a departure. Recover the outstanding exchange first, using
 its lease and the receiver's evidence. An unresolved submission stops all
 later rows. A qualified receipt may update the individual result after
 another launch without moving the original end time.
+To recover a historical receipt, bind the original occurrence and work,
+then call `status_saved(source)` with the opaque instruction ID. The host
+rechecks access and resolves the member from durable history.
 
 Polls consult committed history under the task lock. Before selection,
 the last eligible proposal determines expiry. After selection an unsent
@@ -160,6 +164,9 @@ It contains no drafts. Reaping checks at most the existing 1,024 action
 slots, up to 100 per selection. A pending link protects final evidence
 from unrelated cleanup. Stop the affected writers if the association or
 its evidence is missing. A broken link cannot grant a new launch.
+Forgetting the work binding also erases its archived individual results.
+The scheduler retains the exclusion boundary and dates. An outstanding
+departure keeps its original lease cutoff and anonymous repeat evidence.
 
 No schema change is required. Stop all controlled writers before upgrading.
 Existing single calls and ordinary selections keep their contracts. Never

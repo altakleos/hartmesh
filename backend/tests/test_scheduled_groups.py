@@ -97,7 +97,11 @@ async def test_keep_order_and_exclusion_through_restart(plan, mode, manual):
     for _ in range(2):
         assert (await p.manual())["outcome"] == "conflict"
     assert not p.steps.skips(p.origin, p.case.host)
-    await asyncio.gather(p.poll(), p.poll(), asyncio.to_thread(p.steps.reap))
+    from test_schedule_delivery import Schedule
+
+    peer = Schedule(p.case, p.engine, p.clock)
+    result, *_ = await asyncio.gather(peer.manual(), p.poll(), peer.poll(), asyncio.to_thread(p.steps.reap))
+    assert result["outcome"] == "conflict" and not peer.starts
     assert len(p.starts) == 1
     assert p.steps.skips(p.origin, p.case.host, detail=True) == [(p.clock.now, "continuing")]
     p.case.receiver.responses = [question()]
@@ -274,7 +278,9 @@ async def test_notice_interruption(plan, case):
         assert newer.view(p.key)["risk"] == "possible"
         c.host.authority = auth
         c.host.reply = "done"
-        g.status(key, ids[1])
+        p.restart()
+        p.origin = p.steps.origin(original.task, original.occurrence, original.run, original.actor)
+        caller(p).status_saved("instruction-1")
         assert len(c.host.checks) == 1 and c.counts() == (2, 1, 2)
         assert p.steps.outcome(original, c.host) == "unknown"
         assert [item[1] for item in p.steps.outcome(original, c.host, detail=True)[1]] == ["success", "success", "skipped"]
@@ -555,6 +561,106 @@ async def test_clean_after_final_delivery_before_scheduler_and_rollback(plan):
     FinalSteps.provision(c.store)
     assert c.single().view(action)["decision"] == before
     assert c.counts() == (1, 0, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["owner", "failed", "cancelled"])
+async def test_receipt_after_execution_stops(plan, change):
+    from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+    from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING
+    from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+
+    p = plan
+    key, view, ids = await launch(p)
+    g = caller(p)
+    g.select(key, view["version"], ids)
+    worker = g.member(g, key)
+    exchange, token = worker._reserve(ids[0], False)
+    worker._depart(ids[0], exchange, token)
+    reply = p.case.receiver.send(exchange)
+    async with p.sf.begin() as session:
+        task = await session.get(ScheduledTaskRow, "first")
+        if change == "owner":
+            task.user_id = "other"
+        elif change == "failed":
+            run = await session.get(ScheduledTaskRunRow, p.origin.occurrence)
+            run.status, run.lease_owner = "failed", EXECUTION_RETIREMENT_PENDING
+        else:
+            task.status = "cancelled"
+    assert worker._finish(ids[0], token, exchange, reply) == "success"
+    with p.case.store.write() as rows:
+        group = rows["groups"][key]
+        assert group["stop"] and group["members"][0]["state"] == "success"
+    with pytest.raises(ValueError):
+        g.send(key, ids[1])
+    if change == "failed":
+        assert await p.runs.count_active_runs() == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", [299, 301])
+async def test_abandoned_retry_keeps_protection_cutoff(plan, before):
+    from deerflow.mcp.action_questions import Reply
+
+    p = plan
+    key, view, ids = await launch(p)
+    g = caller(p)
+    g.select(key, view["version"], ids)
+    due = p.clock.now + DAY
+    p.clock.now = due - timedelta(seconds=before)
+    p.case.receiver.responses = [Reply("lost")]
+    assert g.send(key, ids[0]) == "unknown"
+    g.member(g, key)._reserve(ids[0], True)
+    p.clock.now = due + timedelta(seconds=500)
+    p.restart()
+    await p.poll()
+    assert len(p.starts) == (1 if before == 299 else 2)
+    assert p.steps.outcome(p.origin, p.case.host, detail=True)[2] == due.timestamp() - before + 300
+
+
+@pytest.mark.asyncio
+async def test_pending_loss_is_durable(plan):
+    p = plan
+    key, view, ids = await launch(p)
+    g = caller(p)
+    g.select(key, view["version"], ids)
+    p.case.host.hidden = ("actor", "instruction-2")
+    with pytest.raises(ValueError):
+        g.pending()
+    p.case.host.hidden = None
+    with pytest.raises(ValueError):
+        g.send(key, ids[0])
+    assert p.case.counts() == (0, 0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["open", "reaped", "closed", "departed"])
+async def test_forget_also_removes_individual_results(plan, state):
+    from deerflow.scheduler.final_steps import _step
+
+    p = plan
+    key, view, ids = await launch(p)
+    g = caller(p)
+    g.select(key, view["version"], ids[:1])
+    if state == "departed":
+        worker = g.member(g, key)
+        exchange, token = worker._reserve(ids[0], False)
+        worker._depart(ids[0], exchange, token)
+    elif state != "open":
+        assert g.send(key, ids[0]) == "success"
+        if state == "reaped":
+            p.steps.reap()
+    p.restart()
+    p.case.single().forget(p.case.host.authority.binding)
+    with p.case.store.write() as rows:
+        assert key not in rows.get("groups", {})
+        data = _step(p.case.store.transaction(), p.case.store, "first", p.origin.occurrence)
+        assert "outcomes" not in data and "group" not in data and "binding" not in data
+        assert (data["end"] is None) == (state == "departed")
+    if state == "departed":
+        assert (await p.manual())["outcome"] == "conflict"
+        p.clock.now += timedelta(seconds=61)
+        assert (await p.manual())["outcome"] == "launched"
 
 
 @pytest.mark.asyncio

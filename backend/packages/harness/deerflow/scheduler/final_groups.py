@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from deerflow.mcp.action_review import _DONE, _UNCERTAIN, _require
 from deerflow.mcp.send_groups import Groups, _Member
 from deerflow.mcp.send_history import advance, current, stop
-from deerflow.scheduler.final_steps import Task, _locked_producer, _prior, _producer, _record, _registered, _save, _step, _terminal_withdrawal, utc
+from deerflow.scheduler.final_steps import Run, Task, _locked_producer, _prior, _producer, _record, _registered, _save, _step, _steps, _terminal_withdrawal, utc
 
 
 def _task(db, task):
@@ -19,6 +19,38 @@ def _task(db, task):
 def _check_link(group, data, task, occurrence):
     _require(group and group["prepared"] and group["key"] == data.get("group") and group.get("scheduled") == data["work"])
     _require(group["schedule_ref"] == [task, occurrence] and group["order"] == data["order"])
+
+
+def forget(store, rows, owner):
+    db = store.transaction()
+    if not sa.inspect(db).has_table(_steps.name):
+        return
+    binding = store.seal(["delivery", owner])
+    links = db.execute(sa.select(_steps.c.task, _steps.c.id).where(_steps.c.data["binding"].as_string() == binding).limit(2)).all()
+    # The binding includes one launch incarnation.
+    _require(len(links) <= 1)
+    for task, occurrence in links:
+        if not _task(db, task):
+            continue
+        data = _step(db, store, task, occurrence)
+        _require(data["binding"] == binding)
+        group = rows.get("groups", {}).get(data["group"])
+        if group:
+            _check_link(group, data, task, occurrence)
+            _require(group["owner"] == owner)
+            advance(rows, group)
+            group["schedule_closed"] = True
+        if data["end"] is None:
+            _require(group)
+            outstanding = [a["lease"]["until"] for a in group["members"] if a["state"] == "active" and a["lease"]["out"]]
+            if outstanding:
+                data["forget_after"] = max(outstanding)
+            else:
+                data["end"] = group.get("ended", time.time())
+        for name in ("binding", "group", "order", "outcomes"):
+            data.pop(name, None)
+        data["outcome"] = None
+        _record(db, store, task, occurrence, data)
 
 
 def _phase(group):
@@ -136,6 +168,10 @@ class _Scheduled(_Member):
     def _reasons(self):
         return self.steps.reasons(self.origin, self.host, super()._reasons())
 
+    def _finish(self, key, token, exchange, reply):
+        self.receipt_member = key
+        return super()._finish(key, token, exchange, reply)
+
     @contextmanager
     def _association(self, db, group, creating):
         connection = self.store.transaction()
@@ -143,7 +179,22 @@ class _Scheduled(_Member):
         task = _task(connection, o.task)
         _require(task is not None and (task.context_mode != "agent_work" or self.host.company))
         state = _registered(connection, self.store, o.task)
-        run = self.steps._check(connection, task, state, o)
+        try:
+            run = self.steps._check(connection, task, state, o)
+        except ValueError:
+            # Losing the launch prevents new handoffs, never a receipt for
+            # the exact exchange that was already released.
+            _require(self.finishing and group.get("scheduled") == o.work)
+            data = _step(connection, self.store, o.task, o.occurrence)
+            _check_link(group, data, o.task, o.occurrence)
+            _require(o.work == self.store.seal(["scheduled", o.task, group["schedule_epoch"], o.occurrence, o.run, o.actor]))
+            _require(connection.scalar(sa.select(Run.launch_accounted).where(Run.task_id == o.task, Run.id == o.occurrence, Run.run_id == o.run).with_for_update()))
+            lease = next((a["lease"] for a in group["members"] if a["key"] == self.receipt_member and a["state"] == "active" and a["lease"]["token"] == self.finishing[0]), None)
+            _require(lease and lease["out"])
+            stop(db, group, "withdrawn")
+            yield
+            _project(connection, self.store, o.task, o.occurrence, data, group, task.next_run_at)
+            return
         self.task, self.run = task, run
         installing = not group["prepared"]
         if installing:
@@ -164,7 +215,7 @@ class _Scheduled(_Member):
             _require(group["prepared"] and _producer(connection, o) == o.producer)
             state["last"] = o.occurrence
             _save(connection, self.store, state)
-            data = dict(work=o.work, group=self.key, order=group["order"], start=time.time(), end=None, outcome=None, phase="waiting")
+            data = dict(work=o.work, group=self.key, binding=self.store.seal(["delivery", group["owner"]]), order=group["order"], start=time.time(), end=None, outcome=None, phase="waiting")
             _record(connection, self.store, o.task, o.occurrence, data, new=True)
         _project(connection, self.store, o.task, o.occurrence, data, group, task.next_run_at)
 
@@ -198,19 +249,27 @@ class ScheduledGroups(Groups):
         return members
 
     def pending(self):
-        with self.store.write() as rows:
-            o = self.origin
-            db = self.store.transaction()
-            task = _task(db, o.task)
-            state = _registered(db, self.store, o.task)
-            _require(task and state["last"] == o.occurrence)
-            self.steps._check(db, task, state, o)
-            data = _step(db, self.store, o.task, o.occurrence)
+        return self._saved()[0]
+
+    def status_saved(self, source):
+        key, member = self._saved(source)
+        self.status(key, member)
+
+    def _saved(self, source=None):
+        o = self.origin
+        with self.store.write():
+            data = _step(self.store.transaction(), self.store, o.task, o.occurrence)
             _require(data["work"] == o.work and data.get("group"))
-            group = rows.get("groups", {}).get(data["group"])
-            _check_link(group, data, o.task, o.occurrence)
-            self.member(self, data["group"]).access(group)
-            return data["group"]
+            key = data["group"]
+        worker = self.member(self, key, checking=source is not None)
+        with worker._write() as rows:
+            group = rows["groups"][key]
+            worker.access(group)
+            if source is None:
+                return key, None
+            matches = [a["key"] for a in group["members"] if a["source"] == source and a["state"] in _UNCERTAIN]
+            _require(len(matches) == 1)
+            return key, matches[0]
 
     def _review(self, db, group, worker):
         view = super()._review(db, group, worker)
