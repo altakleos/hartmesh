@@ -1,13 +1,13 @@
-# Team record permissions
+# Team permissions
 
 A provider can change what each role permits across one installation. These
-permissions govern only team records. A team role opens no files, conversations,
-tasks or other resources. There is no user, model or public policy interface.
+permissions cover team records and responding to direct questions. A role
+alone opens no files, chats or tasks. There is no public policy interface.
 
 ## Format
 
 Use the complete [initial JSON table](../packages/harness/deerflow/access/team_policy.json)
-as a starting point. Its two fields are the integer `version` (currently 1)
+as a starting point. Its two fields are the integer `version` (1 or 2)
 and the `actions` object. Every action needs a boolean for each applicable role.
 Only `promote_self` omits `manager`. The parser rejects duplicate keys, omissions,
 extra fields and values such as `0` or `"false"`. No expressions are evaluated.
@@ -28,6 +28,15 @@ even for a single change.
 | `demote` | Team | Return a manager to ordinary membership, including oneself |
 | `move` | Moving team | Authorize the move at its source |
 | `receive` | Destination | Accept the moving team |
+| `answer` | Addressed team | Reply in the team's name (version 2) |
+| `accept_work` | Addressed team | Commit the team to work with a fixed acknowledgement (version 2) |
+
+The [version 1 table](../packages/harness/deerflow/access/team_policy_v1.json)
+omits the last two rows and grants neither action. Version 2 requires both.
+Fresh databases allow both roles to do both. Review each of the four values
+independently. Even with all four off, a new member with read access
+can see past questions and tasks. Consider which powers a new member gains
+and how promotion and demotion can change who speaks for the team.
 
 The supported operations, role vocabulary and safety checks belong to the
 server. A new operation needs an implementation before the format can admit
@@ -76,8 +85,9 @@ no transaction open during confirmation. PostgreSQL queries use the schema
 of the visible policy table, which can differ from the first schema in
 the search path. SQLite uses the existing file and normal WAL visibility.
 
-Use `default_policy()` only to initialize the installation during creation or
-first upgrade. Subsequent checks use the database row. Parse the stored rules
+Metadata creation uses `default_policy()`. Upgrades from before teams use
+the frozen version 1 seed at revision 0107. Later migrations leave the active
+rules and revision alone. Subsequent checks use the database row. Parse the stored rules
 and verify the format, positive revision and digest before use. The digest
 is SHA-256 of UTF-8 JSON including the format version, with keys sorted and
 no optional whitespace. Reordering object keys leaves the review unchanged.
@@ -184,3 +194,55 @@ is inferred from previous records. Keep controlled use disabled until all
 workers, including account cleanup, understand the schema. Drain older workers
 before recording any activity. Downgrade works only with empty tables.
 After use, stop writers and fix forward to preserve history.
+
+## Internal responses and work
+
+Only a controlled host may use `app.gateway.team_responses.TeamResponses`.
+It shares the question service's authentication, activity periods, lock and
+transaction. Hold the same installation lock to change task eligibility.
+The fixture records one decision per account and team, with the account
+creation time, membership stay, separate read and creation flags and a fresh
+version for every change. No caller can supply those rights. Starting work
+requires current evidence for each eligible member and an accepting member
+allowed to create and read. Other combinations remain unsupported.
+
+Show the complete `preview` privately, including the original question, team,
+action, text, audiences and effect. For work, show the future instant with
+its offset and time zone. Call `respond` only on deliberate confirmation,
+with the exact review and a fresh key. Keep these values out of logs.
+Submission checks both audiences, the actor, current role, policy revision,
+activity period, timing and terms under the lock. The first successful
+decision closes the question once. Acceptance creates the linked task
+in the same transaction. Only the fixed acceptance, person, team and time
+reach the asker. A separate `another` review after acceptance can create
+another task even after the original deadline. It sends no response.
+
+Save the key for `outcome`. On uncertainty, check again with the same key.
+An unavailable result leaves the outcome unknown. A successful lookup
+returning `None` means no receipt at that instant. Retrying a committed
+submission with the same review and key returns its visible result, even
+when a competing decision won. A removed task stays absent. Only current
+members with read evidence for their current stay can see tasks, including
+earlier work. Reading a question or setting up work confers no task rights.
+Reverting policy leaves existing responses, tasks and read checks intact.
+These tasks have no dispatch, manual start, notification or discovery path.
+
+Response reviews have the same text, audience and lifetime limits as
+question reviews, plus 64 bytes for the instant and 128 for the zone.
+Cancel unused drafts with `cancel_response`. Run `cleanup_responses()` until
+it returns zero to remove expired pending reviews in batches of 64. Lists
+also return at most 64 visible tasks. Account deletion removes private
+review digests, receipts and work rights. Team records retain the responder
+and each setter's original account ID, plus the setter's stay number.
+These values preserve attribution after departure without giving control.
+
+Drain older workers before enabling version 2 or recording responses.
+Older code cannot interpret those permissions or distinguish responses
+from closure. Migration `0114_team_responses` creates empty tables and no
+work rights. Downgrade requires all four tables empty. It preserves a valid
+active version 1 policy. An explicit downgrade of an unused installation
+can also restore the original version 1 defaults in that transaction. This
+requires the exact version 2 seed at revision 1 and no teams, stays, periods,
+questions or claims. Any adopted version 2 policy requires a reviewed change
+to version 1 first.
+After recording work or responses, preserve the records and fix forward.

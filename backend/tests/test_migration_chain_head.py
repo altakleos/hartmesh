@@ -73,7 +73,7 @@ IMPORTED_UPSTREAM_DIAMOND = {
     "0050_history_seed_authority": "0049_run_producer_fencing",
     "0051_merge_run_inputs_fencing": ("0049_run_inputs", "0050_history_seed_authority"),
 }
-HEAD = "0113_team_questions"
+HEAD = "0114_team_responses"
 PUBLISHED_FIXTURES = [
     "release_39_ancestry.json",
     "release_43_ancestry.json",
@@ -91,6 +91,7 @@ PUBLISHED_FIXTURES = [
     "release_95_ancestry.json",
     "release_153_ancestry.json",
     "release_159_ancestry.json",
+    "release_160_ancestry.json",
 ]
 
 
@@ -107,7 +108,8 @@ def test_the_step_two_import_keeps_upstreams_diamond_on_the_appended_chain():
         assert len(revision) <= 32, "alembic_version.version_num is VARCHAR(32)"
     fresh = [step.revision.revision for step in script._upgrade_revs("head", "base")]
     assert fresh[-1] == HEAD
-    assert script.get_revision(HEAD).down_revision == "0112_connection_binding"
+    assert script.get_revision(HEAD).down_revision == "0113_team_questions"
+    assert script.get_revision("0113_team_questions").down_revision == "0112_connection_binding"
     assert script.get_revision("0112_connection_binding").down_revision == "0111_schedule_sources"
     assert script.get_revision("0111_schedule_sources").down_revision == "0110_task_search"
     assert script.get_revision("0110_task_search").down_revision == "0109_conversation_pages"

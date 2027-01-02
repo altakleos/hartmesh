@@ -34,6 +34,10 @@ ROWS = {
     "TeamQuestionClaimRow": "team_question_claims",
     "TeamQuestionPeriodRow": "team_question_periods",
     "TeamQuestionRow": "team_questions",
+    "TeamTaskRow": "team_tasks",
+    "TeamResponseRow": "team_responses",
+    "TeamResponseClaimRow": "team_response_claims",
+    "TeamWorkPermissionRow": "team_work_permissions",
     "ProjectDocumentRow": "project_documents",
     "AgentInstanceJobRow": "agent_instance_jobs",
     "AgentLifecycleRow": "agent_lifecycle_operations",
@@ -262,7 +266,16 @@ class _Sites(ast.NodeVisitor):
             self.record("?" + ast.unparse(node))
         elif name == "require_permission" and (any(arg.arg == "owner_check" for arg in node.keywords) or node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value in {"threads", "memory", "runs"}):
             self.record(ast.unparse(node))
-        elif receiver in {"Teams", "teams", "Deployment", "team_history", "TeamQuestions", "team_questions"} or name in {"Teams", "Deployment", "TeamQuestions", "roster", "stays", "team_stays_export_document", "allows"}:
+        elif receiver in {"Teams", "teams", "Deployment", "team_history", "TeamQuestions", "team_questions", "TeamResponses", "team_responses"} or name in {
+            "Teams",
+            "Deployment",
+            "TeamQuestions",
+            "TeamResponses",
+            "roster",
+            "stays",
+            "team_stays_export_document",
+            "allows",
+        }:
             self.record(ast.unparse(node))
         elif name == "authorize" and receiver in {"roster", "view"}:
             self.record(ast.unparse(node))

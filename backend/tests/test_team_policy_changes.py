@@ -346,7 +346,7 @@ async def test_restart_independent_of_pack_files(teams, installation, database_o
         await Teams(sessions).add("bee", key, "fox")
 
 
-@pytest.mark.parametrize("fault", ["DELETE FROM team_policy", "UPDATE team_policy SET digest='bad'", "UPDATE team_policy SET rules='{'", "UPDATE team_policy SET version=2"])
+@pytest.mark.parametrize("fault", ["DELETE FROM team_policy", "UPDATE team_policy SET digest='bad'", "UPDATE team_policy SET rules='{'", "UPDATE team_policy SET version=1", "UPDATE team_policy SET version=3"])
 async def test_unusable_active_rules_block_changes_but_preserve_accounts(teams, installation, fault, database_options):
     key = await group(teams)
     preview = await Deployment(installation.sf).preview(default_policy().text)

@@ -17,7 +17,8 @@ import pytest_asyncio
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from support.account_installation import account_databases as account_databases
-from test_team_policy import table
+from test_team_policy import table as earlier
+from test_team_policy import with_responses as table
 from test_team_policy_pack import digest, install
 
 from app import team_policy as command
@@ -184,6 +185,22 @@ async def test_permissions_change_only_on_confirmation(site, monkeypatch):
     with pytest.raises(Denied):
         await t.rename("b", key, "Other")
     await t.rename("a", key, "Quartet")
+
+
+async def test_review_old_and_new_formats_in_the_operator_terminal(site, monkeypatch):
+    install(site.pack, earlier())
+    withdrawn = (await run(monkeypatch, approve)).review
+    assert withdrawn["lost"] == [[a, r] for a in ("accept_work", "answer") for r in ("manager", "member")]
+    assert await site.current() == (2, digest(earlier()), earlier())
+    install(site.pack, table(answer={"manager": False}, accept_work={"member": False}))
+    report = (await run(monkeypatch)).review
+    assert report["gained"] == [["accept_work", "manager"], ["answer", "member"]]
+    assert "answer" in report["after"]["member_only"] and "accept_work" in report["after"]["manager_only"]
+    assert "earlier questions" in str(report["before"]["warnings"])
+    assert "team work" in str(report["before"]["warnings"])
+    assert await site.current() == (2, digest(earlier()), earlier())
+    assert (await run(monkeypatch, approve)).review == report
+    assert (await site.current())[0] == 3
 
 
 async def test_transfers_require_both_grants_and_never_allow_a_cycle(site, monkeypatch):

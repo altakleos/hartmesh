@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "actions": {
     "create": {"member": false, "manager": true},
     "rename": {"member": false, "manager": true},
@@ -9,6 +9,8 @@
     "promote_self": {"member": false},
     "demote": {"member": false, "manager": true},
     "move": {"member": false, "manager": true},
-    "receive": {"member": false, "manager": true}
+    "receive": {"member": false, "manager": true},
+    "answer": {"member": true, "manager": true},
+    "accept_work": {"member": true, "manager": true}
   }
 }

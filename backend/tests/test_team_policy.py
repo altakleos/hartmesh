@@ -24,8 +24,38 @@ def rules(**overrides):
     return parse(json.dumps(table(**overrides)))
 
 
+def with_responses(**overrides):
+    data = table()
+    data["version"] = 2
+    for decision in ("answer", "accept_work"):
+        data["actions"][decision] = {"member": True, "manager": True}
+    for action, roles in overrides.items():
+        data["actions"][action].update(roles)
+    return data
+
+
+def test_response_permissions_are_opt_in_for_an_existing_installation():
+    initial = default_policy()
+    assert json.loads(initial.text) == with_responses()
+    prior = rules()
+    grants = tuple((action, role) for action in ("accept_work", "answer") for role in ("manager", "member"))
+    assert preview(initial, 2, prior).lost == preview(prior, 1, initial).gained == grants
+    for act, role in grants:
+        assert not prior.allows(act, role) and initial.allows(act, role)
+        changed = parse(json.dumps(with_responses(**{act: {role: False}})))
+        assert preview(initial, 1, changed).lost == ((act, role),)
+    for invalid in (dict(with_responses(), version=1), dict(with_responses(), version=3), with_responses(answer={"manager": 1}), with_responses(accept_work={"member": None})):
+        with pytest.raises(PolicyError):
+            parse(json.dumps(invalid))
+    for action in ("answer", "accept_work"):
+        data = with_responses()
+        del data["actions"][action]["member"]
+        with pytest.raises(PolicyError):
+            parse(json.dumps(data))
+
+
 def test_initial_rules_and_normalization():
-    policy = default_policy()
+    policy = default_policy(legacy=True)
     assert json.loads(policy.text) == table()
     assert policy.version == 1 and policy == rules()
     assert policy.digest == hashlib.sha256(policy.text.encode()).hexdigest()
@@ -39,7 +69,7 @@ def test_initial_rules_and_normalization():
 
 @pytest.mark.parametrize(("action", "role"), CELLS)
 def test_each_permission_changes_independently_in_both_directions(action, role):
-    initial = default_policy()
+    initial = default_policy(legacy=True)
     other = rules(**{action: {role: role == "member"}})
     for act, held in CELLS:
         expected = held == "manager"
@@ -95,7 +125,7 @@ def test_duplicate_at_every_level_even_with_same_value(key):
 
 
 def test_review_binds_both_rulesets_and_revision():
-    initial = default_policy()
+    initial = default_policy(legacy=True)
     candidate = rules(add={"member": True})
     changed = rules(remove={"member": True})
     review = preview(initial, 4, candidate)

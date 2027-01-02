@@ -7,7 +7,7 @@ import os
 
 import pytest
 from test_service_pack import pack as pack
-from test_team_policy import table
+from test_team_policy import table, with_responses
 
 from app.connections import pack_report
 from deerflow.mcp.service_catalog import load_service_pack
@@ -31,6 +31,16 @@ def check(pack, capsys, expected, status=0, *args):
     assert f"access/teams.json: {expected}" in out
     assert "permissions unchanged" in out
     return out
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Descriptor-relative reads required")
+def test_complete_second_format(pack, capsys):
+    data = with_responses(accept_work={"member": False})
+    install(pack, data)
+    check(pack, capsys, f"valid format 2, sha256 {digest(data)}")
+    del data["actions"]["answer"]
+    install(pack, data)
+    check(pack, capsys, "invalid", 1)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Descriptor-relative reads required")
