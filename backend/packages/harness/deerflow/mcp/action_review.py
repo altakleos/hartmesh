@@ -311,8 +311,13 @@ class Reviews:
         source = self._reasons()
         _require(type(source) in (list, tuple))
         restricted, permission = tool_trust.assess(self.store, self.host, db, a, call)
-        source = [*source, *self._call_reasons(a, call), *permission]
-        reasons = list(source)
+        source = [*source, *self._call_reasons(a, call)]
+        reasons = [*source, *permission]
+        # Requiring the very approval already given adds no new risk.
+        # Keep the requirement in unanswered decisions and retry stamps.
+        exact = "team_run" in a.get("inputs", {}) and permission == ["approval"]
+        if not exact:
+            source.extend(permission)
         _require(all(type(item) is str and item for item in reasons))
         derived, unmatched = input_reviews.assess(self.store, self.host, a, call, original)
         reasons.extend(derived)
@@ -327,7 +332,7 @@ class Reviews:
         risks = derived + unmatched
         # Removing a risk cannot answer an open question. A completed
         # approval still covers a subset of the same exact risks.
-        stamp = self.store.seal([basis, risks])
+        stamp = self.store.seal([basis, risks, "approval"] if exact else [basis, risks])
         if a["approver"] and basis == a.get("basis") and set(risks).issubset(a.get("input_risks", ())):
             stamp = a["stamp"]
         else:

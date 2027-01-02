@@ -9,7 +9,8 @@ from uuid import uuid4
 
 import pytest
 from _recovery_fields import arguments
-from support.action_receiver import SECRET, Receiver, question
+from support.account_cases import Accounts
+from support.action_receiver import SECRET, Caller, Case, Receiver, question
 from support.action_receiver import review_case as review_case
 from test_account_continuity import _renew
 from test_action_capacity import _interrupt_flush
@@ -44,9 +45,9 @@ def test_unscoped_task_permission_does_not_prove_a_send(review_case):
 class Plan:
     """Local versioned host records. No scheduler or live service."""
 
-    def __init__(self, case):
+    def __init__(self, case, accounts=None):
         self.case = case
-        self.trial = t = Trial(case)
+        self.trial = t = Trial(case, accounts=accounts)
         self.h = case.host
         self.person = "actor"
         t.authors.add(self.person)
@@ -58,7 +59,8 @@ class Plan:
             "alerts": Task("alerts", "v1", "daily", "organizer", "office", max_runs=10, zone="Europe/Paris"),
         }
         self.titles = {"dates": "Pickup times", "alerts": "Counter notices"}
-        self.rights = {(person, scope): "initial" for person in [self.person] for scope in ["dates", "alerts", self.h.route.connection]}
+        self.rights = {(self.person, scope): "initial" for scope in ["dates", "alerts", self.h.route.connection]}
+        self.sender_name = "Office mailbox"
         self.settings = "first"
         self.policy = "one"
         self.h.task_identity = lambda: self.tasks.get(self.run.task.task) if self.run.task else None
@@ -67,7 +69,11 @@ class Plan:
 
     def restart(self):
         self.trial.restart()
-        self.service = self.trial.choices.tasks = TaskSending(self.current, self.lookup, self.management, self.description)
+        self.service = self.trial.choices.tasks = TaskSending(self.current, self.lookup, self.management, self.description, self.sender)
+
+    def sender(self, db, auth, identity):
+        assert db.in_transaction()
+        return Description(identity, self.sender_name)
 
     def current(self, db, auth, task):
         assert db.in_transaction()
@@ -91,7 +97,6 @@ class Plan:
             "Front desk",
             self.titles[task.task],
             "Bulletins",
-            "Office mailbox",
         )
 
     def description(self, db, auth, identity, op):
@@ -187,6 +192,7 @@ def test_ordered_alternatives_and_open_reviews(review_case):
     assert (view.team, view.task, view.connection, view.account) == ("Front desk", "Volunteer shifts", "Bulletins", "Office mailbox")
     assert (view.choice, view.setting) == ("follow", "automatic")
     follow, ask, grant = view.options
+    assert "sends nothing" in view.notice
     assert [option.mode for option in view.options] == ["follow", "ask", "automatic"]
     assert all(option.available and option.title and option.effect and option.later for option in view.options)
     assert follow.effect == grant.effect and follow.later != grant.later and ask.effect != grant.effect
@@ -513,8 +519,14 @@ def test_change_during_handoff(review_case, left):
 def test_group_keeps_exact_approvals_but_not_new_risks(batch):
     p = Plan(batch)
     p.automatic()
-    # Use the receiver's ordinary receipt writer with the verified account.
-    batch.adapter._send = lambda exchange: Receiver.send(batch.receiver, exchange)
+    account = p.trial.accounts.current().account
+
+    def receive(exchange):
+        assert exchange.route.account == account
+        assert batch.receiver.sender == "sender@example.test"
+        return Receiver.send(batch.receiver, exchange)
+
+    batch.adapter._send = receive
     with result_history.bind(p.h.authority.work, result_history.History("group")):
         key, ids = batch.choose()
     assert batch.reviews.send(key, ids[0]) == "success"
@@ -576,3 +588,100 @@ def test_independent_status_and_missing_run(review_case):
     with pytest.raises(ValueError):
         c.reviews.send(p.prepare())
     assert c.counts() == (1, 0, 0)
+
+
+def test_same_endpoint_separate_connection(review_case, tmp_path):
+    p = Plan(review_case)
+    p.automatic()
+    p.save("ask")
+    p.held()
+    root = tmp_path / "other"
+    root.mkdir()
+    second = Case(review_case.engine, Caller(root), review_case.receiver)
+    q = Plan(second, Accounts(second, personal=True, provisioned=True))
+    assert p.h.route.destination == q.h.route.destination and p.h.route.connection != q.h.route.connection
+    q.automatic()
+    assert q.inspect().choice == "follow"
+    q.sent()
+    assert review_case.counts() == (1, 0, 1)
+
+
+@pytest.mark.parametrize("change", ["generic", "missing", "reword", "account", "swapped"])
+def test_distinctions_still_hold_at_handoff(review_case, change):
+    p = Plan(review_case)
+    variants(p)
+    p.save("automatic")
+    key = p.prepare(scope=False)
+    exchange, lease = review_case.reviews._reserve(key, False)
+    if change == "generic":
+        p.labels = {bool: "SEND", int: "send"}
+    elif change == "missing":
+        p.labels = {bool: "Notify members"}
+    elif change == "reword":
+        p.labels[bool] = "Notify entire team"
+    elif change == "account":
+        p.sender_name = None
+    else:
+        p.service.describe = lambda *args: Description("old", "Notify members")
+    assert not p.inspect().active
+    assert review_case.reviews._depart(key, exchange, lease) is None
+    p.held(key)
+    assert review_case.counts() == (0, 0, 0)
+
+
+def test_always_ask_survives_controls_and_unavailable_target(review_case):
+    p = Plan(review_case)
+    p.save("ask")
+    p.automatic()
+    t = p.trial
+    t.limits = replace(t.limits, excluded=frozenset({t.name}))
+    preview = p.inspect()
+    assert preview.block and all(option.effect == preview.block for option in preview.options)
+    with pytest.raises(ValueError):
+        p.prepare()
+    t.limits = replace(t.limits, excluded=frozenset())
+    p.held()
+    p.save("follow")
+    p.sent()
+
+
+def test_pause_and_missing_input_records(review_case):
+    c = review_case
+    p = Plan(c)
+    p.save("automatic")
+    p.h.allowed = False
+    with pytest.raises(ValueError):
+        p.prepare()
+    p.h.allowed = True
+    p.launch()
+    p.sent()
+    key = c.reviews.create(c.reviews.issue(), arguments() | {"work": [uuid4().hex]}, time.time() + 600)
+    p.held(key, reasons=("origin", "instructions"))
+    p.save("ask")
+    p.h.allowed = False
+    with pytest.raises(ValueError):
+        p.prepare()
+    p.h.allowed = True
+    p.automatic()
+    p.launch()
+    p.held()
+    assert c.counts() == (1, 0, 1)
+
+
+def test_separate_approver_and_corrupt_permission(review_case):
+    c = review_case
+    p = Plan(c)
+    p.automatic()
+    p.save("ask")
+    key = p.held()
+    p.rights.clear()
+    with pytest.raises(ValueError):
+        p.inspect()
+    c.reviews.answer(key, c.reviews.view(key)["decision"], "approve")
+    p.sent(key)
+    with c.store.write() as db:
+        area = next(iter(db["task_choices"].values()))
+        next(iter(area.values()))["choice"] = "follow"
+    with pytest.raises(ValueError):
+        p.prepare()
+    assert c.counts() == (1, 0, 1)

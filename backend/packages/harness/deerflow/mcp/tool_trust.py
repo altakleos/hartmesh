@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from types import MappingProxyType
 
+from deerflow.mcp import task_sending
 from deerflow.mcp import tool_reviews as reviews
 from deerflow.mcp.account_continuity import _valid, check_sender
 from deerflow.mcp.standing_choices import Choices, Limits, _period
@@ -279,6 +280,7 @@ class ToolTrust:
                 row.update(period=period, contract=observation.contract)
             _require(observation.revision > row["revision"])
             row.update(revision=observation.revision, digest=observation.digest, sign_in=auth.credential_sign_in)
+            task_sending.published(row, observation)
             _compare(row, observation)
             row["seal"] = _choice_seal(store, key, row)
         _require(row and row["period"] == period and row["sign_in"] == auth.credential_sign_in)
@@ -436,8 +438,10 @@ def bind(store, host, action, *, new):
 def assess(store, host, db, action, call):
     source = getattr(host, "tool_trust", None)
     if source is None:
-        if db.get("tool_choices"):
-            _require(_key(store, host.authorize()) not in db["tool_choices"])
+        if db.get("task_choices") or db.get("tool_choices"):
+            auth = host.authorize()
+            task_sending.require_unmanaged(store, auth, db, action)
+            _require(_key(store, auth) not in db.get("tool_choices", {}))
         _require("tool_identity" not in action)
         return False, []
     _require(type(source) is ToolTrust)
@@ -454,7 +458,8 @@ def assess(store, host, db, action, call):
     action["tool_permission"] = store.seal([decision.scope, decision.covered, changes, broad])
     if decision.excluded or decision.pending:
         return True, ["restricted"]
-    if state.limits.always_ask is not False or not (decision.covered or source.choices.ordinary(state.current, state.auth, state.limits)):
+    allowed = task_sending.permits(state, host, source.choices, db, action, call, decision)
+    if state.limits.always_ask is not False or not allowed:
         return False, ["approval"]
     return False, []
 

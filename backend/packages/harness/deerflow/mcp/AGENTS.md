@@ -8,9 +8,9 @@ companion faults local. Only verification compares operation names.
 Offline [drafts](../../../../docs/draft-files.md) use [attachments](../../../../docs/attachment-fields.md)
 and a private [vault](../../../../docs/draft-vault.md).
 Submit [attempts](../../../../docs/attempts.md) once. No ordinary retry.
-Offline [reviews](../../../../docs/action-review.md) and [groups](../../../../docs/send-groups.md)
-bind inputs, [accounts](../../../../docs/account-continuity.md)
-and [tool grants](../../../../docs/tool-trust.md).
+[Reviews](../../../../docs/action-review.md) and [groups](../../../../docs/send-groups.md)
+bind inputs, [accounts](../../../../docs/account-continuity.md),
+[tools](../../../../docs/tool-trust.md) and [tasks](../../../../docs/task-sending.md).
 Read [edits](../../../../docs/item-versions.md) outside SQL.
 
 Persist issued hosts and ports with tokens, keys and provided client secrets.

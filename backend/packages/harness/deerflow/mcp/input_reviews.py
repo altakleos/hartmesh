@@ -36,6 +36,9 @@ def capture(store, host, action, original):
         for file in original.files:
             material = material.merge(file.source)
     action["inputs"] = dict(material=pack(material), task=_task(host)[1])
+    from deerflow.mcp.task_sending import capture_run
+
+    capture_run(store, host, auth, action["inputs"])
     if "item" in action:
         include_item(store, action)
     else:
