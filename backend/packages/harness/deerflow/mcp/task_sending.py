@@ -88,7 +88,8 @@ class Review:
     options: tuple[Option, ...]
     operations: tuple[Operation, ...]
     token: str
-    notice: str = "Saving sends nothing. It changes future checks and leaves open questions and previous results alone."
+    saved_operation: str | None
+    notice: str = "Saving replaces the choice for this task across all tools on this connection. It sends nothing and leaves open questions and previous results alone."
 
 
 def _scope(store, auth):
@@ -163,14 +164,14 @@ def published(row, observation):
             row["intervals"][current] = previous.get(current, observation.revision)
 
 
-def _identity(state, match):
-    name = state.auth.route.tool
+def _identity(state, match, auth):
+    name = auth.route.tool
     tool = state.observation.tools[name]
     _require(tool.identity)
     contract = state.observation.contract
     key = _digest([contract, name, tool.identity])
     since = state.row.get("intervals", {}).get(key, state.observation.revision)
-    return _digest([key, since, tool.version, state.auth.route.service, state.auth.route.destination, _operation(state.auth, match)])
+    return _digest([key, since, tool.version, auth.route.service, auth.route.destination, _operation(auth, match)])
 
 
 def _grant(state, task, operation):
@@ -198,44 +199,67 @@ def permits(state, host, choices, db, action, call, decision):
     _require(binding == inputs.get("team_run") and inputs.get("task") == _approved(original))
     task = _current(service, store, auth, original.task)
     _require(task.team == original.team)
+    # Outside allowances and ordinary permission must agree on today's task.
+    from deerflow.mcp.input_reviews import _task
+
+    _require(_task(host)[1] == _approved(task))
     if call.match.effect == "send":
         saved = _read(store, auth, db, task)
+        action["task_choice"] = store.seal([binding, saved.get("revision")])
         if saved["choice"] == "ask":
             return False
         if saved["choice"] == "automatic" and _approved(task) == inputs["task"]:
             terms = service._terms(state, host, decision, task, saved)
-            if terms.active and saved["operation"] == _identity(state, call.match):
+            if terms.active and saved["operation"] == _identity(state, call.match, auth):
                 return True
     return decision.covered or choices.ordinary(state.current, auth, state.limits, include_task=False)
 
 
-def _operations(state, host, describe, saved):
+def _operations(state, checkpoint, describe, saved):
     auth = state.auth
     route = auth.route
-    definition, request, schema = host.checkpoint()
+    definition, request, _ = checkpoint
     _require(definition.service_connection.get("connection_id") == route.connection and definition.service_connection.get("service_id") == route.service)
     _require(definition.url == route.destination and request.name == route.tool and catalogue_account.get() == (route.connection, auth.sign_in))
-    tool = state.observation.tools.get(route.tool)
     with authorized_request(definition, request):
         rules = rules_for(request)
-    if not tool or not tool.identity or tool.schema != _digest(schema) or not rules or rules.faulty or not rules.descriptions:
-        return (), False
-    declaration = rules.descriptions.tools.get(route.tool)
-    if not declaration or len(declaration.variants) > 256:
+    if not rules or rules.faulty or not rules.descriptions:
         return (), False
     rows = []
     titles = set()
-    for operation in declaration.variants.values():
-        if operation.effect != "send" and not any(field.can_send for field in operation.fields.values()):
+    # Compare authorized descriptions across the whole connection. Only
+    # the candidate and the verified saved operation may enter the view.
+    for name, tool in state.observation.tools.items():
+        if name not in state.limits.ordinary or not tool.identity:
             continue
-        identity = _identity(state, Classification("matched", "described", effect="send", operation=operation))
-        label = describe(state.store.transaction(), auth, identity, operation)
-        title = None
-        if type(label) is Description and label.identity == identity and _valid(label.title):
-            title = label.title
-            titles.add(" ".join(normalize("NFKC", title).casefold().split()))
-        rows.append(Operation(identity, title, saved.get("operation") == identity))
+        declaration = rules.descriptions.tools.get(name)
+        if not declaration:
+            continue
+        if len(declaration.variants) > 256:
+            return (), False
+        target = state.target(name)
+        for operation in declaration.variants.values():
+            if operation.lookup or (operation.effect != "send" and not any(field.can_send for field in operation.fields.values())):
+                continue
+            if len(rows) >= 256:
+                return (), False
+            match = Classification("matched", "described", effect="send", operation=operation)
+            identity = _identity(state, match, target)
+            label = describe(state.store.transaction(), target, identity, operation)
+            title = None
+            if type(label) is Description and label.identity == identity and _valid(label.title):
+                title = label.title
+                titles.add(" ".join(normalize("NFKC", title).casefold().split()))
+            rows.append((name, Operation(identity, title, saved.get("operation") == identity)))
     return tuple(rows), bool(rows) and len(titles) == len(rows)
+
+
+def _block(limits, decision, enabled):
+    if limits.drafts_only is not False or decision.excluded or decision.pending or enabled is not True:
+        return "Sending is blocked."
+    if limits.always_ask is not False:
+        return "The current rules require approval for every send."
+    return None
 
 
 @dataclass(frozen=True, repr=False)
@@ -245,6 +269,8 @@ class _Terms:
     block: str | None
     limit: str | None
     inactive: str | None
+    saved_operation: str | None
+    fingerprint: str
 
     @property
     def active(self):
@@ -278,26 +304,33 @@ class TaskSending:
         identity = state.row["period"]
         sender = self.sender(state.store.transaction(), auth, identity)
         account = sender.title if type(sender) is Description and sender.identity == identity and _valid(sender.title) else None
-        operations, distinct = _operations(state, host, self.describe, saved)
-        block = None
-        if limits.drafts_only is not False or decision.excluded or decision.pending or host.checkpoint()[0].enabled is not True:
-            block = "Sending is blocked."
-        elif limits.always_ask is not False:
-            block = "The current rules require approval for every send."
-        reason = block
+        checkpoint = host.checkpoint()
+        enabled = checkpoint[0].enabled
+        schema = _digest(checkpoint[2])
+        rows, distinct = _operations(state, checkpoint, self.describe, saved)
+        operations = tuple(item for name, item in rows if name == auth.route.tool)
+        block = _block(limits, decision, enabled)
+        common = None
+        if not account:
+            common = "The account cannot be shown."
+        elif not distinct:
+            common = "The available operations cannot be identified separately."
+        reason = block or common
         if not reason:
-            if auth.route.tool not in limits.ordinary:
+            if not operations or state.observation.tools[auth.route.tool].schema != schema:
                 reason = "The current rules do not allow this exception."
-            elif not account:
-                reason = "The account cannot be shown."
-            elif not distinct:
-                reason = "The available operations cannot be identified separately."
-        inactive = None
+        inactive = title = None
         if saved["choice"] == "automatic":
-            inactive = reason
-            if inactive is None and not any(item.selected and saved["grant"] == _grant(state, task, item) for item in operations):
-                inactive = "The permission no longer covers this task, account or operation."
-        return _Terms(account, operations, block, reason, inactive)
+            inactive = "The permission no longer covers this task, account or operation."
+            for name, item in rows:
+                if item.selected and saved["grant"] == _grant(state, task, item):
+                    title = item.title
+                    inactive = _block(limits, state.check(name), enabled) or common
+                    if name == auth.route.tool:
+                        inactive = reason
+                    break
+        fingerprint = state.store.seal([schema, [[name, asdict(item)] for name, item in rows]])
+        return _Terms(account, operations, block, reason, inactive, title, fingerprint)
 
     def _review(self, store, host, db, task_id):
         from deerflow.mcp.tool_trust import ToolTrust
@@ -321,10 +354,10 @@ class TaskSending:
         terms = self._terms(state, host, decision, task, saved)
         connection = source.choices.ordinary(state.current, auth, limits, include_task=False)
         setting = "automatic" if decision.covered or connection else "conditional" if decision.scope == "keep" else "ask"
-        evidence = [auth.binding, decision.token, asdict(rights), saved, setting, terms.account, terms.block, terms.limit, terms.inactive, [asdict(o) for o in terms.operations]]
+        evidence = [auth.binding, decision.token, asdict(rights), saved, setting, terms.account, terms.block, terms.limit, terms.inactive, terms.fingerprint]
         token = store.seal([*evidence, sorted(limits.ordinary), sorted(limits.excluded), limits.drafts_only, limits.always_ask])
         _require(actor == host.person() and host.authorize() == auth)
-        view = Review(rights.team_name, rights.task_name, rights.connection_name, terms.account, setting, saved["choice"], terms.block, terms.active, terms.inactive, _options(setting, terms), terms.operations, token)
+        view = Review(rights.team_name, rights.task_name, rights.connection_name, terms.account, setting, saved["choice"], terms.block, terms.active, terms.inactive, _options(setting, terms), terms.operations, token, terms.saved_operation)
         return view, state, task
 
     def inspect(self, store, host, task_id):

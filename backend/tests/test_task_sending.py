@@ -25,6 +25,7 @@ from deerflow.mcp.action_store import ActionStore, StoreUnavailable
 from deerflow.mcp.protected_calls import Receipt
 from deerflow.mcp.standing_choices import Limits, Task
 from deerflow.mcp.task_sending import Control, Description, Launch, TaskSending
+from deerflow.mcp.tool_descriptions import classify, parse_descriptions
 from deerflow.runtime import result_history
 
 
@@ -685,3 +686,130 @@ def test_separate_approver_and_corrupt_permission(review_case):
     with pytest.raises(ValueError):
         p.prepare()
     assert c.counts() == (1, 0, 1)
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("stale", ["current", "identity"])
+def test_conflicting_current_task(review_case, late, stale):
+    c = review_case
+    p = Plan(c)
+    t = p.trial
+    h = p.h
+    old = p.tasks["dates"]
+    new = replace(old, revision="edited")
+    if stale == "identity":
+        p.automatic()
+        match = classify(parse_descriptions(h.raw, h.route.service), h.route.tool, arguments())
+        t.choices.grant(t.accounts.current(), h.authority, "task_outside", actor=p.person, task=old, operation=match)
+    else:
+        p.save("automatic")
+    history = outside() if stale == "identity" else None
+    if late:
+        key = p.prepare(history=history)
+        exchange, lease = c.reviews._reserve(key, False)
+    if stale == "identity":
+        h.task_identity = lambda: old
+        p.tasks["dates"] = new
+    else:
+        h.task_identity = lambda: new
+    with pytest.raises(ValueError):
+        if late:
+            c.reviews._depart(key, exchange, lease)
+        else:
+            c.reviews.send(p.prepare(history=history))
+    assert c.counts() == (0, 0, 0)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_restoring_task_choice_cannot_retry(review_case, late):
+    c = review_case
+    p = Plan(c)
+    p.save("automatic")
+    key = p.prepare()
+    c.receiver.responses = [Reply("lost")]
+    assert c.reviews.send(key) == "unknown"
+    if late:
+        exchange, lease = c.reviews._reserve(key, True)
+    p.save("ask")
+    p.save("automatic")
+    with pytest.raises(ValueError):
+        if late:
+            c.reviews._depart(key, exchange, lease)
+        else:
+            c.reviews.send(key, retry=True)
+    assert c.counts() == (1, 0, 0)
+
+
+def two_tools(p):
+    t = p.trial
+    t.accounts.tool("alternate")
+    t.tools["alternate"] = dict(t.tools["send"], name="alternate")
+    t.identities["alternate"] = "second"
+    t.limits = Limits(ordinary=frozenset({"send", "alternate"}))
+    t.install()
+    t.accounts.tool("send")
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_pair_across_tools(review_case, blocked):
+    p = Plan(review_case)
+    t = p.trial
+    two_tools(p)
+    labels = {"send": "Notify members", "alternate": "Post a bulletin"}
+    p.service.describe = lambda db, auth, identity, op: Description(identity, labels[auth.route.tool])
+    p.save("automatic")
+    p.sent()
+    t.accounts.tool("alternate")
+    if blocked:
+        t.set("off", "alternate")
+    else:
+        p.held()
+    view = p.inspect()
+    assert view.active and view.saved_operation == "Notify members"
+    assert "replaces" in view.notice
+    assert view.options[-1].available is not blocked
+    t.accounts.tool("send")
+    p.sent()
+    t.accounts.tool("alternate")
+    p.save("follow")
+    t.accounts.tool("send")
+    p.held()
+    assert review_case.counts() == (2, 0, 2)
+
+
+def test_duplicate_descriptions_across_tools(review_case):
+    p = Plan(review_case)
+    two_tools(p)
+    p.labels[type(None)] = "Send"
+    for name in ("send", "alternate"):
+        p.trial.accounts.tool(name)
+        assert not p.inspect().options[-1].available
+        with pytest.raises(ValueError):
+            p.save("automatic")
+        p.held(approve=True)
+    assert review_case.counts() == (2, 0, 2)
+
+
+def test_candidate_schema_change_preserves_other_grant(review_case):
+    p = Plan(review_case)
+    two_tools(p)
+    labels = {"send": "Notify members", "alternate": "Post a bulletin"}
+    p.service.describe = lambda db, auth, identity, op: Description(identity, labels[auth.route.tool])
+    p.save("automatic")
+    p.trial.accounts.tool("alternate")
+    previous = p.inspect()
+    assert previous.options[-1].available
+    schema = p.h.schema
+    p.h.schema = dict(schema, title="Changed")
+    current = p.inspect()
+    assert current.active and current.saved_operation == "Notify members"
+    assert not current.options[-1].available
+    for view in (previous, current):
+        with pytest.raises(ValueError):
+            p.save("automatic", reviewed=view)
+    p.h.schema = dict(schema, title="Changed again")
+    with pytest.raises(ValueError):
+        p.save("follow", reviewed=current)
+    p.h.schema = schema
+    p.trial.accounts.tool("send")
+    p.sent()

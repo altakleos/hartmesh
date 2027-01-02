@@ -27,7 +27,8 @@ no external work while holding the transaction.
   revisions on every saved instruction, owner or schedule change, even on
   reversion. Include zone, end and run limit. Pausing within the same limits
   suspends access through host authorization without changing the revision.
-  Supply the same current record for task-specific outside allowances.
+  Supply the same current record through `task_identity()` for task-specific
+  outside allowances. A mismatch stops the submission.
 * `management(db, auth, person, task)` returns a private `Control` with
   current, scoped evidence for both rights. Derive the person from the
   authenticated host session. Use fresh, never reused revisions for rights,
@@ -37,14 +38,18 @@ no external work while holding the transaction.
   return authorized display text as a `Description` bound to the requested
   identity. Use verified account and operation records, including the
   exact tool and rule. Return no description if the person could confuse
-  operations. Distinct strings alone cannot establish that distinction.
+  operations across eligible tools on the connection. Distinct strings
+  alone cannot establish that distinction.
   Do not generate descriptions from selectors, user text or addresses.
 
 ## Private review
 
 Call `inspect(store, host, task_id)` under management authority. Present
 the affected names, account, available operations and selected operation,
-current setting, saved choice, any limits, notice and options. Keep tokens,
+current setting, saved choice, any limits, notice and options. Present
+`saved_operation`, `active` and `reason` for the pair separately from the
+candidate tool's options and block. A save replaces the entire choice,
+even when the previous operation belongs to another tool. Keep tokens,
 keys and all private evidence out of logs, shared history and prompts.
 Call `save(store, host, task_id, token, mode, operation)` with the reviewed
 token. Pass the selected operation key only for `automatic`. Read back
@@ -56,7 +61,9 @@ permission for the chosen operation only while its task, verified account
 period and tool still match. A different operation still uses independent
 permissions. Each submission checks the transformed operation, access,
 remaining risks and any exact approval again. A choice cannot approve
-outside input, repair missing history or retry a call. If a send cannot
+outside input, repair missing history or retry a call. Replacing a choice
+ends retry authority for an uncertain send even if the new setting later
+matches the original. If a send cannot
 be reviewed exactly, use the service directly.
 
 ## Storage and rollback
@@ -65,7 +72,8 @@ Keep one sealed setting per pair inside the encrypted [action store](action-stor
 A new pair follows the connection. An explicit return to following keeps
 a fresh revision to reject old saves. Retain no prior choices, names or
 task text. The same 8 MiB document holds at most 1,024 connection scopes
-with up to 1,024 task settings each. Review at most 256 variants per tool.
+with up to 1,024 task settings each. Review at most 256 variants per tool
+and 256 candidate sends across the connection.
 Keep the latest uninterrupted tool identity intervals with its listing.
 A failed save changes nothing. A missing source cannot serve a connection
 with saved settings.

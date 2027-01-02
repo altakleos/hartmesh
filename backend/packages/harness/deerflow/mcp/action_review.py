@@ -51,7 +51,7 @@ def _settle(db, a, state):
 
 
 def _hide(a):
-    for name in ("inputs", "input_binding", "input_facts", "input_risks", "basis", "item"):
+    for name in ("inputs", "input_binding", "input_facts", "input_risks", "basis", "item", "task_choice", "retry_choice"):
         a.pop(name, None)
     for name in ("question", "choice", "decision", "approver", "args", "draft", "lease", "reasons", "stamp", "lost", "wire", "material", "exchange"):
         a.pop(name, None)
@@ -474,6 +474,7 @@ class Reviews:
             if risk == "wait":
                 return None
             _require(call.seconds and stamp == a["stamp"])
+            _require(a.get("task_choice") == a.get("retry_choice"))
             _require(not a["approver"] or self._approved(a, self.host.authorize().actor, call))
         else:
             call = self._refresh(db, a)
@@ -516,6 +517,9 @@ class Reviews:
             call, _ = result
             if not exchange.retry and not exchange.continuation:
                 a["protected"] = time.time() + call.seconds
+                if "task_choice" in a:
+                    # A later identical choice cannot authorize replay.
+                    a["retry_choice"] = a["task_choice"]
             lease.update(out=True, previous=None)
             if "item" in a:
                 a["valid"] = _limit(a)
