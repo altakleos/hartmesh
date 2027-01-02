@@ -11,7 +11,7 @@ from uuid import uuid4
 from deerflow.mcp.account_continuity import _valid
 from deerflow.mcp.call_checkpoint import authorized_request, rules_for
 from deerflow.mcp.service_questions import catalogue_account
-from deerflow.mcp.standing_choices import Task, _operation
+from deerflow.mcp.standing_choices import Choices, Task, _operation
 from deerflow.mcp.tool_descriptions import Classification, _digest
 
 
@@ -185,17 +185,25 @@ def _current(service, store, auth, task_id):
     return task
 
 
+@dataclass(frozen=True, repr=False)
+class VerifiedSource:
+    """Ephemeral evidence shared only within one assessment."""
+
+    choices: Choices
+    task: Task | None
+
+
 def permits(state, host, choices, db, action, call, decision):
     """Compute ordinary permission only. Independent restrictions still apply."""
     auth, store, service = state.auth, state.store, choices.tasks
     if service is None:
         require_unmanaged(store, auth, db, action)
-        return decision.covered or choices.ordinary(state.current, auth, state.limits)
+        return decision.covered or choices.ordinary(state.current, auth, state.limits), None
     original, binding = _launch(store, service, auth)
     inputs = action.get("inputs", {})
     if original is None:
         _require(binding == inputs.get("independent_run"))
-        return decision.covered or choices.ordinary(state.current, auth, state.limits)
+        return decision.covered or choices.ordinary(state.current, auth, state.limits), VerifiedSource(choices, None)
     _require(binding == inputs.get("team_run") and inputs.get("task") == _approved(original))
     task = _current(service, store, auth, original.task)
     _require(task.team == original.team)
@@ -203,16 +211,17 @@ def permits(state, host, choices, db, action, call, decision):
     from deerflow.mcp.input_reviews import _task
 
     _require(_task(host)[1] == _approved(task))
+    verified = VerifiedSource(choices, task)
     if call.match.effect == "send":
         saved = _read(store, auth, db, task)
         action["task_choice"] = store.seal([binding, saved.get("revision")])
         if saved["choice"] == "ask":
-            return False
+            return False, verified
         if saved["choice"] == "automatic" and _approved(task) == inputs["task"]:
             terms = service._terms(state, host, decision, task, saved)
             if terms.active and saved["operation"] == _identity(state, call.match, auth):
-                return True
-    return decision.covered or choices.ordinary(state.current, auth, state.limits, include_task=False)
+                return True, verified
+    return decision.covered or choices.ordinary(state.current, auth, state.limits, include_task=False), verified
 
 
 def _operations(state, checkpoint, describe, saved):

@@ -3,6 +3,7 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+from copy import copy
 from dataclasses import replace
 from threading import Barrier, Event
 from uuid import uuid4
@@ -813,3 +814,37 @@ def test_candidate_schema_change_preserves_other_grant(review_case):
     p.h.schema = schema
     p.trial.accounts.tool("send")
     p.sent()
+
+
+@pytest.mark.parametrize("fault", ["second_read", "stale_choices"])
+def test_outside_permission_uses_one_verified_source(review_case, fault):
+    c = review_case
+    p = Plan(c)
+    t, h = p.trial, p.h
+    p.automatic()
+    old = p.tasks["dates"]
+    match = classify(parse_descriptions(h.raw, h.route.service), h.route.tool, arguments())
+    t.choices.grant(t.accounts.current(), h.authority, "task_outside", actor=p.person, task=old, operation=match)
+    key = p.prepare(history=outside())
+    exchange, lease = c.reviews._reserve(key, False)
+    if fault == "second_read":
+        p.tasks["dates"] = replace(old, revision="new")
+        reads = []
+
+        def identify():
+            reads.append(1)
+            return p.tasks["dates"] if len(reads) == 1 else old
+
+        h.task_identity = identify
+    else:
+        stale = copy(t.choices)
+        stale._grants = t.choices._grants.copy()
+        h.input_choices = stale
+        t.choices.withdraw(h.authority, "task_outside", actor=p.person)
+    assert c.reviews._depart(key, exchange, lease) is None
+    if fault == "second_read":
+        assert len(reads) == 1
+        h.task_identity = lambda: p.tasks["dates"]
+    h.input_choices = t.choices
+    p.held(key, reasons=("outside",), approve=True)
+    assert c.counts() == (1, 0, 1)

@@ -310,7 +310,7 @@ class Reviews:
         d = _compare(rows, chain, call.owner, call.digest, call.proof)
         source = self._reasons()
         _require(type(source) in (list, tuple))
-        restricted, permission = tool_trust.assess(self.store, self.host, db, a, call)
+        restricted, permission, verified = tool_trust.assess(self.store, self.host, db, a, call)
         source = [*source, *self._call_reasons(a, call)]
         reasons = [*source, *permission]
         # Requiring the very approval already given adds no new risk.
@@ -319,7 +319,7 @@ class Reviews:
         if not exact:
             source.extend(permission)
         _require(all(type(item) is str and item for item in reasons))
-        derived, unmatched = input_reviews.assess(self.store, self.host, a, call, original)
+        derived, unmatched = input_reviews.assess(self.store, self.host, a, call, original, verified)
         reasons.extend(derived)
         if d.risk in ("possible", "repeat"):
             reasons.append(d.risk)

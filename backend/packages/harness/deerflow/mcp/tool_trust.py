@@ -443,7 +443,7 @@ def assess(store, host, db, action, call):
             task_sending.require_unmanaged(store, auth, db, action)
             _require(_key(store, auth) not in db.get("tool_choices", {}))
         _require("tool_identity" not in action)
-        return False, []
+        return False, [], None
     _require(type(source) is ToolTrust)
     state = source._read(store, host, db)
     _require(state.auth.binding == call.owner and state.auth.route == call.route)
@@ -457,11 +457,11 @@ def assess(store, host, db, action, call):
     broad = None if decision.scope in _INDIVIDUAL else state.row["broad"]
     action["tool_permission"] = store.seal([decision.scope, decision.covered, changes, broad])
     if decision.excluded or decision.pending:
-        return True, ["restricted"]
-    allowed = task_sending.permits(state, host, source.choices, db, action, call, decision)
+        return True, ["restricted"], None
+    allowed, verified = task_sending.permits(state, host, source.choices, db, action, call, decision)
     if state.limits.always_ask is not False or not allowed:
-        return False, ["approval"]
-    return False, []
+        return False, ["approval"], verified
+    return False, [], verified
 
 
 def status(store, host, db, call):

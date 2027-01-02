@@ -25,7 +25,8 @@ no external work while holding the transaction.
   Use stable team and task IDs, issue a fresh ID for a copy and never recycle
   IDs. Keep the task owner separate from the stable owning scope. Assign new
   revisions on every saved instruction, owner or schedule change, even on
-  reversion. Include zone, end and run limit. Pausing within the same limits
+  reversion. Record the schedule's time zone, when it ends and how many
+  runs it permits. Pausing within the same limits
   suspends access through host authorization without changing the revision.
   Supply the same current record through `task_identity()` for task-specific
   outside allowances. A mismatch stops the submission.
