@@ -597,6 +597,52 @@ def test_replacement_carries_its_own_restriction(review_case, mode, resolve):
     assert t.inspect("later").covered and not t.inspect("former").covered
 
 
+@pytest.mark.parametrize("mode", ["review", "off"])
+@pytest.mark.parametrize("gap", ["absent", "unknown"])
+def test_recycled_name_after_management_during_gap(review_case, mode, gap):
+    t = Trial(review_case)
+    t.set("whole")
+    t.set(mode)
+    if mode == "review":
+        t.prose()
+        t.install()
+    rename(t, t.name, "former")
+    t.accounts.tool("former")
+    if gap == "unknown":
+        t.tools[t.name] = deepcopy(t.original)
+        t.identities[t.name] = None
+    t.install()
+    t.set("off", "former")
+    t.restart()
+    assert t.inspect().excluded if mode == "off" else t.inspect().pending
+    t.set("stop", "former")
+    t.set("whole", "former")
+    t.tools[t.name] = deepcopy(t.original)
+    t.identities[t.name] = "replacement"
+    t.accounts.tool(t.name)
+    t.install()
+    assert t.inspect().excluded if mode == "off" else t.inspect().pending
+    _denied(review_case, review_case.create())
+    t.set("inherit")
+    assert t.inspect().covered and t.inspect("former").excluded
+
+
+def test_previous_name_of_same_tool_remains_manageable(review_case):
+    t = Trial(review_case)
+    t.set("whole")
+    t.set("off")
+    rename(t, t.name, "former")
+    t.accounts.tool("former")
+    t.install()
+    t.set("off", "former")
+    rename(t, "former", t.name)
+    t.accounts.tool(t.name)
+    t.install()
+    assert t.inspect().excluded
+    t.set("inherit")
+    assert t.inspect().covered
+
+
 def test_inherited_retry_after_alias_edit(review_case):
     c = review_case
     t = Trial(c)

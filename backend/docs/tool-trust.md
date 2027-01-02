@@ -85,7 +85,11 @@ of detection and how to withdraw.
 The optional records share the encrypted [action store](action-store.md) and
 its 8 MiB limit. The listing holds at most 2,048 tools and 4 MiB, each
 definition at most 256 KiB. The store admits up to 1,024 scopes and 2,048
-individual settings per scope. Retain fingerprints and restrictions, without
+individual settings per scope. Up to 2,048 names per scope can be retained
+across renames, including names whose current occupant is unknown. A decision
+on the verified identity leaves an unresolved name's restrictions intact.
+If another tool takes that name, review it separately. If the same tool
+returns, its current decision applies. Retain fingerprints and restrictions without
 copying message bodies or raw definitions. Exhaustion withholds publication.
 Use one primary, one host policy revision and one worker version. Update all
 workers together before enabling the controlled source. Old workers reject the

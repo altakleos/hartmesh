@@ -157,16 +157,25 @@ def _retain_restrictions(row, observation):
     """
     rules = row["tools"]
     crossings = []
+    unresolved = row.setdefault("unresolved", {})
+    for alias, prior in list(unresolved.items()):
+        tool = observation.tools.get(alias)
+        if tool and tool.identity:
+            del unresolved[alias]
+            # A returning tool already has the decision made under its
+            # other name. Only a different identity needs a new restriction.
+            if prior["identity"] != tool.identity:
+                crossings.append((prior, tool, prior["mode"] == "off"))
     for key, rule in rules.items():
-        for alias in rule["aliases"]:
+        for alias in list(rule["aliases"]):
             tool = observation.tools.get(alias)
             if tool and tool.identity and tool.identity != key:
-                crossings.append((key, alias, tool, rule["mode"] == "off"))
-    for key, alias, tool, off in crossings:
-        rules[key]["aliases"].remove(alias)
+                rule["aliases"].remove(alias)
+                crossings.append((rule, tool, rule["mode"] == "off"))
+    for prior, tool, off in crossings:
         if tool.identity not in rules:
             target = _record(tool, "off" if off else "review")
-            target.update(replacement=True, version=rules[key]["version"], shape=rules[key]["shape"])
+            target.update(replacement=True, version=prior["version"], shape=prior["shape"])
             rules[tool.identity] = target
         target = rules[tool.identity]
         if not off or target["mode"] != "off":
@@ -200,7 +209,7 @@ def _compare(row, observation):
                 rule["pending"] = True
         baseline = row["tools"].get(keys[0]) if keys else row["baseline"].get(name)
         differences[name] = _difference(baseline, tool)
-    _require(sum(len(rule["aliases"]) for rule in row["tools"].values()) <= reviews.MAX_TOOLS)
+    _require(len(row["unresolved"]) + sum(len(rule["aliases"]) for rule in row["tools"].values()) <= reviews.MAX_TOOLS)
     row["changes"] = differences
 
 
@@ -332,7 +341,12 @@ class ToolTrust:
                     aliases = row["tools"][key]["aliases"]
                     if name in aliases:
                         aliases.remove(name)
-                row["tools"].pop(tool.identity, None)
+                previous = row["tools"].pop(tool.identity, None)
+                if previous and (previous["mode"] == "off" or previous["pending"]):
+                    # Resolving this identity says nothing about another
+                    # name whose current occupant cannot yet be verified.
+                    for alias in previous["aliases"]:
+                        row["unresolved"][alias] = {k: v for k, v in previous.items() if k != "aliases"}
                 if mode != "inherit":
                     row["tools"][tool.identity] = _record(tool, mode)
             row["generation"] += 1
@@ -372,6 +386,8 @@ class _State:
         tool = self.observation.tools.get(name)
         keys = _match(row, name, tool)
         rules = [row["tools"][k] for k in keys]
+        if name in row["unresolved"]:
+            rules.append(row["unresolved"][name])
         rule = rules[0] if rules else row["baseline"].get(name)
         mode = rules[0]["mode"] if rules else "whole" if row["whole"] else None
         pending = len(keys) > 1 or any(record["pending"] for record in rules)
