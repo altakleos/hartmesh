@@ -25,6 +25,7 @@ from deerflow.config.review_wait import installation_wait, validate_wait
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_reads.colleagues import high_water
+from deerflow.persistence.user.access import disabled_at
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
 
@@ -48,6 +49,7 @@ class AdditionRow(_Base):
     incarnation: Mapped[str] = mapped_column(String(32))
     requester: Mapped[str] = mapped_column(ForeignKey(UserRow.id, ondelete="CASCADE"))
     fingerprint: Mapped[str] = mapped_column(String(64))
+    intent: Mapped[str | None] = mapped_column(String(64))
     count: Mapped[int]
     state: Mapped[str] = mapped_column(String(16))
     deadline: Mapped[float | None] = mapped_column(Float)
@@ -67,7 +69,7 @@ class AdditionPersonRow(_Base):
 async def forget_account(session, user_id):
     """Controlled account release calls this before removing or retiring a person."""
     affected = select(AdditionPersonRow.request).where(AdditionPersonRow.person == user_id)
-    await session.execute(delete(AdditionRow).where(AdditionRow.key.in_(affected)).execution_options(synchronize_session=False))
+    await session.execute(delete(AdditionRow).where((AdditionRow.requester == user_id) | AdditionRow.key.in_(affected)).execution_options(synchronize_session=False))
 
 
 class Unavailable(Exception):
@@ -99,6 +101,7 @@ class _Contribution(Entry):
 
 
 class _Proof(_Record):
+    permissions: dict[_Id, Annotated[list[_Key], Field(max_length=64)]] = Field(max_length=MAX_PEOPLE)
     version: int = Field(gt=0, le=2**63 - 1)
     scope: Literal["direct-specialist"]
     instance: _Key
@@ -178,8 +181,8 @@ async def _account_rows(session, ids):
     return {u.id: u for u in rows}
 
 
-def _active(user):
-    return user and not user.disabled and user.released_at is None and not user.needs_setup
+async def _active(session, user):
+    return user and not user.disabled and user.released_at is None and not user.needs_setup and await disabled_at(session, user) is None
 
 
 class Additions:
@@ -206,7 +209,8 @@ class Additions:
         chat = thread.thread_id
         binding = await session.get(AgentConversationRow, chat)
         _require(binding and binding.instance_id == proof.instance and thread.incarnation == proof.incarnation)
-        _require(0 < len(targets) <= MAX_SELECTION and requester not in targets)
+        _require({"agents:read", "agents:write", "threads:write"}.issubset(proof.permissions.get(requester, ())))
+        _require(len(targets) <= MAX_SELECTION and requester not in targets)
         _require(len({e.key for e in proof.entries}) == len(proof.entries))
         _require(all((e.writer is None) == (e.kind == "reply") for e in proof.entries))
         voters = {e.writer for e in proof.entries if e.writer} | {requester}
@@ -216,11 +220,12 @@ class Additions:
         _require(voters <= members.keys())
         ids = voters | set(targets) | members.keys()
         accounts = await _account_rows(session, ids)
-        synth = await session.get(AgentInstanceRow, binding.instance_id, with_for_update=True)
+        _require(await self.authority.locked_permission(session, chat, requester))
+        synth = await session.get(AgentInstanceRow, binding.instance_id)
         _require(synth and synth.sharing == SHARED and synth.status in ("active", "suspended"))
         await people.check_addition(session, binding, synth)
-        _require(await self.authority._reads(session, chat, requester))
-        _require(all(_active(accounts.get(uid)) for uid in voters | set(targets)))
+        for uid in voters | set(targets):
+            _require(await _active(session, accounts.get(uid)))
         history = {}
         entries = tuple(Entry(**e.model_dump(exclude={"writer"})) for e in proof.entries)
         for uid in voters:
@@ -262,31 +267,53 @@ class Additions:
         _require(len(packed) <= 1024 * 1024)
         return _Review(hashlib.sha256(packed).hexdigest(), voters, cards, history, synth.status == "active", checks, visible)
 
-    async def review(self, actor, chat, selection, *, replace=None):
+    async def issue(self, actor, chat):
+        """Reserve an inert operation before any replaceable or repeatable command."""
         _require(isinstance(actor, PrincipalRef) and actor.kind == "human")
+        async with self.authority._sf() as session, session.begin():
+            await self.authority.instances._reserve_writer(session)
+            thread = await self._thread(session, chat)
+            snapshot = await self._review(session, thread, actor.subject_id, [])
+            now = self.clock()
+            await session.execute(delete(AdditionRow).where(AdditionRow.chat == chat, AdditionRow.purge <= now))
+            _require(await session.scalar(select(func.count()).select_from(AdditionRow).where(AdditionRow.chat == chat)) < MAX_RECORDS)
+            request = AdditionRow(key=uuid4().hex, chat=chat, incarnation=thread.incarnation, requester=actor.subject_id, fingerprint=snapshot.fingerprint, count=0, state="issued", purge=now + RETENTION)
+            session.add(request)
+            return request.key
+
+    async def review(self, actor, chat, selection, *, operation, replace=None):
+        _require(isinstance(actor, PrincipalRef) and actor.kind == "human")
+        _require(type(operation) is str and len(operation) == 32)
+        _require(replace is None or type(replace) is str and len(replace) == 32)
         _require(type(selection) in (tuple, list) and 0 < len(selection) <= MAX_SELECTION)
         _require(all(type(uid) is str and 0 < len(uid) <= 36 for uid in selection))
         targets = sorted(selection)
         _require(len(set(targets)) == len(targets))
         sender = actor.subject_id
+        intent = hashlib.sha256(json.dumps([sender, chat, targets, replace]).encode()).hexdigest()
         async with self.authority._sf() as session, session.begin():
             await self.authority.instances._reserve_writer(session)
             thread = await self._thread(session, chat)
-            snapshot = await self._review(session, thread, sender, targets)
+            request = await session.get(AdditionRow, operation)
             now = self.clock()
-            await session.execute(delete(AdditionRow).where(AdditionRow.chat == chat, AdditionRow.purge <= now))
-            _require(await session.scalar(select(func.count()).select_from(AdditionRow).where(AdditionRow.chat == chat)) < MAX_RECORDS)
-            if replace is not None:
-                previous = await self._find(session, sender, replace)
-                _require(previous and previous.chat == chat and previous.requester == sender and previous.state in ("draft", "waiting"))
-                previous.state = "obsolete"
-            ids = snapshot.voters | set(targets)
-            request = AdditionRow(key=uuid4().hex, chat=chat, incarnation=thread.incarnation, requester=sender, fingerprint=snapshot.fingerprint, count=len(ids), state="draft", purge=now + RETENTION)
-            session.add(request)
-            await session.flush()
-            refs = {uid: AdditionPersonRow(request=request.key, person=uid, proposed=uid in targets, handle=uuid4().hex if uid in snapshot.voters else None) for uid in ids}
-            session.add_all(refs.values())
-            return self._view(request, refs, sender, snapshot)
+            _require(request and request.requester == sender and request.chat == chat and request.incarnation == thread.incarnation and request.purge > now)
+            if request.state == "issued":
+                snapshot = await self._review(session, thread, sender, targets)
+                if replace is not None:
+                    previous = await self._find(session, sender, replace)
+                    _require(previous and previous.chat == chat and previous.incarnation == thread.incarnation and previous.requester == sender and previous.state in ("draft", "waiting", "expired") and previous.purge > now)
+                    if previous.state != "expired":
+                        previous.state = "expired" if previous.deadline is not None and previous.deadline <= self.clock() else "obsolete"
+                ids = snapshot.voters | set(targets)
+                request.intent, request.fingerprint, request.count, request.state = intent, snapshot.fingerprint, len(ids), "draft"
+                refs = {uid: AdditionPersonRow(request=request.key, person=uid, proposed=uid in targets, handle=uuid4().hex if uid in snapshot.voters else None) for uid in ids}
+                session.add_all(refs.values())
+                return self._view(request, refs, sender, snapshot)
+            _require(request.intent == intent)
+            receiver = await session.get(AdditionPersonRow, (operation, sender))
+            _require(receiver and receiver.handle)
+            handle = receiver.handle
+        return await self.status(actor, handle)
 
     @staticmethod
     async def _find(session, uid, handle):
@@ -346,7 +373,7 @@ class Additions:
                     request.state = "obsolete"
                 return View("unknown")
             accounts = await _account_rows(session, all_members | refs.keys())
-            if not _active(accounts.get(uid)):
+            if not await _active(session, accounts.get(uid)):
                 return View("unknown")
             try:
                 await self.authority.instances._human(actor, session=session)
@@ -428,6 +455,7 @@ class Additions:
     async def cleanup(self):
         async with self.authority._sf() as session, session.begin():
             await self.authority.instances._reserve_writer(session)
-            due = select(AdditionRow.key).where(AdditionRow.purge <= self.clock()).order_by(AdditionRow.purge).limit(MAX_RECORDS)
-            result = await session.execute(delete(AdditionRow).where(AdditionRow.key.in_(due)).execution_options(synchronize_session=False))
+            cutoff = self.clock()
+            due = select(AdditionRow.key).where(AdditionRow.purge <= cutoff).order_by(AdditionRow.purge).limit(MAX_RECORDS)
+            result = await session.execute(delete(AdditionRow).where(AdditionRow.key.in_(due), AdditionRow.purge <= cutoff).execution_options(synchronize_session=False))
             return result.rowcount

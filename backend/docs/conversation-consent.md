@@ -10,8 +10,14 @@ and record a decision through the current contribution points.
 
 Only isolated tests install the two tables and construct `Additions`. Supply
 authenticated human principals and a local, transaction-aware directory.
-Use one exact selection of account IDs for `review`. Editing passes the prior
-requester's handle as `replace` and retires it. Filtering a returned view has
+Call `issue` to reserve a server-generated operation ID for the requester and
+conversation incarnation. An unused ID can expire without changing a review.
+Pass that ID to `review` as `operation` with one exact selection of accounts.
+Editing uses a fresh operation and passes the prior requester's handle as
+`replace`. Keep both values to retry after a lost response. A retry returns
+the current permitted view. Reusing the operation for a different selection
+or replacement fails. Editing retires the earlier review while preserving
+any expiry and its missing answers. Filtering a returned view has
 no effect on the selection. Use `submit` on the final handle. Each writer has
 a separate random handle for that version via `inbox`. An answer is bound to
 the account, handle and action. Withdrawal is a separate transition after
@@ -22,6 +28,10 @@ conversation rule for current access.
 
 The synthetic source supplies these missing facts under exclusion.
 
+* The authenticated requester's effective permissions. The same three
+  checks as the existing participant route apply throughout the wait.
+  Require `agents:read`, `agents:write` and `threads:write`. Withdrawal and
+  restoration must each advance the source version.
 * The exact scope, binding and incarnation. Only a direct conversation with
   a specialist qualifies. The host certifies coverage of the full visible
   sequence, including edits, earlier replies and files. Every item has an
@@ -44,7 +54,9 @@ The synthetic source supplies these missing facts under exclusion.
   outside the decision tables. Ordinary journals cannot provide these proofs.
 
 The harness checks live SQL memberships, grant timestamps, account versions,
-synth state and event high water alongside this proof. Admission reserves
+persisted identity disablement and event high water alongside this proof.
+It uses the normal locked conversation permission and synth identity checks.
+Admission reserves
 the SQLite writer or locks the PostgreSQL thread, accounts in ID order and
 the synth. The source must perform only bounded local reads, without taking
 account or synth locks itself. Synthetic evidence updates never wait for
@@ -67,8 +79,9 @@ votes, timing and outcome. They store no message, file or directory contents.
 
 Resource ceilings limit one selection to 32 accounts, a review to 128 distinct
 accounts, 512 contributions and 1 MiB of serialized facts, and each chat to
-64 retained decisions. Reject overflow. The source must also bound its read
-before decoding. Drafts last seven days. Keep receipts for up to seven days
+64 operations including unused IDs. Reject overflow. The fixture checks
+the payload size in SQL before decoding. IDs and drafts expire seven days
+after issuance. Keep receipts for up to seven days
 after a decision or deadline. Run `cleanup` in batches of 64. Purged handles
 never create anything. Thread deletion cascades. The controlled lifecycle
 must call `forget_account` inside each release or deletion transaction.

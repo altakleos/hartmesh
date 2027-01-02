@@ -192,6 +192,9 @@ has separate test-only metadata and no Gateway entry. Keep the shared single
 addition checks and initializer in `conversation_people`. Require a complete
 versioned source under the same exclusion as admission and account erasure
 in the controlled host. Never use reader positions to establish authorship.
+Reserve the operation ID before drafting or editing. Check versioned route
+permissions, locked conversation permission and persisted identity status
+under the same transaction on submission and each contributing decision.
 
 `AgentExecution` is host-only and carries human requester separately from resident,
 adopted revision, Home and thread incarnation. Reject client copies and never persist

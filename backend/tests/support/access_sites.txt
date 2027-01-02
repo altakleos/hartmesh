@@ -3083,15 +3083,16 @@ SynthOwnerLimit.__init__: ?person is not None
 AdditionPersonRow: chat_additions
 AdditionRow: threads_meta
 Additions._act: ?uid == request.requester | purge x2
-Additions._check: ?requester not in targets | access.synths.shared_with <- synths.shared_with(uid) | agent_conversation_participants | agent_conversations | agent_instances | self.authority._reads(session, chat, requester) | self.authority._reads(session, chat, uid) | self.authority.instances._human(PrincipalRef('human', uid), session=session)
+Additions._check: ?requester not in targets | access.synths.shared_with <- synths.shared_with(uid) | agent_conversation_participants | agent_conversations | agent_instances | proof.permissions | self.authority._reads(session, chat, uid) | self.authority.instances._human(PrincipalRef('human', uid), session=session) | self.authority.locked_permission(session, chat, requester)
 Additions._find: ?ref.person == uid | chat_addition_people | chat_additions x2
 Additions._thread: threads_meta
 Additions._view: ?request.requester == uid
 Additions._visit: ?uid != request.requester | agent_conversation_participants | chat_addition_people x2 | chat_additions | instances._reserve_writer | purge | self.authority.instances._human(actor, session=session) | threads_meta
-Additions.cleanup: chat_additions x5 | instances._reserve_writer | purge x2
+Additions.cleanup: chat_additions x6 | instances._reserve_writer | purge x3
 Additions.inbox: ?ref.person == actor.subject_id | chat_addition_people | chat_additions x2
-Additions.review: ?previous.requester == sender | chat_addition_people | chat_additions x6 | instances._reserve_writer | purge
-forget_account: ?AdditionPersonRow.person == user_id | chat_addition_people x2 | chat_additions x2
+Additions.issue: chat_additions x6 | instances._reserve_writer | purge
+Additions.review: ?previous.requester == sender | ?request.requester == sender | chat_addition_people x2 | chat_additions | instances._reserve_writer | purge x2
+forget_account: ?AdditionPersonRow.person == user_id | ?AdditionRow.requester == user_id | chat_addition_people x2 | chat_additions x3
 [packages/harness/deerflow/agent_instances/conversation_folders.py]
 _deleted_among: agent_conversations x4 | threads_meta x2
 _guard.admit: agent_conversations | agent_instances | runs x3 | threads_meta

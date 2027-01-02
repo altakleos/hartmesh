@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from _conversation_people_test_support import ADMIN, CAROL, DAVE, people_case
 from _storage_spaces_test_support import ALICE, BOB
-from sqlalchemy import JSON, Column, Integer, MetaData, String, Table, delete, select, update
+from sqlalchemy import JSON, Column, Integer, LargeBinary, MetaData, String, Table, cast, delete, event, func, select, text, update
 from test_agent_instances import instances as instances
 from test_agent_instances import share
 from test_conversation_people import current, row
@@ -25,6 +25,7 @@ from deerflow.persistence.memory_clearings import MemoryClearingRow
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.teams import TeamRow, TeamStayRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.access import LOCAL_ACCOUNT_ISSUER, DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef, ResolvedPrincipal
 
@@ -34,7 +35,8 @@ EXTRA = [PrincipalRef("human", f"guest{i:02}") for i in range(34)]
 
 
 async def source(session, chat):
-    record = (await session.execute(select(proof).where(proof.c.chat == chat).with_for_update())).first()
+    size = func.length(cast(proof.c.body, LargeBinary)) if session.bind.dialect.name == "sqlite" else func.octet_length(cast(proof.c.body, String))
+    record = (await session.execute(select(proof).where(proof.c.chat == chat, size <= 1048576).with_for_update())).first()
     if record:
         return dict(record.body, version=record.version)
 
@@ -69,6 +71,7 @@ async def lab(instances, monkeypatch):
     case.service = case.restart()
     case.body = dict(
         scope="direct-specialist",
+        permissions={"alice": ["agents:read", "agents:write", "threads:write"]},
         instance=case.agent.id,
         context=["display"],
         outstanding=[],
@@ -96,9 +99,122 @@ async def lab(instances, monkeypatch):
     return case
 
 
+@pytest.mark.parametrize("damage", [{"name": ""}, {"creator_id": ""}])
+async def test_damaged_identity(lab, damage):
+    a, b = await waiting(lab)
+    await lab.change(**damage)
+    assert not await lab.authority.allowed(actor=ALICE, thread_id=lab.chat)
+    assert (await lab.service.decide(BOB, b, "agree")).state == "obsolete"
+    assert await current(lab, lab.chat) == {"alice", "bob"}
+    with pytest.raises(consent.Unavailable):
+        await start_review(lab.service, ALICE, lab.chat, ["carol"])
+
+
+async def test_provider_permissions(lab):
+    rights = lab.body["permissions"]
+    for permission in rights["alice"]:
+        await lab.publish(permissions={"alice": [role for role in rights["alice"] if role != permission]})
+        with pytest.raises(consent.Unavailable):
+            await start_review(lab.service, ALICE, lab.chat, ["carol"])
+        await lab.publish(permissions=rights)
+    a, b = await waiting(lab)
+    await lab.publish(permissions={})
+    assert (await lab.service.decide(BOB, b, "agree")).state == "obsolete"
+    await lab.publish(permissions=rights)
+    a, b = await waiting(lab)
+    await lab.publish(permissions={})
+    await lab.publish(permissions=rights)
+    assert (await lab.service.status(ALICE, a)).state == "obsolete"
+    assert await current(lab, lab.chat) == {"alice", "bob"}
+
+
+@pytest.mark.parametrize("user", ["alice", "bob", "carol"])
+async def test_identity_disablement(lab, user):
+    a, b = await waiting(lab)
+    async with lab.sf.begin() as db:
+        db.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=user, disabled_at=datetime.now(UTC)))
+    with pytest.raises(consent.Unavailable):
+        await start_review(lab.service, ALICE, lab.chat, ["carol"])
+    assert (await lab.service.decide(BOB, b, "agree")).state in ("obsolete", "unknown")
+    assert await current(lab, lab.chat) == {"alice", "bob"}
+
+
+async def test_exact_review_retry(lab):
+    s = lab.service
+    op = await s.issue(ALICE, lab.chat)
+    first = await s.review(ALICE, lab.chat, ["carol"], operation=op)
+    assert await lab.restart().review(ALICE, lab.chat, ["carol"], operation=op) == first
+    replacement = await s.issue(ALICE, lab.chat)
+    changed = await s.review(ALICE, lab.chat, ["dave"], operation=replacement, replace=first.handle)
+    assert await lab.restart().review(ALICE, lab.chat, ["dave"], operation=replacement, replace=first.handle) == changed
+    for actor, selection, old in ((ALICE, ["carol"], first.handle), (ALICE, ["dave"], None), (BOB, ["dave"], first.handle)):
+        with pytest.raises(consent.Unavailable):
+            await s.review(actor, lab.chat, selection, operation=replacement, replace=old)
+    assert (await s.review(ALICE, lab.chat, ["carol"], operation=op)).state == "obsolete"
+    await s.decide(ALICE, changed.handle, "submit")
+    assert (await lab.restart().review(ALICE, lab.chat, ["dave"], operation=replacement, replace=first.handle)).state == "waiting"
+    lab.now += 259200 + consent.RETENTION
+    await s.cleanup()
+    with pytest.raises(consent.Unavailable):
+        await s.review(ALICE, lab.chat, ["carol"], operation=op)
+
+
+async def test_expired_replacement(lab):
+    first, _ = await waiting(lab)
+    lab.now += 259200
+    await start_review(lab.service, ALICE, lab.chat, ["dave"], replace=first)
+    view = await lab.service.status(ALICE, first)
+    assert view.state == "expired" and view.missing == ("bob@example.com",)
+
+
+async def test_cleanup_rechecks_cutoff(lab):
+    first, _ = await waiting(lab)
+    lab.now += 259200 + consent.RETENTION
+    if lab.sf.kw["bind"].dialect.name == "sqlite":
+        # SQLite reserves the writer before selecting candidates.
+        async with lab.sf.begin() as db:
+            await db.execute(update(consent.AdditionRow).values(purge=lab.now + 300))
+            worker = asyncio.create_task(lab.service.cleanup())
+            await asyncio.sleep(0)
+            assert not worker.done()
+        assert await worker == 0
+        assert (await lab.service.status(ALICE, first)).state == "expired"
+        return
+    blocked = []
+
+    def removing(conn, cursor, statement, *args):
+        if statement.startswith("DELETE FROM chat_additions"):
+            blocked.append(conn.connection.driver_connection.get_server_pid())
+
+    engine = lab.sf.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", removing)
+    try:
+        async with lab.sf.begin() as db:
+            await db.execute(update(consent.AdditionRow).values(purge=lab.now + 300))
+            worker = asyncio.create_task(lab.service.cleanup())
+            async with asyncio.timeout(10):
+                while not blocked or not await db.scalar(text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"), {"pid": blocked[0]}):
+                    await asyncio.sleep(0.01)
+        assert await worker == 0
+        assert (await lab.service.status(ALICE, first)).state == "expired"
+    finally:
+        event.remove(engine, "before_cursor_execute", removing)
+
+
+async def test_read_ceiling(lab):
+    await lab.publish(entries=[dict(lab.body["entries"][0], text="x" * 1048576)])
+    async with lab.sf() as db:
+        assert await source(db, lab.chat) is None
+
+
+async def start_review(service, actor, chat, selection, **options):
+    operation = await service.issue(actor, chat)
+    return await service.review(actor, chat, selection, operation=operation, **options)
+
+
 async def waiting(lab, ids=("carol", "dave")):
     s = lab.service
-    draft = await s.review(ALICE, lab.chat, ids)
+    draft = await start_review(s, ALICE, lab.chat, ids)
     pending = await s.decide(ALICE, draft.handle, "submit")
     assert pending.state == "waiting" and pending.missing == ("bob@example.com",)
     (other,) = await s.inbox(BOB)
@@ -121,8 +237,8 @@ async def test_review_boundaries_and_membership(lab):
         await db.flush()
         db.add_all(TeamStayRow(team_id="unit", user_id=p.subject_id, joined_at=datetime.now(UTC), role="member") for p in selected)
         db.add(RunEventRow(thread_id=case.chat, run_id="entry", category="message", event_type="llm.ai.response", seq=3))
-    draft = await s.review(ALICE, case.chat, ["dave"])
-    review = await s.review(ALICE, case.chat, [p.subject_id for p in selected], replace=draft.handle)
+    draft = await start_review(s, ALICE, case.chat, ["dave"])
+    review = await start_review(s, ALICE, case.chat, [p.subject_id for p in selected], replace=draft.handle)
     assert (await s.decide(ALICE, draft.handle, "submit")).state == "obsolete"
     assert review.total == 3 and [p.identifier for p in review.people] == ["bob@example.com", "guest00@example.org", "guest01@example.org"]
     assert review.writable and review.includes_later and review.replies_may_repeat_private_details
@@ -191,11 +307,11 @@ async def test_sole_writer_and_limits(lab):
     await lab.publish(entries=lab.body["entries"][1:])
     for people in ([], ["carol", "carol"], ["carol", "alice"], ["bob"], ["dave", "unknown"], ["team:unit"], "carol", ["guest*"], [p.subject_id for p in EXTRA]):
         with pytest.raises(consent.Unavailable):
-            await s.review(ALICE, lab.chat, people)
+            await start_review(s, ALICE, lab.chat, people)
     with pytest.raises(consent.Unavailable):
-        await s.review(ADMIN, lab.chat, ["carol"])
+        await start_review(s, ADMIN, lab.chat, ["carol"])
     selected = [p.subject_id for p in EXTRA[:32] if p != EXTRA[10]]
-    draft = await s.review(ALICE, lab.chat, selected)
+    draft = await start_review(s, ALICE, lab.chat, selected)
     assert len(draft.filtered("guest11")) == 1 and draft.total == 31
     assert (await s.decide(ALICE, draft.handle, "submit")).state == "completed"
     assert await current(lab, lab.chat) == {"alice", "bob", *selected}
@@ -205,7 +321,7 @@ async def test_sole_writer_and_limits(lab):
 @pytest.mark.parametrize("paused", [True, False])
 async def test_actual_read_and_execution(lab, paused):
     s = lab.service
-    old = await s.review(ALICE, lab.chat, ["dave"])
+    old = await start_review(s, ALICE, lab.chat, ["dave"])
     if paused:
         await lab.change(status="suspended")
     else:
@@ -230,7 +346,7 @@ async def test_source_and_scope_required(lab):
 
     async def denied():
         with pytest.raises(consent.Unavailable):
-            await s.review(ALICE, lab.chat, ["carol", "dave"])
+            await start_review(s, ALICE, lab.chat, ["carol", "dave"])
 
     lab.turned_off.add(BOB)
     await denied()
@@ -267,9 +383,9 @@ async def test_source_and_scope_required(lab):
             thread = await db.get(ThreadMetaRow, chat)
             await db.execute(proof.insert().values(chat=chat, version=1, body=dict(original, incarnation=thread.incarnation, entries=[])))
         with pytest.raises(consent.Unavailable):
-            await s.review(ALICE, chat, ["carol"])
+            await start_review(s, ALICE, chat, ["carol"])
     with pytest.raises(consent.Unavailable):
-        await consent.Additions(lab.authority, None).review(ALICE, lab.chat, ["carol"])
+        await start_review(consent.Additions(lab.authority, None), ALICE, lab.chat, ["carol"])
 
 
 async def test_decisions(lab):
@@ -288,7 +404,7 @@ async def test_decisions(lab):
     assert (await lab.add(ALICE, lab.chat, ADMIN)).status_code == 201
     await lab.publish(entries=[*lab.body["entries"], dict(key="4", writer="administrator", kind="message", text="Ready", revision="r4")])
     for _ in range(2):
-        view = await s.review(ALICE, lab.chat, ["carol"])
+        view = await start_review(s, ALICE, lab.chat, ["carol"])
         assert (await s.decide(ALICE, view.handle, "submit")).missing == ("administrator@example.com", "bob@example.com")
         (writer,) = await s.inbox(BOB)
         assert (await s.decide(BOB, writer, "agree")).agreed
@@ -365,7 +481,7 @@ async def test_atomic_and_late(lab, monkeypatch):
 async def test_lifetime_and_rollback(lab, caplog):
     s = lab.service
     for value in (None, 0, True, "6", 2**56):
-        draft = await s.review(ALICE, lab.chat, ["dave"])
+        draft = await start_review(s, ALICE, lab.chat, ["dave"])
         lab.config["action_review_wait_seconds"] = value
         with pytest.raises(ValueError):
             await s.decide(ALICE, draft.handle, "submit")
@@ -383,7 +499,7 @@ async def test_lifetime_and_rollback(lab, caplog):
     assert (await s.decide(BOB, b, "agree")).state == "unknown"
     assert (await s.status(ALICE, a)).state == "unknown"
     with pytest.raises(consent.Unavailable):
-        await s.review(ALICE, lab.chat, ["carol"])
+        await start_review(s, ALICE, lab.chat, ["carol"])
     assert all(marker not in caplog.text for marker in ("plans.csv", "restricted reply", a, b))
 
 
@@ -482,7 +598,7 @@ async def test_change_wins(lab, change):
 async def test_two_reviews_one_winner(lab):
     first, b = await waiting(lab)
     s = lab.restart()
-    draft = await s.review(ALICE, lab.chat, ["administrator"])
+    draft = await start_review(s, ALICE, lab.chat, ["administrator"])
     second = await s.decide(ALICE, draft.handle, "submit")
     (other,) = set(await s.inbox(BOB)) - {b}
     results = await asyncio.gather(s.decide(BOB, b, "agree"), lab.service.decide(BOB, other, "agree"))
@@ -523,7 +639,7 @@ async def test_no_registration_or_hidden_details(lab):
         assert not any("conversation_consent" in file.read_text(encoding="utf-8") for file in folder.rglob("*.py") if file.stem != "conversation_consent")
     s = lab.service
     await lab.publish(directory={"alice": {"bob": None}})
-    draft = await s.review(ALICE, lab.chat, ["carol"])
+    draft = await start_review(s, ALICE, lab.chat, ["carol"])
     view = await s.decide(ALICE, draft.handle, "submit")
     assert view.missing == () and view.opens == ("messages", "replies", "files")
     assert (await s.status(CAROL, draft.handle)).state == "unknown"
