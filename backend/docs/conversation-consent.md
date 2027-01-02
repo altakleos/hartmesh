@@ -81,8 +81,9 @@ Resource ceilings limit one selection to 32 accounts, a review to 128 distinct
 accounts, 512 contributions and 1 MiB of serialized facts, and each chat to
 64 operations including unused IDs. Reject overflow. The fixture checks
 the payload size in SQL before decoding. IDs and drafts expire seven days
-after issuance. Keep receipts for up to seven days
-after a decision or deadline. Run `cleanup` in batches of 64. Purged handles
+after issuance. Keep receipts for up to seven days after a decision,
+replacement, detected invalidation or deadline. Closing a review preserves
+any earlier cleanup cutoff. Run `cleanup` in batches of 64. Purged handles
 never create anything. Thread deletion cascades. The controlled lifecycle
 must call `forget_account` inside each release or deletion transaction.
 Hard deletion also removes the person's rows by foreign key. Missing people

@@ -302,8 +302,7 @@ class Additions:
                 if replace is not None:
                     previous = await self._find(session, sender, replace)
                     _require(previous and previous.chat == chat and previous.incarnation == thread.incarnation and previous.requester == sender and previous.state in ("draft", "waiting", "expired") and previous.purge > now)
-                    if previous.state != "expired":
-                        previous.state = "expired" if previous.deadline is not None and previous.deadline <= self.clock() else "obsolete"
+                    self._retire(previous, "expired" if previous.deadline is not None and previous.deadline <= self.clock() else "obsolete")
                 ids = snapshot.voters | set(targets)
                 request.intent, request.fingerprint, request.count, request.state = intent, snapshot.fingerprint, len(ids), "draft"
                 refs = {uid: AdditionPersonRow(request=request.key, person=uid, proposed=uid in targets, handle=uuid4().hex if uid in snapshot.voters else None) for uid in ids}
@@ -364,13 +363,15 @@ class Additions:
                 return View("unknown")
             rows = await session.scalars(select(AdditionPersonRow).where(AdditionPersonRow.request == request.key).limit(MAX_PEOPLE + 1))
             refs = {p.person: p for p in rows}
-            if len(refs) != request.count or uid not in refs or refs[uid].handle != handle:
+            if len(refs) != request.count:
+                self._retire(request, "obsolete")
+                return View("unknown")
+            if uid not in refs or refs[uid].handle != handle:
                 return View("unknown")
             part = AgentConversationParticipantRow
             all_members = set(await session.scalars(select(part.user_id).where(part.thread_id == request.chat).limit(MAX_PEOPLE + 1)))
             if len(all_members | refs.keys()) > MAX_PEOPLE:
-                if request.state in ("draft", "waiting"):
-                    request.state = "obsolete"
+                self._retire(request, "obsolete")
                 return View("unknown")
             accounts = await _account_rows(session, all_members | refs.keys())
             if not await _active(session, accounts.get(uid)):
@@ -390,15 +391,20 @@ class Additions:
                 snapshot = await self._review(session, thread, request.requester, targets)
                 _require(snapshot.fingerprint == request.fingerprint and snapshot.voters == {p.person for p in refs.values() if p.handle})
             except Unavailable:
-                if request.state != "expired":
-                    request.state = "obsolete"
+                self._retire(request, "obsolete")
                 return self._view(request, refs, uid, None)
             now = self.clock()
             if request.state == "expired" or request.deadline is not None and now >= request.deadline:
-                request.state = "expired"
+                self._retire(request, "expired")
             elif action:
                 await self._act(session, request, refs, uid, action, snapshot, now, wait)
             return self._view(request, refs, uid, snapshot)
+
+    def _retire(self, request, state):
+        """Close once. The receipt window can shorten an existing cutoff only."""
+        if request.state in ("draft", "waiting"):
+            request.state = state
+            request.purge = min(request.purge, self.clock() + RETENTION)
 
     async def _act(self, session, request, refs, uid, action, snapshot, now, wait):
         own = refs[uid]
@@ -408,15 +414,15 @@ class Additions:
         if action == "cancel":
             _require(sender)
             own.withdrawn = True
-            request.state = "withdrawn"
+            self._retire(request, "withdrawn")
         elif action == "withdraw":
             _require(own.answer in ("submit", "agree"))
             own.withdrawn = True
-            request.state = "withdrawn"
+            self._retire(request, "withdrawn")
         elif action == "decline":
             _require(not sender and own.answer is None)
             own.answer = action
-            request.state = "refused"
+            self._retire(request, "refused")
         else:
             _require(own.answer is None)
             if action == "submit":
@@ -435,11 +441,9 @@ class Additions:
                     if self.clock() >= request.deadline:
                         await savepoint.rollback()
                         own.answer = None
-                        request.state = "expired"
+                        self._retire(request, "expired")
                     else:
-                        request.state = "completed"
-        if request.state != "waiting":
-            request.purge = self.clock() + RETENTION
+                        self._retire(request, "completed")
 
     @staticmethod
     def _view(request, refs, uid, snapshot):

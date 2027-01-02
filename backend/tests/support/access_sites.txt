@@ -3082,9 +3082,10 @@ SynthOwnerLimit.__init__: ?person is not None
 [packages/harness/deerflow/agent_instances/conversation_consent.py]
 AdditionPersonRow: chat_additions
 AdditionRow: threads_meta
-Additions._act: ?uid == request.requester | purge x2
+Additions._act: ?uid == request.requester | purge
 Additions._check: ?requester not in targets | access.synths.shared_with <- synths.shared_with(uid) | agent_conversation_participants | agent_conversations | agent_instances | proof.permissions | self.authority._reads(session, chat, uid) | self.authority.instances._human(PrincipalRef('human', uid), session=session) | self.authority.locked_permission(session, chat, requester)
 Additions._find: ?ref.person == uid | chat_addition_people | chat_additions x2
+Additions._retire: purge x2
 Additions._thread: threads_meta
 Additions._view: ?request.requester == uid
 Additions._visit: ?uid != request.requester | agent_conversation_participants | chat_addition_people x2 | chat_additions | instances._reserve_writer | purge | self.authority.instances._human(actor, session=session) | threads_meta

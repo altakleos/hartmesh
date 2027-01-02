@@ -167,6 +167,50 @@ async def test_expired_replacement(lab):
     assert view.state == "expired" and view.missing == ("bob@example.com",)
 
 
+@pytest.mark.parametrize("reason", ["replace", "history", "capacity"])
+async def test_early_retirement(lab, monkeypatch, reason):
+    lab.config["action_review_wait_seconds"] = 100 * consent.RETENTION
+    first, writer = await waiting(lab)
+    lab.now += 3600
+    if reason == "replace":
+        replacement = await start_review(lab.service, ALICE, lab.chat, ["dave"], replace=first)
+        await lab.service.decide(ALICE, replacement.handle, "submit")
+    elif reason == "history":
+        await lab.publish(entries=lab.body["entries"][:2])
+    else:
+        with monkeypatch.context() as limited:
+            limited.setattr(consent, "MAX_PEOPLE", 3)
+            assert (await lab.service.status(ALICE, first)).state == "unknown"
+    assert (await lab.service.status(ALICE, first)).state == "obsolete"
+    lab.now += consent.RETENTION - 1
+    assert await lab.service.cleanup() == 0
+    assert (await lab.restart().status(BOB, writer)).state == "obsolete"
+    lab.now += 1
+    assert await lab.restart().cleanup() == 1
+    assert (await lab.service.status(ALICE, first)).state == "unknown"
+    assert (await lab.service.decide(BOB, writer, "agree")).state == "unknown"
+    if reason == "replace":
+        assert (await lab.service.status(ALICE, replacement.handle)).state == "waiting"
+
+
+async def test_draft_retirement_cannot_extend_original_cutoff(lab):
+    draft = await start_review(lab.service, ALICE, lab.chat, ["carol"])
+    lab.now += consent.RETENTION - 1
+    assert (await lab.service.decide(ALICE, draft.handle, "cancel")).state == "withdrawn"
+    lab.now += 1
+    assert await lab.service.cleanup() == 1
+
+
+async def test_missing_recipient_retirement(lab):
+    lab.config["action_review_wait_seconds"] = 100 * consent.RETENTION
+    first, _ = await waiting(lab)
+    async with lab.sf.begin() as db:
+        await db.execute(delete(UserRow).where(UserRow.id == "carol"))
+    assert (await lab.service.status(ALICE, first)).state == "unknown"
+    lab.now += consent.RETENTION
+    assert await lab.service.cleanup() == 1
+
+
 async def test_cleanup_rechecks_cutoff(lab):
     first, _ = await waiting(lab)
     lab.now += 259200 + consent.RETENTION
@@ -474,8 +518,11 @@ async def test_atomic_and_late(lab, monkeypatch):
         lab.now += 259200
 
     monkeypatch.setattr(conversation_people, "admit_person", late)
-    assert (await s.decide(BOB, b, "agree")).state == "expired"
+    expired = await s.decide(BOB, b, "agree")
+    assert expired.state == "expired"
     assert await current(lab, lab.chat) == {"alice", "bob"}
+    lab.now = expired.deadline + consent.RETENTION
+    assert await s.cleanup() == 1
 
 
 async def test_lifetime_and_rollback(lab, caplog):
