@@ -1077,8 +1077,10 @@ def test_profile_nginx_conf_is_a_verbatim_copy_of_the_compose_nginx_conf() -> No
     source = (PROFILE / "nginx" / "nginx.conf").read_text(encoding="utf-8")
     assert "${" not in source
     assert set(_BARE_VARIABLE.findall(source)) == NGINX_VARIABLES
-    # The memory location adds an upstream variable and four request headers.
-    assert len(_BARE_VARIABLE.findall(source)) == 147
+    # The installation resources add only a host and the frontend upstream.
+    resources = source.split(r"location ~ ^/(manifest\.webmanifest/?$|app-icons(/|$)) {", 1)[1].split("}", 1)[0]
+    assert _BARE_VARIABLE.findall(resources) == ["$http_host", "$frontend_upstream"]
+    assert len(_BARE_VARIABLE.findall(source)) == 149
 
 
 @pytest.mark.parametrize("config", [PROFILE / "nginx" / "nginx.conf", REPO_ROOT / "docker" / "nginx" / "nginx.conf"], ids=["bundle", "docker"])
