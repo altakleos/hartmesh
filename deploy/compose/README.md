@@ -5897,7 +5897,7 @@ These permissions cover ordinary notes kept by a team's main or specialist
 bot and require separate read access. They do not enable live team memory.
 Consider new members and role changes across every team. A change can
 replace everything in a note, including what readers outside the team see.
-Withholding deletion cannot guarantee retention. Storage limits also matter.
+Even with deletion disabled, edits and storage limits can cause loss.
 Under the planned pinning rules managers could still pin a note, then
 change or remove the rule.
 
@@ -6036,8 +6036,8 @@ and no teams, stays, activity periods, questions or claims can return directly
 to the original format 1 defaults during downgrade. Otherwise review and
 apply format 1 before attempting rollback.
 If the target cannot preserve the current data, keep the new software and
-fix forward. Returning to that older release requires the matching
-pre-upgrade snapshot. Preserve later work separately and reconcile it
+fix forward. Restore the older software together with the snapshot taken
+before upgrading. Preserve later work separately and reconcile it
 before resuming service. Never delete history to force a downgrade.
 
 #### Recover team permissions

@@ -44,8 +44,8 @@ and how promotion and demotion can change who speaks for the team.
 
 Only version 3 includes note permissions. Fresh installations enable both
 for managers alone. Neither action implies the other and managers inherit
-no member grants. These permissions apply to the owning team's main and
-specialist collections. The check also requires read access and an active
+no member grants. The [note check](team-notes.md) uses the same policy for
+the main bot and each specialist. It also requires read access and an active
 team. It confers no control over a bot, learning or pinned rules. No live
 memory uses these permissions.
 

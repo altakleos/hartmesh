@@ -137,7 +137,7 @@ def _consequences(policy: Policy) -> Consequences:
         f"The same account must hold a permitted role in the moving team [{_names(move)}] and at the destination [{_names(receive)}]. The former parent has no veto.",
     ]
     if policy.version == 3 and ("manager" not in change_note or "manager" not in remove_note):
-        warnings.append("Under the planned rules, managers still control pinning. Once they pin a note as a rule, they can change or remove the rule.")
+        warnings.append("Under the planned rules, managers still control pinning. They could make a note a pinned rule and then change or remove it.")
     if self_promotion:
         warnings.append(f"Ordinary members can promote themselves. {to_manager}")
     if mutual_promotion:
@@ -193,8 +193,8 @@ def preview(active: Policy, revision: int, candidate: Policy) -> Preview:
         after=_consequences(candidate),
         warnings=(
             "These are possible changes across all teams. The actor must be eligible in each place. Company roles apply only to creation and receipt there. No rights to other resources change.",
-            "Team note edits are planned and not live. The same permissions cover each team's main and specialist bots. Only the role in the team that owns the note counts.",
-            "A change can replace the entire text for every reader, including people outside the team. Blocking removal cannot guarantee retention. Storage limits can also cause loss.",
+            "Team note edits are planned and not live. The same permissions cover each team's main and specialist bots. Check the person's role in the owning team.",
+            "An editor can rewrite the entire text. All readers see the new wording, even outside the team. Disabling deletion alone cannot preserve a note. Storage limits may also cause notes to be lost.",
             "Only the acting account can use self-promotion. Promotion of another account and succession require a distinct recognized identity. "
             "A shared provider subject with matching or missing issuer blocks both. Different sign-ins can still belong to one person.",
             "Eligible people may leave voluntarily. Nobody can remove or demote the last acting manager to force a change. "
