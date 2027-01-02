@@ -14,7 +14,7 @@
 name: hartmesh
 
 x-backend-image: &backend-image
-  image: ghcr.io/altakleos/hartmesh-backend@sha256:7b990934f9294ae99e13ff46814a5619d5e6dd1c2ca15248fb6cb3c4601e3572
+  image: ghcr.io/altakleos/hartmesh-backend@sha256:af0244f81323b2973f77054a582ad03abcf0ff2fa456636a6b2562256c5644ee
 
 services:
   # ── PostgreSQL 16 ────────────────────────────────────────────────────────
@@ -147,7 +147,7 @@ services:
 
   # ── Gateway (FastAPI + embedded agent runtime) ───────────────────────────
   gateway:
-    image: ghcr.io/altakleos/hartmesh-backend@sha256:7b990934f9294ae99e13ff46814a5619d5e6dd1c2ca15248fb6cb3c4601e3572
+    image: ghcr.io/altakleos/hartmesh-backend@sha256:af0244f81323b2973f77054a582ad03abcf0ff2fa456636a6b2562256c5644ee
     # No `user:` on purpose. The container starts as root only long enough for
     # gateway/entrypoint.sh to read the Docker socket's group, then drops to
     # uid/gid 1000 plus that one supplementary group before any application
@@ -185,7 +185,7 @@ services:
       # product").
       HARTMESH_PROFILE_DIR: /opt/hartmesh
       # The same backend image supplies the Gateway's bounded mount-only helper.
-      HARTMESH_STORAGE_INIT_IMAGE: ghcr.io/altakleos/hartmesh-backend@sha256:7b990934f9294ae99e13ff46814a5619d5e6dd1c2ca15248fb6cb3c4601e3572
+      HARTMESH_STORAGE_INIT_IMAGE: ghcr.io/altakleos/hartmesh-backend@sha256:af0244f81323b2973f77054a582ad03abcf0ff2fa456636a6b2562256c5644ee
       # The key a provider key set in the product is stored encrypted under.
       # Interpolated rather than left to env_file so it can come from the
       # environment of the `docker compose` command itself and stay off the
@@ -360,7 +360,7 @@ services:
 
   # ── Frontend (Next.js) ───────────────────────────────────────────────────
   frontend:
-    image: ghcr.io/altakleos/hartmesh-frontend@sha256:530d1c43823ca7cf33207b5231cd6cbe005e081962a035f6a7397f862b4f3761
+    image: ghcr.io/altakleos/hartmesh-frontend@sha256:770fa44c468d2a2a33d1cc13260f3f513c1e7c610e3d60453bd74c5a536d99de
     user: "1000:1000"
     # Explicit entries only: no env_file, so provider keys never reach it. The
     # frontend's one runtime need is the internal Gateway URL; its browser
