@@ -1,6 +1,8 @@
 ### Configuration System
 
 Read `action_review_wait_seconds` through `review_wait.installation_wait`.
+When admission also reads settings, pass that same installation snapshot
+(`get_app_config(use_runtime_override=False)`) as `snapshot=`.
 Validate again at the start of a wait and preserve the recorded deadline.
 
 Tenant branding/provider/starters are generic. Skills own additional resources;

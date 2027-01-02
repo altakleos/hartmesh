@@ -141,8 +141,9 @@ oversized audience at submission permanently invalidates the pending review.
 Every operation checks the installation's current sign-in settings and
 refuses access if those settings cannot be read. The actor's account stays
 locked through commit to order operations with direct session revocation.
-The provider setting `action_review_wait_seconds` is
-read at submission with the same validation and 72-hour fallback on absence
+The sign-in rules and provider setting `action_review_wait_seconds` come
+from one installation snapshot at submission. The duration uses the same
+validation and 72-hour fallback on absence
 as other reviews. Existing deadlines do not follow later configuration changes.
 All recorded times are UTC. The submission instant is sampled under the lock
 immediately before writing. It takes effect only if the transaction commits.

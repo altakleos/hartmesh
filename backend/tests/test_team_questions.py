@@ -201,6 +201,30 @@ async def test_off_restoration_and_account_cleanup(case, data_folder):
     assert (await q.read(c.first, s.id)).words == POST
 
 
+async def test_submission_uses_one_installation_snapshot(case, monkeypatch):
+    c = case
+    first = await c.q.review(c.ask, c.team, POST)
+    second = await c.q.review(c.ask, c.team, LIGHT)
+    before = app_config.AppConfig.model_construct(action_review_wait_seconds=20)
+    after = app_config.AppConfig.model_construct(action_review_wait_seconds=21)
+    after.auth.local.enabled = False
+    reads = []
+
+    def replaced(*, use_runtime_override):
+        assert use_runtime_override is False
+        reads.append(len(reads))
+        return before if len(reads) == 1 else after
+
+    monkeypatch.setattr(app_config, "get_app_config", replaced)
+    sent = await c.q.submit(c.ask, first, "first")
+    assert sent.deadline == NOW + timedelta(seconds=20)
+    assert len(reads) == 1
+    with pytest.raises(Denied):
+        await c.q.submit(c.ask, second, "second")
+    assert len(reads) == 2
+    assert len(await c.db.rows("team_questions")) == 1
+
+
 @pytest.mark.parametrize(("wait", "state"), [(20, "expired"), (21, "closed")])
 async def test_provider_controls_only_new_deadlines(case, wait, state):
     c = case

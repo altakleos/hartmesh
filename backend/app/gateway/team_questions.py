@@ -90,13 +90,22 @@ async def _current_account(session, actor):
 
 async def _question_actor(session, actor):
     row = await _current_account(session, actor)
-    return await _require_eligible(session, row)
+    ways, _ = await _require_eligible(session, row)
+    return ways
+
+
+def _installation_settings():
+    """A reload must not combine admission from one configuration with a different deadline."""
+    from deerflow.config.app_config import get_app_config
+
+    config = get_app_config(use_runtime_override=False)
+    return account_rules.configured_ways(config.auth), config
 
 
 async def _require_eligible(session, row):
-    ways = await run_file_io(account_rules.installation_sign_in_ways)
+    ways, snapshot = await run_file_io(_installation_settings)
     require(_eligible(row, ways, await disabled_at(session, row)))
-    return ways
+    return ways, snapshot
 
 
 async def _period(session, team, now):
@@ -224,12 +233,12 @@ class TeamQuestions:
                 return await _question_message(session, actor, receipt.question_id, owner_only=True, close=False, now=await self._now(session))
             require(claim.question_id is None)
             try:
-                ways = await _require_eligible(session, account)
+                ways, snapshot = await _require_eligible(session, account)
                 started = await self._now(session)
                 require(claim.expires_at - _REVIEW_LIFE <= started < claim.expires_at)
                 expected, period, binding = await _audience(session, actor, ways, review.team, review.words, review.id, started)
                 require(expected == review and binding == claim.binding)
-                wait = await run_file_io(installation_wait)
+                wait = installation_wait(snapshot=snapshot)
                 now = await self._now(session)
                 require(started <= now < claim.expires_at)
             except (Denied, _AudienceTooLarge) as error:
