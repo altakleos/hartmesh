@@ -7,8 +7,10 @@ from importlib.resources import files
 from itertools import product
 
 _DIRECTORY = ("create", "rename", "add", "remove", "promote", "promote_self", "demote", "move", "receive")
-_ACTIONS = (*_DIRECTORY, "answer", "accept_work")
-_FORMATS = {1: _DIRECTORY, 2: _ACTIONS}
+_RESPONSES = (*_DIRECTORY, "answer", "accept_work")
+_ACTIONS = (*_RESPONSES, "change_note", "remove_note")
+_FORMATS = {1: _DIRECTORY, 2: _RESPONSES, 3: _ACTIONS}
+_SEEDS = {1: "team_policy_v1.json", 2: "team_policy_v2.json", 3: "team_policy.json"}
 _ROLES = ("member", "manager")
 type Pair = tuple[str, str]
 type Names = tuple[str, ...]
@@ -69,15 +71,18 @@ def parse(raw: str) -> Policy:
     return Policy(version, text, hashlib.sha256(text.encode("utf-8")).hexdigest(), frozenset(grants))
 
 
-def default_policy(*, legacy=False) -> Policy:
+def default_policy(*, legacy=False, version=None) -> Policy:
     """Installation seed only. Never use as recovery for an absent active row."""
+    if version is None:
+        version = 1 if legacy else 3
+    if type(version) is not int or version not in _SEEDS:
+        raise PolicyError("Unknown initial policy format")
     try:
-        name = "team_policy_v1.json" if legacy else "team_policy.json"
-        raw = files("deerflow.access").joinpath(name).read_text(encoding="utf-8")
+        raw = files("deerflow.access").joinpath(_SEEDS[version]).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise PolicyError("Cannot read initial team policy") from exc
     policy = parse(raw)
-    if policy.version != (1 if legacy else 2):
+    if policy.version != version:
         raise PolicyError("Incorrect initial policy format")
     return policy
 
@@ -91,6 +96,8 @@ class Consequences:
     remove: Names
     promote: Names
     demote: Names
+    change_note: Names
+    remove_note: Names
     self_promotion: bool
     mutual_promotion: bool
     moves: tuple[Pair, ...]
@@ -110,6 +117,7 @@ def _consequences(policy: Policy) -> Consequences:
     member_only = tuple(action for action in _ACTIONS if roles(action) == ("member",))
     manager_only = tuple(action for action in _ACTIONS if roles(action) == ("manager",))
     create, add, remove, promote, demote = map(roles, ("create", "add", "remove", "promote", "demote"))
+    change_note, remove_note = roles("change_note"), roles("remove_note")
     self_promotion = policy.allows("promote_self", "member")
     mutual_promotion = promote == _ROLES
     move, receive = roles("move"), roles("receive")
@@ -124,9 +132,12 @@ def _consequences(policy: Policy) -> Consequences:
         f"Roles that can admit ordinary members [{_names(add)}]. Roles that can exclude others [{_names(remove)}].",
         f"New members with read access can see earlier questions and past team work even if they cannot reply or accept a task. They gain [{_names(tuple(a for a in _ACTIONS if policy.allows(a, 'member')))}].",
         f"Roles allowed to reply on behalf of the team [{_names(roles('answer'))}]. Roles allowed to take on a task for the team [{_names(roles('accept_work'))}].",
+        f"Planned permissions for ordinary notes in an active team with separate read access. Roles allowed to change a note [{_names(change_note)}]. Roles allowed to remove a note [{_names(remove_note)}].",
         f"Roles that can promote another member [{_names(promote)}]. {to_manager}",
         f"The same account must hold a permitted role in the moving team [{_names(move)}] and at the destination [{_names(receive)}]. The former parent has no veto.",
     ]
+    if policy.version == 3 and ("manager" not in change_note or "manager" not in remove_note):
+        warnings.append("Under the planned rules, managers still control pinning. Once they pin a note as a rule, they can change or remove the rule.")
     if self_promotion:
         warnings.append(f"Ordinary members can promote themselves. {to_manager}")
     if mutual_promotion:
@@ -145,6 +156,8 @@ def _consequences(policy: Policy) -> Consequences:
         remove=remove,
         promote=promote,
         demote=demote,
+        change_note=change_note,
+        remove_note=remove_note,
         self_promotion=self_promotion,
         mutual_promotion=mutual_promotion,
         moves=moves,
@@ -180,6 +193,8 @@ def preview(active: Policy, revision: int, candidate: Policy) -> Preview:
         after=_consequences(candidate),
         warnings=(
             "These are possible changes across all teams. The actor must be eligible in each place. Company roles apply only to creation and receipt there. No rights to other resources change.",
+            "Team note edits are planned and not live. The same permissions cover each team's main and specialist bots. Only the role in the team that owns the note counts.",
+            "A change can replace the entire text for every reader, including people outside the team. Blocking removal cannot guarantee retention. Storage limits can also cause loss.",
             "Only the acting account can use self-promotion. Promotion of another account and succession require a distinct recognized identity. "
             "A shared provider subject with matching or missing issuer blocks both. Different sign-ins can still belong to one person.",
             "Eligible people may leave voluntarily. Nobody can remove or demote the last acting manager to force a change. "

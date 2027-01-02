@@ -101,7 +101,8 @@ async def test_team_changes_keep_resource_answers(surface, monkeypatch, target, 
 
         deploy = Deployment(sf)
         rules = json.loads(default_policy().text)
-        rules["actions"]["rename"]["member"] = True
+        for action in ("rename", "change_note", "remove_note"):
+            rules["actions"][action]["member"] = True
         raw = json.dumps(rules)
         await deploy.apply(await deploy.preview(raw), raw)
         await teams.rename("bob", team, "Trips")
