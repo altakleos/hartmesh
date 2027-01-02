@@ -92,6 +92,9 @@ class Calls:
         return adapter
 
     def _prepare(self, key, arguments, draft, original, *, new=False):
+        if self.book.store is not None and getattr(self.host, "tool_trust", None) is not None:
+            # The older attempt ledger cannot order a delegation with handoff.
+            raise Unsupported
         if replaying.get() is not None or type(arguments) is not dict:
             raise Unsupported
         host = self.host

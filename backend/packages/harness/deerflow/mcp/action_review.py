@@ -10,7 +10,7 @@ import time
 from contextlib import contextmanager, suppress
 from uuid import uuid4
 
-from deerflow.mcp import input_reviews
+from deerflow.mcp import input_reviews, tool_trust
 from deerflow.mcp.action_questions import Adapter, Exchange
 from deerflow.mcp.attempts import Evidence, _compare
 from deerflow.mcp.protected_calls import Calls, Receipt
@@ -276,6 +276,7 @@ class Reviews:
         return self.calls._prepare(a["chain"], self._arguments(a), a["draft"], original, new=unclaimed)
 
     def _call(self, a, *, new=False):
+        tool_trust.bind(self.store, self.host, a, new=new)
         draft, chain = a["draft"], a["chain"]
         # Group issuance has already taken custody before preparation can be retried.
         unclaimed = new and "group" not in a
@@ -313,7 +314,8 @@ class Reviews:
         d = _compare(rows, chain, call.owner, call.digest, call.proof)
         source = self._reasons()
         _require(type(source) in (list, tuple))
-        source = [*source, *self._call_reasons(a, call)]
+        restricted, permission = tool_trust.assess(self.store, self.host, db, a, call)
+        source = [*source, *self._call_reasons(a, call), *permission]
         reasons = list(source)
         _require(all(type(item) is str and item for item in reasons))
         derived, unmatched = input_reviews.assess(self.store, self.host, a, call, original)
@@ -322,7 +324,10 @@ class Reviews:
             reasons.append(d.risk)
         if original and "changed" in original.changes:
             reasons.append("changed")
-        basis = self.store.seal([d._stamp, list(source), a.get("input_binding")])
+        evidence = [d._stamp, list(source), a.get("input_binding")]
+        if "tool_permission" in a:
+            evidence.append(a["tool_permission"])
+        basis = self.store.seal(evidence)
         risks = derived + unmatched
         # Removing a risk cannot answer an open question. A completed
         # approval still covers a subset of the same exact risks.
@@ -331,7 +336,7 @@ class Reviews:
             stamp = a["stamp"]
         else:
             a.update(basis=basis, input_risks=risks)
-        return d.risk, reasons, stamp
+        return "wait" if restricted else d.risk, reasons, stamp
 
     def _refresh(self, db, a, *, preview=None):
         if a["state"] in _DONE | _UNCERTAIN | {"active", "editing"}:
@@ -464,7 +469,10 @@ class Reviews:
         if retry:
             _require(a["state"] == "unknown" and a.get("lost") and not a.get("checked") and time.time() < a["protected"])
             call, original = self._call(a)
-            _require(call.seconds and self._assess(db, a, call, original)[2] == a["stamp"])
+            risk, _, stamp = self._assess(db, a, call, original)
+            if risk == "wait":
+                return None
+            _require(call.seconds and stamp == a["stamp"])
             _require(not a["approver"] or self._approved(a, self.host.authorize().actor, call))
         else:
             call = self._refresh(db, a)
@@ -580,6 +588,7 @@ class Reviews:
             reference = self._reference(a, call)
             if not reference:
                 return
+            target = tool_trust.status(self.store, self.host, db, call)
             a["checked"] = True
             a["check_until"] = min(_limit(a), time.time() + 60)
             a["lost"] = False
@@ -590,6 +599,7 @@ class Reviews:
                 current = self._get(db, key)
                 _require(current.get("exchange") == digest and current["state"] in _UNCERTAIN and "args" in current)
                 _require(self._call(current)[0] == call and self._reference(current, call) == reference and time.time() < current["check_until"])
+                _require(target == tool_trust.status(self.store, self.host, db, call))
 
         rule = call.status
         try:

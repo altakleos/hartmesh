@@ -1,16 +1,16 @@
 ### MCP System (`packages/harness/deerflow/mcp/`)
 
-Gateway snapshots `connections/`, pictures, [operations](../../../../docs/TOOL_DESCRIPTIONS.md)
-and [reviews](../../../../docs/TOOL_REVIEWS.md) by service at startup. Renderer and `cn`
-read separately. Unreadable packs give an empty catalogue. Keep connection fields strict,
-display and companion faults local. Only verification compares operation names.
+Gateway snapshots service `connections/`, pictures, [operations](../../../../docs/TOOL_DESCRIPTIONS.md)
+and [reviews](../../../../docs/TOOL_REVIEWS.md) at startup. Renderer and `cn` read separately.
+Unreadable packs yield an empty catalogue. Keep fields strict and display and
+companion faults local. Only verification compares operation names.
 [observe_calls](../../../../docs/MCP_CALL_CHECKPOINT.md) tracks origins.
-Offline [drafts](../../../../docs/draft-files.md) use
-[attachment fields](../../../../docs/attachment-fields.md) and a private
-[vault](../../../../docs/draft-vault.md).
-Use [attempts](../../../../docs/attempts.md) with one submission, no ordinary retry.
+Offline [drafts](../../../../docs/draft-files.md) use [attachments](../../../../docs/attachment-fields.md)
+and a private [vault](../../../../docs/draft-vault.md).
+Submit [attempts](../../../../docs/attempts.md) once. No ordinary retry.
 Offline [reviews](../../../../docs/action-review.md) and [groups](../../../../docs/send-groups.md)
-bind inputs and [accounts](../../../../docs/account-continuity.md).
+bind inputs, [accounts](../../../../docs/account-continuity.md)
+and [tool grants](../../../../docs/tool-trust.md).
 Read [edits](../../../../docs/item-versions.md) outside SQL.
 
 Persist issued hosts and ports with tokens, keys and provided client secrets.
