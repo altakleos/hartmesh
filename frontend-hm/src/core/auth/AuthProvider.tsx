@@ -36,6 +36,7 @@ const RECONNECTED_NOTICE_MS = 5_000;
 const OUTAGE_AUTH_FAILURES = 3;
 
 type ConnectionStatus = "online" | "unreachable" | "reconnected";
+type Navigation = "push" | "replace";
 
 // Re-export for consumers
 export type { User };
@@ -48,7 +49,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   connectionStatus: ConnectionStatus;
-  logout: () => Promise<void>;
+  logout: (navigation?: Navigation) => Promise<void>;
   refreshUser: () => Promise<void>;
   applyUser: (user: User | null) => void;
 }
@@ -282,43 +283,46 @@ export function AuthProvider({
    * which discards all client state the same way the legacy form-POST
    * logout used to.
    */
-  const logout = useCallback(async () => {
-    // Static demos have no session to clear and their root returns to this
-    // same workspace layout. Keep it mounted and usable after navigation.
-    if (staticMode) {
-      router.push("/");
-      return;
-    }
+  const logout = useCallback(
+    async (navigation: Navigation = "push") => {
+      // Static demos have no session to clear and their root returns to this
+      // same workspace layout. Keep it mounted and usable after navigation.
+      if (staticMode) {
+        router.push("/");
+        return;
+      }
 
-    // Retire private subscriptions before the request clears the cookie.
-    // Rendering a new anonymous workspace while it is pending could fetch
-    // this account's data again with the still-valid cookie.
-    setIsLoggingOut(true);
-    applyUser(null);
+      // Retire private subscriptions before the request clears the cookie.
+      // Rendering a new anonymous workspace while it is pending could fetch
+      // this account's data again with the still-valid cookie.
+      setIsLoggingOut(true);
+      applyUser(null);
 
-    let logoutFailed = false;
-    try {
-      const res = await fetch("/api/v1/auth/logout", {
-        method: "POST",
-        credentials: "include",
-      });
-      if (!res.ok) logoutFailed = true;
-    } catch (err) {
-      console.error("Logout request failed:", err);
-      logoutFailed = true;
-    }
+      let logoutFailed = false;
+      try {
+        const res = await fetch("/api/v1/auth/logout", {
+          method: "POST",
+          credentials: "include",
+        });
+        if (!res.ok) logoutFailed = true;
+      } catch (err) {
+        console.error("Logout request failed:", err);
+        logoutFailed = true;
+      }
 
-    if (logoutFailed && typeof window !== "undefined") {
-      // Hard navigation ensures every in-flight subscription is torn down,
-      // matching the legacy form-POST logout behaviour during a gateway outage.
-      window.location.href = "/";
-      return;
-    }
+      if (logoutFailed && typeof window !== "undefined") {
+        // Hard navigation ensures every in-flight subscription is torn down,
+        // matching the legacy form-POST logout behaviour during a gateway outage.
+        window.location.href = "/";
+        return;
+      }
 
-    // Leave the workspace layout: its cached root redirect could otherwise
-    // return to this deliberately unmounted subtree instead of the login page.
-    router.push("/login?signed_out=1");
-  }, [staticMode, router, applyUser]);
+      // Leave the workspace layout: its cached root redirect could otherwise
+      // return to this deliberately unmounted subtree instead of the login page.
+      router[navigation]("/login?signed_out=1");
+    },
+    [staticMode, router, applyUser],
+  );
 
   /**
    * Handle visibility change - refresh user when tab becomes visible again.

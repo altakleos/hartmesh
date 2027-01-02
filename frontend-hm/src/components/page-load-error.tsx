@@ -6,7 +6,7 @@ import { BlockingPage } from "@/components/blocking-page";
 import { Button } from "@/components/ui/button";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US-base";
-import { useProductIdentity } from "@/core/product/context";
+import { useProductIdentity } from "@/core/product/snapshot";
 
 export function PageLoadError({
   retry,

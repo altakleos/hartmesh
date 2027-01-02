@@ -1,54 +1,84 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 
 import type { Locale } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
 
 import type { ProductIdentity } from "./identity";
+import { ProductContext, useProductIdentity } from "./snapshot";
 
 import { IDENTITY_UNAVAILABLE } from ".";
 
-const ProductContext = createContext<ProductIdentity | null>(null);
-export const useProductIdentity = () => useContext(ProductContext);
+export { useProductIdentity };
+
+function InstallationLinks({ icon }: { icon: string }) {
+  const path = usePathname();
+  if (
+    path !== "/login" &&
+    path !== "/workspace" &&
+    !path.startsWith("/workspace/")
+  ) {
+    return null;
+  }
+  return (
+    <>
+      <link
+        rel="manifest"
+        href="/manifest.webmanifest"
+        referrerPolicy="no-referrer"
+      />
+      <link
+        rel="apple-touch-icon"
+        href={icon}
+        type="image/png"
+        sizes="180x180"
+        referrerPolicy="no-referrer"
+      />
+    </>
+  );
+}
 
 /** One complete identity per mounted document. A failed navigation retains it. */
 export function RuntimeProductProvider({
   snapshot,
+  installationIcon,
   initialLocale,
   children,
   offlineFallback,
 }: {
   snapshot: ProductIdentity | null;
+  installationIcon?: string;
   initialLocale: Locale;
   children: ReactNode;
   offlineFallback?: ReactNode;
 }) {
-  const [identity, setIdentity] = useState(snapshot);
-  if (identity === null && snapshot !== null) setIdentity(snapshot);
+  const [{ identity, icon }, setIdentity] = useState({
+    identity: snapshot,
+    icon: installationIcon,
+  });
+  if (identity === null && snapshot !== null)
+    setIdentity({ identity: snapshot, icon: installationIcon });
   const showingOutage = offlineFallback !== undefined;
   useEffect(() => {
-    const existing = Array.from(
-      document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]'),
-    );
-    const icon = document.createElement("link");
-    icon.rel = "icon";
-    icon.href =
+    // React owns the metadata node through history navigation. Detaching it
+    // here makes a later Back fail when React tries to retire that same node.
+    const existing =
+      document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    const tab = existing ?? document.createElement("link");
+    const href =
       identity?.product.browser_icon ?? (identity ? "/favicon.ico" : "data:,");
-    existing.forEach((node) => node.remove());
-    document.head.append(icon);
+    if (tab.getAttribute("href") !== href) tab.href = href;
+    if (!existing) {
+      tab.rel = "icon";
+      document.head.append(tab);
+    }
     if (!identity) document.title = showingOutage ? "" : IDENTITY_UNAVAILABLE;
     return () => {
-      icon.remove();
-      existing.forEach((node) => document.head.append(node));
+      if (!existing) tab.remove();
     };
-  }, [identity, showingOutage]);
+  }, [identity, snapshot, showingOutage]);
   if (!identity && !offlineFallback)
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-white text-black">
@@ -64,6 +94,7 @@ export function RuntimeProductProvider({
     );
   return (
     <ProductContext.Provider value={identity}>
+      {identity && icon && <InstallationLinks icon={icon} />}
       <I18nProvider
         initialLocale={initialLocale}
         productName={identity?.name ?? ""}

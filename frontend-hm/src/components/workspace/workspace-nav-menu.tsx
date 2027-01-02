@@ -183,7 +183,12 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
                   type="button"
                   variant="ghost"
                   className={row}
-                  onClick={() => void logout()}
+                  onClick={() => {
+                    // Claim this entry before logout unmounts the menu. Its
+                    // cleanup would otherwise race sign-in with history.back().
+                    const replace = takeWorkspaceDialogDepth() > 0;
+                    void logout(replace ? "replace" : "push");
+                  }}
                 >
                   <LogOutIcon />
                   {t.workspace.logout}
