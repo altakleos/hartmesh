@@ -57,7 +57,9 @@ def _provider(catalog, service, name):
 
 
 def _delivery_scope(scope, contract, identity):
-    return reviews._digest([scope, contract, identity])
+    # A new sign-in fences departures, but cannot erase earlier model inputs
+    # on the same verified account.
+    return reviews._digest([scope[:-1], contract, identity])
 
 
 def observe(auth, catalog, entry, tools, identities, *, revision, complete):
@@ -89,6 +91,9 @@ def observe(auth, catalog, entry, tools, identities, *, revision, complete):
         origin = _delivery_scope(scope, contract, identities[name])
         delivered = reviews.delivered_id(contract, name, reviews.version(effective))
         presentations[name].ids.update(visible=reviews._digest([effective.get("description", ""), effective["inputSchema"]]), definition=f"{origin}:{delivered}")
+        if identities[name] is None:
+            # The contribution recorder marks an absent fingerprint as a gap.
+            del presentations[name].ids["definition"]
         result[name] = _Tool(identities[name], current, sha256(reviews._structure(item)).hexdigest(), reviews._digest(item["inputSchema"]), selected, reviews.version(shown) if shown else current)
     digest = reviews._digest([raw.digest, identities, contract, {k: [v.selected, v.presented] for k, v in result.items()}])
     return Observation(scope, contract, revision, digest, MappingProxyType(result)), presentations
@@ -128,7 +133,7 @@ def _difference(record, tool):
         return "insufficient"
     if not record:
         return "new"
-    if record["identity"] != tool.identity:
+    if record.get("replacement") or record["identity"] != tool.identity:
         return "replacement"
     if record["version"] == tool.version:
         return "unchanged"
@@ -144,8 +149,36 @@ def _match(row, name, tool):
     return [key for key, item in row["tools"].items() if name in item["aliases"] or (tool and tool.identity and key == tool.identity)]
 
 
+def _retain_restrictions(row, observation):
+    """Transfer each recycled name's restriction without moving its original identity.
+
+    Compute all crossings first so a swap cannot depend on listing order.
+    A replacement gets an independent decision, never the old permission.
+    """
+    rules = row["tools"]
+    crossings = []
+    for key, rule in rules.items():
+        for alias in rule["aliases"]:
+            tool = observation.tools.get(alias)
+            if tool and tool.identity and tool.identity != key:
+                crossings.append((key, alias, tool, rule["mode"] == "off"))
+    for key, alias, tool, off in crossings:
+        rules[key]["aliases"].remove(alias)
+        if tool.identity not in rules:
+            target = _record(tool, "off" if off else "review")
+            target.update(replacement=True, version=rules[key]["version"], shape=rules[key]["shape"])
+            rules[tool.identity] = target
+        target = rules[tool.identity]
+        if not off or target["mode"] != "off":
+            target["pending"] = True
+        if off:
+            target["mode"] = "off"
+    _require(len(rules) <= reviews.MAX_TOOLS)
+
+
 def _compare(row, observation):
     """Once per listing or customer revision. Never advance an individual baseline."""
+    _retain_restrictions(row, observation)
     differences = {}
     for name, tool in observation.tools.items():
         keys = _match(row, name, tool)
@@ -301,12 +334,12 @@ class ToolTrust:
                         aliases.remove(name)
                 row["tools"].pop(tool.identity, None)
                 if mode != "inherit":
-                    row["tools"][tool.identity] = dict(_record(tool, mode), created=row["generation"] + 1)
+                    row["tools"][tool.identity] = _record(tool, mode)
             row["generation"] += 1
             if kind == "all":
                 row["broad"] = row["generation"]
             else:
-                row["edits"][name] = row["generation"]
+                row["edits"][tool.identity] = row["generation"]
                 _require(len(row["tools"]) <= reviews.MAX_TOOLS and len(row["edits"]) <= reviews.MAX_TOOLS)
             _compare(row, state.observation)
             state.save()
@@ -400,7 +433,7 @@ def assess(store, host, db, action, call):
     _require(tool and tool.identity and store.seal([action["chain"], state.auth.binding, state.observation.contract, tool.identity]) == action.get("tool_identity"))
     decision = state.check(name, action, applying=True)
     # Do not revive earlier approvals on withdrawal followed by re-grant.
-    changes = state.row["tools"].get(tool.identity, {}).get("created", state.row["edits"].get(name))
+    changes = state.row["edits"].get(tool.identity)
     broad = None if decision.scope in _INDIVIDUAL else state.row["broad"]
     action["tool_permission"] = store.seal([decision.scope, decision.covered, changes, broad])
     if decision.excluded or decision.pending:

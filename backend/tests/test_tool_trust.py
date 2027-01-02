@@ -569,6 +569,90 @@ def rename(t, old, new):
     t.identities[new] = t.identities.pop(old)
 
 
+@pytest.mark.parametrize("mode", ["review", "off"])
+@pytest.mark.parametrize("resolve", [False, True])
+def test_replacement_carries_its_own_restriction(review_case, mode, resolve):
+    t = Trial(review_case)
+    t.set("whole")
+    t.set(mode)
+    if mode == "review":
+        t.prose()
+        t.install()
+    rename(t, t.name, "former")
+    t.tools[t.name] = deepcopy(t.original)
+    t.identities[t.name] = "replacement"
+    t.install()
+    if resolve:
+        t.set("off", "former")
+        assert not t.inspect().covered
+    assert t.inspect().difference == "replacement"
+    rename(t, t.name, "later")
+    t.accounts.tool("later")
+    t.install()
+    t.restart()
+    decision = t.inspect("later")
+    assert decision.excluded if mode == "off" else decision.pending
+    _denied(review_case, review_case.create())
+    t.set("inherit", "later")
+    assert t.inspect("later").covered and not t.inspect("former").covered
+
+
+def test_inherited_retry_after_alias_edit(review_case):
+    c = review_case
+    t = Trial(c)
+    t.set("whole")
+    c.receiver.responses = [Reply("lost")]
+    key = c.create()
+    assert c.reviews.send(key) == "unknown"
+    rename(t, t.name, "alias")
+    t.accounts.tool("alias")
+    t.install()
+    t.set("off", "alias")
+    t.set("inherit", "alias")
+    rename(t, "alias", t.name)
+    del t.host.raw["tools"]["alias"]
+    t.accounts.tool(t.name)
+    t.install()
+    assert t.inspect().covered
+    _denied(c, key, retry=True)
+
+
+@pytest.mark.parametrize("case", ["unknown", "reconnect"])
+def test_helper_before_identity_verification(review_case, case):
+    c = review_case
+    t = Trial(c)
+    t.set("keep")
+    alternative = dict(t.original, description="Alternative")
+    t.select(alternative, t.original)
+    if case == "unknown":
+        t.identities[t.name] = None
+    t.install()
+    history = result_history.History("model")
+    with result_history.bind(t.host.authority.work, history), collect_sources(history.receive):
+        ModelContentCompatibilityMiddleware().wrap_model_call(_model_request([]), lambda request: request)
+        with delivery(SimpleNamespace(tool_call={"id": "child"})) as finish:
+            with helper_sources() as forward:
+                assert t.model()[0] == "Alternative"
+            forward()
+            message = finish(ToolMessage(tool_call_id="child", content="report"))
+        answer = AIMessage(content="ok", id="answer")
+        history.answer(answer)
+        history.compact([message, answer], None, "summary")
+    if case == "reconnect":
+        t.accounts.save()
+    t.identities[t.name] = "primary"
+    t.select(t.original, alternative)
+    t.prose()
+    t.install()
+    assert not t.inspect().pending
+    history = result_history.History("next", json.loads(json.dumps(history.dump())), [], "summary")
+    with result_history.bind(t.host.authority.work, history):
+        assert t.model()[0] == "Assign"
+        key = c.create()
+    assert t.inspect().pending
+    _denied(c, key)
+
+
 def test_swapped_and_recycled_names(review_case):
     t = Trial(review_case)
     t.set("whole")
