@@ -105,3 +105,66 @@ the three additional tables, including dated history and grant generations.
 It keeps the ordinary scheduler and action data. After a later upgrade obtain
 new allowances. An old database copy cannot by itself establish the latest
 permissions or prove that nothing was sent.
+
+## Ordered sends
+
+For a recurring launch the host can choose one [ordered selection](send-groups.md)
+as the final step. The same launch cannot install both kinds of delivery.
+This also applies to a manual launch and to a timed assignment. The caller
+keeps its original admissions. Obtain `origin` as above, then use
+`installed_groups(origin, host, adapter, certify)` with the controlled
+receiver. The provider sets the wait for new decisions. Existing deadlines
+remain absolute. The host supplies the customer's schedule, inspection
+rights and task allowances.
+
+Issue once and keep the opaque intent and original instructions in the
+originating work. Retry a lost creation reply with the identical arguments.
+Only a running launch can create the selection. All rows and the sealed
+association commit together, before the worker drains. A failed preparation
+cannot send anything. An issued intent that never reached preparation can
+expire as usual. Never recreate the work from a model response.
+
+After a restart obtain `latest` and bind the caller to that work. Use
+`pending()` and `view(key)` to read the selection. Only the original
+requester can review it. A local search does not filter the current question,
+the pending row's exact preview or the ordered list of remaining sends.
+An expired proposal drops out of the available set. Read the updated version
+before selecting again. Later questions apply to the current row alone.
+Use the normal group methods for each answer, handoff, stop or qualified
+status check. A new sign-in cannot take over. Retire withdrawn work before
+forgetting its owner. Pausing dates leaves the current decision alone.
+
+The action writer precedes the task, occurrence and producer locks. The
+receiver runs outside the transaction. A committed reservation, an answer
+and a successful intermediate send all keep the same exclusion. A stop
+cannot retract a departure. Recover the outstanding exchange first, using
+its lease and the receiver's evidence. An unresolved submission stops all
+later rows. A qualified receipt may update the individual result after
+another launch without moving the original end time.
+
+Polls consult committed history under the task lock. Before selection,
+the last eligible proposal determines expiry. After selection an unsent
+row can end the group only once earlier rows have succeeded and its own
+deadline has passed. An unanswered question uses its individual cutoff.
+The scheduler preserves the phase at the retained date. For group dates
+the private skip link binds the occurrence and reason with the installation
+seal. `skips(..., detail=True)` distinguishes waiting from continuing.
+The single-call link keeps its old format. The scheduler never fills gaps
+from an edited schedule.
+
+Terminal evidence is recorded with settlement or recovered from the same
+history on expiry. Use `outcome(..., detail=True)` for the stop reason,
+ordered results and effective end. The encrypted result list retains opaque
+source IDs for inspection checks, per-row outcomes and missed decisions.
+It contains no drafts. Reaping checks at most the existing 1,024 action
+slots, up to 100 per selection. A pending link protects final evidence
+from unrelated cleanup. Stop the affected writers if the association or
+its evidence is missing. A broken link cannot grant a new launch.
+
+No schema change is required. Stop all controlled writers before upgrading.
+Existing single calls and ordinary selections keep their contracts. Never
+mix versions. Before reverting, finish or cancel all scheduled selections,
+reconcile uncertain effects and retained dates, then reap the closed rows.
+Wait for unused intents to expire. Back up the remaining private history
+and use the offline downgrade procedure above. Never restore an old action
+store or schedule alone.

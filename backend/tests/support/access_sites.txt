@@ -4044,7 +4044,7 @@ Groups.cancel: worker.access(group, delegate=True)
 Groups.change_sender: ?group['owner'] != auth.binding | worker.access(group)
 Groups.create: worker.access(group)
 Groups.edit: worker.access(group)
-Groups.issue: _Member(self, key).access(group)
+Groups.issue: self.member(self, key).access(group)
 Groups.replace: worker.access(group)
 Groups.select: ?person == self.host.person() | worker.access(group, delegate=True)
 _Member._exchange: self.access(db['groups'][self.key])
@@ -4053,7 +4053,7 @@ _Member._write: self.access(group, delegate=True)
 _Member.access: ?a.get('approver') == person | ?actor in people | ?actor not in people | ?group['selection']['person'] not in people | ?person == actor x2 | ?person == group['selection']['person'] | ?person == live | ?person in people
 _Member.readers: self._eligible(p, group['actor'])
 [packages/harness/deerflow/mcp/send_history.py]
-reclaim: ?group['owner'] != owner | ?owner is not None
+reclaim: ?group['owner'] != owner x2 | ?owner is None | ?owner is not None
 validate: ?a['owner'] == group['owner'] | ?attempt['owner'] == a['owner'] | ?success['owner'] == a['owner']
 [packages/harness/deerflow/mcp/service_choice_notes.py]
 _who: ?owner is None | ?reader == owner.id | agent_instances
@@ -5083,6 +5083,13 @@ _sandbox_for_owner: ?owner_id is None
 _user_identity_prefix: ?user_id is not None
 bash_tool: ?windows_user_id is not None
 ensure_sandbox_initialized: ?owner_id is None x2
+[packages/harness/deerflow/scheduler/final_groups.py]
+ScheduledGroups.pending: self.member(self, data['group']).access(group)
+_Scheduled._access: ?auth.actor == person == self.origin.actor
+_Scheduled._eligible: ?person == actor == self.origin.actor | super()._eligible(person, actor)
+_Scheduled.access: ?self.host.person() == self.origin.actor | super().access(group)
+results: ?auth.actor in host.reviewers() | ?auth.binding == owner
+retire: ?origin.actor in host.reviewers()
 [packages/harness/deerflow/scheduler/final_steps.py]
 FinalSteps._check: ?parent.user_id == origin.actor | scheduled_task_runs x3
 FinalSteps._expire: scheduled_tasks x2
@@ -5096,7 +5103,7 @@ FinalSteps.latest: ?actor == host.person() == parent.user_id | scheduled_task_ru
 FinalSteps.origin: scheduled_tasks x2
 FinalSteps.outcome: ?host.person() == auth.actor == origin.actor | scheduled_tasks x2
 FinalSteps.provision: scheduled_tasks
-FinalSteps.retire: ?host.person() == origin.actor | scheduled_tasks x2
+FinalSteps.retire: ?group['actor'] == origin.actor | ?host.person() == origin.actor x2 | scheduled_tasks x2
 FinalSteps.skips: ?host.person() == auth.actor == origin.actor | scheduled_tasks x2
 _Review._access: ?auth.actor == person == self.origin.actor
 _Review._write: scheduled_tasks x2

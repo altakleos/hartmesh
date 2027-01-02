@@ -79,3 +79,9 @@ extra session hooks. Use its session factory for every participant, including
 edits and synth activation. Keep the action writer ahead of the task lock.
 Pollers read committed history without taking the writer. Never infer physical
 retirement from delivery state. A private skip cannot create a conversation.
+
+The controlled host can use `installed_groups` for a final ordered delivery.
+Keep the linked occurrence exclusive until the entire selection ends. Only
+the original requester may inspect, select or answer it. Service replies
+settle individual rows. Reconcile the group before reclaiming its evidence.
+Neither a row outcome nor a skip supplies a task verdict.

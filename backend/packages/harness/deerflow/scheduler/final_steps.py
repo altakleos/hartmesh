@@ -124,8 +124,8 @@ def _registered(db, store, task):
 
 
 def _step(db, store, task, occurrence):
-    row = db.execute(sa.select(_steps).where(_steps.c.id == occurrence, _steps.c.task == task)).one()
-    _require(row.seal == store.seal([task, occurrence, row.data]))
+    row = db.execute(sa.select(_steps).where(_steps.c.id == occurrence, _steps.c.task == task)).one_or_none()
+    _require(row and row.seal == store.seal([task, occurrence, row.data]))
     return row.data
 
 
@@ -210,6 +210,7 @@ class FinalSteps:
         with self.store.write() as rows:
             db = self.store.transaction()
             _require(not any(a.get("scheduled") and (not a.get("schedule_closed") or a["state"] in _UNCERTAIN) for a in rows["actions"].values()))
+            _require(not any((g.get("scheduled") or g.get("schedule_issue")) for g in rows.get("groups", {}).values()))
             _require(not db.scalar(sa.select(sa.exists().where(holds_occurrence(Run)))))
             for task, due in db.execute(sa.select(Task.id, Task.next_run_at)):
                 state = _registered(db, self.store, task)
@@ -260,9 +261,26 @@ class FinalSteps:
     def review(self, origin, host, adapter, **kwargs):
         return _Review(self, origin, host, adapter, **kwargs)
 
+    def groups(self, origin, host, adapter, certify, **kwargs):
+        from deerflow.scheduler.final_groups import ScheduledGroups
+
+        return ScheduledGroups(self, origin, host, adapter, certify, **kwargs)
+
+    def installed_groups(self, origin, host, adapter, certify):
+        configured = Reviews.from_installation(self.store, host, adapter)
+        return self.groups(origin, host, adapter, certify, wait_seconds=configured.wait)
+
     def installed_review(self, origin, host, adapter):
         configured = Reviews.from_installation(self.store, host, adapter)
         return self.review(origin, host, adapter, wait_seconds=configured.wait)
+
+    def reasons(self, origin, host, reasons):
+        _require(type(reasons) in (list, tuple))
+        permission = getattr(host, "task_permission", None)
+        if host.company or not permission or permission != self._permit(self.store.transaction(), origin.task, host, host.authorize()):
+            if "approval" not in reasons:
+                return [*reasons, "approval"]
+        return reasons
 
     def _permit(self, db, task, host, auth):
         from deerflow.mcp.account_continuity import current
@@ -292,14 +310,23 @@ class FinalSteps:
             _require(host.person() == auth.actor == origin.actor and auth.work == origin.work)
             data = _step(db, self.store, origin.task, origin.occurrence)
             _require(data["work"] == origin.work)
-            if data["end"] is None:
+            if "group" in data:
+                if data["end"] is None:
+                    from deerflow.scheduler.final_groups import reconcile
+
+                    reconcile(db, self.store, rows, origin.task, origin.occurrence, data)
+            elif data["end"] is None:
                 self._expire(db, rows, rows["actions"][data["key"]])
             data = _step(db, self.store, origin.task, origin.occurrence)
             if detail:
+                if "group" in data:
+                    from deerflow.scheduler.final_groups import results
+
+                    return data["outcome"], results(self.store, host, auth, data), data["end"]
                 return data["outcome"], data.get("missing"), data["end"]
             return data["outcome"]
 
-    def skips(self, origin, host, *, after=None, limit=100):
+    def skips(self, origin, host, *, after=None, limit=100, detail=False):
         _require(type(limit) is int and 1 <= limit <= 100)
         with self.store.write():
             db = self.store.transaction()
@@ -308,10 +335,13 @@ class FinalSteps:
             _require(_step(db, self.store, origin.task, origin.occurrence)["work"] == origin.work)
             auth = host.authorize()
             _require(host.person() == auth.actor == origin.actor and auth.work == origin.work)
-            query = sa.select(_skips.c.due).where(_skips.c.task == origin.task, _skips.c.occurrence == origin.occurrence)
+            links = {origin.occurrence: "delivery"}
+            for reason in ("waiting", "continuing"):
+                links[self.store.seal(["skip", origin.occurrence, reason])] = reason
+            query = sa.select(_skips.c.due, _skips.c.occurrence).where(_skips.c.task == origin.task, _skips.c.occurrence.in_(links))
             if after:
                 query = query.where(_skips.c.due > utc(after))
-            return [utc(v) for v in db.scalars(query.order_by(_skips.c.due).limit(limit))]
+            return [(utc(v), links[link]) if detail else utc(v) for v, link in db.execute(query.order_by(_skips.c.due).limit(limit))]
 
     async def drained(self, runs, origin, *, now):
         """Called by the launch owner only after physical execution has drained."""
@@ -366,6 +396,14 @@ class FinalSteps:
         with self.store.write() as rows:
             db = self.store.transaction()
             task = db.execute(sa.select(Task.__table__).where(Task.id == origin.task).with_for_update()).one_or_none()
+            for group in rows.get("groups", {}).values():
+                if group.get("scheduled") == origin.work:
+                    from deerflow.scheduler.final_groups import retire
+
+                    _require(group["schedule_ref"] == [origin.task, origin.occurrence] and group["actor"] == origin.actor)
+                    if task:
+                        _require(host.person() == origin.actor)
+                    return retire(self, db, rows, origin, host, adapter, task, _registered(db, self.store, origin.task) if task else None, group)
             candidates = [a for a in rows["actions"].values() if a.get("scheduled") == origin.work]
             if not candidates:
                 return False
@@ -427,8 +465,11 @@ class FinalSteps:
 
     def reap(self):
         """Retire expired payloads after their linked task has durable evidence."""
+        from deerflow.scheduler.final_groups import reap
+
         with self.store.write() as rows:
             db = self.store.transaction()
+            reap(db, self.store, rows)
             for a in rows["actions"].values():
                 if not a.get("scheduled") or a.get("schedule_closed"):
                     continue
@@ -461,6 +502,11 @@ class FinalSteps:
         data = _step(db, self.store, task, row["last"])
         if data["end"] is None:
             rows = self.store.snapshot(db)
+            if "group" in data:
+                from deerflow.scheduler.final_groups import reconcile
+
+                reconcile(db, self.store, rows, task, row["last"], data)
+                return row["last"], data
             a = rows["actions"][data["key"]]
             _require(a["scheduled"] == data["work"])
             _age(rows, a)
@@ -486,7 +532,12 @@ class FinalSteps:
         if inspect_date and date and date <= utc(now) and data["start"] <= date.timestamp() and (data["end"] is None or date.timestamp() < data["end"]):
             if task.schedule_type != "once":
                 if not await session.scalar(sa.select(_skips.c.occurrence).where(_skips.c.task == task.id, _skips.c.due == date)):
-                    await session.execute(_skips.insert().values(task=task.id, due=date, occurrence=occurrence))
+                    link = occurrence
+                    if "group" in data:
+                        retained = data.get("retained")
+                        reason = retained[1] if retained and retained[0] == date.timestamp() else data["phase"]
+                        link = self.store.seal(["skip", occurrence, reason])
+                    await session.execute(_skips.insert().values(task=task.id, due=date, occurrence=link))
                 task.next_run_at, error = stored_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=date if task.schedule_type == "interval" else utc(now))
                 if task.next_run_at and task.next_run_at <= utc(now):
                     period = task.next_run_at - date
@@ -522,13 +573,7 @@ class _Review(Reviews):
             return key
 
     def _reasons(self):
-        reasons = super()._reasons()
-        _require(type(reasons) in (list, tuple))
-        permission = getattr(self.host, "task_permission", None)
-        if self.host.company or not permission or permission != self.steps._permit(self.store.transaction(), self.origin.task, self.host, self.host.authorize()):
-            if "approval" not in reasons:
-                return [*reasons, "approval"]
-        return reasons
+        return self.steps.reasons(self.origin, self.host, super()._reasons())
 
     def _prepare(self, db, a, args, valid, draft, revised):
         _require(_producer(self.store.transaction(), self.origin) == self.origin.producer)
@@ -572,7 +617,7 @@ class _Review(Reviews):
             existing = checking or state["last"] == o.occurrence
             if existing:
                 data = _step(db, self.store, o.task, o.occurrence)
-                _require(data["work"] == o.work and (data["end"] is None or (checking and data["outcome"] in _UNCERTAIN)))
+                _require("group" not in data and data["work"] == o.work and (data["end"] is None or (checking and data["outcome"] in _UNCERTAIN)))
             else:
                 _require(run.status == "running" and task.schedule_type != "once")
                 if state["last"]:
