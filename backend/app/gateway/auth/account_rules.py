@@ -79,6 +79,11 @@ def sign_in_ways() -> SignInWays:
         auth = get_app_config().auth
     except FileNotFoundError:
         return SignInWays()
+    return configured_ways(auth)
+
+
+def configured_ways(auth) -> SignInWays:
+    """Derive access from the same auth settings as the caller's other decisions."""
     offered = auth.oidc.providers if auth.oidc.enabled else {}
     return SignInWays(
         passwords=auth.local.enabled is not False,

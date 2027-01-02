@@ -92,7 +92,10 @@ class Company:
             for when, still in (("ended", 1.0), ("live", 9_999_999_999.0)):
                 add("extension_execution_leases", {person}, person, namespace="n", resource_id=f"{when}-{person}", user_id=person, expires_at=still)
         add("teams", PEOPLE, id="operations", name="Operations")
+        add("team_question_periods", PEOPLE, id="period", team_id="operations", is_current=True)
         for person in PEOPLE:
+            add("team_questions", PEOPLE, id=person, period_id="period", words="Do we need another box?", deadline=NOW + datetime.timedelta(days=1))
+            add("team_question_claims", {person}, person, user_id=person, question_id=person, retry_key="one")
             add("team_stays", {person}, person, team_id="operations", user_id=person, role="member", left_at=NOW)
             add("team_stays", {person}, person, team_id="operations", user_id=person, role="manager")
         # rev-old: used by nobody any more. rev-next: a change of the shared synth that is not finished.

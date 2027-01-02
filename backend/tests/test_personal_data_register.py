@@ -408,6 +408,8 @@ ROWS = (
     ("administrator_sources", {"account_id": "ben", "source": "here", "by_id": "ann"}, False),
     ("team_stays", {"team_id": "one", "user_id": "ann", "left_at": None}, True),
     ("team_stays", {"team_id": "one", "user_id": "ben", "left_at": None}, False),
+    ("team_question_claims", {"id": "one", "user_id": "ann"}, True),
+    ("team_question_claims", {"id": "two", "user_id": "ben"}, False),
 )
 
 

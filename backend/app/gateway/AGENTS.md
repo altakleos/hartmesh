@@ -7,6 +7,10 @@ JSON response, including a refusal before the service opens.
 Keep conversation order in SQL and recheck each reader before showing a row.
 See [paging and read positions](../../../docs/CONVERSATION_PAGES.md).
 
+Keep team questions internal. Use the account lock for every operation and
+require a recorded activity period. [Storage and recovery](../../docs/TEAM_POLICY.md#internal-team-questions)
+describe the controlled host contract, limits and deletion behavior.
+
 Task discovery uses the creation link stamped by the host. A run in a
 conversation is insufficient. Keep instruction edit time independent of
 the time used for memory. Directory queries must retain the ordinary cap.
