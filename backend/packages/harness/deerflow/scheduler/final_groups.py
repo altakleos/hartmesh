@@ -105,6 +105,16 @@ def reconcile(db, store, rows, task, occurrence, data):
         _project(db, store, task, occurrence, data, group, None)
 
 
+def _archive_superseded(db, store, group):
+    # A transfer leaves the old link in place. Only update that exact
+    # occurrence, never the current schedule or its new owner's hold.
+    task, occurrence = group["schedule_ref"]
+    if db.scalar(sa.select(_steps.c.id).where(_steps.c.task == task, _steps.c.id == occurrence)):
+        _project(db, store, task, occurrence, _step(db, store, task, occurrence), group, None)
+    else:
+        group["schedule_closed"] = "ended" in group
+
+
 def reap(db, store, rows):
     for group in rows.get("groups", {}).values():
         if not group.get("scheduled") or group.get("schedule_closed"):
@@ -113,7 +123,7 @@ def reap(db, store, rows):
         if not _task(db, task) or _registered(db, store, task)["epoch"] != group["schedule_epoch"]:
             stop(rows, group, "withdrawn")
             advance(rows, group)
-            group["schedule_closed"] = "ended" in group
+            _archive_superseded(db, store, group)
             continue
         reconcile(db, store, rows, task, occurrence, _step(db, store, task, occurrence))
 
@@ -142,8 +152,8 @@ def retire(steps, db, rows, origin, host, adapter, task, state, group):
         advance(rows, group)
     if data:
         _project(db, steps.store, origin.task, origin.occurrence, data, group, task.next_run_at)
-    elif "ended" in group:
-        group["schedule_closed"] = True
+    else:
+        _archive_superseded(db, steps.store, group)
     return True
 
 

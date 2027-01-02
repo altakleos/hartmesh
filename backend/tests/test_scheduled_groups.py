@@ -375,6 +375,8 @@ async def test_assignment_private_and_continuous(company, works, act, tmp_path, 
             with pytest.raises(ValueError):
                 g.answer(key, ids[1], decision, "ALLOW")
             assert steps.retire(origin, host, batch.adapter)
+            steps.reap()
+            batch.single().forget(host.authority.binding)
             assert batch.counts() == (2, 0, 1)
             return
         if settlement == "stop":
