@@ -45,7 +45,7 @@ def upgrade():
             sa.Column("sent_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("deadline", sa.DateTime(timezone=True), nullable=False),
             sa.Column("closed_at", sa.DateTime(timezone=True)),
-            sa.CheckConstraint("sent_at < deadline AND (closed_at >= sent_at AND closed_at < deadline)", name="question_order"),
+            sa.CheckConstraint("sent_at < deadline AND (closed_at >= sent_at AND closed_at <= deadline)", name="question_order"),
         )
     if not inspector.has_table(CLAIM):
         op.create_table(

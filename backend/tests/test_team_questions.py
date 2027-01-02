@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import event, select, text
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
@@ -52,7 +52,7 @@ async def activity(c, team, start):
 async def case(installation, monkeypatch):
     from app.gateway.team_questions import TeamQuestions, Unavailable
 
-    c = SimpleNamespace(db=installation, now=NOW, config={}, unavailable=Unavailable)
+    c = SimpleNamespace(db=installation, now=NOW, config={}, unavailable=Unavailable, sign_in_ways=account_rules.sign_in_ways)
 
     def provider(*, use_runtime_override):
         assert use_runtime_override is False
@@ -305,6 +305,7 @@ async def test_ordered_close(case, first, monkeypatch):
 async def test_abandoned_review_cleanup(case):
     c = case
     sent = await send(c)
+    await c.q.review(c.ask, c.team, POST)
     d = await c.q.review(c.ask, c.team, POST)
     c.now += timedelta(days=1)
     with pytest.raises(Denied):
@@ -315,6 +316,71 @@ async def test_abandoned_review_cleanup(case):
     with pytest.raises(Denied):
         await c.q.submit(c.ask, d, "never")
     assert await c.q.recover(c.ask, "never") is None
+
+
+async def test_observed_expiry_survives_clock_rollback(case):
+    c = case
+    c.config["action_review_wait_seconds"] = 5
+    sent = await send(c)
+    c.now = sent.deadline
+    expired = replace(sent, state="expired", ended_at=c.now)
+    assert await c.q.read(c.lead, sent.id) == expired
+    c.now -= timedelta(seconds=1)
+    reopened = c.open()
+    assert await reopened.recover(c.ask, "first") == expired
+    assert await reopened.close(c.ask, sent.id) == expired
+    c.now += timedelta(days=1)
+    assert await c.open().read(c.ask, sent.id) == expired
+
+
+async def test_oversized_audience_consumes_pending_review(case, monkeypatch):
+    from app.gateway import team_questions
+
+    c = case
+    monkeypatch.setattr(team_questions, "_READERS", 1)
+    d = await c.q.review(c.ask, c.team, POST)
+    await c.teams.add(str(c.lead.id), c.team, str(c.next.id))
+    with pytest.raises(c.unavailable):
+        await c.q.submit(c.ask, d, "attempt")
+    await c.teams.leave(str(c.next.id), c.team)
+    with pytest.raises(Denied):
+        await c.open().submit(c.ask, d, "attempt")
+    assert not await c.db.rows("team_questions")
+
+
+async def test_rejected_expired_review_survives_clock_rollback(case):
+    c = case
+    d = await c.q.review(c.ask, c.team, POST)
+    c.now += timedelta(minutes=15)
+    with pytest.raises(Denied):
+        await c.q.submit(c.ask, d, "never")
+    c.now -= timedelta(seconds=1)
+    with pytest.raises(Denied):
+        await c.open().submit(c.ask, d, "never")
+    assert not await c.db.rows("team_questions")
+
+
+@pytest.mark.parametrize("missing", [True, False])
+async def test_installation_auth_is_required(case, monkeypatch, missing):
+    c = case
+    sent = await send(c)
+    pending = await c.q.review(c.ask, c.team, LIGHT)
+
+    def configured(*, use_runtime_override=True):
+        if use_runtime_override:
+            return app_config.AppConfig.model_construct()
+        if missing:
+            raise FileNotFoundError
+        config = app_config.AppConfig.model_construct()
+        config.auth.local.enabled = False
+        return config
+
+    monkeypatch.setattr(app_config, "get_app_config", configured)
+    monkeypatch.setattr(account_rules, "sign_in_ways", c.sign_in_ways)
+    for op in (c.q.read(c.lead, sent.id), c.q.recover(c.ask, "first"), c.q.close(c.ask, sent.id), c.q.review(c.ask, c.team, POST), c.q.submit(c.ask, pending, "second")):
+        with pytest.raises(c.unavailable if missing else Denied):
+            await op
+    assert len(await c.db.rows("team_questions")) == 1
 
 
 async def test_revoked_review_and_current_members(case):
@@ -389,3 +455,42 @@ async def test_no_implied_activity_or_future_start(case):
         await c.q.review(c.ask, empty, LIGHT)
     assert not await c.db.rows("team_question_claims")
     assert not await c.db.rows("team_questions")
+
+
+async def test_end_sessions_waits_for_current_submission(case, monkeypatch):
+    from app.gateway import team_questions
+
+    c = case
+    reviewed = await c.q.review(c.ask, c.team, LIGHT)
+    audience = team_questions._audience
+    dispatched = asyncio.Event()
+    ending = None
+
+    def dispatch(_conn, _cursor, sql, *_):
+        if sql.startswith("UPDATE users SET token_version"):
+            dispatched.set()
+
+    async def hold(session, *args):
+        nonlocal ending
+        ending = asyncio.create_task(c.db.users.end_sessions(str(c.ask.id)))
+        async with asyncio.timeout(10):
+            await dispatched.wait()
+            if session.get_bind().dialect.name == "postgresql":
+                blocked = text("SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))")
+                while not ending.done() and not await session.scalar(blocked):
+                    await asyncio.sleep(0.01)
+            assert not ending.done()
+        return await audience(session, *args)
+
+    monkeypatch.setattr(team_questions, "_audience", hold)
+    event.listen(c.db.engine.sync_engine, "before_cursor_execute", dispatch)
+    try:
+        sent = await c.q.submit(c.ask, reviewed, "one")
+    finally:
+        event.remove(c.db.engine.sync_engine, "before_cursor_execute", dispatch)
+        if ending:
+            assert await ending
+    with pytest.raises(Denied):
+        await c.q.recover(c.ask, "one")
+    fresh = await c.db.users.get_user_by_id(str(c.ask.id))
+    assert await c.q.recover(fresh, "one") == sent

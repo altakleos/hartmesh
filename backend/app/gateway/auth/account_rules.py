@@ -79,6 +79,17 @@ def sign_in_ways() -> SignInWays:
         auth = get_app_config().auth
     except FileNotFoundError:
         return SignInWays()
+    return _configured_ways(auth)
+
+
+def installation_sign_in_ways() -> SignInWays:
+    """Require current installation settings even inside a run with an older snapshot."""
+    from deerflow.config.app_config import get_app_config
+
+    return _configured_ways(get_app_config(use_runtime_override=False).auth)
+
+
+def _configured_ways(auth) -> SignInWays:
     offered = auth.oidc.providers if auth.oidc.enabled else {}
     return SignInWays(
         passwords=auth.local.enabled is not False,

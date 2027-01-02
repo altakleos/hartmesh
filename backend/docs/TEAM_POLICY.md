@@ -136,8 +136,12 @@ An open question records only that its reply window has time left.
 
 Review binds the account, session version, team, activity period and current
 roster including eligibility. Only a digest is saved for a pending review.
-The host can abandon it without sending. A mismatch at submission invalidates
-the pending review. The provider setting `action_review_wait_seconds` is
+The host can abandon it without sending. A mismatch, expired review or
+oversized audience at submission permanently invalidates the pending review.
+Every operation checks the installation's current sign-in settings and
+refuses access if those settings cannot be read. The actor's account stays
+locked through commit to order operations with direct session revocation.
+The provider setting `action_review_wait_seconds` is
 read at submission with the same validation and 72-hour fallback on absence
 as other reviews. Existing deadlines do not follow later configuration changes.
 All recorded times are UTC. The submission instant is sampled under the lock
@@ -157,6 +161,9 @@ as do all question operations. Each team needs one current period. A finish
 sets its end once. A restart marks that period historical and creates a new
 one in the same transaction. An attempt always references its original period.
 The stored close, period end and deadline determine the result without a sweep.
+The first operation to observe expiry records the deadline in `closed_at`,
+so a clock adjustment cannot reopen the question. A manual close always
+has an earlier timestamp.
 Expiry wins a tie with the deadline. For simultaneous earlier events the first
 committed close or finish wins. Never backdate a transition or reuse a period.
 

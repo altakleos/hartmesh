@@ -32,7 +32,7 @@ class TeamQuestionRow(Base):
     sent_at: Mapped[datetime] = mapped_column(UtcDateTime())
     deadline: Mapped[datetime] = mapped_column(UtcDateTime())
     closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
-    __table_args__ = (sa.CheckConstraint("sent_at < deadline AND (closed_at >= sent_at AND closed_at < deadline)", name="question_order"),)
+    __table_args__ = (sa.CheckConstraint("sent_at < deadline AND (closed_at >= sent_at AND closed_at <= deadline)", name="question_order"),)
 
 
 class TeamQuestionClaimRow(Base):

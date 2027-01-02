@@ -32,6 +32,10 @@ class Unavailable(Exception):
     """No reliable answer. The caller can check status separately."""
 
 
+class _AudienceTooLarge(Unavailable):
+    """A pending review cannot cover a roster that exceeds the read bound."""
+
+
 @dataclass(frozen=True, repr=False)
 class Review:
     id: str
@@ -78,9 +82,10 @@ def _eligible(row, ways, off):
 
 async def _question_actor(session, actor):
     require(type(actor) is User and actor.disabled_at is None and actor.released_at is None)
-    row = await session.get(UserRow, str(actor.id))
+    # Session revocation updates the user directly, independently of the account lock.
+    row = await session.get(UserRow, str(actor.id), with_for_update={"read": True}, populate_existing=True)
     require(row is not None and actor.token_version == row.token_version and actor.created_at == in_utc(row.created_at))
-    ways = await run_file_io(account_rules.sign_in_ways)
+    ways = await run_file_io(account_rules.installation_sign_in_ways)
     require(_eligible(row, ways, await disabled_at(session, row)))
     return ways
 
@@ -101,10 +106,13 @@ async def _audience(session, actor, ways, team, words, review_id, now):
     require(current.ended_at is None)
     query = select(TeamStayRow, UserRow).outerjoin(UserRow, TeamStayRow.user_id == UserRow.id).where(TeamStayRow.team_id == team, TeamStayRow.left_at.is_(None)).order_by(TeamStayRow.user_id).limit(_READERS + 1)
     rows = (await session.execute(query)).all()
-    _available(len(rows) <= _READERS and all(row is not None for _, row in rows))
+    if len(rows) > _READERS:
+        raise _AudienceTooLarge
+    _available(all(row is not None for _, row in rows))
     subjects = {row.id if local_account(row) else row.oauth_id for _, row in rows}
     refusals = (await session.scalars(select(DisabledIdentityRow).where(DisabledIdentityRow.subject.in_(subjects)).limit(_READERS + 1))).all()
-    _available(len(refusals) <= _READERS)
+    if len(refusals) > _READERS:
+        raise _AudienceTooLarge
     members = {}
     count = 0
     for stay, row in rows:
@@ -145,12 +153,17 @@ async def _question_message(session, actor, attempt, *, owner_only, close, now):
         _available(origin.ended_at is not None and origin.ended_at <= current.started_at)
     if origin.ended_at is not None:
         _available(row.sent_at <= origin.ended_at <= now)
+    # A manual close must precede the deadline. Equality records witnessed expiry,
+    # which survives a clock correction and cannot be replaced by a later command.
+    if row.closed_at == row.deadline:
+        return Question(row.id, origin.team_id, row.words, row.sent_at, row.deadline, "expired", row.deadline)
     # A committed close won its transaction, even when a later finish has the same timestamp.
     if row.closed_at is not None:
-        _available(row.sent_at <= row.closed_at <= now and row.closed_at < row.deadline and (origin.ended_at is None or row.closed_at <= origin.ended_at))
+        _available(row.sent_at <= row.closed_at < row.deadline and (origin.ended_at is None or row.closed_at <= origin.ended_at))
     elif origin.ended_at is not None and origin.ended_at < row.deadline:
         return Question(row.id, origin.team_id, row.words, row.sent_at, row.deadline, "finished", origin.ended_at)
     elif now >= row.deadline:
+        row.closed_at = row.deadline
         return Question(row.id, origin.team_id, row.words, row.sent_at, row.deadline, "expired", row.deadline)
     elif close:
         row.closed_at = now
@@ -201,22 +214,25 @@ class TeamQuestions:
                 return await _question_message(session, actor, receipt.question_id, owner_only=True, close=False, now=await self._now(session))
             require(claim.question_id is None)
             try:
-                expected, period, binding = await _audience(session, actor, ways, review.team, review.words, review.id, await self._now(session))
+                started = await self._now(session)
+                require(claim.expires_at - _REVIEW_LIFE <= started < claim.expires_at)
+                expected, period, binding = await _audience(session, actor, ways, review.team, review.words, review.id, started)
                 require(expected == review and binding == claim.binding)
-            except Denied:
-                # Commit invalidation before refusing. The roster may later look the same again.
-                await session.delete(claim)
-            else:
                 wait = await run_file_io(installation_wait)
                 now = await self._now(session)
-                require(claim.expires_at - _REVIEW_LIFE <= now < claim.expires_at)
+                require(started <= now < claim.expires_at)
+            except (Denied, _AudienceTooLarge) as error:
+                # Commit invalidation before refusing. The roster may later look the same again.
+                await session.delete(claim)
+                refusal = Unavailable("Audience unavailable") if isinstance(error, _AudienceTooLarge) else Denied("Review required")
+            else:
                 deadline = now + timedelta(seconds=validate_wait(wait, now=now.timestamp()))
                 row = TeamQuestionRow(id=uuid4().hex, period_id=period, words=review.words, sent_at=now, deadline=deadline)
                 session.add(row)
                 await session.flush()
                 claim.question_id, claim.retry_key, claim.binding = row.id, key, _binding(review)
                 return Question(row.id, review.team, row.words, now, deadline)
-        raise Denied("Review required")
+        raise refusal
 
     async def read(self, actor: User, attempt: str) -> Question:
         async with self._transaction() as session:
