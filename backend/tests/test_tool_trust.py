@@ -133,6 +133,7 @@ def test_changes(review_case, mode, change):
     if allowed:
         assert c.reopen().send(key) == "success"
         assert c.counts() == (1, 0, 1)
+        assert c.effects()[0]["args"] == dict(arguments(), key=c.initial()[0]["attempt"])
     else:
         with pytest.raises(ValueError):
             c.reopen().send(key)
@@ -161,7 +162,10 @@ def test_exact_words_survive_helper_and_history(review_case, provider):
         assert t.model() == ("Assign", "First wording")
         if provider in ("different", "helper"):
             t.select(revised, t.original)
-            t.install()
+            if provider == "helper":
+                _, t.presentations = observe(t.host.authority, t.catalog, t.entry, list(t.tools.values()), t.identities, revision=t.revision + 1, complete=True)
+            else:
+                t.install()
         with delivery(SimpleNamespace(tool_call={"id": "child"})) as finish:
             with helper_sources() as forward:
                 actual = t.model(corrupt=provider == "damaged")
@@ -170,6 +174,9 @@ def test_exact_words_survive_helper_and_history(review_case, provider):
         if provider == "helper":
             t.select(t.original, revised)
             t.install()
+            assert not t.inspect().pending
+            t.choices.grant(t.accounts.current(), t.host.authority, "connection", actor="manager")
+            t.limits = Limits(ordinary=frozenset({t.name}))
         assert actual == {"original": ("Assign", "First wording"), "damaged": ("Assign", "Unverified")}.get(provider, ("Alternative", "Second wording"))
         answer = AIMessage(content="ok", id="answer")
         h.answer(answer)
@@ -185,6 +192,8 @@ def test_exact_words_survive_helper_and_history(review_case, provider):
         assert c.counts() == (1, 0, 1)
     else:
         assert decision.pending
+        with pytest.raises(ValueError):
+            c.reviews.answer(key, c.reviews.view(key)["decision"], "approve")
         _denied(c, key)
         assert c.counts() == (0, 0, 0)
 
@@ -224,11 +233,12 @@ def test_listing_and_permission_boundaries(review_case, caplog):
     t = Trial(c)
     t.set("tool")
     assert t.inspect().scope == "review"
-    assert t.inspect().exact(version(t.original))
+    checked = t.trust.read_exception(c.store, t.host, t.name, lambda *_: True)
+    assert t.inspect().exact(checked) and not t.inspect().exact(version(t.original))
     previous = t.current
     t.tools[t.name] = dict(reversed(list(t.original.items())))
     t.install()
-    assert t.inspect().exact(version(t.original))
+    assert t.inspect().exact(checked)
     first, _ = t.propose()
     saved = t.current
     t.current = previous
@@ -239,9 +249,9 @@ def test_listing_and_permission_boundaries(review_case, caplog):
             observe(t.host.authority, t.catalog, t.entry, page, {t.name: "one"}, revision=9, complete=complete)
     t.prose()
     t.install()
-    assert t.inspect().pending and not t.inspect().exact(version(t.original))
+    assert t.inspect().pending and not t.inspect().exact(checked)
     t.set("future")
-    checked = version(t.tools[t.name])
+    checked = t.trust.read_exception(c.store, t.host, t.name, lambda *_: True)
     assert t.inspect().exact(checked)
     t.prose()
     t.tools[t.name]["description"] = "Third"
@@ -552,3 +562,97 @@ def test_regrant_never_replays_a_lost_call(review_case):
     t.set("whole")
     _denied(c, key, retry=True)
     assert c.counts() == (1, 0, 0)
+
+
+def rename(t, old, new):
+    t.tools[new] = dict(t.tools.pop(old), name=new)
+    t.identities[new] = t.identities.pop(old)
+
+
+def test_swapped_and_recycled_names(review_case):
+    t = Trial(review_case)
+    t.set("whole")
+    t.set("off")
+    t.set("review", "status")
+    t.identities[t.name], t.identities["status"] = t.identities["status"], t.identities[t.name]
+    t.install()
+    assert t.inspect("status").excluded and t.inspect().pending
+    t.set("future")
+    assert t.inspect().covered and t.inspect("status").excluded
+    t.set("inherit", "status")
+    assert t.inspect("status").covered and t.inspect().scope == "future"
+
+
+def test_separate_read_authority(review_case):
+    c = review_case
+    t = Trial(c)
+    with pytest.raises(ValueError):
+        t.trust.read_exception(c.store, t.host, t.name, lambda *_: False)
+    evidence = t.trust.read_exception(c.store, t.host, t.name, lambda auth, identity, checked: identity == "primary" and checked == version(t.original))
+    assert not t.inspect().covered and t.inspect().exact(evidence)
+    t.set("whole")
+    t.identities[t.name] = "replacement"
+    t.install()
+    assert t.inspect().covered and not t.inspect().exact(evidence)
+    assert c.counts() == (0, 0, 0)
+
+
+def test_rename_and_regrant(review_case):
+    c = review_case
+    t = Trial(c)
+    t.set("future")
+    c.receiver.responses = [Reply("lost")]
+    key = c.create()
+    assert c.reviews.send(key) == "unknown"
+    t.set("stop")
+    rename(t, t.name, "alias")
+    t.tools[t.name] = deepcopy(t.original)
+    t.identities[t.name] = "replacement"
+    t.install()
+    t.set("future", "alias")
+    rename(t, "alias", t.name)
+    t.install()
+    assert t.inspect().covered
+    _denied(c, key, retry=True)
+
+
+def test_changed_during_identity_gap(review_case):
+    t = Trial(review_case)
+    t.set("review")
+    t.identities[t.name] = None
+    t.prose()
+    t.install()
+    t.identities[t.name] = "primary"
+    t.tools[t.name] = deepcopy(t.original)
+    t.install()
+    assert t.inspect().pending
+
+
+@pytest.mark.parametrize("case", ["connection", "identity", "unrelated"])
+def test_scope_of_visible_words(review_case, case):
+    c = review_case
+    t = Trial(c)
+    t.set("keep")
+    t.prose()
+    t.install()
+    auth = t.host.authority
+    names = t.identities.copy()
+    if case == "connection":
+        auth = replace(auth, route=replace(auth.route, connection="other"))
+    elif case == "identity":
+        names[t.name] = "other"
+    history = result_history.History("model")
+    with result_history.bind(t.host.authority.work, history):
+        if case == "unrelated":
+            t.model()
+            t.name = "status"
+            t.tools[t.name] = dict(t.original, name=t.name)
+        _, t.presentations = observe(auth, t.catalog, t.entry, list(t.tools.values()), names, revision=t.revision + 1, complete=True)
+        t.model()
+        key = c.create()
+    if case == "unrelated":
+        assert not t.inspect("send").pending
+        assert c.reviews.view(key)["reasons"] == ["instructions"]
+    else:
+        assert t.inspect().pending
+    _denied(c, key)

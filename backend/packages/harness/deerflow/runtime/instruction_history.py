@@ -12,6 +12,7 @@ MAX_ITEMS = 1024
 MAX_LINKS = 256
 _KINDS = {"name", "hint", "definition"}
 _FINGERPRINT = re.compile("[0-9a-f]{64}")
+_SCOPED = re.compile("[0-9a-f]{64}:[0-9a-f]{64}")
 
 
 def stored_rows(table, limit, indices=None):
@@ -68,7 +69,7 @@ class Instructions:
         from deerflow.mcp.tool_reviews import approved_ids
 
         with self.lock:
-            remaining = self.items.copy()
+            remaining = {(kind, identifier.rsplit(":", 1)[-1]) for kind, identifier in self.items}
         if remaining:
             for approved in approved_ids(catalogue):
                 remaining.discard(approved)
@@ -85,7 +86,7 @@ class Instructions:
                     continue
                 kind, digest = pair
                 item = (kind, digest)
-                if kind not in _KINDS or not isinstance(digest, str) or not _FINGERPRINT.fullmatch(digest) or (len(self.items) >= MAX_ITEMS and item not in self.items):
+                if kind not in _KINDS or not isinstance(digest, str) or not (_FINGERPRINT.fullmatch(digest) or (kind == "definition" and _SCOPED.fullmatch(digest))) or (len(self.items) >= MAX_ITEMS and item not in self.items):
                     gap = True
                     continue
                 self.items.add(item)

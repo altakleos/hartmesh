@@ -55,21 +55,22 @@ under fresh management authority.
 | `tool` or `review` | The default individual choice requires the original definition. |
 | `keep` | Require verifiable original wording in all contributing inputs. A prose edit requires the provider to select the approved original. |
 | `future` | Include later definitions of the same tool, even if its powers grow. |
-| `whole` | Include new and changed tools on this connection, subject to narrower choices. |
+| `whole` | Cover later additions and revisions on this connection. Respect narrower choices. |
 | `off` | Block use of the chosen tool, even after an action approval. |
 | `inherit` | Explicitly remove the individual choice and apply the connection setting. |
 | `stop` | Withdraw whole and individual positive grants together. Keep exclusions, unresolved reviews and separate outside allowances. |
 
 Keep the original as the comparison point until a manager makes a new choice.
 A detected change outside scope requires a new decision even after restart
-or reversion. Missing evidence without a detected change requires rechecking.
+or reversion. If proof is incomplete, check again when it returns.
 An outage never establishes replacement. A verified reconnect can preserve a
 grant for new work. A break in account continuity retires that permission.
 
 A grant adds no access. It cannot answer a waiting question or authorize an
 unmatched dispatch. Keep exact operation checks, independent reasons and
 repeat checks. Evaluate a separate read exception against its exact checked
-version. The existing status query retains its own eligibility requirements.
+version, verified identity, connection and account period independently
+of any delegation. The existing status query retains its own eligibility requirements.
 At handoff, check the actual lookup tool for exclusions and pending reviews.
 Missing status evidence leaves an uncertain delivery unresolved.
 

@@ -4072,12 +4072,18 @@ authorized_operation: access.headers()
 [packages/harness/deerflow/mcp/session_pool.py]
 MCPSessionPool._discard_owner: ?entry[2] is owner | ?inflight[2] is owner
 [packages/harness/deerflow/mcp/standing_choices.py]
-Choices.reasons: allows('all') | allows('connection') | allows('outside') | allows('task') | allows('task_outside') | allows('tool')
+Choices.reasons: allows('all') | allows('outside') | allows('task_outside') | allows('tool')
 [packages/harness/deerflow/mcp/task_tool_caller.py]
 McpTaskToolCaller._invoke: ?background_user_id is not None
 _prepare_stdio_connection: ensure_thread_dirs | sandbox_work_dir
 [packages/harness/deerflow/mcp/theme_pack.py]
 _Catalogue.load: files.read_json
+[packages/harness/deerflow/mcp/tool_trust.py]
+ToolTrust._read: _scope(auth)
+ToolTrust.inspect: ?item['owner'] == state.auth.binding
+_key: _scope(auth)
+assess: ?state.auth.binding == call.owner
+observe: _scope(auth)
 [packages/harness/deerflow/mcp/tools.py]
 _convert_call_tool_result: ?user_id is not None
 _convert_call_tool_result._resolve_link_url: ?user_id is None

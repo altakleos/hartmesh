@@ -56,6 +56,10 @@ def _provider(catalog, service, name):
     return catalog.reviews.get(service, {}).get(name)
 
 
+def _delivery_scope(scope, contract, identity):
+    return reviews._digest([scope, contract, identity])
+
+
 def observe(auth, catalog, entry, tools, identities, *, revision, complete):
     """Use the raw authorized listing before applying any replacement.
 
@@ -73,6 +77,7 @@ def observe(auth, catalog, entry, tools, identities, *, revision, complete):
     ids = [value for value in identities.values() if value is not None]
     _require(_valid(*ids) and len(ids) == len(set(ids)))
     contract = reviews.service_identity(entry)
+    scope = (*_scope(auth), auth.route.account, auth.credential_sign_in)
     result = {}
     for item in raw.tools:
         name = item["name"]
@@ -81,11 +86,17 @@ def observe(auth, catalog, entry, tools, identities, *, revision, complete):
         selected = review.use if review else None
         shown = presentations[name].replacement
         effective = shown or item
-        presentations[name].ids.update(visible=reviews._digest([effective.get("description", ""), effective["inputSchema"]]), definition=reviews.delivered_id(contract, name, reviews.version(effective)))
+        origin = _delivery_scope(scope, contract, identities[name])
+        delivered = reviews.delivered_id(contract, name, reviews.version(effective))
+        presentations[name].ids.update(visible=reviews._digest([effective.get("description", ""), effective["inputSchema"]]), definition=f"{origin}:{delivered}")
         result[name] = _Tool(identities[name], current, sha256(reviews._structure(item)).hexdigest(), reviews._digest(item["inputSchema"]), selected, reviews.version(shown) if shown else current)
     digest = reviews._digest([raw.digest, identities, contract, {k: [v.selected, v.presented] for k, v in result.items()}])
-    scope = (*_scope(auth), auth.route.account, auth.credential_sign_in)
     return Observation(scope, contract, revision, digest, MappingProxyType(result)), presentations
+
+
+@dataclass(frozen=True, repr=False)
+class _ReadEvidence:
+    binding: str
 
 
 @dataclass(frozen=True, repr=False)
@@ -102,11 +113,12 @@ class Decision:
     covered: bool
     retained: bool | None
     token: str
+    _lookup: str | None
     reasons: tuple = ()
 
     def exact(self, checked):
         """For a separately authorized exception only. Grants no right to query."""
-        return self.covered and self.difference == "unchanged" and self.original == checked == self.current
+        return not self.pending and not self.excluded and self._lookup is not None and type(checked) is _ReadEvidence and self._lookup == checked.binding
 
 
 def _difference(record, tool):
@@ -129,7 +141,7 @@ def _record(tool, mode):
 
 def _match(row, name, tool):
     """Both a recycled name and a verified rename retain a restriction."""
-    return [key for key, item in row["tools"].items() if key == name or name in item["aliases"] or (tool and tool.identity and item["identity"] == tool.identity)]
+    return [key for key, item in row["tools"].items() if name in item["aliases"] or (tool and tool.identity and key == tool.identity)]
 
 
 def _compare(row, observation):
@@ -139,11 +151,15 @@ def _compare(row, observation):
         keys = _match(row, name, tool)
         for key in keys:
             rule = row["tools"][key]
-            if tool.identity == rule["identity"] and name != key and name not in rule["aliases"]:
+            if tool.identity == rule["identity"] and name not in rule["aliases"]:
                 rule["aliases"].append(name)
             mode = rule["mode"]
             change = _difference(rule, tool)
-            if mode == "off" or change == "insufficient":
+            if mode == "off":
+                continue
+            if change == "insufficient":
+                if tool.version != rule["version"] and mode != "future":
+                    rule["pending"] = True
                 continue
             if change == "replacement" or (mode == "review" and change != "unchanged") or (mode == "keep" and change not in {"unchanged", "wording"}):
                 rule["pending"] = True
@@ -173,24 +189,16 @@ def _preserved(catalog, observation, name, original, material):
     if reviews.version(record.approved[original]) != original:
         return False
     expected = reviews.delivered_id(observation.contract, name, original)
-    visible = {identifier for kind, identifier in material.instructions if kind == "definition"}
-    if expected not in visible:
-        return False
-    # Fingerprints are opaque. A second unknown version could belong to
-    # this tool, even if another approved version also contributed.
-    visible.remove(expected)
-    if not visible:
-        return True
-    for other_service, choices in catalog.reviews.items():
-        entry = catalog.entry(other_service, "own")
-        if entry:
-            for other, review in choices.items():
-                if (other_service, other) != (service, name):
-                    for digest in review.approved:
-                        identity = reviews.service_identity(entry)
-                        visible.discard(reviews._ids(identity, other, digest)["definition"])
-                        visible.discard(reviews.delivered_id(identity, other, digest))
-    return not visible
+    target = _delivery_scope(observation.scope, observation.contract, tool.identity)
+    seen = set()
+    for kind, identifier in material.instructions:
+        if kind == "definition":
+            origin, separator, fingerprint = identifier.partition(":")
+            if not separator:
+                return False
+            if origin == target:
+                seen.add(fingerprint)
+    return seen == {expected}
 
 
 class ToolTrust:
@@ -239,6 +247,16 @@ class ToolTrust:
         with store.write() as db:
             self._read(store, host, db, publish=True)
 
+    def read_exception(self, store, host, name, verify):
+        """Bind the host's independent read-only check. No dispatch."""
+        with store.write() as db:
+            state = self._read(store, host, db)
+            decision = state.check(name)
+            _require(decision._lookup and not decision.pending and not decision.excluded)
+            tool = state.observation.tools[name]
+            _require(verify(state.target(name), tool.identity, tool.version) is True)
+            return _ReadEvidence(decision._lookup)
+
     def inspect(self, store, host, actor, name, *, action=None):
         with store.write() as db:
             state = self._read(store, host, db)
@@ -272,13 +290,18 @@ class ToolTrust:
                 tool = state.observation.tools.get(name)
                 _require(tool and tool.identity)
                 keys = _match(row, name, tool)
-                _require(len(keys) <= 1 and mode in _INDIVIDUAL | {"inherit", "off"})
+                _require(mode in _INDIVIDUAL | {"inherit", "off"})
                 if mode == "inherit":
                     _require(row["whole"] and state.policy.permits("whole"))
-                if keys:
-                    del row["tools"][keys[0]]
+                # Resolve this name and identity only. A different incumbent
+                # keeps its own decision, even if the two names were swapped.
+                for key in keys:
+                    aliases = row["tools"][key]["aliases"]
+                    if name in aliases:
+                        aliases.remove(name)
+                row["tools"].pop(tool.identity, None)
                 if mode != "inherit":
-                    row["tools"][name] = _record(tool, mode)
+                    row["tools"][tool.identity] = dict(_record(tool, mode), created=row["generation"] + 1)
             row["generation"] += 1
             if kind == "all":
                 row["broad"] = row["generation"]
@@ -338,7 +361,10 @@ class _State:
         covered = self.policy.permits(mode) and not pending and not excluded and change not in {"insufficient", "absent"} and len(keys) <= 1
         if mode == "keep":
             covered &= retained is True
-        return Decision(name, mode, rule["version"] if rule else None, tool.version if tool else None, change, pending, excluded, covered, retained, self.token(name), reasons)
+        lookup = None
+        if tool and tool.identity:
+            lookup = self.store.seal(["lookup", _key(self.store, self.auth), row["period"], row["contract"], tool.identity, tool.version])
+        return Decision(name, mode, rule["version"] if rule else None, tool.version if tool else None, change, pending, excluded, covered, retained, self.token(name), lookup, reasons)
 
 
 def bind(store, host, action, *, new):
@@ -374,7 +400,7 @@ def assess(store, host, db, action, call):
     _require(tool and tool.identity and store.seal([action["chain"], state.auth.binding, state.observation.contract, tool.identity]) == action.get("tool_identity"))
     decision = state.check(name, action, applying=True)
     # Do not revive earlier approvals on withdrawal followed by re-grant.
-    changes = state.row["edits"].get(name)
+    changes = state.row["tools"].get(tool.identity, {}).get("created", state.row["edits"].get(name))
     broad = None if decision.scope in _INDIVIDUAL else state.row["broad"]
     action["tool_permission"] = store.seal([decision.scope, decision.covered, changes, broad])
     if decision.excluded or decision.pending:
