@@ -18,7 +18,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from support.account_installation import account_databases as account_databases
 from test_team_policy import table as earlier
-from test_team_policy import with_responses as table
+from test_team_policy import with_notes as table
+from test_team_policy import with_responses
 from test_team_policy_pack import digest, install
 
 from app import team_policy as command
@@ -26,6 +27,7 @@ from app.gateway.auth import account_rules
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.teams import Denied, Deployment, Teams
 from deerflow.access.team_policy import PolicyError
+from deerflow.persistence.bootstrap import bootstrap_schema
 from deerflow.persistence.teams import TeamPolicyRow
 from deerflow.persistence.user.model import UserRow
 
@@ -190,9 +192,9 @@ async def test_permissions_change_only_on_confirmation(site, monkeypatch):
 async def test_review_old_and_new_formats_in_the_operator_terminal(site, monkeypatch):
     install(site.pack, earlier())
     withdrawn = (await run(monkeypatch, approve)).review
-    assert withdrawn["lost"] == [[a, r] for a in ("accept_work", "answer") for r in ("manager", "member")]
+    assert withdrawn["lost"] == [[a, r] for a in ("accept_work", "answer") for r in ("manager", "member")] + [["change_note", "manager"], ["remove_note", "manager"]]
     assert await site.current() == (2, digest(earlier()), earlier())
-    install(site.pack, table(answer={"manager": False}, accept_work={"member": False}))
+    install(site.pack, with_responses(answer={"manager": False}, accept_work={"member": False}))
     report = (await run(monkeypatch)).review
     assert report["gained"] == [["accept_work", "manager"], ["answer", "member"]]
     assert "answer" in report["after"]["member_only"] and "accept_work" in report["after"]["manager_only"]
@@ -201,6 +203,51 @@ async def test_review_old_and_new_formats_in_the_operator_terminal(site, monkeyp
     assert await site.current() == (2, digest(earlier()), earlier())
     assert (await run(monkeypatch, approve)).review == report
     assert (await site.current())[0] == 3
+
+
+@pytest.mark.parametrize("previous", [earlier, with_responses])
+@pytest.mark.parametrize("disabled,enabled", [("change_note", "remove_note"), ("remove_note", "change_note")])
+async def test_first_note_review_and_reversal(site, monkeypatch, previous, disabled, enabled):
+    old = previous(rename={"member": True})
+    candidate = table(rename={"member": True}, **{disabled: {"member": True, "manager": False}})
+    # Preserve all earlier grants when moving up from either format.
+    if old["version"] == 1:
+        for action in ("answer", "accept_work"):
+            candidate["actions"][action] = {"member": False, "manager": False}
+    install(site.pack, old)
+    await run(monkeypatch, approve)
+    await site.engine.dispose()
+    install(site.pack, candidate)
+    await bootstrap_schema(site.engine, backend=site.store["backend"])
+    report = (await run(monkeypatch)).review
+    assert await site.current() == (2, digest(old), old)
+    assert report["gained"] == sorted([[disabled, "member"], [enabled, "manager"]]) and not report["lost"]
+    before, after = report["before"], report["after"]
+    assert not any("pinning" in w for w in before["warnings"])
+    warnings = after["warnings"]
+    assert any("pinning" in w and "managers" in w and "change or remove" in w for w in warnings)
+    assert any("New members" in w and disabled in w for w in warnings)
+    assert any("Becoming a manager" in w and enabled in w and disabled in w for w in warnings)
+    assert any("demote" in w and enabled in w and disabled in w for w in warnings)
+    assert disabled in after["member_only"] and enabled in after["manager_only"]
+    assert after[disabled] == ["member"] and after[enabled] == ["manager"]
+    assert before[disabled] == before[enabled] == []
+    assert all(term in str(report["warnings"]).lower() for term in ("specialist", "outside", "entire text", "storage limits", "not live"))
+
+    def change_grant(code):
+        install(site.pack, table(**{enabled: {"member": True}}))
+        return approve(code)
+
+    assert "again" in (await run(monkeypatch, change_grant, status=1)).error
+    assert await site.current() == (2, digest(old), old)
+    install(site.pack, candidate)
+    assert (await run(monkeypatch, approve)).review == report
+    assert await site.current() == (3, digest(candidate), candidate)
+    install(site.pack, old)
+    reverse = (await run(monkeypatch, approve)).review
+    assert reverse["before"] == after and reverse["after"] == before
+    assert reverse["lost"] == report["gained"] and not reverse["gained"]
+    assert await site.current() == (4, digest(old), old)
 
 
 async def test_transfers_require_both_grants_and_never_allow_a_cycle(site, monkeypatch):
@@ -239,7 +286,8 @@ async def test_indirect_effects_are_visible_and_advisory(site, monkeypatch):
     assert before["demote"] == ["manager"] and not before["mutual_promotion"]
     assert after["demote"] == [] and after["mutual_promotion"] and not after["self_promotion"]
     assert after["member_only"] == ["rename", "add"]
-    assert after["manager_only"] == ["create", "remove", "move", "receive"]
+    assert after["manager_only"] == ["create", "remove", "move", "receive", "change_note", "remove_note"]
+    assert not any("pinning" in w for w in after["warnings"])
     assert after["readmission_after_removal"] == [["manager", "member"]]
     assert after["readmission_after_departure"] == ["member"]
     assert "Different people" in str(after["warnings"]) and "grant [rename, add]" in str(after["warnings"])

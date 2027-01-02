@@ -3,6 +3,10 @@ Decide new tables and columns in `app/gateway/account_data/register.py`.
 `0107_teams` starts the team directory empty and seeds the provider rules
 once. Downgrade requires an empty directory and unchanged initial policy.
 
+Keep the version 1 seed for 0107 and the version 2 seed for 0114 rollback.
+Fresh metadata uses version 3. The 0114 downgrade can restore version 1 only
+from an exact, unused seed, as described in [team permissions](../../../../../docs/TEAM_POLICY.md).
+
 `0106_memory_item_vectors` adds an empty table and two fields per memory.
 Downgrade drops the vectors and progress fields. All item rows stay in place.
 

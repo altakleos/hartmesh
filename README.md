@@ -81,8 +81,10 @@ On HTTPS, you can [install HartMesh from your browser](docs/WEB_APP.md) or keep 
 Operators can [review team permissions](deploy/compose/README.md#team-permissions)
 with `python -m app.team_policy`. Changes to the installation's team records
 use the rules in its database. Installing new pack files alone leaves those
-rules intact. Format 2 separates answering for a team from accepting work.
-Format 1 grants neither. Team roles give no access to chats, files or tools.
+rules intact. Formats 2 and 3 separate answering for a team from accepting work.
+Format 1 grants neither. Format 3 also lets providers review separate permissions
+to change and remove ordinary team notes. Live team notes remain unavailable.
+Team roles give no access to chats, files or tools.
 
 Appearance keeps the light or dark choice and language in this browser. When the installation offers themes, everyone starts with its default. Choose a different theme in Settings → Appearance to use it on every device. Without themes the app keeps its usual look.
 In chats, the theme’s background continues below the message box to the bottom of the window.

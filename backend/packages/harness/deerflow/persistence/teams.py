@@ -43,16 +43,18 @@ class TeamPolicyRow(Base):
     __table_args__ = (sa.CheckConstraint("id = 1", name="single_team_policy"),)
 
 
-def installation_policy(*, legacy=True):
-    """Migration 0107 calls this without arguments, including on downgrade."""
+def installation_policy(*, legacy=True, version=None):
+    """Preserve the original seed selectors used by migrations 0107 and 0114."""
     from deerflow.access.team_policy import default_policy
 
+    if version is None:
+        version = 1 if legacy else 2
     if in_greenlet():
-        return await_only(asyncio.to_thread(default_policy, legacy=legacy))
-    return default_policy(legacy=legacy)
+        return await_only(asyncio.to_thread(default_policy, version=version))
+    return default_policy(version=version)
 
 
 @sa.event.listens_for(TeamPolicyRow.__table__, "after_create")
 def initial_policy(table, connection, **kw):
-    policy = installation_policy(legacy=False)
+    policy = installation_policy(version=3)
     connection.execute(table.insert().values(id=1, version=policy.version, revision=1, rules=policy.text, digest=policy.digest))
