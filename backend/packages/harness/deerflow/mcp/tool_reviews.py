@@ -226,8 +226,16 @@ def _ids(identity, name, fingerprint):
     }
 
 
+def delivered_id(identity, name, fingerprint):
+    return _digest(["delivered", identity, name, fingerprint])
+
+
 def instruction_id(tool, kind):
-    return (getattr(tool, "_instruction_ids", None) or {}).get(kind)
+    ids = getattr(tool, "_instruction_ids", None) or {}
+    if kind == "definition" and "visible" in ids:
+        if ids["visible"] != _digest([tool.description, tool.args_schema]):
+            return None
+    return ids.get(kind)
 
 
 def approved_ids(catalogue):
@@ -239,6 +247,7 @@ def approved_ids(catalogue):
         for name, review in reviews.items():
             for fingerprint in review.approved:
                 yield from _ids(identity, name, fingerprint).items()
+                yield "definition", delivered_id(identity, name, fingerprint)
 
 
 def covers(catalogue, kind, identifier):

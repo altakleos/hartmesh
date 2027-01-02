@@ -139,6 +139,10 @@ class Choices:
     def withdraw(self, auth: Authority, kind: str, *, actor: str) -> None:
         self._grants.pop(self._manage(actor, auth, kind), None)
 
+    def ordinary(self, current: Current, auth: Authority, limits: Limits) -> bool:
+        period = _period(current, auth)
+        return period is not None and auth.route.tool in limits.ordinary and any(self._grants.get(_target(auth, kind)) == (period, None) for kind in ("connection", "task"))
+
     def reasons(self, current: Current | None, auth: Authority, *, limits: Limits, definition: dict, source: Contribution | None = None) -> tuple[str, ...]:
         limits.require(auth)
         period = _period(current, auth)
@@ -148,7 +152,7 @@ class Choices:
             expected = (period, fingerprint if kind == "tool" else None)
             return period is not None and self._grants.get(_target(auth, kind)) == expected
 
-        ordinary = auth.route.tool in limits.ordinary and (allows("connection") or allows("task"))
+        ordinary = self.ordinary(current, auth, limits)
         reasons = []
         if limits.always_ask is not False or not (ordinary or allows("all") or allows("tool")):
             reasons.append("approval")

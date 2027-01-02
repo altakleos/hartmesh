@@ -196,8 +196,9 @@ def _observe(target, tool, kind):
     from deerflow.tools.mcp_metadata import is_mcp_tool
 
     if is_mcp_tool(tool):
-        ids = getattr(tool, "_instruction_ids", None) or {}
-        target.add([(kind, ids.get(kind))])
+        from deerflow.mcp.tool_reviews import instruction_id
+
+        target.add([(kind, instruction_id(tool, kind))])
 
 
 def _digest(text):
