@@ -187,6 +187,12 @@ repeats it, at run admission too. See [conversations](../../../../docs/SYNTH_CON
 Worker bookkeeping locks thread then instance, matching repository mutations.
 A branch being made takes nobody and no file (`areas.being_made`, `branching`).
 
+The [controlled multi-reader experiment](../../../../docs/conversation-consent.md)
+has separate test-only metadata and no Gateway entry. Keep the shared single
+addition checks and initializer in `conversation_people`. Require a complete
+versioned source under the same exclusion as admission and account erasure
+in the controlled host. Never use reader positions to establish authorship.
+
 `AgentExecution` is host-only and carries human requester separately from resident,
 adopted revision, Home and thread incarnation. Reject client copies and never persist
 the object. Inspection projections cannot execute. Validate on the original host

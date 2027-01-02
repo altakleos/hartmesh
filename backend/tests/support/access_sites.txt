@@ -3079,6 +3079,19 @@ list_connections: _readable(companys.get(item.catalogue['connection_id'])) | _re
 [packages/harness/deerflow/agent_instances/contract.py]
 InstanceIdentity.__post_init__: ?self.owner_id is None x2 | ?self.owner_id is not None | ?self.previous_owner_id is not None
 SynthOwnerLimit.__init__: ?person is not None
+[packages/harness/deerflow/agent_instances/conversation_consent.py]
+AdditionPersonRow: chat_additions
+AdditionRow: threads_meta
+Additions._act: ?uid == request.requester | purge x2
+Additions._check: ?requester not in targets | access.synths.shared_with <- synths.shared_with(uid) | agent_conversation_participants | agent_conversations | agent_instances | self.authority._reads(session, chat, requester) | self.authority._reads(session, chat, uid) | self.authority.instances._human(PrincipalRef('human', uid), session=session)
+Additions._find: ?ref.person == uid | chat_addition_people | chat_additions x2
+Additions._thread: threads_meta
+Additions._view: ?request.requester == uid
+Additions._visit: ?uid != request.requester | agent_conversation_participants | chat_addition_people x2 | chat_additions | instances._reserve_writer | purge | self.authority.instances._human(actor, session=session) | threads_meta
+Additions.cleanup: chat_additions x5 | instances._reserve_writer | purge x2
+Additions.inbox: ?ref.person == actor.subject_id | chat_addition_people | chat_additions x2
+Additions.review: ?previous.requester == sender | chat_addition_people | chat_additions x6 | instances._reserve_writer | purge
+forget_account: ?AdditionPersonRow.person == user_id | chat_addition_people x2 | chat_additions x2
 [packages/harness/deerflow/agent_instances/conversation_folders.py]
 _deleted_among: agent_conversations x4 | threads_meta x2
 _guard.admit: agent_conversations | agent_instances | runs x3 | threads_meta
@@ -3088,7 +3101,8 @@ sweep: directory_names(actor=instance.principal) | files.directory_names
 [packages/harness/deerflow/agent_instances/conversation_people.py]
 _locked: ?actor is not None | agent_conversations | agent_instances | authority._reads(session, thread_id, actor.subject_id) | authority.instances._human(actor, session=session) | instances._reserve_writer | threads_meta
 _nobody_remains: agent_conversation_participants | agent_conversations | agent_instances x3 | threads_meta x2
-add: _locked(actor=actor) | access.synths.access <- agent_access.access(session, instance_id, person_id) | agent_conversation_participants x2 | authority.instances._human(person, session=session)
+add: _locked(actor=actor)
+check_person: access.synths.access <- agent_access.access(session, instance_id, person_id) | agent_conversation_participants x2 | authority.instances._human(person, session=session)
 current: agent_conversation_participants
 current_by_thread: agent_conversation_participants
 delete_if_nobody_remains: agent_conversations

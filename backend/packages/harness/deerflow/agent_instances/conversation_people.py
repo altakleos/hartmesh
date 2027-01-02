@@ -103,34 +103,49 @@ async def participants(authority, *, actor, instance_id, thread_id):
 
 async def add(authority, *, actor, instance_id, thread_id, person_id, sql_history=False):
     """Put a colleague in the conversation; also while the synth is paused or has no owner."""
-    person = PrincipalRef("human", person_id)
     async with authority._sf() as session, session.begin():
         _thread, binding, synth = await _locked(authority, session, thread_id, actor=actor, instance_id=instance_id)
-        if synth.sharing == PRIVATE:
-            raise PeopleRefusal("synth-private")
-        if binding.kind != "conversation":
-            raise PeopleRefusal(f"{binding.kind}-conversation", **({"work_id": binding.work_id} if binding.kind == "assignment" else {}))
-        # Somebody in it would keep an unfinished branch from being removed when its making fails.
-        if await areas.being_made(session, thread_id):
-            raise ResidentFilesBusy(synth.name)
-        if await agent_access.access(session, instance_id, person_id) is None:
-            raise PeopleRefusal("no-access", user_id=person_id)
-        try:
-            await authority.instances._human(person, session=session)
-        except AgentDenied:
-            raise PeopleRefusal("person-unavailable", user_id=person_id) from None
-        row = await session.get(AgentConversationParticipantRow, (thread_id, person_id), with_for_update=True, populate_existing=True)
-        if row is None:
-            row = AgentConversationParticipantRow(thread_id=thread_id, user_id=person_id)
-            session.add(row)
-        elif row.left_at is None:
-            raise PeopleRefusal("already-participant", user_id=person_id)
-        row.left_at, row.added_by, row.added_at = None, actor.subject_id, datetime.now(UTC)
-        row.participation_id = uuid4().hex
-        row.seen_message_seq = await high_water(session, thread_id) if sql_history else 0
-        row.colleague_version = 0
-        row.pinned = row.archived = False
-        return row
+        await check_addition(session, binding, synth)
+        row = await check_person(authority, session, thread_id, instance_id, person_id)
+        return await admit_person(session, row, actor, sql_history=sql_history)
+
+
+async def check_addition(session, binding, synth):
+    thread_id = binding.thread_id
+    if synth.sharing == PRIVATE:
+        raise PeopleRefusal("synth-private")
+    if binding.kind != "conversation":
+        raise PeopleRefusal(f"{binding.kind}-conversation", **({"work_id": binding.work_id} if binding.kind == "assignment" else {}))
+    # Somebody in it would keep an unfinished branch from being removed when its making fails.
+    if await areas.being_made(session, thread_id):
+        raise ResidentFilesBusy(synth.name)
+
+
+async def check_person(authority, session, thread_id, instance_id, person_id):
+    person = PrincipalRef("human", person_id)
+    if await agent_access.access(session, instance_id, person_id) is None:
+        raise PeopleRefusal("no-access", user_id=person_id)
+    try:
+        await authority.instances._human(person, session=session)
+    except AgentDenied:
+        raise PeopleRefusal("person-unavailable", user_id=person_id) from None
+    row = await session.get(AgentConversationParticipantRow, (thread_id, person_id), with_for_update=True, populate_existing=True)
+    if row is None:
+        row = AgentConversationParticipantRow(thread_id=thread_id, user_id=person_id)
+    elif row.left_at is None:
+        raise PeopleRefusal("already-participant", user_id=person_id)
+    return row
+
+
+async def admit_person(session, row, actor, *, sql_history):
+    session.add(row)
+    thread_id = row.thread_id
+    row.left_at, row.added_by, row.added_at = None, actor.subject_id, datetime.now(UTC)
+    row.participation_id = uuid4().hex
+    row.seen_message_seq = await high_water(session, thread_id) if sql_history else 0
+    row.colleague_version = 0
+    row.pinned = row.archived = False
+    return row
 
 
 def _end_participation(row):
