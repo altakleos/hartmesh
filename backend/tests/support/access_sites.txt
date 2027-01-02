@@ -1489,16 +1489,33 @@ TeamQuestions.read: _question_actor(session, actor) | _question_message(session,
 TeamQuestions.recover: _owned(actor, receipt) | _question_actor(session, actor) | _question_message(session, actor, receipt.question_id, owner_only=True, close=False, now=await self._now(session)) | access.teams.require <- require(_owned(actor, receipt))
 TeamQuestions.review: ?TeamQuestionClaimRow.user_id == str(actor.id) | _question_actor(session, actor) | team_question_claims x5
 TeamQuestions.submit: _current_account(session, actor) | _owned(actor, claim) | _question_message(session, actor, receipt.question_id, owner_only=True, close=False, now=await self._now(session)) | _require_eligible(session, account) x2 | access.teams.Denied <- Denied('Review required') | access.teams.require <- require(_owned(actor, claim)) | access.teams.require <- require(claim.expires_at - _REVIEW_LIFE <= started < claim.expires_at) | access.teams.require <- require(claim.question_id is None) | access.teams.require <- require(expected == review and binding == claim.binding) | access.teams.require <- require(receipt.id == claim.id and receipt.binding == _binding(review)) | access.teams.require <- require(started <= now < claim.expires_at) | access.teams.require <- require(type(review) is Review) | team_question_claims | team_questions
-_audience: ?TeamStayRow.user_id == UserRow.id | ?row.id != str(actor.id) | _eligible(row, ways, turned_off(row, refusals)) | access.teams.require <- require(count > 0) | access.teams.require <- require(current.ended_at is None) | access.teams.require <- require(row.id != str(actor.id)) | access.teams.require <- require(target is not None) | team_stays x5 | teams
+_audience: ?str(actor.id) not in roster | access.teams.require <- require(count > 0) | access.teams.require <- require(current.ended_at is None) | access.teams.require <- require(str(actor.id) not in roster) | access.teams.require <- require(target is not None) | teams
 _current_account: access.teams.require <- require(row is not None and actor.token_version == row.token_version and (actor.created_at == in_utc(row.created_at))) | access.teams.require <- require(type(actor) is User and actor.disabled_at is None and (actor.released_at is None))
 _eligible: able_to_act(row, ways)
+_members: ?TeamStayRow.user_id == UserRow.id | _eligible(row, ways, turned_off(row, refusals)) | team_stays x5
 _owned: ?claim.user_id == str(actor.id)
 _period: team_question_periods x3
 _question_actor: _current_account(session, actor) | _require_eligible(session, row)
-_question_message: ?TeamStayRow.user_id == str(actor.id) | _owned(actor, claim) | access.teams.require <- require((await session.scalars(member.limit(2))).one_or_none() in ('member', 'manager')) | access.teams.require <- require(not owner_only and (not close)) | access.teams.require <- require(row is not None) | team_question_claims x2 | team_question_periods | team_questions | team_stays x4 | teams
+_question_message: ?TeamStayRow.user_id == str(actor.id) | _owned(actor, claim) | access.teams.require <- require((await session.scalars(member.limit(2))).one_or_none() in ('member', 'manager')) | access.teams.require <- require(not owner_only and (not close)) | access.teams.require <- require(row is not None) | team_question_claims x2 | team_question_periods | team_questions | team_responses | team_stays x4 | teams
 _receipt: ?TeamQuestionClaimRow.user_id == str(actor.id) | team_question_claims x3
 _require_eligible: _eligible(row, ways, await disabled_at(session, row)) | access.teams.require <- require(_eligible(row, ways, await disabled_at(session, row)))
 _text: access.teams.Denied <- Denied('Invalid text') | access.teams.require <- require(len(value.encode()) <= limit) | access.teams.require <- require(type(value) is str and 0 < len(value) <= limit and value.strip() and ('\x00' not in value))
+[app/gateway/team_responses.py]
+TeamResponses.cancel_response: _owned(actor, claim) | _question_actor(session, actor) | access.teams.require <- require(_owned(actor, claim) and claim.retry_key is None) | team_response_claims
+TeamResponses.cleanup_responses: team_response_claims x6
+TeamResponses.linked: _question_actor(session, actor) | access.team_work.readable_tasks <- readable_tasks(str(actor.id), actor.created_at) | access.team_work.readable_tasks.where <- readable_tasks(str(actor.id), actor.created_at).where(TeamTaskRow.team_id == question.team, TeamTaskRow.question_id == question.id) | access.teams.require <- require(previous is not None) | access.teams.require <- require(type(limit) is int and 0 < limit <= _BATCH) | team_tasks x8
+TeamResponses.outcome: _owned(actor, receipt) | _question_actor(session, actor) | access.teams.require <- require(_owned(actor, receipt))
+TeamResponses.preview: ?TeamResponseClaimRow.user_id == str(actor.id) | _question_actor(session, actor) | access.teams.Denied <- Denied('Question expired') | team_response_claims x5
+TeamResponses.respond: _current_account(session, actor) | _owned(actor, claim) | _require_eligible(session, account) x2 | access.teams.Denied <- Denied('Review required') | access.teams.require <- require(_owned(actor, claim) and claim.payload == payload) | access.teams.require <- require(claim.expires_at - _REVIEW_LIFE <= now < claim.expires_at) | access.teams.require <- require(claim.retry_key is None) | access.teams.require <- require(expected == review and current == claim.authority) | access.teams.require <- require(now <= at < claim.expires_at and (when is None or at < when)) | access.teams.require <- require(receipt.id == claim.id) | team_questions | team_response_claims | team_responses x2
+TeamResponses.task: _question_actor(session, actor) | access.team_work.readable_tasks <- readable_tasks(str(actor.id), actor.created_at) | access.team_work.readable_tasks.where <- readable_tasks(str(actor.id), actor.created_at).where(TeamTaskRow.id == _text(task_id, 36)) | access.teams.require <- require(row is not None) | team_tasks
+_by_key: ?TeamResponseClaimRow.user_id == str(actor.id) | team_response_claims x3
+_create_work: team_tasks
+_instant: access.teams.Denied <- Denied('Choose a future time and zone') | access.teams.require <- require(datetime.fromisoformat(value).tzinfo is not None) | access.teams.require <- require(when is not None)
+_message: _question_message(session, actor, attempt, owner_only=False, close=False, now=now)
+_payload: access.teams.require <- require(q.state == 'accepted' and q.reply is None and (type(q.ended_at) is datetime) and (review.action == 'another')) | access.teams.require <- require(q.state == 'open' and q.ended_at is None and (review.action != 'another')) | access.teams.require <- require(review.action in ('answer', 'accept_work', 'another')) | access.teams.require <- require(review.run_at is None and review.zone is None and (review.task_audience is None)) | access.teams.require <- require(type(q.sent_at) is datetime and type(q.deadline) is datetime) | access.teams.require <- require(type(q.state) is str and type(review.action) is str) | access.teams.require <- require(type(review) is ResponseReview and type(review.question) in (Question, Settled)) | access.teams.require <- require(type(review.readers) is int and 0 < review.readers <= _READERS + 1) | access.teams.require <- require(type(review.task_readers) is int and 0 <= review.task_readers <= _READERS)
+_proposal: access.team_work.require_responder <- require_responder(roster, person, policy, action) | access.team_work.work_audience <- work_audience(session, question.team, roster, person) | access.teams.require <- require(current.ended_at is None) | access.teams.require <- require(type(action) is str and question.state == ('accepted' if action == 'another' else 'open')) | teams
+_requester: ?user is not None | _eligible(user, ways, await disabled_at(session, user)) | team_question_claims x2
+_result: access.team_work.readable_tasks <- readable_tasks(str(actor.id), actor.created_at) | access.teams.require <- require(question.state != 'open') | team_tasks x3
 [app/gateway/teams.py]
 Deployment.apply: access.team_policy.PolicyError <- team_policy.PolicyError('Review the policy again') | access.team_policy.parse <- team_policy.parse(raw) | access.team_policy.preview <- team_policy.preview(active, row.revision, candidate)
 Deployment.preview: access.team_policy.parse <- team_policy.parse(raw) | access.team_policy.preview <- team_policy.preview(active, revision, team_policy.parse(raw))
@@ -3008,9 +3025,13 @@ record_of: ?schedule.get('user_id') == user_id
 [packages/harness/deerflow/access/team_pack.py]
 _load: access.team_policy.parse <- parse(raw.decode('utf-8'))
 [packages/harness/deerflow/access/team_policy.py]
-_consequences: policy.allows('promote_self', 'member') | policy.allows(a, 'manager')
+_consequences: policy.allows('promote_self', 'member') | policy.allows(a, 'manager') | policy.allows(a, 'member')
 _consequences.roles: policy.allows(action, role)
 default_policy: files.joinpath
+[packages/harness/deerflow/access/team_work.py]
+readable_tasks: ?grant.user_id == person | ?stay.user_id == person | team_stays | team_tasks x2 | team_work_permissions
+require_responder: access.teams.Roster <- Roster(None, None, roles, eligible, eligible) | access.teams.Roster.authorize <- Roster(None, None, roles, eligible, eligible).authorize(policy, person, 'accept_work' if action == 'another' else action) | access.teams.require <- require(action in ('answer', 'accept_work', 'another'))
+work_audience: ?TeamWorkPermissionRow.user_id.in_(roster) | ?person in readers | access.teams.require <- require(person in readers and rules[person].can_create) | access.teams.require <- require(rule is not None and rule.stay == stay.n and (rule.account_created == created) and (len(rule.version) == 32)) | team_work_permissions x3
 [packages/harness/deerflow/access/teams.py]
 Roster.authorize: ?person in self.able | policy.allows(action, self.people.get(person))
 Roster.check_departure: ?person in self.able | self.may_lose_manager(person)
@@ -4704,7 +4725,7 @@ superseded_due: subagent_batch_items x3
 stays: ?TeamStayRow.user_id == user_id | team_stays x4
 [packages/harness/deerflow/persistence/teams.py]
 initial_policy: team_policy
-installation_policy: access.team_policy.default_policy <- default_policy()
+installation_policy: access.team_policy.default_policy <- default_policy(legacy=legacy)
 [packages/harness/deerflow/persistence/thread_meta/__init__.py]
 make_thread_store: ThreadMetaRepository
 [packages/harness/deerflow/persistence/thread_meta/beginning.py]

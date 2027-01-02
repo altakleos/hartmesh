@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from importlib.resources import files
 from itertools import product
 
-_ACTIONS = ("create", "rename", "add", "remove", "promote", "promote_self", "demote", "move", "receive")
+_DIRECTORY = ("create", "rename", "add", "remove", "promote", "promote_self", "demote", "move", "receive")
+_ACTIONS = (*_DIRECTORY, "answer", "accept_work")
+_FORMATS = {1: _DIRECTORY, 2: _ACTIONS}
 _ROLES = ("member", "manager")
 type Pair = tuple[str, str]
 type Names = tuple[str, ...]
@@ -51,10 +53,10 @@ def parse(raw: str) -> Policy:
         raise PolicyError("Invalid team policy JSON") from exc
     _exact(data, ("version", "actions"), "team policy")
     version = data["version"]
-    if type(version) is not int or version != 1:
+    if type(version) is not int or version not in _FORMATS:
         raise PolicyError("Unsupported team policy version")
     actions = data["actions"]
-    _exact(actions, _ACTIONS, "team actions")
+    _exact(actions, _FORMATS[version], "team actions")
     grants = set()
     for action, row in actions.items():
         _exact(row, ("member",) if action == "promote_self" else _ROLES, action)
@@ -67,13 +69,17 @@ def parse(raw: str) -> Policy:
     return Policy(version, text, hashlib.sha256(text.encode("utf-8")).hexdigest(), frozenset(grants))
 
 
-def default_policy() -> Policy:
+def default_policy(*, legacy=False) -> Policy:
     """Installation seed only. Never use as recovery for an absent active row."""
     try:
-        raw = files("deerflow.access").joinpath("team_policy.json").read_text(encoding="utf-8")
+        name = "team_policy_v1.json" if legacy else "team_policy.json"
+        raw = files("deerflow.access").joinpath(name).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise PolicyError("Cannot read initial team policy") from exc
-    return parse(raw)
+    policy = parse(raw)
+    if policy.version != (1 if legacy else 2):
+        raise PolicyError("Incorrect initial policy format")
+    return policy
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +122,8 @@ def _consequences(policy: Policy) -> Consequences:
     warnings = [
         f"Roles that can create a team in the parent [{_names(create)}]. The creator gains manager powers [{_names(manager_actions)}] in the new team alone.",
         f"Roles that can admit ordinary members [{_names(add)}]. Roles that can exclude others [{_names(remove)}].",
+        f"Admission can expose earlier questions and team work to eligible readers, even without either response permission. New members gain [{_names(tuple(a for a in _ACTIONS if policy.allows(a, 'member')))}].",
+        f"Roles that can answer in the team's name [{_names(roles('answer'))}]. Roles that can commit the team to work [{_names(roles('accept_work'))}].",
         f"Roles that can promote another member [{_names(promote)}]. {to_manager}",
         f"The same account must hold a permitted role in the moving team [{_names(move)}] and at the destination [{_names(receive)}]. The former parent has no veto.",
     ]

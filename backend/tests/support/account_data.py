@@ -96,6 +96,10 @@ class Company:
         for person in PEOPLE:
             add("team_questions", PEOPLE, id=person, period_id="period", words="Do we need another box?", deadline=NOW + datetime.timedelta(days=1))
             add("team_question_claims", {person}, person, user_id=person, question_id=person, retry_key="one")
+            add("team_work_permissions", {person}, person, user_id=person, team_id="operations")
+            add("team_response_claims", {person}, person, user_id=person, question_id=person)
+            add("team_responses", PEOPLE, question_id=person, responder=person, reply="Ready")
+            add("team_tasks", PEOPLE, team_id="operations", question_id=person, setter=person, run_at=NOW + datetime.timedelta(days=1))
             add("team_stays", {person}, person, team_id="operations", user_id=person, role="member", left_at=NOW)
             add("team_stays", {person}, person, team_id="operations", user_id=person, role="manager")
         # rev-old: used by nobody any more. rev-next: a change of the shared synth that is not finished.

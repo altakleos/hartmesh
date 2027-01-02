@@ -43,16 +43,16 @@ class TeamPolicyRow(Base):
     __table_args__ = (sa.CheckConstraint("id = 1", name="single_team_policy"),)
 
 
-def installation_policy():
-    """Read the packaged seed off the event loop during async schema setup."""
+def installation_policy(*, legacy=True):
+    """Migration 0107 calls this without arguments, including on downgrade."""
     from deerflow.access.team_policy import default_policy
 
     if in_greenlet():
-        return await_only(asyncio.to_thread(default_policy))
-    return default_policy()
+        return await_only(asyncio.to_thread(default_policy, legacy=legacy))
+    return default_policy(legacy=legacy)
 
 
 @sa.event.listens_for(TeamPolicyRow.__table__, "after_create")
 def initial_policy(table, connection, **kw):
-    policy = installation_policy()
+    policy = installation_policy(legacy=False)
     connection.execute(table.insert().values(id=1, version=policy.version, revision=1, rules=policy.text, digest=policy.digest))

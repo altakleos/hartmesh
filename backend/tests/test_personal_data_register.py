@@ -410,6 +410,12 @@ ROWS = (
     ("team_stays", {"team_id": "one", "user_id": "ben", "left_at": None}, False),
     ("team_question_claims", {"id": "one", "user_id": "ann"}, True),
     ("team_question_claims", {"id": "two", "user_id": "ben"}, False),
+    ("team_work_permissions", {"team_id": "one", "user_id": "ann"}, True),
+    ("team_work_permissions", {"team_id": "one", "user_id": "ben"}, False),
+    ("team_response_claims", {"id": "one", "user_id": "ann"}, True),
+    ("team_response_claims", {"id": "two", "user_id": "ben"}, False),
+    ("team_responses", {"question_id": "one", "responder": "ann"}, False),
+    ("team_tasks", {"id": "one", "setter": "ann"}, False),
 )
 
 

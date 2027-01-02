@@ -18,6 +18,7 @@ from deerflow.access.teams import Denied, require
 from deerflow.config.review_wait import installation_wait, validate_wait
 from deerflow.persistence.clock import db_now, in_utc
 from deerflow.persistence.team_questions import TeamQuestionClaimRow, TeamQuestionPeriodRow, TeamQuestionRow
+from deerflow.persistence.team_responses import TeamResponseRow
 from deerflow.persistence.teams import TeamRow, TeamStayRow
 from deerflow.persistence.user.access import DisabledIdentityRow, disabled_at, local_account, turned_off
 from deerflow.persistence.user.model import UserRow
@@ -55,6 +56,14 @@ class Question:
     deadline: datetime
     state: str = "open"
     ended_at: datetime | None = None
+
+
+@dataclass(frozen=True, repr=False)
+class Settled(Question):
+    """Visible to both sides. Task identity and terms stay out of the exchange."""
+
+    responder: str = ""
+    reply: str | None = None
 
 
 def _text(value, limit):
@@ -115,13 +124,8 @@ async def _period(session, team, now):
     return current
 
 
-async def _audience(session, actor, ways, team, words, review_id, now):
-    """Keep the roster private. Compare stays and account incarnations, including inactive members."""
-    target = await session.get(TeamRow, _text(team, 36))
-    require(target is not None)
-    name = _text(target.name, 1024)
-    current = await _period(session, team, now)
-    require(current.ended_at is None)
+async def _members(session, ways, team):
+    """Bound the private roster, including temporarily inactive members."""
     query = select(TeamStayRow, UserRow).outerjoin(UserRow, TeamStayRow.user_id == UserRow.id).where(TeamStayRow.team_id == team, TeamStayRow.left_at.is_(None)).order_by(TeamStayRow.user_id).limit(_READERS + 1)
     rows = (await session.execute(query)).all()
     if len(rows) > _READERS:
@@ -132,15 +136,26 @@ async def _audience(session, actor, ways, team, words, review_id, now):
     if len(refusals) > _READERS:
         raise _AudienceTooLarge
     members = {}
-    count = 0
     for stay, row in rows:
         if row.released_at is not None:
             continue
-        require(row.id != str(actor.id))
         _available(row.id not in members and stay.role in ("manager", "member"))
         eligible = _eligible(row, ways, turned_off(row, refusals))
-        members[row.id] = [stay.n, in_utc(row.created_at).isoformat(), eligible]
-        count += eligible
+        members[row.id] = (stay, in_utc(row.created_at), eligible)
+    return members
+
+
+async def _audience(session, actor, ways, team, words, review_id, now):
+    """Keep the roster private. Compare stays and account incarnations, including inactive members."""
+    target = await session.get(TeamRow, _text(team, 36))
+    require(target is not None)
+    name = _text(target.name, 1024)
+    current = await _period(session, team, now)
+    require(current.ended_at is None)
+    roster = await _members(session, ways, team)
+    require(str(actor.id) not in roster)
+    members = {person: [stay.n, created.isoformat(), eligible] for person, (stay, created, eligible) in roster.items()}
+    count = sum(eligible for _, _, eligible in roster.values())
     require(count > 0)
     review = Review(review_id, team, name, _text(words, 16384), count)
     return review, current.id, _binding(review, actor.token_version, current.id, members)
@@ -178,6 +193,10 @@ async def _question_message(session, actor, attempt, *, owner_only, close, now):
     # A committed close won its transaction, even when a later finish has the same timestamp.
     if row.closed_at is not None:
         _available(row.sent_at <= row.closed_at < row.deadline and (origin.ended_at is None or row.closed_at <= origin.ended_at))
+        response = await session.get(TeamResponseRow, row.id)
+        if response is not None:
+            state = "answered" if response.reply is not None else "accepted"
+            return Settled(row.id, origin.team_id, row.words, row.sent_at, row.deadline, state, row.closed_at, response.responder, response.reply)
     elif origin.ended_at is not None and origin.ended_at < row.deadline:
         return Question(row.id, origin.team_id, row.words, row.sent_at, row.deadline, "finished", origin.ended_at)
     elif now >= row.deadline:

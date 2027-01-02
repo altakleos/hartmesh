@@ -5877,14 +5877,23 @@ back the files, move the new directory aside, restore the saved revision as `pro
 ### Team permissions
 
 The database holds the rules for team records across this installation.
-Initial setup or the first upgrade through `0107_teams` loads the release
-defaults at revision 1, even with a proposal installed. Finish that setup
-first. Updating, removing or restoring the pack and restarting the Gateway
+Fresh databases use format 2 at revision 1. Upgrading through `0107_teams`
+uses the original format 1 defaults. Existing databases keep their active
+rules and revision. Updating, removing or restoring the pack and restarting the Gateway
 leave the active rules alone. This workflow gives nobody access to a chat,
 file or tool. No administrator role or team appointment authorizes it.
 
-**Prepare the proposal.** Start with the [complete table](../../backend/packages/harness/deerflow/access/team_policy.json)
-and see [action meanings](../../backend/docs/TEAM_POLICY.md). For example,
+**Prepare the proposal.** Review [action meanings](../../backend/docs/TEAM_POLICY.md).
+The [format 2 table](../../backend/packages/harness/deerflow/access/team_policy.json)
+allows ordinary members and managers to answer for the team and accept work
+by default. Review each role's `answer` and `accept_work` independently. Check
+who can gain those powers by joining or changing roles. Even with both off,
+new members may see earlier questions and work within their read permissions.
+Carry forward any custom settings you still need. Drain older workers before
+activating format 2. Only newer workers understand these permissions.
+
+Format 1 remains valid. Applying it withdraws both response permissions for
+everyone and preserves existing answers and tasks. For example,
 a workshop that wants either role to rename a crew can propose this file
 at `operator/product.next/access/teams.json`.
 
@@ -5906,7 +5915,7 @@ at `operator/product.next/access/teams.json`.
 ```
 
 Use UTF-8 JSON with no links in the path or hard links to the file. The
-16 KiB limit leaves room to indent the 17 true/false settings. Include
+16 KiB limit leaves room to indent the 17 or 21 true/false settings. Include
 each field exactly once and no other data. The offline `pack_report` command
 above checks the file even when another area has a problem. Omitting
 `access/` needs no action. An empty directory or invalid file gives a
@@ -5996,6 +6005,9 @@ interruption or lost response. To reverse a change, install an earlier
 valid table and approve it the same way. The revision increases again and
 completed team edits stand. Downgrade past `0107_teams` is blocked by team
 records or a changed policy, even after returning to the initial grants.
+Downgrade past `0114_team_responses` requires a valid active format 1 policy
+and empty response, task, work permission and response claim tables.
+Preserve existing records and fix forward after use.
 
 #### Recover team permissions
 
