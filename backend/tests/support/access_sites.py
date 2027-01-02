@@ -15,6 +15,8 @@ else:
     from task_readers import BACKEND, KEEPERS, MODELS, ROOTS
 
 ROWS = {
+    "AdditionRow": "chat_additions",
+    "AdditionPersonRow": "chat_addition_people",
     "_ACTION_HEAD": "mcp_action_head",
     "_ACTION_HISTORY": "mcp_action_history",
     **MODELS,
@@ -77,6 +79,7 @@ STORES = KEEPERS | frozenset(
     memory_manager memory_service instance_memory_service memory_store
     mcp_task_repo McpTaskRepository
     ActionStore action_store
+    Additions
     space_files space_registry agent_instances agent_conversations agent_files instance_authority
     SpaceFiles SpaceRegistry ThreadShareRepository SharedPublicationRepository
     AgentInstances AgentConversations InstanceMemory SqlMemoryStorage
