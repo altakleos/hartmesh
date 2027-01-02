@@ -9,6 +9,41 @@ OLD = "0113_team_questions"
 NEW = "0114_team_responses"
 
 
+def test_reject_damaged_revision_on_downgrade(template):
+    db = template.copy()
+    db.upgrade(NEW)
+    db.write("UPDATE team_policy SET revision=" + ("1.25" if db.backend == "sqlite" else "0"))
+    with pytest.raises(RuntimeError, match="policy"):
+        db.downgrade(OLD)
+    assert db.version() == [(NEW,)]
+
+
+def test_only_the_unused_initial_policy_can_step_back(template):
+    db = template.copy()
+    db.upgrade(NEW)
+    if db.backend == "sqlite":
+        schema = db.execute("SELECT sql FROM sqlite_master WHERE name='team_work_permissions'")[0][0]
+        for flag in ("can_read", "can_create"):
+            assert f"{flag} IN (0, 1)" in schema
+    initial = with_responses()
+    for rev, policy, fingerprint in [(2, initial, digest(initial)), (1, initial, "broken"), (1, with_responses(add={"member": True}), digest(with_responses(add={"member": True})))]:
+        db.write("UPDATE team_policy SET version=2,revision=:rev,rules=:r,digest=:d", {"rev": rev, "r": json.dumps(policy, sort_keys=True, separators=(",", ":")), "d": fingerprint})
+        before = db.contents()
+        with pytest.raises(RuntimeError, match="policy"):
+            db.downgrade(OLD)
+        assert db.contents() == before
+    db.write("UPDATE team_policy SET version=2,revision=1,rules=:r,digest=:d", {"r": json.dumps(initial, sort_keys=True, separators=(",", ":")), "d": digest(initial)})
+    db.write("INSERT INTO teams (id,name) VALUES ('a','Coast')")
+    with pytest.raises(RuntimeError, match="policy"):
+        db.downgrade(OLD)
+    assert db.version() == [(NEW,)]
+    db.write("DELETE FROM teams")
+    db.downgrade(OLD)
+    assert db.execute("SELECT version,revision,rules,digest FROM team_policy") == [(1, 1, json.dumps(table(), sort_keys=True, separators=(",", ":")), digest(table()))]
+    db.upgrade(NEW)
+    assert db.execute("SELECT version,revision,digest FROM team_policy") == [(1, 1, digest(table()))]
+
+
 def test_adopted_rules_survive_and_data_cannot_be_dropped(template):
     db = template.copy()
     db.upgrade(OLD)

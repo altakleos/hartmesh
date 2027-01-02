@@ -338,6 +338,49 @@ async def test_proposal_conflicts_and_reader_change(example):
     assert (await c.responses().respond(c.first, kept, "winner")).question.reply == ANSWER
 
 
+async def test_work_flags_are_booleans_at_storage(example):
+    from sqlalchemy.exc import DBAPIError
+
+    c = example
+    for flag in ("can_read", "can_create"):
+        with pytest.raises(DBAPIError):
+            await c.db.write(f"UPDATE team_work_permissions SET {flag}=2")
+
+
+async def test_malformed_work_flags_cannot_grant_after_review(example):
+    from sqlalchemy import text
+
+    c = example
+    if c.db.engine.dialect.name == "postgresql":
+        # PostgreSQL normalizes text 'false' to a native boolean.
+        draft = await prepare(c, c.first)
+        await c.db.write("UPDATE team_work_permissions SET can_read='false',can_create='false'")
+        with pytest.raises(Denied):
+            await c.r.respond(c.first, draft, "bad")
+        assert not await c.db.rows("team_tasks") and not await c.db.rows("team_responses")
+        return
+    saved = await c.r.respond(c.first, await prepare(c, c.first), "saved")
+    for n, fields in enumerate(("can_read='false', can_create='false'", "can_create=2", "can_read=2")):
+        attempt = await send(c, f"bad-{n}")
+        draft = await prepare(c, c.first, attempt=attempt.id)
+        async with c.db.engine.begin() as db:
+            await db.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
+            try:
+                await db.execute(text(f"UPDATE team_work_permissions SET {fields} WHERE user_id=:id"), {"id": str(c.first.id)})
+            finally:
+                await db.exec_driver_sql("PRAGMA ignore_check_constraints=OFF")
+        with pytest.raises(Denied):
+            await c.r.respond(c.first, draft, f"bad-{n}")
+        assert await c.q.read(c.ask, attempt.id) == attempt
+        assert await c.r.linked(c.first, c.sent.id) == ()
+        assert (await c.r.outcome(c.first, "saved")).task is None
+        with pytest.raises(Denied):
+            await c.r.task(c.first, saved.task.id)
+        await c.db.write("DELETE FROM team_work_permissions WHERE user_id=:id", id=str(c.first.id))
+        await rights(c, c.first)
+    assert len(await c.db.rows("team_tasks")) == len(await c.db.rows("team_responses")) == 1
+
+
 async def test_authority_and_status_never_restore_access(example, caplog):
     c = example
     await c.db.write("DELETE FROM team_work_permissions WHERE user_id=:u", u=str(c.lead.id))
@@ -483,7 +526,7 @@ async def test_outside_dispatch_and_discovery(example, monkeypatch):
     assert await c.r.task(c.first, sent.task.id) == sent.task
 
 
-async def test_recovery_does_not_consume_expired_or_cancelled_reviews(example):
+async def test_late_competitor_needs_a_valid_review(example):
     c = example
     draft = await prepare(c, c.first)
     dropped = await prepare(c, c.first)

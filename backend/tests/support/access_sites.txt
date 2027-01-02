@@ -3029,6 +3029,7 @@ _consequences: policy.allows('promote_self', 'member') | policy.allows(a, 'manag
 _consequences.roles: policy.allows(action, role)
 default_policy: files.joinpath
 [packages/harness/deerflow/access/team_work.py]
+_valid_evidence: team_work_permissions
 readable_tasks: ?grant.user_id == person | ?stay.user_id == person | team_stays | team_tasks x2 | team_work_permissions
 require_responder: access.teams.Roster <- Roster(None, None, roles, eligible, eligible) | access.teams.Roster.authorize <- Roster(None, None, roles, eligible, eligible).authorize(policy, person, 'accept_work' if action == 'another' else action) | access.teams.require <- require(action in ('answer', 'accept_work', 'another'))
 work_audience: ?TeamWorkPermissionRow.user_id.in_(roster) | ?person in readers | access.teams.require <- require(person in readers and rules[person].can_create) | access.teams.require <- require(rule is not None and rule.stay == stay.n and (rule.account_created == created) and (len(rule.version) == 32)) | team_work_permissions x3

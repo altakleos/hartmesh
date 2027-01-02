@@ -34,8 +34,8 @@ even for a single change.
 The [version 1 table](../packages/harness/deerflow/access/team_policy_v1.json)
 omits the last two rows and grants neither action. Version 2 requires both.
 Fresh databases allow both roles to do both. Review each of the four values
-independently. Admission can expose earlier questions and work to eligible
-readers even if all four are off. Consider which powers a new member gains
+independently. Even with all four off, a new member with read access
+can see past questions and tasks. Consider which powers a new member gains
 and how promotion and demotion can change who speaks for the team.
 
 The supported operations, role vocabulary and safety checks belong to the
@@ -239,6 +239,10 @@ These values preserve attribution after departure without giving control.
 Drain older workers before enabling version 2 or recording responses.
 Older code cannot interpret those permissions or distinguish responses
 from closure. Migration `0114_team_responses` creates empty tables and no
-work rights. Downgrade requires all four tables empty and a valid active
-version 1 policy. Return to version 1 only by explicit review and application.
+work rights. Downgrade requires all four tables empty. It preserves a valid
+active version 1 policy. An explicit downgrade of an unused installation
+can also restore the original version 1 defaults in that transaction. This
+requires the exact version 2 seed at revision 1 and no teams, stays, periods,
+questions or claims. Any adopted version 2 policy requires a reviewed change
+to version 1 first.
 After recording work or responses, preserve the records and fix forward.

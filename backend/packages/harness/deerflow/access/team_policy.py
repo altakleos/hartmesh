@@ -122,8 +122,8 @@ def _consequences(policy: Policy) -> Consequences:
     warnings = [
         f"Roles that can create a team in the parent [{_names(create)}]. The creator gains manager powers [{_names(manager_actions)}] in the new team alone.",
         f"Roles that can admit ordinary members [{_names(add)}]. Roles that can exclude others [{_names(remove)}].",
-        f"Admission can expose earlier questions and team work to eligible readers, even without either response permission. New members gain [{_names(tuple(a for a in _ACTIONS if policy.allows(a, 'member')))}].",
-        f"Roles that can answer in the team's name [{_names(roles('answer'))}]. Roles that can commit the team to work [{_names(roles('accept_work'))}].",
+        f"New members with read access can see earlier questions and past team work even if they cannot reply or accept a task. They gain [{_names(tuple(a for a in _ACTIONS if policy.allows(a, 'member')))}].",
+        f"Roles allowed to reply on behalf of the team [{_names(roles('answer'))}]. Roles allowed to take on a task for the team [{_names(roles('accept_work'))}].",
         f"Roles that can promote another member [{_names(promote)}]. {to_manager}",
         f"The same account must hold a permitted role in the moving team [{_names(move)}] and at the destination [{_names(receive)}]. The former parent has no veto.",
     ]

@@ -11,13 +11,14 @@ branch_labels = None
 depends_on = None
 
 _TABLES = ("team_responses", "team_tasks", "team_work_permissions", "team_response_claims")
+_HISTORY = ("teams", "team_stays", "team_question_periods", "team_questions", "team_question_claims")
 
 
 def _start():
     db = op.get_bind()
     if db.dialect.name == "sqlite":
         db.exec_driver_sql("UPDATE alembic_version SET version_num=version_num WHERE 0")
-    lock_tables(db, revision, ["users", "teams", "team_policy", "team_questions", *_TABLES])
+    lock_tables(db, revision, ["users", "team_policy", *_HISTORY, *_TABLES])
     return db, sa.inspect(db)
 
 
@@ -56,8 +57,8 @@ def upgrade():
             sa.Column("account_created", sa.DateTime(timezone=True), nullable=False),
             sa.Column("stay", sa.BigInteger, nullable=False),
             sa.Column("version", sa.String(32), nullable=False),
-            sa.Column("can_create", sa.Boolean, nullable=False),
-            sa.Column("can_read", sa.Boolean, nullable=False),
+            sa.Column("can_create", sa.Boolean(create_constraint=True, name="work_create_flag"), nullable=False),
+            sa.Column("can_read", sa.Boolean(create_constraint=True, name="work_read_flag"), nullable=False),
             sa.CheckConstraint("length(version) = 32 AND stay > 0", name="work_permission_version"),
         )
     if not inspector.has_table("team_response_claims"):
@@ -79,19 +80,34 @@ def upgrade():
 
 def downgrade():
     from deerflow.access.team_policy import PolicyError, parse
+    from deerflow.persistence.teams import installation_policy
 
     db, inspector = _start()
     present = [t for t in _TABLES if inspector.has_table(t)]
     for table in present:
         if db.execute(sa.text(f"SELECT 1 FROM {table} LIMIT 1")).first():
             raise RuntimeError("Cannot discard responses or team work")
-    active = db.execute(sa.text("SELECT version,revision,rules,digest FROM team_policy WHERE id=1")).first()
+    rows = db.execute(sa.text("SELECT id,version,revision,rules,digest FROM team_policy LIMIT 2")).all()
     try:
-        if not active or active.version != 1 or active.revision < 1:
+        if len(rows) != 1 or rows[0].id != 1:
+            raise PolicyError
+        active = rows[0]
+        if type(active.revision) is not int or active.revision < 1:
             raise PolicyError
         parsed = parse(active.rules)
-        if parsed.version != 1 or parsed.digest != active.digest:
+        if parsed.version != active.version or parsed.digest != active.digest:
             raise PolicyError
+        if active.version != 1:
+            # Metadata initializes a new database with the newer defaults.
+            # Only an untouched installation can return to the original seed.
+            initial = installation_policy(legacy=False)
+            if tuple(active) != (1, 2, 1, initial.text, initial.digest):
+                raise PolicyError
+            for table in _HISTORY:
+                if db.execute(sa.text(f"SELECT 1 FROM {table} LIMIT 1")).first():
+                    raise PolicyError
+            original = installation_policy()
+            db.execute(sa.text("UPDATE team_policy SET version=1,rules=:rules,digest=:digest WHERE id=1"), {"rules": original.text, "digest": original.digest})
     except PolicyError:
         raise RuntimeError("Restore a reviewed format 1 team policy before downgrade") from None
     for table in present:

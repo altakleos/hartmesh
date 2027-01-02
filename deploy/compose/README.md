@@ -5885,8 +5885,8 @@ file or tool. No administrator role or team appointment authorizes it.
 
 **Prepare the proposal.** Review [action meanings](../../backend/docs/TEAM_POLICY.md).
 The [format 2 table](../../backend/packages/harness/deerflow/access/team_policy.json)
-allows ordinary members and managers to answer for the team and accept work
-by default. Review each role's `answer` and `accept_work` independently. Check
+lets both roles reply to questions and take on tasks by default.
+Review each role's `answer` and `accept_work` independently. Check
 who can gain those powers by joining or changing roles. Even with both off,
 new members may see earlier questions and work within their read permissions.
 Carry forward any custom settings you still need. Drain older workers before
@@ -6005,8 +6005,12 @@ interruption or lost response. To reverse a change, install an earlier
 valid table and approve it the same way. The revision increases again and
 completed team edits stand. Downgrade past `0107_teams` is blocked by team
 records or a changed policy, even after returning to the initial grants.
-Downgrade past `0114_team_responses` requires a valid active format 1 policy
-and empty response, task, work permission and response claim tables.
+Downgrade past `0114_team_responses` requires empty response, task, work
+permission and response claim tables. It preserves valid format 1 rules.
+Only an unused installation with the exact format 2 defaults at revision 1
+and no teams, stays, activity periods, questions or claims can return directly
+to the original format 1 defaults during downgrade. Otherwise review and
+apply format 1 before attempting rollback.
 Preserve existing records and fix forward after use.
 
 #### Recover team permissions

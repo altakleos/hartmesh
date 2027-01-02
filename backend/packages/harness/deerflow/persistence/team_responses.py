@@ -49,8 +49,8 @@ class TeamWorkPermissionRow(Base):
     account_created: Mapped[datetime] = mapped_column(UtcDateTime())
     stay: Mapped[int] = mapped_column(sa.BigInteger)
     version: Mapped[str] = mapped_column(sa.String(32))
-    can_create: Mapped[bool]
-    can_read: Mapped[bool]
+    can_create: Mapped[bool] = mapped_column(sa.Boolean(create_constraint=True, name="work_create_flag"))
+    can_read: Mapped[bool] = mapped_column(sa.Boolean(create_constraint=True, name="work_read_flag"))
     __table_args__ = (sa.CheckConstraint("length(version) = 32 AND stay > 0", name="work_permission_version"),)
 
 
