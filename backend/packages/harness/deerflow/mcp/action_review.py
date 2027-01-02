@@ -10,6 +10,8 @@ import time
 from contextlib import contextmanager, suppress
 from uuid import uuid4
 
+from deerflow.config.review_wait import DEFAULT_WAIT, installation_wait, validate_wait
+from deerflow.config.review_wait import END as _END
 from deerflow.mcp import input_reviews, tool_trust
 from deerflow.mcp.action_questions import Adapter, Exchange
 from deerflow.mcp.attempts import Evidence, _compare
@@ -17,7 +19,6 @@ from deerflow.mcp.protected_calls import Calls, Receipt
 from deerflow.mcp.service_questions import catalogue_account
 from deerflow.mcp.tool_descriptions import _digest
 
-_END = 253402300800
 _DONE = {"success", "failed", "expired", "cancelled"}
 _UNCERTAIN = {"unknown", "submitted"}
 
@@ -143,15 +144,10 @@ class Reviews:
     @classmethod
     def from_installation(cls, store, host, adapter):
         """Read only the provider's configuration, never a runtime override."""
-        from deerflow.config.app_config import get_app_config
+        return cls(store, host, adapter, wait_seconds=installation_wait())
 
-        config = get_app_config(use_runtime_override=False)
-        if hasattr(config, "action_review_wait_seconds"):
-            return cls(store, host, adapter, wait_seconds=config.action_review_wait_seconds)
-        return cls(store, host, adapter)
-
-    def __init__(self, store, host, adapter, *, wait_seconds=72 * 3600):
-        _require(type(wait_seconds) is int and 0 < wait_seconds < _END - time.time())
+    def __init__(self, store, host, adapter, *, wait_seconds=DEFAULT_WAIT):
+        validate_wait(wait_seconds)
         _require(type(adapter) is Adapter)
         self.store, self.host, self.adapter, self.wait = store, host, adapter, wait_seconds
         self.calls = Calls(None, host)

@@ -1,5 +1,8 @@
 ### Configuration System
 
+Read `action_review_wait_seconds` through `review_wait.installation_wait`.
+Validate again at the start of a wait and preserve the recorded deadline.
+
 Tenant branding/provider/starters are generic. Skills own additional resources;
 never enumerate report profiles in the Gateway or Compose diagnostics.
 `starter_catalog.py` reads new-chat rows (customer's `starters.json`, else the
