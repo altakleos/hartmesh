@@ -45,3 +45,9 @@ resubmit the change automatically. The current text alone cannot prove
 which edit succeeded. A missing note cannot establish who removed it.
 Start a new review before trying again. Never return the proposed text
 as part of recovery.
+
+The internal service accepts the original review object once, for up to
+15 minutes in the same process. A failed attempt consumes it too. A restart
+discards pending reviews. The check covers at most 256 readers and includes
+the memory revision, so a change to a different entry can also require a
+fresh review. No draft is stored in the database.

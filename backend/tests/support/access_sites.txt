@@ -1482,6 +1482,11 @@ SynthWorker.preflight: agent_instances x3
 SynthWorker.recover: agent_instances | scheduled_task_run_repo
 SynthWorker.stop: run_manager | run_manager.cancel
 with_rights: ?task['synth']['owner_id'] == owner_id
+[app/gateway/team_notes.py]
+TeamNotes._checked: access.teams.require <- require(_digest(asdict(review)) == pending.payload) | access.teams.require <- require(authority == pending.authority and _digest(asdict(current)) == pending.payload) | access.teams.require <- require(pending is not None) | access.teams.require <- require(pending.issued <= await self._now(session) < pending.issued + _REVIEW_LIFE) | access.teams.require <- require(type(review) is Review)
+TeamNotes._proposal: access.team_notes.require_editor <- require_editor(stay, policy, action) | access.teams.require <- require(await session.scalar(twin.limit(1)) is None) | access.teams.require <- require(replacement != row.text) | access.teams.require <- require(replacement is None) | access.teams.require <- require(row is not None and note.entry is not None and (note.period.ended_at is None)) | access.teams.require <- require(type(replacement) is str) | memory_items x3
+TeamNotes._read: ?person in people | _question_actor(session, actor) | access.team_notes.require_ordinary <- require_ordinary(entry, collection, item, row) | access.team_notes.require_reader <- require_reader(session, collection, key, person, actor.created_at) | access.teams.require <- require(entry is None) | access.teams.require <- require(instance is not None and instance.status == 'active' and (instance.generation == collection.generation) and (instance.sharing == 'shared')) | access.teams.require <- require(person in people) | access.teams.require <- require(type(actor) is User and type(actor.token_version) is int) | access.teams.require <- require(type(collection) is Collection and type(collection.readers) is tuple and (len(collection.readers) <= _READERS)) | agent_instances | memory_items x2
+_Snapshot: memory_items | team_question_periods | team_stays
 [app/gateway/team_questions.py]
 TeamQuestions.cleanup: team_question_claims x6
 TeamQuestions.close: _question_actor(session, actor) | _question_message(session, actor, attempt, owner_only=True, close=True, now=await self._now(session))
@@ -3022,6 +3027,11 @@ may_launch: ?owner_id == synth_owner | ?pressed_by == owner_id | owned_by(schedu
 may_replay: ?(act.actor_id, act.action, act.request) == (actor_id, action, request)
 owned_by: ?schedule.user_id == user_id
 record_of: ?schedule.get('user_id') == user_id
+[packages/harness/deerflow/access/team_notes.py]
+_identifier: access.teams.Denied <- Denied('Invalid identifier') | access.teams.require <- require(parsed.int and value == (str(parsed) if dashed else parsed.hex)) | access.teams.require <- require(type(value) is str and len(value) == (36 if dashed else 32))
+require_editor: access.teams.Roster <- Roster(None, None, {stay.user_id: stay.role}, eligible, eligible) | access.teams.Roster.authorize <- Roster(None, None, {stay.user_id: stay.role}, eligible, eligible).authorize(policy, stay.user_id, action) | access.teams.require <- require(type(action) is str and action in ('change_note', 'remove_note'))
+require_ordinary: access.teams.require <- require(type(entry) is Entry and type(entry.kind) is str and (entry.kind == 'ordinary') and (entry.collection == collection.id) and (entry.item == item)) | access.teams.require <- require(type(entry.number) is int and entry.number == row.n and (row.n > 0)) | access.teams.require <- require(type(entry.revision) is int and entry.revision == row.revision and (row.revision > 0))
+require_reader: ?TeamStayRow.user_id == person | ?r.person not in readers | ?readers.get(person) == created.isoformat() | access.teams.require <- require(await session.get(TeamRow, collection.team) is not None) | access.teams.require <- require(r.person not in readers) | access.teams.require <- require(readers == {key: in_utc(at).isoformat() for key, at in accounts}) | access.teams.require <- require(readers.get(person) == created.isoformat()) | access.teams.require <- require(stay is not None and stay.role in ('member', 'manager')) | access.teams.require <- require(type(collection) is Collection and collection.id == key and (type(collection.kind) is str) and (collection.kind in ('main', 'specialist'))) | access.teams.require <- require(type(collection.generation) is int and collection.generation > 0) | access.teams.require <- require(type(r) is Reader and type(r.visible) is bool and (type(r.created) is str) and (len(r.created) <= 40)) | team_stays x4 | teams
 [packages/harness/deerflow/access/team_pack.py]
 _load: access.team_policy.parse <- parse(raw.decode('utf-8'))
 [packages/harness/deerflow/access/team_policy.py]
@@ -4733,7 +4743,7 @@ superseded_due: subagent_batch_items x3
 stays: ?TeamStayRow.user_id == user_id | team_stays x4
 [packages/harness/deerflow/persistence/teams.py]
 initial_policy: team_policy
-installation_policy: access.team_policy.default_policy <- default_policy(legacy=legacy)
+installation_policy: access.team_policy.default_policy <- default_policy(version=version)
 [packages/harness/deerflow/persistence/thread_meta/__init__.py]
 make_thread_store: ThreadMetaRepository
 [packages/harness/deerflow/persistence/thread_meta/beginning.py]
