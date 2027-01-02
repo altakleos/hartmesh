@@ -80,11 +80,20 @@ def _eligible(row, ways, off):
     return row.released_at is None and off is None and not cannot_sign_in(row, ways) and able_to_act(row, ways)
 
 
-async def _question_actor(session, actor):
+async def _current_account(session, actor):
     require(type(actor) is User and actor.disabled_at is None and actor.released_at is None)
     # Session revocation updates the user directly, independently of the account lock.
     row = await session.get(UserRow, str(actor.id), with_for_update={"read": True}, populate_existing=True)
     require(row is not None and actor.token_version == row.token_version and actor.created_at == in_utc(row.created_at))
+    return row
+
+
+async def _question_actor(session, actor):
+    row = await _current_account(session, actor)
+    return await _require_eligible(session, row)
+
+
+async def _require_eligible(session, row):
     ways = await run_file_io(account_rules.installation_sign_in_ways)
     require(_eligible(row, ways, await disabled_at(session, row)))
     return ways
@@ -204,16 +213,18 @@ class TeamQuestions:
     async def submit(self, actor: User, review: Review, key: str) -> Question:
         """Only called for an explicit human submission of this exact review."""
         async with self._transaction() as session:
-            ways = await _question_actor(session, actor)
+            account = await _current_account(session, actor)
             require(type(review) is Review)
             claim = await session.get(TeamQuestionClaimRow, _text(review.id, 36))
             require(_owned(actor, claim))
             receipt = await _receipt(session, actor, key)
             if receipt is not None:
+                await _require_eligible(session, account)
                 require(receipt.id == claim.id and receipt.binding == _binding(review))
                 return await _question_message(session, actor, receipt.question_id, owner_only=True, close=False, now=await self._now(session))
             require(claim.question_id is None)
             try:
+                ways = await _require_eligible(session, account)
                 started = await self._now(session)
                 require(claim.expires_at - _REVIEW_LIFE <= started < claim.expires_at)
                 expected, period, binding = await _audience(session, actor, ways, review.team, review.words, review.id, started)

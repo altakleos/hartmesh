@@ -365,6 +365,7 @@ async def test_installation_auth_is_required(case, monkeypatch, missing):
     c = case
     sent = await send(c)
     pending = await c.q.review(c.ask, c.team, LIGHT)
+    original = app_config.get_app_config
 
     def configured(*, use_runtime_override=True):
         if use_runtime_override:
@@ -381,6 +382,12 @@ async def test_installation_auth_is_required(case, monkeypatch, missing):
         with pytest.raises(c.unavailable if missing else Denied):
             await op
     assert len(await c.db.rows("team_questions")) == 1
+    monkeypatch.setattr(app_config, "get_app_config", original)
+    assert await c.open().recover(c.ask, "first") == sent
+    if not missing:
+        with pytest.raises(Denied):
+            await c.open().submit(c.ask, pending, "second")
+        assert (await send(c, "second")).id != sent.id
 
 
 async def test_revoked_review_and_current_members(case):

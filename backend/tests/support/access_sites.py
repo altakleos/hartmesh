@@ -91,7 +91,7 @@ CHECKS = frozenset(
     clause allowed mutation_allowed require_owner creator_or_owner owned _require_administrator administers
     _may_change _may_save _saving _resolve_memory_user_id memory_of_person _check_agent_name
     _require_project _require_active_project check_departure may_lose_manager
-    able_to_act _question_actor _question_message
+    able_to_act _current_account _require_eligible _question_actor _question_message
     storage_feature member_record _live_publication _snapshot_in_session _hold_owner _scope
     _is_theirs _owns _exist _numbers_with _require_member require_alone may_use owned_by _without_a_row_of_theirs
     admit_agent_presented_source require_presented_file admit_file_export evidence_user_id
