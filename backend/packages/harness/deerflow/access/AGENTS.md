@@ -7,6 +7,12 @@ unrelated resources separate. See [policy details](../../../../docs/TEAM_POLICY.
 Keep `team_pack.read_proposal` uncached and shared with the offline report.
 Only the host command `app.team_policy` may submit a review to `Deployment.apply`.
 
+Keep [team note checks](../../../../docs/team-notes.md) separate from synth
+ownership. Resolve the team from the collection and verify independent read
+access before returning any text. Recheck the actor, active period, policy,
+audience and exact note under lock in the transaction that writes it.
+Only isolated tests supply this context and exercise writes.
+
 Import modules from `deerflow.access`. The synth and task modules are
 the existing SQL policies. Keep the following services in the call path.
 

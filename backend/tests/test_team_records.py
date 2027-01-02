@@ -15,7 +15,7 @@ async def test_empty_install_gets_one_policy_and_no_teams(tmp_path):
             assert (await conn.execute(sa.select(models.TeamRow))).all() == []
             assert (await conn.execute(sa.select(models.TeamStayRow))).all() == []
             rule = models.TeamPolicyRow
-            assert (await conn.execute(sa.select(rule.version, rule.revision))).all() == [(2, 1)]
+            assert (await conn.execute(sa.select(rule.version, rule.revision))).all() == [(3, 1)]
             await conn.execute(sa.delete(rule))
             await conn.run_sync(Base.metadata.create_all)
             assert not (await conn.execute(sa.select(rule))).all()

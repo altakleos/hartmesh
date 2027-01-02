@@ -1,13 +1,14 @@
 # Team permissions
 
 A provider can change what each role permits across one installation. These
-permissions cover team records and responding to direct questions. A role
-alone opens no files, chats or tasks. There is no public policy interface.
+permissions cover team records, responses to direct questions and planned
+changes to ordinary team notes. A role alone opens no files, chats, tasks
+or memories. There is no public policy interface.
 
 ## Format
 
 Use the complete [initial JSON table](../packages/harness/deerflow/access/team_policy.json)
-as a starting point. Its two fields are the integer `version` (1 or 2)
+as a starting point. Its two fields are the integer `version` (1, 2 or 3)
 and the `actions` object. Every action needs a boolean for each applicable role.
 Only `promote_self` omits `manager`. The parser rejects duplicate keys, omissions,
 extra fields and values such as `0` or `"false"`. No expressions are evaluated.
@@ -28,15 +29,25 @@ even for a single change.
 | `demote` | Team | Return a manager to ordinary membership, including oneself |
 | `move` | Moving team | Authorize the move at its source |
 | `receive` | Destination | Accept the moving team |
-| `answer` | Addressed team | Reply in the team's name (version 2) |
-| `accept_work` | Addressed team | Commit the team to work with a fixed acknowledgement (version 2) |
+| `answer` | Addressed team | Reply in the team's name (versions 2 and 3) |
+| `accept_work` | Addressed team | Commit the team to work with a fixed acknowledgement (versions 2 and 3) |
+| `change_note` | Team that owns the collection | Replace an ordinary note's text (version 3) |
+| `remove_note` | Team that owns the collection | Delete one ordinary note (version 3) |
 
 The [version 1 table](../packages/harness/deerflow/access/team_policy_v1.json)
-omits the last two rows and grants neither action. Version 2 requires both.
-Fresh databases allow both roles to do both. Review each of the four values
+ends at `receive`. The [version 2 table](../packages/harness/deerflow/access/team_policy_v2.json)
+adds `answer` and `accept_work`. Fresh databases allow both roles to do both.
+Review each of the four response grants
 independently. Even with all four off, a new member with read access
 can see past questions and tasks. Consider which powers a new member gains
 and how promotion and demotion can change who speaks for the team.
+
+Only version 3 includes note permissions. Fresh installations enable both
+for managers alone. Neither action implies the other and managers inherit
+no member grants. The [note check](team-notes.md) uses the same policy for
+the main bot and each specialist. It also requires read access and an active
+team. It confers no control over a bot, learning or pinned rules. No live
+memory uses these permissions.
 
 The supported operations, role vocabulary and safety checks belong to the
 server. A new operation needs an implementation before the format can admit
@@ -56,6 +67,12 @@ They do not prevent adoption.
 - `manager_only` lists powers gained on promotion and lost on demotion.
   `member_only` gives the reverse. A creator takes manager powers in a
   separate team and retains the original role in the parent.
+- `change_note` and `remove_note` list the roles with each direct permission.
+  Admission can extend these powers to a new member. An editor can replace
+  all the words that any reader sees, even outside the team. Disabling deletion
+  cannot ensure retention, and storage limits can also cause loss. In the
+  planned pinning system a manager can still pin a note and then change or
+  remove the resulting rule.
 - `self_promotion` is a direct route. `mutual_promotion` needs an ordinary
   member to appoint a colleague and that new manager to appoint the first
   member. These accounts must have distinct recognized identities. Equal
@@ -85,12 +102,17 @@ no transaction open during confirmation. PostgreSQL queries use the schema
 of the visible policy table, which can differ from the first schema in
 the search path. SQLite uses the existing file and normal WAL visibility.
 
-Metadata creation uses `default_policy()`. Upgrades from before teams use
+Metadata creation seeds version 3 at revision 1. Upgrades from before teams use
 the frozen version 1 seed at revision 0107. Later migrations leave the active
 rules and revision alone. Subsequent checks use the database row. Parse the stored rules
 and verify the format, positive revision and digest before use. The digest
 is SHA-256 of UTF-8 JSON including the format version, with keys sorted and
 no optional whitespace. Reordering object keys leaves the review unchanged.
+
+Replace all older workers before applying version 3. Older readers reject
+it. Upgraded installations keep their existing grants until an operator
+reviews and applies a complete proposal. Reversing to version 2 or 1
+withdraws all note permissions without undoing completed changes.
 
 Take the installation lock used for membership updates before validating
 the policy again. Compare the complete preview, including the prior revision,
@@ -242,7 +264,8 @@ from closure. Migration `0114_team_responses` creates empty tables and no
 work rights. Downgrade requires all four tables empty. It preserves a valid
 active version 1 policy. An explicit downgrade of an unused installation
 can also restore the original version 1 defaults in that transaction. This
-requires the exact version 2 seed at revision 1 and no teams, stays, periods,
-questions or claims. Any adopted version 2 policy requires a reviewed change
-to version 1 first.
+requires the exact version 2 or 3 seed at revision 1 and no teams, stays,
+periods, questions or claims. For adopted policies in either format, approve
+a version 1 replacement before crossing this migration. If the target cannot
+preserve the stored data, rollback requires a matching pre-upgrade snapshot.
 After recording work or responses, preserve the records and fix forward.

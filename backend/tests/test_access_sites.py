@@ -43,6 +43,8 @@ def test_access_sites():
         "return select(TeamQuestionClaimRow)",
         "return select(TeamQuestionPeriodRow)",
         "return TeamQuestions(s).read(u, q)",
+        "return TeamNotes(s, source).recover(u, collection, item)",
+        "return team_notes.review(actor, collection, item, action)",
         "return Teams(s).roster(u)",
         "return stays(s, u)",
         "return policy.allows(action, role)",

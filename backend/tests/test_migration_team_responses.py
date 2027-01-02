@@ -1,8 +1,9 @@
+import asyncio
 import json
 
 import pytest
 from test_migration_0059_synths import template as template
-from test_team_policy import table, with_responses
+from test_team_policy import table, with_notes, with_responses
 from test_team_policy_pack import digest
 
 OLD = "0113_team_questions"
@@ -18,21 +19,33 @@ def test_reject_damaged_revision_on_downgrade(template):
     assert db.version() == [(NEW,)]
 
 
-def test_only_the_unused_initial_policy_can_step_back(template):
+def test_metadata_bootstrap_can_step_back_without_discarding_reviewed_rules(template):
+    from deerflow.persistence.bootstrap import bootstrap_schema
+
+    db = template.blank()
+    asyncio.run(bootstrap_schema(db.engine, backend=db.backend))
+    assert db.execute("SELECT version,revision,digest FROM team_policy") == [(3, 1, digest(with_notes()))]
+    db.downgrade(OLD)
+    assert db.execute("SELECT version,revision,digest FROM team_policy") == [(1, 1, digest(table()))]
+
+
+@pytest.mark.parametrize("seed", [with_responses, with_notes])
+def test_only_the_unused_initial_policy_can_step_back(template, seed):
     db = template.copy()
     db.upgrade(NEW)
     if db.backend == "sqlite":
         schema = db.execute("SELECT sql FROM sqlite_master WHERE name='team_work_permissions'")[0][0]
         for flag in ("can_read", "can_create"):
             assert f"{flag} IN (0, 1)" in schema
-    initial = with_responses()
-    for rev, policy, fingerprint in [(2, initial, digest(initial)), (1, initial, "broken"), (1, with_responses(add={"member": True}), digest(with_responses(add={"member": True})))]:
-        db.write("UPDATE team_policy SET version=2,revision=:rev,rules=:r,digest=:d", {"rev": rev, "r": json.dumps(policy, sort_keys=True, separators=(",", ":")), "d": fingerprint})
+    initial = seed()
+    custom = seed(add={"member": True})
+    for rev, policy, fingerprint in [(2, initial, digest(initial)), (1, initial, "broken"), (1, custom, digest(custom))]:
+        db.write("UPDATE team_policy SET version=:v,revision=:rev,rules=:r,digest=:d", {"v": policy["version"], "rev": rev, "r": json.dumps(policy, sort_keys=True, separators=(",", ":")), "d": fingerprint})
         before = db.contents()
         with pytest.raises(RuntimeError, match="policy"):
             db.downgrade(OLD)
         assert db.contents() == before
-    db.write("UPDATE team_policy SET version=2,revision=1,rules=:r,digest=:d", {"r": json.dumps(initial, sort_keys=True, separators=(",", ":")), "d": digest(initial)})
+    db.write("UPDATE team_policy SET revision=1,rules=:r,digest=:d", {"r": json.dumps(initial, sort_keys=True, separators=(",", ":")), "d": digest(initial)})
     db.write("INSERT INTO teams (id,name) VALUES ('a','Coast')")
     with pytest.raises(RuntimeError, match="policy"):
         db.downgrade(OLD)

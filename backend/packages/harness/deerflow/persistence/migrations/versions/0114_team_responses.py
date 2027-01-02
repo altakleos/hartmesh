@@ -100,8 +100,10 @@ def downgrade():
         if active.version != 1:
             # Metadata initializes a new database with the newer defaults.
             # Only an untouched installation can return to the original seed.
-            initial = installation_policy(legacy=False)
-            if tuple(active) != (1, 2, 1, initial.text, initial.digest):
+            if active.version not in (2, 3):
+                raise PolicyError
+            initial = installation_policy(version=active.version)
+            if tuple(active) != (1, initial.version, 1, initial.text, initial.digest):
                 raise PolicyError
             for table in _HISTORY:
                 if db.execute(sa.text(f"SELECT 1 FROM {table} LIMIT 1")).first():

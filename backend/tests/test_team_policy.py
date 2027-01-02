@@ -34,8 +34,56 @@ def with_responses(**overrides):
     return data
 
 
-def test_response_permissions_are_opt_in_for_an_existing_installation():
+def with_notes(**overrides):
+    data = with_responses()
+    data["version"] = 3
+    for action in ("change_note", "remove_note"):
+        data["actions"][action] = {"member": False, "manager": True}
+    for action, roles in overrides.items():
+        data["actions"][action].update(roles)
+    return data
+
+
+def test_fresh_policy_and_older_formats_have_distinct_note_permissions():
     initial = default_policy()
+    assert json.loads(initial.text) == with_notes()
+    assert initial == parse(json.dumps(with_notes(), indent=4))
+    assert initial.text == json.dumps(with_notes(), sort_keys=True, separators=(",", ":"))
+    assert initial.digest == hashlib.sha256(initial.text.encode()).hexdigest()
+    for data in [table(remove={"member": True}), with_responses(answer={"manager": False})]:
+        prior = parse(json.dumps(data))
+        for action in ("change_note", "remove_note"):
+            assert initial.allows(action, "manager") and not initial.allows(action, "member")
+            assert not prior.allows(action, "manager") and not prior.allows(action, "member")
+
+
+@pytest.mark.parametrize("action", ["change_note", "remove_note"])
+@pytest.mark.parametrize("role", ["member", "manager"])
+def test_required_note_grants(action, role):
+    data = with_notes()
+    for invalid in (0, "true", None, [], {}):
+        data["actions"][action][role] = invalid
+        with pytest.raises(PolicyError):
+            parse(json.dumps(data))
+    del data["actions"][action][role]
+    with pytest.raises(PolicyError):
+        parse(json.dumps(data))
+    del data["actions"][action]
+    with pytest.raises(PolicyError):
+        parse(json.dumps(data))
+
+
+def test_format_three_is_exact():
+    for data in (dict(with_notes(), version=2), dict(with_notes(), version=4), with_notes(remove_note={"owner": True})):
+        with pytest.raises(PolicyError):
+            parse(json.dumps(data))
+    raw = json.dumps(with_notes())
+    with pytest.raises(PolicyError, match="Duplicate"):
+        parse(raw.replace('"change_note":', '"change_note": {}, "change_note":'))
+
+
+def test_response_permissions_are_opt_in_for_an_existing_installation():
+    initial = default_policy(version=2)
     assert json.loads(initial.text) == with_responses()
     prior = rules()
     grants = tuple((action, role) for action in ("accept_work", "answer") for role in ("manager", "member"))

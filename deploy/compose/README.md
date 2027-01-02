@@ -5877,20 +5877,35 @@ back the files, move the new directory aside, restore the saved revision as `pro
 ### Team permissions
 
 The database holds the rules for team records across this installation.
-Fresh databases use format 2 at revision 1. Upgrading through `0107_teams`
+Fresh databases use format 3 at revision 1. Upgrading through `0107_teams`
 uses the original format 1 defaults. Existing databases keep their active
 rules and revision. Updating, removing or restoring the pack and restarting the Gateway
 leave the active rules alone. This workflow gives nobody access to a chat,
 file or tool. No administrator role or team appointment authorizes it.
 
 **Prepare the proposal.** Review [action meanings](../../backend/docs/TEAM_POLICY.md).
-The [format 2 table](../../backend/packages/harness/deerflow/access/team_policy.json)
+The [format 3 table](../../backend/packages/harness/deerflow/access/team_policy.json)
 lets both roles reply to questions and take on tasks by default.
 Review each role's `answer` and `accept_work` independently. Check
 who can gain those powers by joining or changing roles. Even with both off,
 new members may see earlier questions and work within their read permissions.
-Carry forward any custom settings you still need. Drain older workers before
-activating format 2. Only newer workers understand these permissions.
+Carry forward any custom settings you still need.
+
+Format 3 adds `change_note` and `remove_note`. Each requires independent
+`member` and `manager` values. Both start enabled only for managers.
+These permissions cover ordinary notes kept by a team's main or specialist
+bot and require separate read access. They do not enable live team memory.
+Consider new members and role changes across every team. A change can
+replace everything in a note, including what readers outside the team see.
+Even with deletion disabled, edits and storage limits can cause loss.
+Under the planned pinning rules managers could still pin a note, then
+change or remove the rule.
+
+**Upgrade all workers first.** Drain workers that cannot read the proposed
+format before applying it. This includes earlier workers that understand
+only formats 1 and 2. Those formats grant neither note action. Upgrades
+need a complete format 3 proposal and explicit approval to grant either.
+Keep a matching snapshot of the installation before the upgrade.
 
 Format 1 remains valid. Applying it withdraws both response permissions for
 everyone and preserves existing answers and tasks. For example,
@@ -5915,7 +5930,7 @@ at `operator/product.next/access/teams.json`.
 ```
 
 Use UTF-8 JSON with no links in the path or hard links to the file. The
-16 KiB limit leaves room to indent the 17 or 21 true/false settings. Include
+16 KiB limit leaves room to indent the 17, 21 or 25 true/false settings. Include
 each field exactly once and no other data. The offline `pack_report` command
 above checks the file even when another area has a problem. Omitting
 `access/` needs no action. An empty directory or invalid file gives a
@@ -5978,7 +5993,9 @@ WHERE c.oid = to_regclass('team_policy');
 `pack.json`. A missing or invalid proposal leaves the active table visible
 and gives no comparison. Check the location and readability if invalid.
 Review gains and losses as pairs of action and role. In the example the
-only gain over the defaults is `["rename", "member"]`. Compare the possible
+only gain over the defaults is `["rename", "member"]`. Applying this
+format 1 example to a fresh database also withdraws both response grants
+from both roles and both note grants from managers. Compare the possible
 effects under `before` and `after`, including role changes, transfers,
 readmission and the last manager's duties. Warnings describe what people
 could do. They leave the decision to you.
@@ -6003,15 +6020,25 @@ update. The pack may already differ by the time the result appears. Check
 the reported revision and digest and inspect again, especially after an
 interruption or lost response. To reverse a change, install an earlier
 valid table and approve it the same way. The revision increases again and
-completed team edits stand. Downgrade past `0107_teams` is blocked by team
+completed team edits stand.
+
+**Before restarting older workers**, use the current command to approve
+and verify a format they understand. For a return to
+[format 2](../../backend/packages/harness/deerflow/access/team_policy_v2.json),
+review all eleven actions again. Both format 2 and format 1 revoke all direct
+note changes and removals. Replacing the pack alone cannot do this.
+Check schema compatibility separately. Downgrade past `0107_teams` is blocked by team
 records or a changed policy, even after returning to the initial grants.
 Downgrade past `0114_team_responses` requires empty response, task, work
 permission and response claim tables. It preserves valid format 1 rules.
-Only an unused installation with the exact format 2 defaults at revision 1
+Only an unused installation with the exact format 2 or 3 defaults at revision 1
 and no teams, stays, activity periods, questions or claims can return directly
 to the original format 1 defaults during downgrade. Otherwise review and
 apply format 1 before attempting rollback.
-Preserve existing records and fix forward after use.
+If the target cannot preserve the current data, keep the new software and
+fix forward. Restore the older software together with the snapshot taken
+before upgrading. Preserve later work separately and reconcile it
+before resuming service. Never delete history to force a downgrade.
 
 #### Recover team permissions
 

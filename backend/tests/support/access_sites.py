@@ -266,8 +266,9 @@ class _Sites(ast.NodeVisitor):
             self.record("?" + ast.unparse(node))
         elif name == "require_permission" and (any(arg.arg == "owner_check" for arg in node.keywords) or node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value in {"threads", "memory", "runs"}):
             self.record(ast.unparse(node))
-        elif receiver in {"Teams", "teams", "Deployment", "team_history", "TeamQuestions", "team_questions", "TeamResponses", "team_responses"} or name in {
+        elif receiver in {"Teams", "teams", "Deployment", "team_history", "TeamQuestions", "team_questions", "TeamResponses", "team_responses", "TeamNotes", "team_notes"} or name in {
             "Teams",
+            "TeamNotes",
             "Deployment",
             "TeamQuestions",
             "TeamResponses",
