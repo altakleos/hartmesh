@@ -73,6 +73,7 @@ from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperatio
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceBackupRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
+from deerflow.persistence.team_questions import TeamQuestionClaimRow, TeamQuestionPeriodRow, TeamQuestionRow
 from deerflow.persistence.teams import TeamPolicyRow, TeamRow, TeamStayRow
 from deerflow.persistence.telegram_bots import (
     TelegramAccountRow,
@@ -230,6 +231,9 @@ __all__ = [
     "Place",
     "Walk",
     "TeamPolicyRow",
+    "TeamQuestionClaimRow",
+    "TeamQuestionPeriodRow",
+    "TeamQuestionRow",
     "TeamRow",
     "TeamStayRow",
     "UserRow",

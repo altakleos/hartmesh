@@ -119,3 +119,60 @@ Installations upgrading to revision 0107 start with no teams. The initial
 rules load when the policy table is created. Downgrade is refused once
 teams exist or the provider has adopted a revision, including an explicit
 return to the starting rules.
+
+## Internal team questions
+
+`app.gateway.team_questions.TeamQuestions` has no runtime registration.
+It uses Gateway account admission, roster rows and account removal in one
+database. An extension cannot currently participate in those transactions.
+No change to team policy, resource permissions, search or delivery is needed.
+
+The controlled host supplies a signed-in human's `User` from authentication,
+never from the draft. It must show the returned name and full stable team ID
+together, the exact text, eligible reader count and audience notice. It calls
+`submit` only for a deliberate send of that review. Keep private arguments
+and returned values out of logs and model input. There is no delivery receipt.
+An open question records only that its reply window has time left.
+
+Review binds the account, session version, team, activity period and current
+roster including eligibility. Only a digest is saved for a pending review.
+The host can abandon it without sending. A mismatch at submission invalidates
+the pending review. The provider setting `action_review_wait_seconds` is
+read at submission with the same validation and 72-hour fallback on absence
+as other reviews. Existing deadlines do not follow later configuration changes.
+All recorded times are UTC. The submission instant is sampled under the lock
+immediately before writing. It takes effect only if the transaction commits.
+
+Keep the original creation key for recovery. A successful `recover` returns
+the current question or `None` if this account has no committed submission for
+the key at that instant. An unavailable result leaves the outcome unknown.
+Check again before taking any action. A retry uses the original key and review.
+Another question needs a new review and a fresh key. A read checks the asker
+or current membership anew. Only the asker can close. Seat release blocks
+access immediately and account removal drops both pending and spent claims.
+The sent text and times remain team records without an account link.
+
+The test fixture alone writes activity periods, taking the account lock first,
+as do all question operations. Each team needs one current period. A finish
+sets its end once. A restart marks that period historical and creates a new
+one in the same transaction. An attempt always references its original period.
+The stored close, period end and deadline determine the result without a sweep.
+Expiry wins a tie with the deadline. For simultaneous earlier events the first
+committed close or finish wins. Never backdate a transition or reuse a period.
+
+The following limits bound transaction work and storage per operation.
+
+- UTF-8 byte limits are 16,384 for text, 1,024 for a name and 128 for a key.
+  Reviews check at most 256 current stays and 256 matching refusal rows, plus
+  one overflow row each. Larger audiences cannot be safely reviewed here.
+- An account can hold 64 live reviews for up to 15 minutes each. Run the
+  internal `cleanup()` from controlled maintenance until it returns zero.
+  It removes up to 64 expired pending reviews at a time. A sent question uses
+  one durable message and one private receipt regardless of audience size.
+  Reading a question never enumerates prior periods or messages.
+
+Migration `0113_team_questions` adds empty tables. No activity or message
+is inferred from previous records. Keep controlled use disabled until all
+workers, including account cleanup, understand the schema. Drain older workers
+before recording any activity. Downgrade works only with empty tables.
+After use, stop writers and fix forward to preserve history.

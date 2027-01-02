@@ -29,6 +29,9 @@ ROWS = {
     "TeamRow": "teams",
     "TeamStayRow": "team_stays",
     "TeamPolicyRow": "team_policy",
+    "TeamQuestionClaimRow": "team_question_claims",
+    "TeamQuestionPeriodRow": "team_question_periods",
+    "TeamQuestionRow": "team_questions",
     "ProjectDocumentRow": "project_documents",
     "AgentInstanceJobRow": "agent_instance_jobs",
     "AgentLifecycleRow": "agent_lifecycle_operations",
@@ -88,6 +91,7 @@ CHECKS = frozenset(
     clause allowed mutation_allowed require_owner creator_or_owner owned _require_administrator administers
     _may_change _may_save _saving _resolve_memory_user_id memory_of_person _check_agent_name
     _require_project _require_active_project check_departure may_lose_manager
+    able_to_act _question_actor _question_message
     storage_feature member_record _live_publication _snapshot_in_session _hold_owner _scope
     _is_theirs _owns _exist _numbers_with _require_member require_alone may_use owned_by _without_a_row_of_theirs
     admit_agent_presented_source require_presented_file admit_file_export evidence_user_id
@@ -255,7 +259,7 @@ class _Sites(ast.NodeVisitor):
             self.record("?" + ast.unparse(node))
         elif name == "require_permission" and (any(arg.arg == "owner_check" for arg in node.keywords) or node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value in {"threads", "memory", "runs"}):
             self.record(ast.unparse(node))
-        elif receiver in {"Teams", "teams", "Deployment", "team_history"} or name in {"Teams", "Deployment", "roster", "stays", "team_stays_export_document", "allows"}:
+        elif receiver in {"Teams", "teams", "Deployment", "team_history", "TeamQuestions", "team_questions"} or name in {"Teams", "Deployment", "TeamQuestions", "roster", "stays", "team_stays_export_document", "allows"}:
             self.record(ast.unparse(node))
         elif name == "authorize" and receiver in {"roster", "view"}:
             self.record(ast.unparse(node))

@@ -58,12 +58,17 @@ class Deployment:
             return row.revision
 
 
+def able_to_act(row, ways):
+    """Additional requirements for an account already known to be on."""
+    return ways.open_to(row) and not row.needs_setup and (not local_account(row) or row.password_hash is not None)
+
+
 async def _accounts(session):
     rows = (await session.scalars(select(UserRow).where(UserRow.released_at.is_(None)).order_by(UserRow.id))).all()
     ways = await run_file_io(account_rules.sign_in_ways)
     refusals = await account_rules.Refusals.read(session)
     active = {r.id for r in rows if not refusals.is_off(r) and not cannot_sign_in(r, ways)}
-    eligible = {r.id for r in rows if r.id in active and ways.open_to(r) and not r.needs_setup and (not local_account(r) or r.password_hash is not None)}
+    eligible = {r.id for r in rows if r.id in active and able_to_act(r, ways)}
     roles = {r.id: "manager" if refusals.role(r) == "admin" and ways.open_to(r) else "member" for r in rows}
     return {r.id: r for r in rows}, Roster(None, None, roles, frozenset(active), frozenset(eligible))
 
