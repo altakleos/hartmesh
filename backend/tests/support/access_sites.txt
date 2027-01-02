@@ -4129,6 +4129,13 @@ authorized_operation: access.headers()
 MCPSessionPool._discard_owner: ?entry[2] is owner | ?inflight[2] is owner
 [packages/harness/deerflow/mcp/standing_choices.py]
 Choices.reasons: allows('all') | allows('outside') | allows('task_outside') | allows('tool')
+[packages/harness/deerflow/mcp/task_sending.py]
+TaskSending._review: ?(rights.actor, rights.owner, rights.connection) == (actor, auth.owner, auth.route.connection) | ?actor == host.person()
+TaskSending._terms: _grant(state, task, item)
+TaskSending.save: _grant(state, task, selected) | _scope(store, state.auth)
+_area: _scope(store, auth)
+_launch: ?(run.owner, run.actor, run.work) == (auth.owner, auth.actor, auth.work)
+_read: _scope(store, auth)
 [packages/harness/deerflow/mcp/task_tool_caller.py]
 McpTaskToolCaller._invoke: ?background_user_id is not None
 _prepare_stdio_connection: ensure_thread_dirs | sandbox_work_dir

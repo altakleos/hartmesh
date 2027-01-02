@@ -36,6 +36,9 @@ def capture(store, host, action, original):
         for file in original.files:
             material = material.merge(file.source)
     action["inputs"] = dict(material=pack(material), task=_task(host)[1])
+    from deerflow.mcp.task_sending import capture_run
+
+    capture_run(store, host, auth, action["inputs"])
     if "item" in action:
         include_item(store, action)
     else:
@@ -49,7 +52,7 @@ def include_item(store, action):
     action["input_binding"] = _seal(store, action)
 
 
-def _allowed(store, host, task_binding, call):
+def _allowed(store, host, task_binding, call, verified):
     choices = getattr(host, "input_choices", None)
     if type(choices) is not Choices:
         return False
@@ -57,7 +60,15 @@ def _allowed(store, host, task_binding, call):
     if not auth.credential_sign_in or auth.binding != call.owner:
         return False
     current = check_sender(store.transaction(), host, auth)
-    task, identity = _task(host)
+    if verified is None:
+        task, identity = _task(host)
+    else:
+        # Never ask a second adapter to resolve the task again after the
+        # ordinary decision, or use a detached copy of the permission set.
+        if choices is not verified.choices:
+            return False
+        task = verified.task
+        identity = task.approval_scope() if task else None
     return choices.allows_outside(current, auth, task if identity == task_binding else None, call.match)
 
 
@@ -74,7 +85,7 @@ def _unmatched(host, material):
         return ledger.items
 
 
-def assess(store, host, action, call, original):
+def assess(store, host, action, call, original, verified=None):
     if "inputs" in action or "input_binding" in action:
         if "inputs" not in action or _seal(store, action) != action.get("input_binding"):
             raise ValueError("Action unavailable")
@@ -90,7 +101,7 @@ def assess(store, host, action, call, original):
     action["input_facts"] = dict(outside=bool(material.reads), origin_gap=material.unknown, instruction_gap=material.instruction_gap, unreviewed=bool(unmatched))
     reasons = []
     if call.match.effect in ("send", "change"):
-        if material.reads and not _allowed(store, host, task, call):
+        if material.reads and not _allowed(store, host, task, call, verified):
             reasons.append("outside")
         if material.unknown:
             reasons.append("origin")

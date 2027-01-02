@@ -47,7 +47,10 @@ def _encode(value: object) -> bytes:
 
 
 def _validate(rows: dict, serial: int = 0, floor: int = 0) -> None:
-    _require(type(rows) is dict and rows.keys() - {"groups", "tool_choices"} == {"serial", "floor", "actions", "attempts"})
+    _require(type(rows) is dict and rows.keys() - {"groups", "tool_choices", "task_choices"} == {"serial", "floor", "actions", "attempts"})
+    if "task_choices" in rows:
+        _require(type(rows["task_choices"]) is dict and 0 < len(rows["task_choices"]) <= 1024)
+        _require(all(key and type(area) is dict and 0 < len(area) <= 1024 for key, area in rows["task_choices"].items()))
     if "tool_choices" in rows:
         _require(type(rows["tool_choices"]) is dict and len(rows["tool_choices"]) <= 1024)
     _require(type(rows["floor"]) is int and type(rows["serial"]) is int)

@@ -27,15 +27,17 @@ class Task:
     team: str | None = None
     end_at: str | None = None
     max_runs: int | None = None
+    zone: str | None = None
 
     def approval_scope(self):
         if not _valid(self.task, self.revision, self.schedule, self.owner):
             raise ValueError("Invalid task")
-        if any(value is not None and not _valid(value) for value in (self.team, self.end_at)):
+        if any(value is not None and not _valid(value) for value in (self.team, self.end_at, self.zone)):
             raise ValueError("Invalid scope")
         if self.max_runs is not None and (type(self.max_runs) is not int or self.max_runs < 1):
             raise ValueError("Invalid limit")
-        return _digest([self.task, self.revision, self.schedule, self.owner, self.team, self.end_at, self.max_runs])
+        fields = [self.task, self.revision, self.schedule, self.owner, self.team, self.end_at, self.max_runs]
+        return _digest(fields if self.zone is None else [*fields, self.zone])
 
 
 def _operation(auth: Authority, match: Classification):
@@ -100,9 +102,10 @@ class Choices:
     input allowances may follow a task or connection and confer no right to act.
     """
 
-    def __init__(self, may_manage: Callable[[str, Authority, str], bool]):
+    def __init__(self, may_manage: Callable[[str, Authority, str], bool], *, tasks=None):
         self._may_manage = may_manage
         self._grants = {}
+        self.tasks = tasks
 
     def _manage(self, actor: str, auth: Authority, kind: str):
         target = _target(auth, kind)
@@ -139,9 +142,10 @@ class Choices:
     def withdraw(self, auth: Authority, kind: str, *, actor: str) -> None:
         self._grants.pop(self._manage(actor, auth, kind), None)
 
-    def ordinary(self, current: Current, auth: Authority, limits: Limits) -> bool:
+    def ordinary(self, current: Current, auth: Authority, limits: Limits, *, include_task=True) -> bool:
         period = _period(current, auth)
-        return period is not None and auth.route.tool in limits.ordinary and any(self._grants.get(_target(auth, kind)) == (period, None) for kind in ("connection", "task"))
+        kinds = ("connection", "task") if include_task else ("connection",)
+        return period is not None and auth.route.tool in limits.ordinary and any(self._grants.get(_target(auth, kind)) == (period, None) for kind in kinds)
 
     def reasons(self, current: Current | None, auth: Authority, *, limits: Limits, definition: dict, source: Contribution | None = None) -> tuple[str, ...]:
         limits.require(auth)

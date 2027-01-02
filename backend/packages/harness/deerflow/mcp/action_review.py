@@ -51,7 +51,7 @@ def _settle(db, a, state):
 
 
 def _hide(a):
-    for name in ("inputs", "input_binding", "input_facts", "input_risks", "basis", "item"):
+    for name in ("inputs", "input_binding", "input_facts", "input_risks", "basis", "item", "task_choice", "retry_choice"):
         a.pop(name, None)
     for name in ("question", "choice", "decision", "approver", "args", "draft", "lease", "reasons", "stamp", "lost", "wire", "material", "exchange"):
         a.pop(name, None)
@@ -310,11 +310,16 @@ class Reviews:
         d = _compare(rows, chain, call.owner, call.digest, call.proof)
         source = self._reasons()
         _require(type(source) in (list, tuple))
-        restricted, permission = tool_trust.assess(self.store, self.host, db, a, call)
-        source = [*source, *self._call_reasons(a, call), *permission]
-        reasons = list(source)
+        restricted, permission, verified = tool_trust.assess(self.store, self.host, db, a, call)
+        source = [*source, *self._call_reasons(a, call)]
+        reasons = [*source, *permission]
+        # Requiring the very approval already given adds no new risk.
+        # Keep the requirement in unanswered decisions and retry stamps.
+        exact = "team_run" in a.get("inputs", {}) and permission == ["approval"]
+        if not exact:
+            source.extend(permission)
         _require(all(type(item) is str and item for item in reasons))
-        derived, unmatched = input_reviews.assess(self.store, self.host, a, call, original)
+        derived, unmatched = input_reviews.assess(self.store, self.host, a, call, original, verified)
         reasons.extend(derived)
         if d.risk in ("possible", "repeat"):
             reasons.append(d.risk)
@@ -327,7 +332,7 @@ class Reviews:
         risks = derived + unmatched
         # Removing a risk cannot answer an open question. A completed
         # approval still covers a subset of the same exact risks.
-        stamp = self.store.seal([basis, risks])
+        stamp = self.store.seal([basis, risks, "approval"] if exact else [basis, risks])
         if a["approver"] and basis == a.get("basis") and set(risks).issubset(a.get("input_risks", ())):
             stamp = a["stamp"]
         else:
@@ -469,6 +474,7 @@ class Reviews:
             if risk == "wait":
                 return None
             _require(call.seconds and stamp == a["stamp"])
+            _require(a.get("task_choice") == a.get("retry_choice"))
             _require(not a["approver"] or self._approved(a, self.host.authorize().actor, call))
         else:
             call = self._refresh(db, a)
@@ -511,6 +517,9 @@ class Reviews:
             call, _ = result
             if not exchange.retry and not exchange.continuation:
                 a["protected"] = time.time() + call.seconds
+                if "task_choice" in a:
+                    # A later identical choice cannot authorize replay.
+                    a["retry_choice"] = a["task_choice"]
             lease.update(out=True, previous=None)
             if "item" in a:
                 a["valid"] = _limit(a)
